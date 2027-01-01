@@ -19,7 +19,7 @@ const msbuildReport = (projects: Record.ReadonlyRecord<string, Record.ReadonlyRe
             ...Struct.Record(['testHost', 'benchHost', 'version', 'releases'], null),
             ...Struct.Record(['testResults', 'artifactsName'], ''),
             ...Struct.Record(['inputs', 'testInputs', 'assemblies', 'imports', 'bases', 'packages', 'locks', 'restored', 'nativeContent', 'boundLibraries', 'testPackages', 'environment', 'runtime', 'externalPaths'], []),
-            ...Struct.Record(['nativeAssets', 'checks', 'workloads', 'platforms', 'nativeRuntimes', 'benchmarks', 'declared', 'implicit', 'references'], []),
+            ...Struct.Record(['nativeAssets', 'checks', 'workloads', 'platforms', 'nativeRuntimes', 'publishRuntimes', 'benchmarks', 'declared', 'implicit', 'references'], []),
             lookups: Struct.Record(['missing', 'present', 'variables'], []),
             ...node,
         })),

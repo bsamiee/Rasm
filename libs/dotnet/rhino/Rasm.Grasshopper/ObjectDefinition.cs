@@ -31,18 +31,6 @@ public abstract record ObjectDefinition(Guid Id) {
     private protected ObjectFactory Factory<THost>() where THost : class, IDocumentObject, new()
         => new(this, typeof(THost), static () => new THost());
 
-    internal Nomen Named(Type marker)
-        => Nomen.IfNone(() => new Nomen(StateShape.Worded(marker.Name), info: null, section: marker.Namespace?.Split('.')[^1])) switch {
-                { Chapter.Length: > 0 } named => named,
-            var named => marker.Assembly.GetCustomAttribute<AssemblyTitleAttribute>() is { Title: var title } ? named.WithChapter(title) : named,
-        };
-
-    internal Unit Renamed(IDocumentObject owner, Type marker) {
-        Nomen named = Named(marker);
-        owner.ModifyNameAndInfo(named.Name, named.Info);
-        return unit;
-    }
-
     internal IAttributes Bodied(Func<IAttributes> inner, Seq<Func<IDocumentObject, Body>> added = default)
         => (Body + added) switch {
             { IsEmpty: true } => inner(),
@@ -52,9 +40,6 @@ public abstract record ObjectDefinition(Guid Id) {
     internal Unit Panelled(IDocumentObject owner, InputPanel panel, Seq<BarItem> rows)
         => ignore(Session.Run(IO.lift(() => (rows + Rows(owner)).Iter(row => panel.AddBar(drawCategoryLabels: false, row)))
             .Bind(_ => Panel(owner, panel)) >> EditorOperations.Panelled(owner, panel)));
-
-    internal IIcon Iconed(Type marker, Func<IIcon> fallback)
-        => Icon.Match(Some: static create => create(), None: () => ComponentIcons.Conventional(marker.Assembly, marker.Name).IfNone(fallback));
 
     internal Unit Attach(DocumentObject owner, Func<IO<Unit>>? setup = null)
         => InDocument(owner, () => Attached(owner) >> (setup?.Invoke() ?? unitIO));
@@ -85,6 +70,15 @@ internal static class ObjectDeclaration<TMarker> where TMarker : IDefined<Object
     internal static ObjectDefinition Definition { get; } = TMarker.Definition;
 
     private static readonly Lazy<Fin<ObjectFactory>> s_factory = new(static () => Try.lift(static () => Definition.Host<TMarker>()).Run());
+
+    internal static Nomen Label
+        => field ??= Definition.Nomen.IfNone(static () => new Nomen(StateShape.Worded(typeof(TMarker).Name), info: null, section: typeof(TMarker).Namespace?.Split('.')[^1])) switch {
+            { Chapter.Length: 0 } named when typeof(TMarker).Assembly.GetCustomAttribute<AssemblyTitleAttribute>() is { Title: var title } => named.WithChapter(title),
+            var named => named,
+        };
+
+    internal static IIcon Icon(Func<IIcon> fallback)
+        => Definition.Icon.Match(Some: static create => create(), None: () => ComponentIcons.Conventional(typeof(TMarker).Assembly, typeof(TMarker).Name).IfNone(fallback));
 
     internal static Fin<ObjectFactory> Factory() => s_factory.Value;
 }

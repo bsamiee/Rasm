@@ -17,6 +17,14 @@ internal closed record RegistrationFact {
 }
 
 internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sdk) : ScopeAnalyzer<RegistrationFact, CompilationAnalysisContext> {
+    private readonly INamedTypeSymbol? _reader = host.Type("T:GrasshopperIO.IReader");
+    private readonly ImmutableArray<ISymbol> _stores = host.Members("M:Grasshopper2.Doc.DocumentObject.Store(GrasshopperIO.IWriter)");
+    private readonly ImmutableArray<ISymbol> _restorations = host.Members("O:GrasshopperIO.IO.RegisterRestorableType");
+    private readonly ImmutableArray<ISymbol> _genericDefinitions = host.Members($"M:{typeof(Type).FullName}.{nameof(Type.GetGenericTypeDefinition)}");
+    private readonly ImmutableArray<ISymbol> _genericConstructions = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.MakeGenericType)}");
+    private readonly ImmutableArray<ISymbol> _registrations = host.Members(
+        "M:Grasshopper2.Types.Conversion.ConversionServer.TryAddConversion(System.Reflection.MethodInfo)", "O:Grasshopper2.Types.Assistant.TypeAssistantServer.Register");
+    private readonly object? _zilch = (host.Member("F:Grasshopper2.Types.Conversion.Merit.Zilch") as IFieldSymbol)?.ConstantValue;
     private readonly INamedTypeSymbol? _repository = host.Type("T:Grasshopper2.Types.Conversion.ConversionRepository");
     private readonly INamedTypeSymbol? _methodInfo = host.Type(typeof(System.Reflection.MethodInfo));
     private readonly ImmutableArray<ISymbol> _lookups = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.GetMethod)}");
@@ -24,20 +32,16 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
 
     internal override ImmutableArray<OperationKind> Kinds { get; } = [OperationKind.Invocation, OperationKind.MethodReference, OperationKind.TypeOf];
 
-    internal override bool ReadsBlocks => sdk.DocumentObject is not null && sdk.Reader is not null;
+    internal override bool ReadsBlocks => sdk.DocumentObject is not null && _reader is not null;
 
     internal static Diagnostic Rejected(ISymbol declaration, string fault, string consequence)
         => Diagnostic.Create(Descriptors.RejectedDeclaration, declaration.Locations[0], declaration.Name, fault, consequence);
 
-    internal static bool IsDiscovered(INamedTypeSymbol type)
-        => type is { IsAbstract: false, IsGenericType: false } && IsPublic(type)
-        && type.InstanceConstructors.Any(static constructor => constructor is { Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public });
-
     protected override IEnumerable<RegistrationFact> Facts(IOperation operation, OperationAnalysisContext analysis)
         => operation switch {
-            IInvocationOperation call when IsOneOf(call.TargetMethod, sdk.TypeRegistrations) && Argument(call, 0) is { } type
-                => Restorations(type, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)),
-            IInvocationOperation call when IsOneOf(call.TargetMethod, sdk.Registrations) && call.Arguments is [{ Value: var value, Parameter.Type: var type }]
+            IInvocationOperation call when IsOneOf(call.TargetMethod, _restorations) && Argument(call, 0) is { } type
+                => Restorations(type, host.Flow(analysis)),
+            IInvocationOperation call when IsOneOf(call.TargetMethod, _registrations) && call.Arguments is [{ Value: var value, Parameter.Type: var type }]
                 => Conversion(call, value, IsSame(type, _methodInfo), analysis),
             IInvocationOperation { TargetMethod: var method } when (method.IsGenericMethod || method.ContainingType.IsGenericType) && IsInSource(method)
                 => Iterate(method.ContainingType, static type => type.ContainingType).SelectMany(static type => GenericArguments(type.TypeParameters, type.TypeArguments))
@@ -56,7 +60,7 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
                        let argument = Argument(call, parameter.Ordinal)
                        where argument is not null
                        let origins = host.Flow(body, block.GetControlFlowGraph(body), block.CancellationToken).ReachingDefinitions(argument,
-                           step => step is IInvocationOperation { Type: { } result } prepare && sdk.Reader is { } reader
+                           step => step is IInvocationOperation { Type: { } result } prepare && _reader is { } reader
                                && host.Compilation.ClassifyCommonConversion(result, reader) is { IsIdentity: true } or { IsImplicit: true, IsReference: true }
                                && prepare.Arguments.Where(arg => arg.Parameter is { RefKind: RefKind.None } input && IsSame(input.Type, reader)).ToArray() is [var supplied]
                                ? supplied.Value : null)
@@ -85,33 +89,33 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
                where IsDocumentObject(type)
                let readers = type.InstanceConstructors.Where(constructor => constructor.Parameters is [var accepted] && AcceptsReader(accepted))
                    .Select(static constructor => constructor.Parameters[0]).ToImmutableArray()
-               where readers.IsEmpty || incomplete.Contains(type) || (type.IsGenericType && IsPublic(type) && !registered.Contains(type))
+               where readers.IsEmpty || incomplete.Contains(type) || (type.IsGenericType && RhinoCommonSymbols.IsPublic(type) && !registered.Contains(type))
                    || (type.BaseType?.InstanceConstructors.Any(constructor => constructor.Parameters.Any(AcceptsReader)) is true
                        && Reachable(readers).All(parameter => IsSame(parameter.ContainingType, type)))
                select Diagnostic.Create(Descriptors.UnstoredObject, type.Locations[0], type.Name),
         ];
     }
 
-    private static bool IsPublic(ISymbol member)
-        => ContainingSymbols(member).TakeWhile(static symbol => symbol is not INamespaceSymbol).All(static symbol => symbol.DeclaredAccessibility is Accessibility.Public);
-
     // --- [RESTORATION]
 
     private bool IsDocumentObject(INamedTypeSymbol type) => ReadsBlocks && type.AllInterfaces.Any(contract => IsSame(contract, sdk.DocumentObject));
 
-    private bool IsStore(IMethodSymbol method) => OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, sdk.Stores));
+    private bool IsStore(IMethodSymbol method) => OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, _stores));
 
     private bool AcceptsReader(IParameterSymbol parameter)
-        => parameter.RefKind is RefKind.None && sdk.Reader is { } reader
+        => parameter.RefKind is RefKind.None && _reader is { } reader
         && host.Compilation.ClassifyCommonConversion(reader, parameter.Type) is { IsIdentity: true } or { IsImplicit: true, IsReference: true };
 
+    private bool IsOpenType(IOperation value)
+        => value is ITypeOfOperation { TypeOperand: INamedTypeSymbol { IsUnboundGenericType: true } }
+            || (value is IInvocationOperation call && IsOneOf(call.TargetMethod, _genericDefinitions));
+
     private IEnumerable<RegistrationFact> Restorations(IOperation type, DataFlow flow) {
-        ImmutableArray<IOperation> origins = flow.ReachingDefinitions(type);
+        ILookup<bool, IOperation> origins = flow.ReachingDefinitions(type).ToLookup(IsOpenType);
         return [
-            .. origins.Any(sdk.IsOpenType) ? new[] { new RegistrationFact.Rejection(Diagnostic.Create(Descriptors.UnstoredObject, type.Syntax.GetLocation(), type.Syntax)) } : [],
-            .. from origin in origins
-               where !sdk.IsOpenType(origin)
-               from definition in origin is IInvocationOperation { Instance: { } generic } construction && IsOneOf(construction.TargetMethod, sdk.GenericConstructions)
+            .. origins.Contains(true) ? new[] { new RegistrationFact.Rejection(Diagnostic.Create(Descriptors.UnstoredObject, type.Syntax.GetLocation(), type.Syntax)) } : [],
+            .. from origin in origins[false]
+               from definition in origin is IInvocationOperation { Instance: { } generic } construction && IsOneOf(construction.TargetMethod, _genericConstructions)
                    ? flow.ReachingDefinitions(generic) : [origin]
                from binding in Bind(definition)
                select binding,
@@ -120,8 +124,8 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
 
     // --- [CONVERSIONS]
 
-    internal string? SignatureFault(IMethodSymbol method)
-        => FindAttribute(method, sdk.Merit) is { } merit ? method switch {
+    internal string? SignatureFault(IMethodSymbol method, AttributeData merit)
+        => method switch {
             { ReturnsVoid: false } => "returns a value",
             { IsGenericMethod: true } => "is a generic method",
             { IsStatic: false } => "requires an instance to bind its open delegate",
@@ -129,9 +133,9 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
             { Parameters: [var input, var output] } when SymbolEqualityComparer.Default.Equals(input.Type, output.Type) => "converts a type to itself",
             _ when method.Parameters.Any(static parameter => parameter.Type is { IsRefLikeType: true } or { TypeKind: TypeKind.Pointer or TypeKind.FunctionPointer })
                 => "takes a type the conversion delegate cannot use as a generic argument",
-            _ when merit.ConstructorArguments is [{ Value: { } value }] && Equals(sdk.Zilch?.ConstantValue, value) => "has merit `Zilch`",
+            _ when merit.ConstructorArguments is [{ Value: { } value }] && Equals(_zilch, value) => "has merit `Zilch`",
             _ => null,
-        } : null;
+        };
 
     private IEnumerable<RegistrationFact> Conversion(IInvocationOperation call, IOperation value, bool methodInfo, OperationAnalysisContext analysis) {
         RegistrationFact.Rejection Failure(IOperation site, string reason, string consequence)
@@ -139,16 +143,19 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
         IEnumerable<RegistrationFact> Result() => IsResultDiscarded(call)
             ? [Failure(call, "discards the registration result", "can reject registration without the caller seeing the failure")] : [];
         return IsNullConstant(SkipConversions(value)) ? [Failure(value, "receives null", methodInfo ? "throws `ArgumentNullException`" : "refuses to register it")]
-            : methodInfo ? Methods(host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)) : Result();
+            : methodInfo ? Methods(host.Flow(analysis)) : Result();
 
         IEnumerable<RegistrationFact> Methods(DataFlow flow) {
             ImmutableArray<IOperation> origins = flow.ReachingDefinitions(value,
                 step => step is IPropertyReferenceOperation { Property: var property, Instance: var function } && IsOneOf(property, _delegateMethods) ? function : null);
             string? fault = origins.Select(origin => origin switch {
-                IInvocationOperation { Instance: { } owner } lookup when IsOneOf(lookup.TargetMethod, _lookups) && flow.ReachingDefinitions(owner).Any(sdk.IsOpenType)
+                IInvocationOperation { Instance: { } owner } lookup when IsOneOf(lookup.TargetMethod, _lookups) && flow.ReachingDefinitions(owner).Any(IsOpenType)
                     => "receives a method on an open generic type",
-                IMethodReferenceOperation { Method: var method } when FindAttribute(method, sdk.Merit) is null => "has no `Merit` attribute",
-                IMethodReferenceOperation { Method: var method } when SignatureFault(method.OriginalDefinition) is null => SignatureFault(method),
+                IMethodReferenceOperation { Method: var method } => FindAttribute(method, sdk.Merit) switch {
+                    null => "has no `Merit` attribute",
+                    var merit when SignatureFault(method.OriginalDefinition, merit) is null => SignatureFault(method, merit),
+                    _ => null,
+                },
                 _ => null,
             }).FirstOrDefault(static reason => reason is not null);
             return [
@@ -169,16 +176,16 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
             => from type in owners
                where !type.IsAbstract && InheritsFrom(type, _repository)
                from method in type.GetMembers().OfType<IMethodSymbol>()
-               where method.DeclaredAccessibility is Accessibility.Public && FindAttribute(method, sdk.Merit) is not null && SignatureFault(method) is null
+               where method.DeclaredAccessibility is Accessibility.Public && FindAttribute(method, sdk.Merit) is { } merit && SignatureFault(method, merit) is null
                select method;
 
         ImmutableArray<IMethodSymbol> conversions = [.. Methods(types)];
         IEnumerable<IMethodSymbol> standard = Methods(host.Type("T:Grasshopper2.Types.ConversionMethods.StringConversions")?.ContainingNamespace.GetTypeMembers() ?? []);
         return [
             .. from method in conversions
-               where method.ContainingType.IsGenericType && IsPublic(method) && !registered.Contains(method)
+               where method.ContainingType.IsGenericType && RhinoCommonSymbols.IsPublic(method) && !registered.Contains(method)
                select Rejected(method, "belongs to an open conversion repository", "cannot discover it without a closed delegate"),
-            .. from input in conversions.Where(static method => IsDiscovered(method.ContainingType)).Concat(standard)
+            .. from input in conversions.Where(static method => RhinoCommonSymbols.IsDiscovered(method.ContainingType)).Concat(standard)
                    .GroupBy(static method => method.Parameters[0].Type, SymbolEqualityComparer.Default)
                from pair in input.GroupBy(static method => method.Parameters[1].Type, SymbolEqualityComparer.Default)
                where pair.Skip(1).Any()

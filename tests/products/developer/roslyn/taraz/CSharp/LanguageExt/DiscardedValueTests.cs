@@ -8,23 +8,16 @@ namespace Taraz.Tests.CSharp.LanguageExt;
 public sealed class DiscardedValueTests : CSharpRuleTest<DiscardedValueRule> {
     [Fact]
     public Task DeletesAPureLeftOperandWhoseValueSequencingDrops()
-        => VerifyCodeFixAsync(
-            """
-        using LanguageExt;
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using LanguageExt;
 
-        internal static class Sequences {
-            internal static IO<string> Lifted(IO<string> next) => {|TNET0815:IO.pure(1)|} >> next;
-            internal static IO<string> Mapped(IO<int> first, IO<string> next) => {|TNET0815:first.Map(static value => value + 1)|} >> next;
-        }
-        """,
-            """
-        using LanguageExt;
-
-        internal static class Sequences {
-            internal static IO<string> Lifted(IO<string> next) => next;
-            internal static IO<string> Mapped(IO<int> first, IO<string> next) => first >> next;
-        }
-        """);
+            internal static class Sequences {
+                internal static IO<string> Lifted(IO<string> next) => {{edit("{|TNET0815:IO.pure(1)|} >> next", "next")}};
+                internal static IO<string> Mapped(IO<int> first, IO<string> next) => {{edit("{|TNET0815:first.Map(static value => value + 1)|}", "first")}} >> next;
+            }
+            """,
+        });
 
     [Fact]
     public Task SequencingMustKeepObservableWorkEvenWhenItsValueIsDiscarded()

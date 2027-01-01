@@ -13,6 +13,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>

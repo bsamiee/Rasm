@@ -17,7 +17,9 @@ public sealed class StageTests {
                 1 when State is 1 => answered(Next.Loop<int, int>(2)),
                 2 when State is 2 => answered(Next.Loop<int, int>(1)),
                 3 or 4 when State is 1 => use(static () => new GetOption())
-                    .Bind(getter => Assert.Single(prompt.Routes.Rows.Filter(static row => row.Result is GetResult.Undo)).Open(getter, doc)).Bind(static undo => undo.Then).Bracket(),
+                    .Bind(getter => Assert.Single(prompt.Routes.Rows.Filter(static row => row.Result is GetResult.Undo))
+                        .Open(getter, new PromptOptions(doc, prompt.Mode)))
+                    .Bind(static undo => undo.Then).Bracket(),
                 5 when !prompt.Accepts(GetResult.Undo) => answered(Next.Done<int, int>(State)),
                 _ => throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Unexpected state {State} at prompt {Turn}")),
             };

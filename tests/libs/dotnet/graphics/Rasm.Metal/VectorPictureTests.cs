@@ -19,7 +19,7 @@ public sealed class VectorPictureTests {
         VectorDrawing.Shape red = new(VectorPath.From("M0 0H4V4H0Z").ThrowIfFail(), new Unicolour(ColourSpace.Rgb, 1d, 0d, 0d));
         VectorDrawing masked = red with { Mask = new VectorMask(red with { Opacity = Fraction.Half }) { Key = MaskKey.Lightness(Gamut.StandardRgb) } };
 
-        PixelFrame drawn = await TestHost.Renderer.Rendered(new VectorView(masked, PixelExtent.Validated(4, 4).ThrowIfFail()).Picture()).RunAsync(TestContext.Current.CancellationToken);
+        PixelFrame drawn = await TestHost.Renderer.Rendered(new VectorView(masked, PixelExtent.Validated(4, 4).ThrowIfFail()).Picture()).RunTestAsync();
 
         Assert.Equal(0.5f * 0.2126f, drawn.Block[3], 0.002f);
     }
@@ -29,7 +29,7 @@ public sealed class VectorPictureTests {
         PixelExtent extent = PixelExtent.Validated(256, 256).ThrowIfFail();
         Picture dots = extent.Sampled(static p => new Vector4(p.X % 3 is 1 && p.Y % 3 is 1 ? 1f : 0f));
 
-        Seq<(float Level, VectorPath Path)> loops = await new LevelLines(dots, extent, [0.5f]) { Smoothness = 0f }.Traced(TestHost.Renderer).RunAsync(TestContext.Current.CancellationToken);
+        Seq<(float Level, VectorPath Path)> loops = await new LevelLines(dots, extent, [0.5f]) { Smoothness = 0f }.Traced(TestHost.Renderer).RunTestAsync();
 
         Assert.All(loops, static loop => Assert.Equal(0.5f, loop.Level));
         Assert.Equal(85 * 85, loops.Count);

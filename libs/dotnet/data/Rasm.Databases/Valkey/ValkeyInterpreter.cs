@@ -149,9 +149,10 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         (string channel, string publishCommand) = connection.ScriptNotice(space.Name);
         RedisKey[] keys = [space.Stored(key), space.Index];
         RedisValue[] args = space.MutationArgs(channel, publishCommand, key, content, when);
-        return Keyspace.ReadMutationCode(target is IDatabase
+        using RespResult reply = target is IDatabase
             ? await connection.EvaluateAsync(Keyspace.MutationSource, keys, args, token).ConfigureAwait(false)
-            : await target.Scripts.EvaluateAsync(Keyspace.MutationSource, keys, args, CommandFlags.NoScriptCache, token).ConfigureAwait(false));
+            : await target.Scripts.EvaluateAsync(Keyspace.MutationSource, keys, args, CommandFlags.NoScriptCache, token).ConfigureAwait(false);
+        return reply.ReadScalar().ReadInt64();
     }
 
     private IO<bool> Queued(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when) {
@@ -179,8 +180,8 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
     private Execution<Seq<TRow>> Paged<TRow>(
         Keyspace space,
         Page page,
-        Func<Seq<string>, IO<(Seq<TRow> Live, Seq<RedisValue> Ghosts)>> verify,
-        Func<string, RedisValue[], Fin<Option<TRow>>> pendingOf,
+        Func<Seq<string>, IO<Seq<Option<TRow>>>> readMany,
+        Func<string, RedisValue[], Fin<Option<TRow>>> decode,
         Func<TRow, string> keyOf) {
         Option<byte[]> encoded = page.Prefix.Filter(static text => text.Length > 0).Map(static text => Encoding.UTF8.GetBytes(text));
         RedisValue upper = encoded.Map(static bytes => (RedisValue)(byte[])[.. bytes, byte.MaxValue]).IfNone(RedisValue.Null);
@@ -192,7 +193,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             from cells in IO.lift(() => commands is CommandScope.Transaction open ? open.Cells.Value : HashMap<(Keyspace Space, string Key), RedisValue[]>())
             from pending in IO.lift(toSeq(cells.AsIterable())
                 .Filter(entry => entry.Key.Space == space && !entry.Value[0].IsNull)
-                .Traverse(entry => pendingOf(entry.Key.Key, entry.Value))
+                .Traverse(entry => decode(entry.Key.Key, entry.Value))
                 .As())
             from live in +Monad.recur(
                 (Cursor: start, Exclude: after.IsSome ? Exclude.Start | stop : stop, Found: Seq<TRow>(), Chunk: Requested(0)),
@@ -207,6 +208,12 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         return commands is CommandScope.Batch ? Execution.Deferred(IO.pure(result)) : Execution.Direct(result);
 
         (TRow Row, byte[] Key) Keyed(TRow row) => (row, Encoding.UTF8.GetBytes(keyOf(row)));
+
+        IO<Seq<Option<TRow>>> Read(Seq<string> candidates)
+            => commands is CommandScope.Transaction open
+                ? candidates.MapM(key => Held(open, space, key, StorageReason.Contended))
+                    .Bind(fields => IO.lift(candidates.Zip(fields).Traverse(row => decode(row.First, row.Second)).As()))
+                : readMany(candidates);
 
         int Requested(int found, int scanned = 1, int live = 1)
             => page.Limit.Map(limit => commands switch {
@@ -227,17 +234,18 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                    .Map(static lease => Enumerable.Range(0, lease.Length).Select(i => lease.Span[i].AsRedisValue().ToString()).ToArray())
                    .Bracket()
                let candidates = toSeq(keys).Filter(key => !cells.ContainsKey((space, key))).Strict()
-               from rows in candidates.IsEmpty ? IO.pure((Live: Seq<TRow>(), Ghosts: Seq<RedisValue>())) : verify(candidates)
-               from pruned in rows.Ghosts.AsEnumerable().Chunk(mode.PruneBatchSize).IterM(chunk => IO.liftVAsync(async env => {
+               from rows in candidates.IsEmpty ? IO.pure(Seq<Option<TRow>>()) : Read(candidates)
+               let ghosts = candidates.Zip(rows).Filter(static row => row.Second.IsNone).Map(static row => (RedisValue)row.First)
+               from pruned in ghosts.AsEnumerable().Chunk(mode.PruneBatchSize).IterM(chunk => IO.liftVAsync(async env => {
                    RedisKey[] stale = [space.Index, .. chunk.Select(ghost => (RedisKey)space.Stored(ghost.ToString()))];
                    using RespResult reply = await connection.EvaluateAsync(Keyspace.PruneSource, stale, chunk, env.Token).ConfigureAwait(false);
                    return unit;
                }))
-               let found = state.Found + rows.Live
+               let found = state.Found + rows.Somes()
                select keys.Length < state.Chunk || page.Limit.Exists(limit => found.Count >= limit)
                    ? Next.Done<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>(found)
                    : Next.Loop<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>(
-                       (keys[^1], Exclude.Start | stop, found, Requested(found.Count, keys.Length, rows.Live.Count)));
+                       (keys[^1], Exclude.Start | stop, found, Requested(found.Count, keys.Length, found.Count - state.Found.Count)));
     }
 
     // --- [VALUES]
@@ -263,26 +271,13 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     protected override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page) {
         Keyspace space = new Keyspace.Values(keyspace);
-        return Paged(
-                space,
-                page,
-                candidates => commands is CommandScope.Transaction open
-                    ? candidates.MapM(key => Held(open, space, key, StorageReason.Contended).Map(fields => (Key: key, Found: !fields[0].IsNull)))
-                        .Map(static found => (
-                            Live: found.Filter(static row => row.Found).Map(static row => row.Key),
-                            Ghosts: found.Filter(static row => !row.Found).Map(static row => (RedisValue)row.Key)))
-                    : use(IO.liftVAsync(env => connection.Database.Strings.GetAsync(
-                            [.. candidates.Map(key => (RedisKey)space.Stored(key))],
-                            cancellationToken: env.Token)))
-                        .Map(values => Enumerable.Range(0, candidates.Count)
-                            .Aggregate(
-                                (Live: Seq<string>(), Ghosts: Seq<RedisValue>()),
-                                (held, i) => values.Span[i].AsRedisValue().IsNull
-                                    ? (held.Live, held.Ghosts.Add(candidates[i]))
-                                    : (held.Live.Add(candidates[i]), held.Ghosts)))
-                        .Bracket(),
-                static (key, _) => Some(key),
-                identity);
+        return Paged(space, page,
+            candidates => use(IO.liftVAsync(env => connection.Database.Strings.GetAsync(
+                    [.. candidates.Map(key => (RedisKey)space.Stored(key))], cancellationToken: env.Token)))
+                .Map(values => candidates.Map((key, index) => values.Span[index].IsNull ? Option<string>.None : Some(key)).Strict())
+                .Bracket(),
+            static (key, fields) => fields[0].IsNull ? Option<string>.None : Some(key),
+            identity);
     }
 
     private Fin<Unit> ValuePrecondition(string keyspace, Option<Precondition> when)
@@ -321,22 +316,17 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
     private Execution<Seq<Stored<T>>> Documents<T>(string collection, Page page, RedisValue[] names, Func<string, RedisValue[], Fin<Option<Stored<T>>>> decode) {
         Keyspace space = new Keyspace.Documents(collection);
         return Paged(space, page,
-            candidates => Read(candidates).Bind(rows => IO.lift(rows.Traverse(row => decode(row.Key, row.Fields).Map(found => (row.Key, Found: found))).As()))
-                .Map(static rows => (Live: rows.Choose(static row => row.Found), Ghosts: rows.Filter(static row => row.Found.IsNone).Map(static row => (RedisValue)row.Key))),
+            candidates => IO.lift(connection.Database.BeginBatch).Using(
+                    batch => IO.liftVAsync(env => ReadBatchAsync(batch, candidates, env.Token)),
+                    static batch => IO.lift(batch.Dispose))
+                .Bind(fields => IO.lift(candidates.Zip(fields).Traverse(row => decode(row.First, row.Second)).As())),
             decode,
             static row => row.Key);
 
-        IO<Seq<(string Key, RedisValue[] Fields)>> Read(Seq<string> candidates)
-            => commands is CommandScope.Transaction open
-                ? candidates.MapM(key => Held(open, space, key, StorageReason.Contended).Map(fields => (Key: key, Fields: fields)))
-                : IO.lift(connection.Database.BeginBatch).Using(
-                    batch => IO.liftVAsync(env => ReadBatchAsync(batch, candidates, env.Token)),
-                    static batch => IO.lift(batch.Dispose));
-
-        async ValueTask<Seq<(string Key, RedisValue[] Fields)>> ReadBatchAsync(RespBatch batch, Seq<string> candidates, CancellationToken token) {
+        async ValueTask<Seq<RedisValue[]>> ReadBatchAsync(RespBatch batch, Seq<string> candidates, CancellationToken token) {
             Task<RedisValue[]>[] replies = [.. candidates.Map(key => space.ReadAsync(batch, key, names, token))];
             await batch.ExecuteAsync(token).ConfigureAwait(false);
-            return toSeq(candidates.AsEnumerable().Zip(await Task.WhenAll(replies).ConfigureAwait(false), static (key, fields) => (Key: key, Fields: fields)));
+            return toSeq(await Task.WhenAll(replies).ConfigureAwait(false));
         }
     }
 

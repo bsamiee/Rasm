@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -8,11 +7,12 @@ using Rasm.ClangSharp;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Shading;
-using Rasm.Storage.Digests;
+using Rasm.Materials.Maps;
 using Rasm.Traversals;
 
 namespace Rasm.Materials.Designs;
@@ -27,9 +27,11 @@ public sealed record StageList {
 
     private StageList(string place) => Place = place;
 
-    public static StageList On(string stage) => new($"{stage}.on");
+    public static StageList On(string stage) => new($"{stage}.{MaterialLinks.Lies}");
 
-    public static StageList With(string stage) => new($"{stage}.with");
+    public static StageList With(string stage) => new($"{stage}.{MaterialLinks.Joins}");
+
+    internal static string Append(StageList? list) => $"{(list ?? Formed).Place}[]";
 }
 
 internal closed record Change(string Place) {
@@ -55,7 +57,7 @@ internal closed record Change(string Place) {
         internal MaterialEdit Placed(MaterialDesign design, Func<string, bool> taken) {
             string prefix = Place[..(Place.LastIndexOf('.') + 1)];
             string name = Place[prefix.Length..];
-            Seq<Field> steps = Field.Ordered(Root).Filter(step => !Names.ContainsKey(step));
+            Seq<Field> steps = Field.Ordered(Root).Filter(step => !Names.ContainsKey(step)).Strict();
             HashMap<Field, string> keys = steps.Fold(Names.Add(Root, name), Added);
             return steps.Fold(MaterialEdit.Empty, (edit, step) => edit + Written(step, prefix + keys[step]));
 
@@ -65,27 +67,27 @@ internal closed record Change(string Place) {
                     || held.Exists(value => string.Equals(value, key, StringComparison.Ordinal)) || design.Stated(prefix + key).IsSome));
             }
 
-            MaterialEdit Written(Field step, string place)
-                => step.Parts.Fold(MaterialEdit.Of(this with { Place = place, Root = step }), (edit, part) => edit + (part is FieldPart.Listing ? MaterialEdit.Empty
-                    : design.Listing.Record(step.Record.Name).Bind(record => design.Listing.Place(record, part.Offset, part is FieldPart.Following follow ? follow.Lanes * sizeof(float) : sizeof(uint)))
-                        .Map(member => Connected(part, member, $"{place}.{member.Path}")).IfNone(() => Unsupported(place))));
+            MaterialEdit Written(Field step, string place) {
+                Option<MaterialRecord> record = design.Listing.Record(step.Record.Name);
+                return step.Parts.Fold(MaterialEdit.Of(this with { Place = place, Root = step }), (edit, part) => part switch {
+                    FieldPart.Listing => edit,
+                    FieldPart.Reading read => edit + At(read, (path, _) => MaterialEdit.Set(path, keys[read.Field.Source])),
+                    FieldPart.Showing shown => edit + At(shown, (path, _) => shown.Picture.Map(picture => Files.Find(picture).Match(
+                        Some: file => MaterialEdit.Set(path, file),
+                        None: () => picture is Picture.Image { Source: PixelSource.Frame frame } ? MaterialEdit.Set(path, frame.Data) : Unsupported(path))).IfNone(() => Unsupported(path))),
+                    FieldPart.Following follow => edit + At(follow, (path, parameter) => parameter is MaterialParameter.Valued valued ? MaterialEdit.Stated(path, MaterialValue.Lanes(valued)
+                        .Followed(Some((keys[follow.Field.Source], Some(follow.Field.Lane), follow.Reach)), Curve(follow))) : Unsupported(path), follow.Lanes * follow.Scalar.Size),
+                });
 
-            MaterialEdit Connected(FieldPart part, MaterialPlace member, string place)
-                => part switch {
-                    FieldPart.Listing => MaterialEdit.Empty,
-                    FieldPart.Reading read => MaterialEdit.Set(place, keys[read.Field.Source]),
-                    FieldPart.Showing shown => shown.Picture.Map(picture => Files.Find(picture).Match(Some: path => MaterialEdit.Set(place, path),
-                        None: () => picture is Picture.Image { Source: PixelSource.Frame frame } ? MaterialEdit.Set(place, frame.Data) : Unsupported(place))).IfNone(() => Unsupported(place)),
-                    FieldPart.Following follow when member.Parameter is MaterialParameter.Valued valued => MaterialEdit.Stated(place, MaterialValue.Lanes(valued).Followed(
-                        Some((keys[follow.Field.Source], Some(follow.Field.Lane), follow.Once ? FieldReach.Surface : FieldReach.Texel)), Curve(follow))),
-                    FieldPart.Following => Unsupported(place),
-                };
+                MaterialEdit At(FieldPart part, Func<string, MaterialParameter, MaterialEdit> write, int size = sizeof(uint))
+                    => record.Bind(held => design.Listing.Place(held, part.Offset, size)).Map(member => write($"{place}.{member.Path}", member.Parameter)).IfNone(() => Unsupported(place));
+            }
 
             static MaterialEdit Unsupported(string place) => MaterialEdit.Failed(Fault.Of(MaterialReason.Unsupported, new MaterialRefusal(place)));
 
             static Response<Seq<double>> Curve(FieldPart.Following follow)
-                => follow.Field.Response.Map(curve => new Response<Seq<double>>(curve.Knots.Map(knot => new Knot<Seq<double>>(knot.At,
-                    Seq<double>(knot.Value.X, knot.Value.Y, knot.Value.Z, knot.Value.W).Take(follow.Lanes)))) { Blend = curve.Blend, Measure = curve.Measure }).IfNone(new Response<Seq<double>>());
+                => follow.Field.Response.Map(curve => curve.Map(value => Seq<double>(value.X, value.Y, value.Z, value.W).Take(follow.Lanes)))
+                    .IfNone(static () => new Response<Seq<double>>());
         }
     }
 
@@ -117,32 +119,6 @@ internal closed record Change(string Place) {
     }
 }
 
-internal closed record StageStart {
-    internal sealed record Listed(string Stage, Option<string> Preset) : StageStart;
-    internal sealed record Given(Type Stage, ImmutableArray<byte> Record) : StageStart;
-
-    internal static StageStart Of(MaterialPreset preset) => new Listed(preset.Record, preset.Name);
-
-    internal static StageStart Of<TRecord>(TRecord record) where TRecord : unmanaged => new Given(typeof(TRecord), [.. MaterialPath.Bytes(in record)]);
-
-    internal static StageStart Of(MaterialRecord record, Option<MaterialPreset> preset)
-        => new Listed(record.Name, (preset || record.Presets.Head).Map(static held => held.Name));
-
-    internal MaterialEdit Entered(string place, Option<string> name)
-        => this switch {
-            Listed { Preset: var preset } => MaterialEdit.Stated(place, ("base", MaterialEdit.Text(preset)), ("name", MaterialEdit.Text(name))),
-            Given { Stage: var stage, Record: var record } => MaterialEdit.Of(new Change.Node(place, stage, name, record)),
-        };
-
-    internal MaterialEdit At(string place, Option<string> name, Option<string> on, Option<string> with)
-        => this switch {
-            Listed { Stage: var stage, Preset: var preset } => MaterialEdit.Stated(place, ("stage", MaterialEdit.Text(stage)), ("base", MaterialEdit.Text(preset)), ("name", MaterialEdit.Text(name)),
-                ("on", MaterialEdit.Text(on)), ("with", MaterialEdit.Text(with))),
-            Given { Stage: var stage, Record: var record } => MaterialEdit.Of(new Change.Node(place, stage, name, record))
-                + (on || with).Map(_ => MaterialEdit.Stated(name.IfNone(place), ("on", MaterialEdit.Text(on)), ("with", MaterialEdit.Text(with)))).IfNone(MaterialEdit.Empty),
-        };
-}
-
 public sealed class MaterialEdit {
     public static MaterialEdit Empty { get; } = Of();
 
@@ -157,26 +133,23 @@ public sealed class MaterialEdit {
     // --- [STAGES]
 
     public static MaterialEdit Add(string name, MaterialPreset preset, StageList? list = null, Option<string> on = default, Option<string> with = default)
-        => Added(name, StageStart.Of(preset), list, on, with);
+        => Listed(StageList.Append(list), preset.Record, preset.Name, name, on, with);
 
     public static MaterialEdit Add<TRecord>(string name, TRecord record, StageList? list = null, Option<string> on = default, Option<string> with = default) where TRecord : unmanaged
-        => Added(name, StageStart.Of(record), list, on, with);
-
-    internal static MaterialEdit Add(Option<string> name, MaterialRecord record, Option<MaterialPreset> preset = default, StageList? list = null, Option<string> on = default, Option<string> with = default)
-        => Added(name, StageStart.Of(record, preset), list, on, with);
+        => (on || with).Fold(Node(StageList.Append(list), record, name), (edit, _) => edit + Stated(name, (MaterialLinks.Lies, Text(on)), (MaterialLinks.Joins, Text(with))));
 
     public static IO<MaterialEdit> Add(string name, PrintedSheet print, IRenderer renderer, StageList? list = null, Option<string> on = default, Option<string> with = default) {
         PrintProof proof = print.Print;
         return from view in IO.lift(print.Window.Match(Some: Fin.Succ, None: () => print.Whole))
                let free = print with { Window = view, Ground = None, Print = proof with { Sheet = proof.Sheet with { Paper = proof.Sheet.Paper with { Contact = 0f } } } }
                let surface = free.Surface
-               from planes in Seq<(string Control, Option<Picture> Shown)>(
-                   (nameof(material_printed_sheet.color), surface.Reflectance), (nameof(material_printed_sheet.paper), free.Blank().Surface.Reflectance),
-                   (nameof(material_printed_sheet.passed), surface.Transmission), (nameof(material_printed_sheet.mirrored), surface.Specular),
-                   (nameof(material_printed_sheet.emission), surface.Emission), (nameof(material_printed_sheet.height), surface.Relief))
-                   .Choose(static plane => plane.Shown.Map(shown => (plane.Control, Shown: shown)))
-                   .MapM(plane => renderer.Rendered(plane.Shown, view.Extent).Map(frame => (plane.Control, frame)))
-               select Printed(name, proof, view, planes, list, @on, with);
+               let fields = SheetFields(view)
+               from planes in Seq<(SheetField Field, Option<Picture> Shown)>(
+                   (fields.Color, surface.Reflectance), (fields.Paper, free.Blank().Surface.Reflectance), (fields.Passed, surface.Transmission),
+                   (fields.Mirrored, surface.Specular), (fields.Emission, surface.Emission), (fields.Height, surface.Relief))
+                   .Choose(static plane => plane.Shown.Map(shown => (plane.Field, Shown: shown)))
+                   .MapM(plane => renderer.Rendered(plane.Shown, view.Extent).Map(frame => (plane.Field, frame)))
+               select Printed(name, proof, planes, list, @on, with);
     }
 
     public static unsafe IO<MaterialEdit> Add(string name, PixelFrame picture, Preset<PrintProof> press, Vector2 size, Vector2 paper, SheetView view,
@@ -185,61 +158,66 @@ public sealed class MaterialEdit {
             fixed (Vector4* first = pixels)
                 return Pressed(library, picture.Extent, (float*)first, press.Key, size, paper, place, view, impression);
         }, ColorEncoding.LinearSrgb).Bind(static result => result)
-               .Map(planes => Printed(name, press.Value, view, planes, list, on, with))));
+               .Map(planes => Printed(name, press.Value, planes, list, on, with))));
 
-    private static unsafe Fin<Seq<(string Control, PixelFrame Frame)>> Pressed(MaterialLibrary library, PixelExtent extent, float* pixels, string press, Vector2 size,
-        Vector2 paper, Vector2 place, SheetView view, uint impression) {
-        using PinnedMemory pins = new();
-        return library.Called<Seq<(string Control, PixelFrame Frame)>>((_, error) => {
-            List<(string Control, float[] Values)> planes = [];
-            float* Plane(string control) {
-                float[] data = GC.AllocateUninitializedArray<float>(checked(view.Extent.Width * view.Extent.Height * 4));
-                planes.Add((control, data));
-                return pins.Of<float>(data);
-            }
+    private sealed record SheetField(string Control, field_picture Read);
 
-            material_print_job job = new() {
-                press = pins.Text(press), size = size, paper = paper, place = place, center = view.Center, texel = view.TexelSize, impression = impression,
-                columns = (uint)extent.Width, rows = (uint)extent.Height, width = (uint)view.Extent.Width, height = (uint)view.Extent.Height, picture = pixels,
-                reflectance = Plane(nameof(material_printed_sheet.color)), stock = Plane(nameof(material_printed_sheet.paper)), relief = Plane(nameof(material_printed_sheet.height)),
-                specular = Plane(nameof(material_printed_sheet.mirrored)), transmission = Plane(nameof(material_printed_sheet.passed)), emission = Plane(nameof(material_printed_sheet.emission)),
-            };
-            scheduling_status status = NativeMethods.material_print_sheet(&job, error);
-            return (status, toSeq(planes).Map(plane => (plane.Control, new PixelFrame(default, view.Extent, view.Extent, new PixelContent.Values(), block => plane.Values.AsSpan().CopyTo(block)))));
-        }, press);
+    private static (SheetField Color, SheetField Paper, SheetField Passed, SheetField Mirrored, SheetField Emission, SheetField Height) SheetFields(SheetView view) {
+        field_picture numbers = new() { sampling = field_sampling.linear, extent = new Vector3(view.Size, 0f) };
+        field_picture pigment = numbers with { lanes = 3u, weight = 4u };
+        return (new(nameof(material_printed_sheet.color), pigment), new(nameof(material_printed_sheet.paper), pigment),
+            new(nameof(material_printed_sheet.passed), numbers), new(nameof(material_printed_sheet.mirrored), numbers),
+            new(nameof(material_printed_sheet.emission), numbers), new(nameof(material_printed_sheet.height), numbers with { sampling = field_sampling.smooth }));
     }
 
-    private static MaterialEdit Printed(string name, PrintProof proof, SheetView view, Seq<(string Control, PixelFrame Frame)> planes, StageList? list, Option<string> on, Option<string> with) {
+    private static unsafe Fin<Seq<(SheetField Field, PixelFrame Frame)>> Pressed(MaterialLibrary library, PixelExtent extent, float* pixels, string press, Vector2 size,
+        Vector2 paper, Vector2 place, SheetView view, uint impression) {
+        using PinnedMemory pins = new();
+        return from length in view.Extent.FrameLength
+               let fields = SheetFields(view)
+               from planes in library.Called<Seq<(SheetField Field, Vector4[] Data)>>((_, error) => {
+                   float* Plane(out Vector4[] data) => (float*)pins.Of<Vector4>(data = GC.AllocateUninitializedArray<Vector4>(length));
+                   material_print_job job = new() {
+                       press = pins.Text(press), size = size, paper = paper, place = place, center = view.Center, texel = view.TexelSize, impression = impression,
+                       columns = (uint)extent.Width, rows = (uint)extent.Height, width = (uint)view.Extent.Width, height = (uint)view.Extent.Height, picture = pixels,
+                       reflectance = Plane(out Vector4[] color), stock = Plane(out Vector4[] stock), relief = Plane(out Vector4[] relief),
+                       specular = Plane(out Vector4[] specular), transmission = Plane(out Vector4[] transmission), emission = Plane(out Vector4[] emission),
+                   };
+                   return (NativeMethods.material_print_sheet(&job, error), [(fields.Color, color), (fields.Paper, stock), (fields.Height, relief),
+                       (fields.Mirrored, specular), (fields.Passed, transmission), (fields.Emission, emission)]);
+               }, press)
+               from frames in planes.Traverse(plane => PixelFrame.From(ImmutableCollectionsMarshal.AsImmutableArray(plane.Data), new PixelContent.Values(), view.Extent.Width)
+                   .Map(frame => (plane.Field, frame))).As()
+               select frames;
+    }
+
+    private static MaterialEdit Printed(string name, PrintProof proof, Seq<(SheetField Field, PixelFrame Frame)> planes, StageList? list, Option<string> on, Option<string> with) {
         PaperGrade grade = proof.Process.Stock.Grade;
         MaterialEdit stage = Add(name, MaterialPresets.material_printed_sheet_poster, list, on, with)
             + Set($"{name}.{nameof(material_printed_sheet.caliper)}", (grade.Weight / grade.Density).Meters.ToDouble())
             + Set($"{name}.{nameof(material_printed_sheet.ink)}", proof.Plates.Map(static plate => plate.Press.Film.Meters.ToDouble()).Max(0d));
         return planes.Fold(stage, (held, plane) => {
-            string field = $"{name}_{plane.Control}";
-            field_picture numbers = new() { sampling = field_sampling.linear, extent = new Vector3(view.Size, 0f) };
-            field_picture read = plane.Control switch {
-                nameof(material_printed_sheet.color) or nameof(material_printed_sheet.paper) => numbers with { lanes = 3u, weight = 4u },
-                nameof(material_printed_sheet.height) => numbers with { sampling = field_sampling.smooth },
-                _ => numbers,
-            };
-            return held + Field(field, read) + Set($"{field}.{nameof(field_picture.picture)}", plane.Frame) + Set($"{name}.{plane.Control}", field);
+            string field = $"{name}_{plane.Field.Control}";
+            return held + Field(field, plane.Field.Read) + Set($"{field}.{nameof(field_picture.picture)}", plane.Frame) + Set($"{name}.{plane.Field.Control}", field);
         });
     }
 
-    private static MaterialEdit Added(Option<string> name, StageStart start, StageList? list, Option<string> on, Option<string> with)
-        => start.At($"{(list ?? StageList.Formed).Place}[]", name, on, with);
+    internal static MaterialEdit Listed(string place, Option<string> stage, Option<string> preset, Option<string> name = default, Option<string> on = default, Option<string> with = default)
+        => Stated(place, ("stage", Text(stage)), ("base", Text(preset)), ("name", Text(name)), (MaterialLinks.Lies, Text(on)), (MaterialLinks.Joins, Text(with)));
 
-    public static MaterialEdit Field(string name, MaterialPreset preset) => StageStart.Of(preset).At($"fields.{name}", None, None, None);
+    internal static MaterialEdit Node<T>(string place, T record, Option<string> name = default) where T : unmanaged
+        => Of(new Change.Node(place, typeof(T), name, [.. MaterialPath.Bytes(in record)]));
+
+    public static MaterialEdit Field(string name, MaterialPreset preset) => Listed($"fields.{name}", preset.Record, preset.Name);
     public static MaterialEdit Field(string name, Field field, HashMap<Picture, string> files = default) => Field(name, _ => field, files);
     public static MaterialEdit Field(string name, Func<Func<string, Field>, Field> joined, HashMap<Picture, string> files = default) => Of(Change.Pattern.Joined(name, joined, files));
-    public static MaterialEdit Field<TRecord>(string name, TRecord record) where TRecord : unmanaged => StageStart.Of(record).At($"fields.{name}", None, None, None);
-    internal static MaterialEdit Field(string name, MaterialRecord record, Option<MaterialPreset> preset = default) => StageStart.Of(record, preset).At($"fields.{name}", None, None, None);
+    public static MaterialEdit Field<TRecord>(string name, TRecord record) where TRecord : unmanaged => Node($"fields.{name}", record);
 
     public static MaterialEdit Lay(MaterialDesign part, StageList? list = null, Option<string> place = default) => Of(new Change.Laid(place.IfNone(() => (list ?? StageList.Formed).Place), part));
 
     public static MaterialEdit Chain(string chain, Option<string> name = default, StageList? list = null, Option<string> on = default,
         HashMap<string, string> fields = default, uint times = 1u, Option<string> counted = default)
-        => Stated($"{(list ?? StageList.Formed).Place}[]", ("chain", Text(chain)), ("name", Text(name)), ("on", Text(on)),
+        => Stated(StageList.Append(list), ("chain", Text(chain)), ("name", Text(name)), (MaterialLinks.Lies, Text(on)),
             ("fields", Some(fields).Filter(static held => !held.IsEmpty)
                 .Map<JsonNode>(static held => new JsonObject(held.AsIterable().Map(static row => new KeyValuePair<string, JsonNode?>(row.Key, row.Value))))),
             ("repeat", new JsonObject([new("times", times), .. counted.Map(static field => new KeyValuePair<string, JsonNode?>("field", field)).ToSeq()])));
@@ -261,9 +239,7 @@ public sealed class MaterialEdit {
     public static MaterialEdit Set(string place, string name) => Json(place, () => JsonValue.Create(name));
 
     public static MaterialEdit Set(string place, PixelFrame picture) {
-        UInt128 content = new XxHash128().Integer(picture.Extent.Width).Integer(picture.Extent.Height)
-            .Text($"{picture.Content}").Bytes(MemoryMarshal.AsBytes(picture.Block)).GetCurrentHashAsUInt128();
-        string name = $"{content:x32}.exr";
+        string name = $"{picture.Digest:x32}{ImageFormat.Exr.Extension}";
         return Set(place, name) + Holding(HashMap((name, picture)));
     }
 
@@ -299,7 +275,7 @@ public sealed class MaterialEdit {
     // --- [CHANGES]
 
     internal static MaterialEdit Of(params Seq<Change> changes) => new(changes.Strict());
-    internal static MaterialEdit Holding(HashMap<string, PixelFrame> pictures) => new(Seq<Change>()) { Pictures = pictures };
+    internal static MaterialEdit Holding(HashMap<string, PixelFrame> pictures, Seq<Change> changes = default) => new(changes.Strict()) { Pictures = pictures };
     internal static MaterialEdit Failed(Error error) => new(error);
 
     internal MaterialEdit Placed(MaterialDesign design)

@@ -55,6 +55,35 @@ public sealed class PixelFrameTests {
         });
 
     [Fact]
+    public void ATransparentBorderOnlyDropsTheSamplesOutsideThatAxis() {
+        Vector4 left = new(2f, -0.5f, 0.25f, 0.5f);
+        Vector4 right = new(0.25f, 1f, 0f, 1f);
+        PixelFrame strip = PixelFrame.Row([left, right], new PixelContent.Colors(AlphaConvention.Associated)).ThrowIfFail();
+        PixelExtent enlarged = PixelExtent.Validated(4, 2).ThrowIfFail();
+
+        Func<int, Vector4> linear = strip.Resampled(enlarged, (WrapMode.TransparentBlack, WrapMode.Clamp));
+        Func<int, Vector4> nearest = strip.Resampled(enlarged, (WrapMode.Periodic, WrapMode.TransparentBlack), blended: false, step: Some((1d, 1d)), origin: (-1, -1));
+
+        int[] pixels = [.. Enumerable.Range(0, enlarged.Width * enlarged.Height)];
+        Vector4[] row = [left * 0.75f, left * 0.75f + right * 0.25f, left * 0.25f + right * 0.75f, right * 0.75f];
+        Assert.Equal([.. row, .. row], pixels.Select(linear));
+        Assert.Equal([Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero, right, left, right, left], pixels.Select(nearest));
+    }
+
+    [Fact]
+    public void SupersamplingSpreadsLightAcrossBothTransparentEdgesWithoutLosingEnergy() {
+        Vector4 emission = new(4f, -0.5f, 0.25f, 0f);
+        PixelFrame point = PixelFrame.Row([emission], new PixelContent.Colors(AlphaConvention.Associated)).ThrowIfFail();
+        PixelExtent tile = PixelExtent.Validated(3, 3).ThrowIfFail();
+
+        Func<int, Vector4> sample = point.Resampled(tile, (WrapMode.TransparentBlack, WrapMode.TransparentBlack), step: Some((1d, 1d)), origin: (-1, -1), samples: 2);
+
+        Vector4 corner = emission / 64f;
+        Vector4 edge = 6f * corner;
+        Assert.Equal([corner, edge, corner, edge, 36f * corner, edge, corner, edge, corner], Enumerable.Range(0, tile.Width * tile.Height).Select(sample));
+    }
+
+    [Fact]
     public void AClippedTileClearsUncoveredRowsAndUnassociatesOnlyVisibleColors() {
         PixelExtent size = PixelExtent.Validated(3, 2).ThrowIfFail();
         PixelExtent extent = PixelExtent.Validated(4, 3).ThrowIfFail();

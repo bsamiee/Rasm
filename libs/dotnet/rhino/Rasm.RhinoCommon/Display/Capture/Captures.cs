@@ -61,7 +61,7 @@ public static class Captures {
             select rows).Bracket();
 
     public static IO<Unit> Save(RhinoDoc doc, CaptureFormat format, Func<int, IO<Stream>> open, params Seq<CaptureSource> sources)
-        => Files(doc, format, sources).Bind(files => files.Map((file, index) => open(index).Using(stream => Copied(file, format.Extension, stream))).IterM(identity)).Bracket();
+        => Files(doc, format, sources).Bind(files => files.Map((file, index) => open(index).Using(stream => Copied(file, stream))).IterM(identity)).Bracket();
 
     public static IO<Seq<BlobSource>> Files(RhinoDoc doc, CaptureFormat format, params Seq<CaptureSource> sources)
         => format.Encode.Match(
@@ -94,13 +94,13 @@ public static class Captures {
         => sources.MapM(source => source.Shots(doc)).Map(shots => shots.Flatten().Map<BlobSource>(shot =>
             new BlobSource.Writer(stream => shot.Bind(taken => encode(taken.Bitmap, taken.Density, stream)).Bracket())).Strict());
 
-    private static IO<Unit> Copied(BlobSource item, FileExtension extension, Stream stream)
-        => item is BlobSource.Writer writer ? writer.Encode(stream) : (
-            from staged in Scopes.Acquired(IO.lift(() => FolderPath.From(Path.GetTempPath()).Map(folder => folder[NamePart.Create(Guid.CreateVersion7().ToString("N")), extension])),
-                static path => IO.lift(() => File.Delete(path.To())))
-            from written in FilePublication.Together(Seq((Target: staged, Source: item)), FileWriteMode.CreateNew, Durability.Atomic)
-            from copied in IO.lift(() => File.OpenRead(staged.To())).Using(source => IO.liftAsync(scope => source.CopyToAsync(stream, scope.Token).ToUnit()))
-            select copied).Bracket();
+    private static IO<Unit> Copied(BlobSource item, Stream stream)
+        => item switch {
+            BlobSource.Writer writer => writer.Encode(stream),
+            BlobSource.PathWriter native => native.Use(staged => IO.lift(() => File.OpenRead(staged.To()))
+                .Using(source => IO.liftAsync(scope => source.CopyToAsync(stream, scope.Token).ToUnit()))),
+            _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, item)),
+        };
 
     public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body)
         => (from rows in Viewports.Resolve(doc, views)

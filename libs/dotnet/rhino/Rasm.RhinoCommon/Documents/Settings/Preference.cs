@@ -24,7 +24,7 @@ public readonly union PreferenceSource(SettingsNode, DictionaryOwner, Func<strin
 
     public static PreferenceSource Of(RhinoDoc doc, ViewportTarget target)
         => new(name => Viewports.Member(
-            doc, target, port => UserText.Get(port, name), (port, text) => Write(port, name, text) >> IO.lift(() => ignore(doc.Modified = true))));
+            doc, target, port => UserText.Get(port, name), (port, text) => Write(port, name, text) >> DocumentSource.SetModified(doc, modified: true)));
 
     public static PreferenceSource Of(RhinoDoc doc, Guid id)
         => new(name => {
@@ -40,7 +40,10 @@ public readonly union PreferenceSource(SettingsNode, DictionaryOwner, Func<strin
 }
 
 public sealed class Preference<T> where T : notnull {
-    private sealed record Layer(Atom<T> Shown, T Applied, T Prior);
+    private sealed record Layer(Atom<T> Source, T Original) {
+        internal object Owner { get; } = new();
+        internal T Applied { get; init; } = Original;
+    }
 
     private readonly Func<T, T, bool> _same;
     private readonly Ref<Seq<Layer>> _layers = Ref(Seq<Layer>());
@@ -79,41 +82,30 @@ public sealed class Preference<T> where T : notnull {
     public IO<Unit> Held(T value) => Held(Atom(value));
 
     public IO<Unit> Held(Atom<T> shown)
-        => Scopes.Acquired(Written(shown, shown.Value, claim: true).Map(_ => shown), Released)
-            .Bind(held => HostEvent.Of(held).Within(value => Written(held, value, claim: false)));
+        => Scopes.Acquired((
+            from live in Read
+            from held in _layers.ValueIO
+            let active = held.Last.Exists(layer => _same(live, layer.Applied)) ? held : []
+            let layer = new Layer(shown, active.Head.Map(static first => first.Original).IfNone(live))
+            from written in Applied(live, active, layer)
+            select layer.Owner).OnMainThread, Released)
+            .Bind(owner => HostEvent.Of(shown).Within(_ => _layers.ValueIO.Bind(held =>
+                held.Last.Filter(layer => ReferenceEquals(layer.Owner, owner)).Traverse(layer =>
+                    Read.Bind(live => _same(live, layer.Applied) ? Applied(live, held.Init, layer) : unitIO)).As().Map(unit)).OnMainThread));
 
-    private IO<Unit> Written(Atom<T> shown, T value, bool claim)
-        => Read.Bind(live => {
-            Seq<Layer> held = _layers.Value;
-            Seq<Layer> active = held.Last.Exists(layer => _same(live, layer.Applied)) ? held : [];
-            bool top = active.Last.Exists(layer => ReferenceEquals(layer.Shown, shown));
-            return when(top || claim, (_same(live, value) ? IO.pure(live) : Write(value) >> Read)
-                .Bind(applied => _layers.Exchange(_ => top
-                    ? active.Init.Add(active[^1] with { Applied = applied })
-                    : Without(active, shown).Add(new Layer(shown, applied, live))).Map(unit))).As();
-        }).OnMainThread;
+    private IO<Unit> Applied(T live, Seq<Layer> prior, Layer layer)
+        => layer.Source.ValueIO.Bind(value => _same(live, value) ? IO.pure(live) : Swap(live, value).Bind(restore => Scopes.Restoring(Read, restore)))
+            .Bind(applied => _layers.Exchange(_ => prior.Add(layer with { Applied = applied })).Map(unit)).Uninterrupted;
 
-    private IO<Unit> Released(Atom<T> shown)
-        => _layers.Exchange(held => Without(held, shown)).Bind(prior => prior.Last.Filter(top => ReferenceEquals(top.Shown, shown)).Traverse(top =>
-            Read.Bind(live => _same(live, top.Applied)
-                ? _same(live, top.Prior) ? unitIO : Write(top.Prior)
-                : _layers.Exchange(static _ => []).Map(unit))).As().Map(unit)).OnMainThread.Uninterrupted;
-
-    private static Seq<Layer> Without(Seq<Layer> layers, Atom<T> shown)
-        => toSeq(layers.Index()).Find(row => ReferenceEquals(row.Item.Shown, shown)).Match(
-            Some: row => layers.Take(row.Index).Concat(layers.Skip(row.Index + 1)
-                .Map((layer, position) => position is 0 ? layer with { Prior = row.Item.Prior } : layer)).Strict(),
-            None: () => layers);
+    private IO<Unit> Released(object owner)
+        => _layers.Exchange(held => held.Filter(layer => !ReferenceEquals(layer.Owner, owner)).Strict())
+            .Bind(prior => prior.Last.Filter(top => ReferenceEquals(top.Owner, owner)).Traverse(top =>
+                Read.Bind(live => _same(live, top.Applied)
+                    ? prior.Init.Last.Match(Some: layer => Applied(live, prior.Init.Init, layer), None: () => Swap(live, top.Original).Map(unit))
+                    : _layers.Exchange(static _ => []).Map(unit))).As().Map(unit)).OnMainThread.Uninterrupted;
 }
 
-public sealed record PreferenceMember<TState> {
-    public Key Key { get; }
-    internal Func<TState, IO<TState>> Recall { get; }
-    internal Func<TState, IO<IO<Unit>>> Keep { get; }
-    internal HostEvent<Unit> Changed { get; }
-
-    internal PreferenceMember(Key key, Func<TState, IO<TState>> recall, Func<TState, IO<IO<Unit>>> keep, HostEvent<Unit> changed) => (Key, Recall, Keep, Changed) = (key, recall, keep, changed);
-}
+public sealed record PreferenceMember<TState>(Key Key, Func<TState, IO<TState>> Recall, Func<TState, IO<IO<Unit>>> Keep, HostEvent<Unit> Changed);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -128,14 +120,9 @@ public static class Preference {
                where typed.Settable
                from rest in typed.Read(Fallback)
                let stored = Of(Source, typed.Key, rest)
-               select new PreferenceMember<TState>(
-                   typed.Key,
-                   state => stored.Read.Bind(value => IO.lift(typed.Written(state, value))),
-                   state => typed.Read(state).Match(
-                       Some: value => (stored.Read.Map(Some) | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<T>.None)))
-                           .Bind(prior => prior.Match(Some: held => stored.Swap(held, value), None: () => Exchange(stored.Store(value), unitIO))),
-                       None: static () => IO.pure(unitIO)),
-                   stored.Signal);
+               select Bound(typed, stored, typed.Written, value =>
+                   (stored.Read.Map(Some) | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<T>.None)))
+                       .Bind(prior => prior.Match(Some: held => stored.Swap(held, value), None: () => Exchange(stored.Store(value), unitIO))));
     }
 
     private const string Version = "$version";
@@ -194,11 +181,12 @@ public static class Preference {
         => Member(Property.Of(member), stored);
 
     public static PreferenceMember<TState> Member<TState, T>(Property<TState, T> member, Preference<T> stored) where TState : notnull where T : notnull
-        => new(
-            member.Key,
-            state => stored.Read.Bind(value => IO.lift(member.Write.ToFin(Fault.Of(RhinoReason.Unwritable, member.Key)).Bind(write => write(state, value)))),
-            state => member.Read(state).Match(Some: stored.Swap, None: static () => IO.pure(unitIO)),
-            stored.Signal);
+        => Bound(member, stored, (state, value) => member.Write.ToFin(Fault.Of(RhinoReason.Unwritable, member.Key)).Bind(write => write(state, value)), stored.Swap);
+
+    private static PreferenceMember<TState> Bound<TState, T>(Property<TState, T> member, Preference<T> stored, Func<TState, T, Fin<TState>> recall, Func<T, IO<IO<Unit>>> keep)
+        where TState : notnull where T : notnull
+        => new(member.Key, state => stored.Read.Bind(value => IO.lift(recall(state, value))),
+            state => member.Read(state).Match(Some: keep, None: static () => IO.pure(unitIO)), stored.Signal);
 
     public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> changed = default, Option<Func<T, T, bool>> same = default) where T : notnull
         => changed.Match(
@@ -213,10 +201,9 @@ public static class Preference {
     // --- [LIFECYCLE]
 
     public static IO<IO<Unit>> Swap(params Seq<IO<IO<Unit>>> swaps)
-        => IO.env.Bind(scope => swaps.FoldM(Seq<IO<Unit>>(), (done, swap) => swap.Scoped(Some(scope))
-                .Map(restore => restore.Cons(done))
-                | @catch(error => Calls.Each(IO.fail<Unit>(error).Cons(done)).Map(_ => done)))
-            .Map(static restores => Calls.Each(restores).Map(unit).Uninterrupted)
+        => IO.env.Bind(scope => swaps.FoldM(Seq<IO<Unit>>(), (done, swap) =>
+                Scopes.Restoring(swap.Scoped(Some(scope)).Map(restore => restore.Cons(done)), done.RunEvery()))
+            .Map(static restores => restores.RunEvery().Uninterrupted)
             .Uninterrupted);
 
     public static IO<IO<Unit>> Exchange(IO<Unit> write, IO<Unit> restore)

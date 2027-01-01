@@ -1,4 +1,3 @@
-using Taraz.CSharp;
 using Taraz.CSharp.ControlFlow;
 using Xunit;
 
@@ -57,9 +56,8 @@ public sealed class SentinelTests : CSharpRuleTest<SentinelRule> {
 
     [Fact]
     public Task ReportsEmptyTextThatReplacesAMissingValueInAMemberAnotherFileTests()
-        => new CSharpCodeFixTest<SentinelRule, CSharpCodeFix> {
-            TestState = { Sources = {
-                ("/Models.cs", """
+        => VerifyFilesAsync([
+            ("/Models.cs", """
             using System;
 
             internal sealed partial record Entry(Guid Key, string Text);
@@ -83,13 +81,12 @@ public sealed class SentinelTests : CSharpRuleTest<SentinelRule> {
                 internal static Shown Unstored(Shown other) => new(other, "");
             }
             """),
-                ("/Checks.cs", """
+            ("/Checks.cs", """
             internal sealed partial record Entry {
                 internal bool Missing => string.IsNullOrEmpty(Text);
             }
             """),
-            }, },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        ]);
 
     [Fact]
     public Task AnEmptyFallbackOnlyEscapesWhenAPathReturnsItOnItsOwn()

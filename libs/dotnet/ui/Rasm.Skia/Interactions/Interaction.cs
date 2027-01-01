@@ -4,12 +4,14 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
+using Rasm.Traversals;
 using Rasm.Typography;
 using SkiaSharp;
 
@@ -41,16 +43,11 @@ public closed record Interaction {
         public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
         public Option<Func<bool, IO<Unit>>> Held { get; init; }
 
-        internal Reply Holding(SKRect bounds, Func<SKPoint, bool> hits)
-            => new([], Some(new Track(_ => Holding(bounds, hits),
-                gesture => gesture is Gesture.Press press && hits(press.Pointer) ? [Run(bounds)] : Cancelled.ToSeq(),
-                Cancelled.ToSeq)));
-
         internal Option<Func<SKRect, IO<Unit>>> Answer(InputAction act)
             => act.SwitchPartially(
                 this,
                 @default: static (held, action) => action.Activates
-                    ? Some<Func<SKRect, IO<Unit>>>(bounds => held.Held.Map(static hold => hold(true) >> hold(false)).IfNone(unitIO) >> held.Run(bounds)) : None,
+                    ? Some<Func<SKRect, IO<Unit>>>(bounds => held.Held.Map(static hold => hold(true).Ensuring(hold(false))).IfNone(unitIO) >> held.Run(bounds)) : None,
                 showMenu: static held => held.Secondary,
                 reset: static held => held.Reset.Map<Func<SKRect, IO<Unit>>>(static run => _ => run),
                 delete: static held => held.Delete.Map<Func<SKRect, IO<Unit>>>(static run => _ => run));
@@ -68,7 +65,7 @@ public closed record Interaction {
         public Option<Func<Key, IO<Unit>>> Activated { get; init; }
         public Option<Key> Anchor { get; init; }
         public HashSet<Key> Pinned { get; init; }
-        public Func<Key, Key> Entry { get; init; } = static key => key;
+        public Func<Key, Key> Entry { get; init; } = identity;
         public bool Toggles { get; init; }
         public bool Picks { get => field || (Activated.IsSome && Choosing.IsNone); init; }
         public Option<Bound<Seq<Key>>> Order { get; init; }
@@ -205,11 +202,8 @@ public closed record Interaction {
                 };
 
                 View Button(StyleRole glyph, string label, Option<IO<Unit>> run)
-                    => new View.Layers(new View.Layers { Style = new(glyph) }) {
-                        Style = new(StyleRole.Button) { States = run.IsSome ? [StyleState.Borderless] : [StyleState.Borderless, StyleState.Disabled] },
-                        Behavior = Behavior.None with { Interaction = run.Map<Interaction>(static effect => new Press(_ => effect)) },
-                        Accessibility = new() { Role = AccessibilityRole.Button, Label = words.Write(culture, label) },
-                    };
+                    => Buttons.Pressable([new View.Layers { Style = new(glyph) }], run.Map<Interaction>(static effect => new Press(_ => effect)),
+                        new() { Label = words.Write(culture, label) }, [StyleState.Borderless]);
             });
 
         public View Overview(params Seq<View> content)
@@ -296,9 +290,7 @@ public closed record Interaction {
         public bool PreserveOnBlur { get; init; }
         public Option<IO<Unit>> Closed { get; init; }
 
-        internal Option<TextEditorState> Editor { get; init; }
-        internal Option<string> Unconfirmed { get; init; }
-
+        internal Option<TextSelection> CurrentSelection => Selection.Bind(static bound => bound.Value).Filter(selection => Text.Value == Some(selection.Text));
         internal TextEditorState Limited(TextEditorState state) => state with { Multiline = Rules.Lines > 1, MaxLength = Rules.Length };
 
         public Fin<string> Validate(string text, Option<string> pending = default) {
@@ -312,13 +304,6 @@ public closed record Interaction {
 
     public sealed record Chord(Bound<Shortcut> Value) : Interaction {
         internal Seq<IO<Unit>> Dropped => [Value.Edited(new Edit<Shortcut>(EditPhase.Cancel, static held => held))];
-
-        internal (Shortcut.Pressed Chord, Reply Reply) Struck(Shortcut.Pressed stroke, Option<Shortcut.Pressed> recorded) {
-            Shortcut.Pressed chord = recorded.Map(held => held + stroke).IfNone(stroke);
-            return (chord, Recording());
-
-            Reply Recording() => new([Value.Write(EditPhase.Step, chord)], Some(new Track(_ => Recording(), _ => [Value.Write(EditPhase.Commit, chord)], () => Dropped)));
-        }
     }
 
     public sealed record Browse(FileRules Rules, Option<string> Current, Func<string, IO<Unit>> Chosen) : Interaction;
@@ -338,27 +323,29 @@ public closed record Interaction {
 
     internal Option<Reply> Began(Gesture gesture, HitTarget aim)
         => (this, gesture) switch {
-            (Press press, Gesture.Press) => press.Holding(aim.Owner.Bounds, aim.Hits),
+            (Press { Activated: var run }, Gesture.Press { Clicks: 2 }) when run.IsSome => run.Map(activate => Holding(aim.Owner.Path, activate, click: true)),
+            (Drag { Activated: var run }, Gesture.Press { Clicks: 2 }) when run.IsSome => run.Map(activate => Holding(aim.Owner.Path, activate, click: true)),
+            (Press press, Gesture.Press) => Holding(aim.Owner.Path, press.Run, press.Cancelled),
             (Choose choose, Gesture.Press press) => new KeyChoice(choose, aim).Began(press),
             (Drag drag, _) => drag.On(aim).Bind(held => held.Began(gesture)),
             (Navigate navigate, _) => navigate.On(aim).Bind(held => held.Began(gesture)),
             (Trace trace, Gesture.Press press) => trace.Began(press, aim),
             (Select select, Gesture.Press press) => FlowSelection.Of(select, aim).Bind(held => held.Began(press)),
             (Enter enter, Gesture.Press press) => new TextEntry(enter, aim).Began(press),
-            (Chord or Browse, Gesture.Press) => new Reply([], None),
+            (Chord or Browse, Gesture.Press) => new Reply([]),
             (Press or Choose or Trace or Select or Enter or Chord or Browse, _) => None,
         };
 
     internal Option<Reply> Performed(Gesture gesture, HitTarget aim)
         => (this, gesture) switch {
-            (Press press, Gesture.Perform perform) => press.Answer(perform.Action).Map(run => new Reply([run(aim.Owner.Bounds)], None)),
+            (Press press, Gesture.Perform perform) => press.Answer(perform.Action).Map(run => new Reply([run(aim.Owner.Bounds)])),
             (Choose choose, Gesture.Perform perform) => new KeyChoice(choose, aim).Performed(perform),
             (Drag drag, _) => drag.On(aim).Bind(held => held.Performed(gesture)),
             (Navigate navigate, _) => navigate.On(aim).Bind(held => held.Performed(gesture)),
-            (Select select, Gesture.Perform or Gesture.EditText) => FlowSelection.Of(select, aim).Bind(held => held.Performed(gesture)),
+            (Select select, Gesture.Perform or Gesture.Text) => FlowSelection.Of(select, aim).Bind(held => held.Performed(gesture)),
             (Enter enter, _) => new TextEntry(enter, aim).Performed(gesture),
-            (Chord chord, Gesture.Perform { Action: var act }) when act == InputAction.Cancel => new Reply(chord.Dropped, None),
-            (Browse, Gesture.Perform { Action.Activates: true }) => new Reply([], None),
+            (Chord chord, Gesture.Perform { Action: var act }) when act == InputAction.Cancel => new Reply(chord.Dropped),
+            (Browse, Gesture.Perform { Action.Activates: true }) => new Reply([]),
             (Press or Choose or Trace or Select or Chord or Browse, _) => None,
         };
 
@@ -374,13 +361,12 @@ public closed record Interaction {
             Navigate or Trace => Performed(new Gesture.Perform(act), aim).IsSome,
         };
 
-    internal Option<IO<Unit>> Activation(HitTarget aim)
-        => this switch {
-            Press { Activated: var run } => run.Map(activate => activate(aim.Owner.Bounds)),
-            Drag { Activated: var run } => run.Map(activate => activate(aim.Owner.Bounds)),
-            Choose choose => from run in choose.Activated from hit in new ChoiceTiles(choose, aim.Owner.Layout).Under(aim.Hit) select run(hit.Key),
-            Navigate or Trace or Select or Enter or Chord or Browse => None,
-        };
+    internal static Reply Holding(Seq<Key> path, Func<SKRect, IO<Unit>> run, Option<IO<Unit>> cancelled = default, bool click = false)
+        => new([], Some(new Track {
+            Released = gesture => gesture is Gesture.Press up && (!click || up.Clicked)
+                ? (HitMap.Released(up, path).Map(run) || cancelled).ToSeq() : cancelled.ToSeq(),
+            Cancelled = cancelled.ToSeq,
+        }));
 
     internal Option<CursorShape> Cursor(HitTarget aim, SKPoint at)
         => this switch {
@@ -393,9 +379,6 @@ public closed record Interaction {
             Enter enter => enter.Text.Settable || !enter.Rules.Secret ? Some(CursorShape.Text) : None,
             Chord or Browse => CursorShape.Default,
         };
-
-    internal static Reply Carried(IO<DataTransfer> lifted)
-        => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Lifted = Some((Keys: Seq<Key>(), Transfer: lifted)) }));
 
     // --- [ELEMENTS]
 
@@ -412,11 +395,5 @@ public closed record Interaction {
             Choose choose => new ChoiceTiles(choose, layout).Lead,
             Drag { Selected.Lead: var lead } => lead.Map(key => layout.Path.Add(Slots.Grips).Add(key)),
             Press or Navigate or Trace or Select or Enter or Chord or Browse => None,
-        };
-
-    internal Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
-        => this switch {
-            Choose choose => new ChoiceTiles(choose, after.Layout).Reported(before, after),
-            Press or Drag or Navigate or Trace or Select or Enter or Chord or Browse => [],
         };
 }

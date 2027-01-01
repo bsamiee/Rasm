@@ -8,8 +8,10 @@ using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
+using Rasm.Skia.Text;
 using Rasm.Typography;
 using SkiaSharp;
 using SuperLinq;
@@ -19,7 +21,7 @@ namespace Rasm.Skia.Accessibility;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> open) {
-    private sealed record References(HashMap<Key, Seq<(LayoutNode Layout, bool Secret)>> Nodes, HashMap<Seq<Key>, bool> Targets);
+    private sealed record References(Func<(Seq<Key> Source, Key Target), Option<(LayoutNode Layout, bool Secret)>> Resolve, HashMap<Seq<Key>, bool> Targets, HashMap<Seq<Key>, int> Layers);
 
     private sealed record Scope(Option<(InteractionOwner Owner, HashSet<Seq<Key>> Offers)> Owner, Seq<HashSet<Seq<Key>>> SelectionTargets,
         bool Absorbed, bool Secret, AccessibilityProperties Inherited, Seq<InputAction> InheritedActs, Seq<(Key Command, string Name)> InheritedNames,
@@ -37,7 +39,9 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
 
     private static References ReferencesIn(LayoutNode root) {
         Seq<(LayoutNode Layout, bool Secret)> visible = toSeq(SuperEnumerable.TraverseDepthFirst((Layout: root, Secret: DeclaredSecret(root)),
-            static entry => entry.Layout.Children.Filter(static child => child.Visible).Map(child => (child, entry.Secret || DeclaredSecret(child))))).Strict();
+            static entry => entry.Layout.PaintOrder.Filter(static child => child.Visible).Map(child => (child, entry.Secret || DeclaredSecret(child))))).Strict();
+        HashMap<Seq<Key>, int> layers = visible.Exists(static entry => entry.Layout.Children.Count > 1 && entry.Layout.StacksReversed)
+            ? toHashMap(visible.Map(static (entry, index) => (entry.Layout.Path, index))) : [];
         Seq<(Seq<Key> Source, Key Target, bool Label)> links = visible.Bind(static entry => {
             LayoutNode node = entry.Layout;
             AccessibilityProperties stated = node.View.Accessibility;
@@ -45,22 +49,24 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                 : stated.LabelledBy.Map(key => (Source: node.Path, Target: key, Label: true)).ToSeq()
                     + (stated.Linked + stated.ActiveDescendant.ToSeq()).Map(key => (Source: node.Path, Target: key, Label: false));
         }).Strict();
-        HashSet<Key> wanted = toHashSet(links.Map(static pair => pair.Target));
-        bool qualified = wanted.Exists(static key => key is Key.Path);
-        HashMap<Key, Seq<(LayoutNode Layout, bool Secret)>> nodes = wanted.IsEmpty ? [] : toHashMap(visible.Bind(entry =>
-            Seq(entry.Layout.Path.Last, ReferenceEquals(entry.Layout, root) ? root.Path.Head : None,
-                qualified ? Some<Key>(new Key.Path(entry.Layout.Path)) : None,
-                qualified && root.Path.Count > 1 ? Some<Key>(new Key.Path(root.Path.Take(1) + entry.Layout.Path.Skip(root.Path.Count))) : None).Somes().Distinct().Filter(wanted.Contains)
-                .Map(key => (Key: key, Target: entry))).GroupBy(static held => held.Key, static held => held.Target)
-            .Select(static group => (group.Key, toSeq(group).Strict())));
-        return new(nodes, toHashMap(links.Choose(link => ResolveTarget(nodes, link.Source, link.Target).Map(held => (held.Layout.Path, link.Label)))
-            .GroupBy(static target => target.Path, static target => target.Label).Select(static group => (group.Key, group.Any(static label => label)))));
-    }
+        return links.IsEmpty ? new(static _ => None, [], layers) : Resolved();
 
-    private static Option<(LayoutNode Layout, bool Secret)> ResolveTarget(HashMap<Key, Seq<(LayoutNode Layout, bool Secret)>> nodes, Seq<Key> source, Key target)
-        => nodes.Find(target).Bind(matches => matches.Filter(entry => entry.Layout.Path != source)
-            .MinItemsBy(entry => (entry.Layout.Path.Last == Some(target), -source.AsSpan().CommonPrefixLength(entry.Layout.Path.AsSpan())))
-            .TrySingle(zero: false, one: true, many: false, static (unique, entry) => unique ? Some(entry) : None));
+        References Resolved() {
+            HashSet<Key> wanted = toHashSet(links.Map(static pair => pair.Target));
+            bool qualified = wanted.Exists(static key => key is Key.Path);
+            ILookup<Key, (LayoutNode Layout, bool Secret)> nodes = visible.Bind(entry =>
+                Seq(entry.Layout.Path.Last, ReferenceEquals(entry.Layout, root) ? root.Path.Head : None,
+                    qualified ? Some<Key>(new Key.Path(entry.Layout.Path)) : None,
+                    qualified && root.Path.Count > 1 ? Some<Key>(new Key.Path(root.Path.Take(1) + entry.Layout.Path.Skip(root.Path.Count))) : None).Somes().Distinct().Filter(wanted.Contains)
+                    .Map(key => (Key: key, Target: entry))).ToLookup(static held => held.Key, static held => held.Target);
+            Func<(Seq<Key> Source, Key Target), Option<(LayoutNode Layout, bool Secret)>> resolve =
+                memoUnsafe<(Seq<Key> Source, Key Target), Option<(LayoutNode Layout, bool Secret)>>(link => nodes[link.Target].Where(entry => entry.Layout.Path != link.Source)
+                .MinItemsBy(entry => (entry.Layout.Path.Last == Some(link.Target), -link.Source.AsSpan().CommonPrefixLength(entry.Layout.Path.AsSpan())))
+                .TrySingle(zero: false, one: true, many: false, static (unique, entry) => unique ? Some(entry) : None));
+            return new(resolve, toHashMap(links.Choose(link => resolve((link.Source, link.Target)).Map(held => (held.Layout.Path, link.Label)))
+                .GroupBy(static target => target.Path, static target => target.Label).Select(static group => (group.Key, group.Any(static label => label)))), layers);
+        }
+    }
 
     private AccessibilityProperties Related(
         Seq<Key> path, AccessibilityRole role, AccessibilityProperties described, Option<InteractionOwner> here, Seq<AccessibilityNode> children) {
@@ -76,7 +82,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                     || members.Find(static child => child.Selected) : None).Map(static child => child.FullPath),
             Owns = described.Owns.Choose(key => Resolve(Some(key))).Distinct().Strict(),
         };
-        Option<Key> Resolve(Option<Key> target) => target.Bind(key => ResolveTarget(Refs.Nodes, path, key).Map(static entry => (Key)new Key.Path(entry.Layout.Path)));
+        Option<Key> Resolve(Option<Key> target) => target.Bind(key => Refs.Resolve((path, key)).Map(static entry => (Key)new Key.Path(entry.Layout.Path)));
     }
 
     // --- [NODES]
@@ -107,7 +113,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         Option<bool> referenced = Refs.Targets.Find(layout.Path);
         bool labelled = referenced.IfNone(noneValue: false);
         bool protectedContent = scope.Secret || DeclaredSecret(layout) || collapsedFace.Exists(DeclaredSecret);
-        bool secret = protectedContent || Masked(layout) || collapsedFace.Exists(static face => Masked(face));
+        bool secret = protectedContent || Masked(layout) || collapsedFace.Exists(Masked);
         Option<bool> listed = layout.View is View.Opening && layout.Preorder.Exists(static held => held.View.Behavior.Interaction.Exists(static part => part is Interaction.Enter))
             ? Some(open.Contains(layout.Path)) : scope.Listed;
         (AccessibilityProperties own, Seq<InputAction> acts) = Labeled(layout, scope.Absorbed && referenced.IsNone, protectedContent, listed);
@@ -124,8 +130,12 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
             && (described.Role == Some(AccessibilityRole.Text) || (described.Role.IsNone && !protectedContent && Contents(layout).IsSome)) ? Some(AccessibilityRole.GridCell) : None;
         Option<AccessibilityRole> semanticRole = gridCell || described.Role || (labelled ? Some(AccessibilityRole.Text)
             : referenced.IsSome || (merged.Live.IsSome && layout.Children.Count is not 1) ? Some(AccessibilityRole.Group) : None);
-        Option<(AccessibilityRole Role, SKRect Frame)> shown = semanticRole.Bind(held => (here.Map(static owner => owner.Bounds) || tree.Frame(layout.Path)).Map(frame => (held, frame)));
-        Option<(Key Key, Option<string> Text)> caption = merged.LabelledBy.Bind(label => ResolveTarget(Refs.Nodes, layout.Path, label))
+        Option<(AccessibilityRole Role, SKRect Frame, PlacedNode Placed)> shown =
+            from role in semanticRole
+            from placed in tree.At(layout.Path)
+            from frame in here.Map(static owner => owner.Bounds) || tree.Frame(layout.Path)
+            select (role, frame, placed);
+        Option<(Key Key, Option<string> Text)> caption = merged.LabelledBy.Bind(label => Refs.Resolve((layout.Path, label)))
             .Map(static held => (Key: (Key)new Key.Path(held.Layout.Path), Text: held.Secret ? None
                 : held.Layout.View.Accessibility.Label || (Masked(held.Layout) ? None : held.Layout.View.Accessibility.Value) || Contents(held.Layout)));
         Option<string> replacement = caption.Bind(static held => held.Text);
@@ -134,9 +144,11 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         bool covered = here.IsSome || semanticRole.Map(static held => held.NamedByContents).IfNone(scope.Absorbed);
         bool canAct = native.IsNone && !phase.Has(StyleState.Disabled);
         Seq<InputAction> ownActions = canAct ? control.Map(part => Offered(part, layout.Path, secret)).IfNone([]) + acts : [];
-        Seq<InputAction> childActs = !canAct || (shown.IsSome && !ownActions.IsEmpty) ? [] : shown.IsSome ? scope.InheritedActs
+        bool passesActions = canAct && (shown.IsNone || (ownActions.IsEmpty && !layout.Children.IsEmpty));
+        Seq<InputAction> childActs = !passesActions ? [] : shown.IsSome ? scope.InheritedActs
             : scope.InheritedActs + (layout.Children.Count is 1 ? acts : acts.Filter(static act => act == InputAction.ShowMenu));
-        Seq<(Key Command, string Name)> ownNames = canAct ? CommandState.Named(layout.View.Behavior.Menu).Map(static command => (command.Key, command.Name)).Strict() : [];
+        Seq<(Key Command, string Name)> ownNames = canAct && !layout.View.Behavior.Menu.IsEmpty
+            ? CommandState.Named(layout.View.Behavior.Menu).Map(static command => (command.Key, command.Name)).Strict() : [];
         Seq<(Key Command, string Name)> names = ownNames.IsEmpty ? scope.InheritedNames : ownNames;
         AccessibilityProperties passed = shown.IsSome ? AccessibilityProperties.Empty
             : layout.Children.Count is 1 ? merged
@@ -153,8 +165,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                         })) : [];
         Trampoline<Seq<AccessibilityNode>> nested = native.IsSome ? Trampoline.Pure(Seq<AccessibilityNode>())
             : Projected(collapsedFace.Map(static child => child.Children).IfNone(layout.Children),
-                new Scope(owning, selectionTargets, covered, protectedContent, passed, childActs,
-                    !canAct || (shown.IsSome && !ownActions.IsEmpty) ? [] : names, replaced, cells, listed), []);
+                new Scope(owning, selectionTargets, covered, protectedContent, passed, childActs, passesActions ? names : [], replaced, cells, listed), []);
 
         return from result in nested
                let items = Listed(layout, shown.IsSome ? merged : described, here, (result + Inline(layout, protectedContent)).Strict())
@@ -163,14 +174,21 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                        || (item.Role.NamedByContents && !protectedContent ? Contents(layout) : None) || scope.Inherited.Label;
                    bool title = labelled && item.Role == AccessibilityRole.Text && !secret;
                    (AccessibilityProperties text, bool navigable) = Text(layout, phase, control, items.Properties, secret);
-                   bool writable = native.IsNone && !phase.Has(StyleState.Disabled)
+                   bool writable = canAct && text.Range.IsSome
                        && (item.Role == AccessibilityRole.ScrollArea ? layout.View is View.Scroll && tree.ScrollerAt(layout.Path).Exists(static scroller => scroller.Overflow.Max > 0f)
                            : control.Exists(part => part.Enabled && part.Interaction is Interaction.Drag drag
                                && drag.On(new HitTarget(tree, part, layout.Path)).Exists(static held => held.CanAssign)));
                    (Seq<AccessibilityNode> children, Option<AccessibilityGrid> grid) = gridContainer ? Grid(metadata, items.Children)
                        : (row ? Indexed(items.Children, PhysicalAxis.Horizontal, metadata.Bind(static held => held.RowIndex)) : items.Children, metadata);
-                   Seq<InputAction> actions = ownActions.IsEmpty ? [] : (ownActions + scope.InheritedActs).Distinct().Strict();
-                   AccessibilityNode node = new(native.IfNone(() => new Key.Path(layout.Path)), Related(layout.Path, item.Role, text, here, children) with {
+                   Seq<InputAction> actions = !canAct || passesActions ? [] : (ownActions + scope.InheritedActs).Distinct().Strict();
+                   AccessibilityNode.Placement placement = new(layout.Path, item.Placed.Place, item.Placed.Frame, Refs.Layers.Find(layout.Path).IfNone(0)) {
+                       Shape = layout.View.Style.Role.IsSome && layout.View.Traced.IsNone ? layout.ClipShape : None,
+                       Mark = secret ? None : layout.View.Traced.Map(figure => (figure, layout.Style.HalfStroke, layout.Style[LengthProperty.Icon])),
+                       Geometry = !secret && layout is LayoutNode.Text { View: View.Text } written
+                           && (text.Value || name) == Some(written.Typeset.Text)
+                           ? new TextGeometry(written.Typeset, item.Placed.Frame.Location + written.Origin, item.Placed.Place) : None,
+                   };
+                   AccessibilityNode node = new(native.IfNone(placement.Address), Related(layout.Path, item.Role, text, here, children) with {
                        Role = item.Role,
                        Label = title ? None : name.Filter(label => !scope.Superseded.Contains(label)),
                        LabelledBy = caption.Map(static held => held.Key),
@@ -178,41 +196,43 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                        Range = secret ? None : text.Range.Map(held => held with { Settable = writable }),
                        Grid = grid,
                    }, actions, phase, item.Frame, children) {
-                       Path = layout.Path,
-                       Clip = Some(tree.Visible(layout.Path).IfNone(SKRect.Empty)),
+                       Placed = placement,
                        NativeControl = native,
-                       NamedActions = ownActions.IsEmpty ? [] : names,
+                       NamedActions = actions.IsEmpty ? [] : names,
                        HasText = navigable,
                        CanSelect = canAct && item.Role.Selectable && selectionTargets.Exists(targets => targets.Contains(layout.Path)),
                    };
-                   return Seq(children is [var only] && node.Role == AccessibilityRole.Group && only.Role == AccessibilityRole.Group && referenced.IsNone && here.IsNone
-                       && node.Properties.Label.IsSome && node.Properties.Label == only.Properties.Label
-                       ? only with {
-                           Properties = only.Properties.Combine(node.Properties),
-                           Actions = (only.Actions + node.Actions).Distinct().Strict(),
-                           NamedActions = only.NamedActions + node.NamedActions,
-                       } : node);
+                   return Seq(children is [var only] && node.Role == AccessibilityRole.Group && only.Role == node.Role && referenced.IsNone && here.IsNone
+                       && actions.IsEmpty && node.Enabled == only.Enabled && node.HasText == only.HasText && only.NativeControl.IsNone
+                       && node.Properties.Secret == only.Properties.Secret && node.Properties.Label.IsSome && node.Properties.Label == only.Properties.Label
+                       ? only with { Properties = only.Properties.Combine(node.Properties) } : node);
                }).IfNone(items.Children);
     }
 
     private Seq<AccessibilityNode> Inline(LayoutNode layout, bool secret)
-        => layout.TextNode.Map(text => toSeq(text.Typeset.Groups.Keys.Order()).Choose(head =>
-            from owner in tree.InteractionAt(layout.Path.Add(new Key.Position((uint)head)))
-            let span = text.Written.Spans[head]
-            let role = span.Role.Exists(static held => held.Is(StyleRole.Link)) ? AccessibilityRole.Link : AccessibilityRole.Button
-            let masked = secret || Masked(text, head)
-            let phase = ViewPhase.Of(layout.Style.Phase.Marks.Remove(StyleState.Focused).TryAdd(layout.Style.Phase.Tone)
-                .Union(span.States).Union(tree.Pass.Live.Find(owner.Path).IfNone([])))
-            let label = masked ? None : Optional(string.Concat(text.Written.Spans.Skip(head).TakeWhile(held => held.Interaction == span.Interaction).Map(static held => held.Text)).TrimOrNullify())
-            select new AccessibilityNode(new Key.Path(owner.Path), new() { Role = role, Label = label, Secret = masked },
-                phase.Has(StyleState.Disabled) ? [] : Offered(owner, owner.Path, masked), phase, owner.Bounds, []) {
-                Path = owner.Path,
-                Clip = Some(tree.Visible(owner.Path).IfNone(SKRect.Empty)),
-            }).Strict()).IfNone([]);
+        => (from text in layout.TextNode
+            where text.Written.Spans.Exists(static span => span.Interaction.IsSome)
+            from placed in tree.At(layout.Path)
+            let origin = placed.Frame.Location + text.Origin
+            select toSeq(text.Typeset.Runs.GroupAdjacent(static run => run.Group)).Choose(part =>
+                from head in part.Key
+                from boxes in text.Typeset.Groups.Find(head)
+                from owner in tree.InteractionAt(layout.Path.Add(new Key.Position((uint)head)))
+                let span = text.Written.Spans[head]
+                let role = span.Role.Exists(static held => held.Is(StyleRole.Link)) ? AccessibilityRole.Link : AccessibilityRole.Button
+                let masked = secret || part.Any(run => Masked(text, run))
+                let phase = ViewPhase.Of(layout.Style.Phase.Marks.Remove(StyleState.Focused).TryAdd(layout.Style.Phase.Tone)
+                    .Union(span.States).Union(tree.Pass.Live.Find(owner.Path).IfNone([])))
+                let label = masked ? None : Optional(string.Concat(part.Select(static run => run.Text)).TrimOrNullify())
+                let placement = new AccessibilityNode.Placement(owner.Path, placed.Place, placed.Frame, Refs.Layers.Find(layout.Path).IfNone(0)) {
+                    Runs = boxes.Map(run => NodePlace.Absolute(run.Box, origin)).Strict(),
+                }
+                select new AccessibilityNode(placement.Address, new() { Role = role, Label = label, Secret = masked },
+                    phase.Has(StyleState.Disabled) ? [] : Offered(owner, owner.Path, masked), phase, owner.Bounds, []) { Placed = placement }).Strict()).IfNone([]);
 
     private Seq<InputAction> Offered(InteractionOwner owner, Seq<Key> path, bool secret) {
         HitTarget target = new(tree, owner, path);
-        return owner.Enabled ? s_offered.Filter(act => (!secret || (act != InputAction.Copy && act != InputAction.Cut && act != InputAction.SelectAll))
+        return owner.Enabled ? s_offered.Filter(act => (!secret || !act.RequiresVisibleText)
             && owner.Interaction.CanPerform(act, target)).Strict() : [];
     }
 
@@ -292,12 +312,14 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         Option<Interaction.Enter> entry = control.Bind(static owner => owner.Interaction is Interaction.Enter enter ? Some(enter) : None);
         Option<Interaction.Select> selectable = control.Bind(static owner => owner.Interaction is Interaction.Select select ? Some(select) : None);
         bool navigable = entry.IsSome || selectable.IsSome || stated.Selection.IsSome;
-        Option<string> content = entry.Bind(static enter => enter.Text.Value) || layout.TextNode.Map(static written => written.Written.Content);
+        Option<string> content = !navigable || secret ? None : entry.Bind(static enter => enter.Text.Value) || layout.TextNode.Map(static written => written.Written.Content);
         Option<TextSelection> selection = content.Bind(text => selectable.Bind(select => select.Share(text))
-            || entry.Bind(static enter => enter.Selection).Bind(static bound => bound.Value).Filter(held => string.Equals(held.Text, text, StringComparison.Ordinal)));
+            || entry.Bind(static enter => enter.CurrentSelection));
         Option<Error> refused = stated.Refused || entry.Bind(static enter => enter.Text.Refused);
         return (stated with {
-            Value = secret ? None : stated.Value || content.Filter(_ => navigable),
+            Value = secret ? None : stated.Value || content,
+            StatusText = secret ? None : stated.StatusText,
+            Chart = secret ? None : stated.Chart,
             Refused = secret ? refused.Map(static _ => Errors.None) : refused,
             Placeholder = stated.Placeholder || entry.Bind(static enter => enter.Rules.Placeholder),
             MultiLine = stated.MultiLine || entry.Exists(static enter => enter.Rules.Lines > 1) || (selectable.IsSome && layout.TextNode.Exists(static written => written.Typeset.Lines.Count > 1)),
@@ -307,19 +329,22 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         }, navigable);
     }
 
-    private static bool Masked(LayoutNode layout, Option<int> part = default)
-        => layout is LayoutNode.Text text && text.Typeset.Runs.Exists(run => run.TextStyle.Exists(static style => style.Masks) && (part.IsNone || run.Group == part));
+    private static bool Masked(LayoutNode layout) => layout is LayoutNode.Text text && text.Typeset.Runs.Exists(run => Masked(text, run));
+
+    private static bool Masked(LayoutNode.Text text, TextRun run)
+        => run.TextStyle.Exists(static style => style.Masks) || run.Group.Exists(index => text.Written.Spans[index].Interaction.Exists(Secret));
+
+    private static bool Secret(Interaction part) => part is Interaction.Enter { Rules.Secret: true } or Interaction.Select { Secret: true };
 
     private static bool DeclaredSecret(LayoutNode layout)
-        => layout.View.Accessibility.Secret
-            || layout.View.Behavior.Interaction.Exists(static part => part is Interaction.Enter { Rules.Secret: true } or Interaction.Select { Secret: true });
+        => layout.View.Accessibility.Secret || layout.View.Behavior.Interaction.Exists(Secret);
 
     private static Option<string> Contents(LayoutNode layout) {
         Seq<LayoutNode> visible = DeclaredSecret(layout) ? [] : toSeq(SuperEnumerable.TraverseDepthFirst(layout, static parent =>
-            parent.Children.Filter(static child => child.Visible && !DeclaredSecret(child) && child.View.Behavior.Interaction.IsNone))).Strict();
-        return AccessibilityProperties.Joined(visible.Choose(static node => node.TextNode).Map(static text => Masked(text)
-                ? string.Concat(text.Typeset.Runs.Filter(static run => !run.TextStyle.Exists(static style => style.Masks)).Map(static run => run.Text))
-                : text.Written.Content))
+            parent.Children.Filter(static child => child.Visible && !DeclaredSecret(child) && child.View.Behavior.Interaction.IsNone)));
+        return AccessibilityProperties.Joined(visible.Choose(static node => node.TextNode)
+                .Filter(static text => text.Written.Placeholder.IsNone || text.Written.Spans.Exists(static span => span.Text.Length > 0))
+                .Map(static text => Masked(text) ? string.Concat(text.Typeset.Runs.Filter(run => !Masked(text, run)).Map(static run => run.Text)) : text.Typeset.Text))
             || AccessibilityProperties.Joined(visible.Filter(static node => node.View is View.Glyph or View.Image or View.Canvas)
                 .Choose(static node => node.View.Accessibility.Label));
     }
@@ -394,8 +419,8 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
 }
 
 public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFormat Format) {
-    private sealed record Index(Seq<AccessibilityNode> Nodes, Lazy<HashMap<Key, AccessibilityNode>> ByPath, Lazy<ILookup<Key, AccessibilityNode>> ByKey,
-        Lazy<HashMap<Key, AccessibilityNode>> Parents, Lazy<HashMap<Key, Seq<AccessibilityNode>>> Titles);
+    private sealed record Index(Seq<AccessibilityNode> Nodes, Lazy<HashMap<Key, (AccessibilityNode Node, Option<AccessibilityNode> Parent)>> ByPath,
+        Lazy<ILookup<Key, AccessibilityNode>> ByKey, Lazy<ILookup<Key, AccessibilityNode>> Titles, Lazy<Seq<AccessibilityNode>> Front);
 
     private static readonly ConditionalWeakTable<AccessibilityTree, Index> s_indexes = [];
 
@@ -410,15 +435,14 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
             toSeq(SuperEnumerable.TraverseDepthFirst((Node: root, Parent: Option<AccessibilityNode>.None),
                 static held => held.Node.Children.Map(child => (child, Some(held.Node)))))).Strict();
         Seq<AccessibilityNode> nodes = order.Map(static entry => entry.Node).Strict();
-        Lazy<HashMap<Key, AccessibilityNode>> byPath = new(() => toHashMap(nodes.Map(static node => (node.FullPath, node)).DistinctBy(static pair => pair.FullPath)));
-        Lazy<ILookup<Key, AccessibilityNode>> byKey = new(() => nodes.Bind(static node =>
-            Seq(node.Path.Last.Filter(key => key != node.Key), Some(node.Key).Filter(key => key != node.FullPath)).Somes().Map(key => (Key: key, Node: node)))
-            .ToLookup(static entry => entry.Key, static entry => entry.Node));
-        return new(nodes, byPath, byKey,
-            Parents: new(() => toHashMap(order.Choose(static entry => entry.Parent.Map(parent => (entry.Node.FullPath, parent))).DistinctBy(static pair => pair.FullPath))),
-            Titles: new(() => toHashMap(nodes.Choose(node => node.Properties.LabelledBy.Bind(key => byPath.Value.Find(key) || Optional(byKey.Value[key].TrySingle()))
-                .Map(label => (Label: label.FullPath, Node: node))).GroupBy(static held => held.Label, static held => held.Node)
-                .Select(static group => (group.Key, toSeq(group).Strict())))));
+        return new(nodes,
+            ByPath: new(() => toHashMap(order.Map(static entry => (entry.Node.FullPath, entry)).DistinctBy(static pair => pair.FullPath))),
+            ByKey: new(() => nodes.Bind(static node =>
+                Seq(node.Path.Last.Filter(key => key != node.Key), Some(node.Key).Filter(key => key != node.FullPath)).Somes().Map(key => (Key: key, Node: node)))
+                .ToLookup(static entry => entry.Key, static entry => entry.Node)),
+            Titles: new(() => nodes.Choose(node => node.Properties.LabelledBy.Bind(tree.Find).Map(label => (Label: label.FullPath, Node: node)))
+                .ToLookup(static held => held.Label, static held => held.Node)), Front: new(() => nodes.Exists(static node => node.Placed.Exists(static place => place.Layer > 0))
+                    ? toSeq(nodes.Rev().AsEnumerable().OrderByDescending(static node => node.Placed.Map(static place => place.Layer).IfNone(0))).Strict() : nodes.Rev()));
     });
 
     internal static AccessibilityTree Of(HitMap map, PaneTree tree, HashSet<Seq<Key>> open)
@@ -427,43 +451,54 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
 
     public Option<AccessibilityNode> Find(Key key)
         => FindByPath(key) || (Content.Count > 1 && key.Within(Content[0])
-            ? FindByPath(new Key.Path(key is Key.Path path ? Content + path.Segments.Tail : Content)) : None) || Optional(Indexed.ByKey.Value[key].TrySingle());
+            ? FindByPath(new Key.Path(Content + key.Segments.Skip(Content[0].Segments.Count))) : None) || Optional(Indexed.ByKey.Value[key].TrySingle());
 
-    public Option<AccessibilityNode> FindByPath(Key fullPath) => Indexed.ByPath.Value.Find(fullPath);
-    public Option<AccessibilityNode> ParentOf(Key key) => Find(key).Bind(node => Indexed.Parents.Value.Find(node.FullPath));
+    public Option<AccessibilityNode> FindByPath(Key fullPath) => Indexed.ByPath.Value.Find(fullPath).Map(static entry => entry.Node);
+    public Option<AccessibilityNode> ParentOf(Key key) => Find(key).Bind(node => Parent(node.FullPath));
 
-    public Seq<AccessibilityNode> Ancestors(Key key)
-        => Find(key).Map(start => toSeq(LanguageExt.List.unfold((At: start.FullPath, Seen: HashSet(start.FullPath)),
-            state => Indexed.Parents.Value.Find(state.At)
-                .Filter(parent => !state.Seen.Contains(parent.FullPath))
-                .Map(parent => (parent, (parent.FullPath, state.Seen.TryAdd(parent.FullPath)))))).Strict()).IfNone([]);
+    private Option<AccessibilityNode> Parent(Key path) => Indexed.ByPath.Value.Find(path).Bind(static entry => entry.Parent);
 
-    public Option<AccessibilityNode> SelectionOwner(Key key)
-        => Find(key).Bind(item => Ancestors(item.FullPath).Find(owner => owner.SelectsItems && owner.Items.Exists(held => held.FullPath == item.FullPath)));
+    public Seq<AccessibilityNode> Ancestors(Key key) => Find(key).Map(AncestorsOf).IfNone([]);
 
-    public bool CanSelect(Key key, SelectionChange change)
-        => Find(key).Exists(item => item.CanSelect && SelectionOwner(item.FullPath).ForAll(owner =>
-            change == SelectionChange.Include ? item.Selected || owner.Properties.MultiSelectable || owner.SelectedCount is 0
-                : change != SelectionChange.Exclude || !item.Selected || !owner.SelectionRequired || owner.SelectedCount > 1));
+    private Seq<AccessibilityNode> AncestorsOf(AccessibilityNode item)
+        => toSeq(LanguageExt.List.unfold((At: item.FullPath, Seen: HashSet(item.FullPath)), state => Parent(state.At)
+            .Filter(parent => !state.Seen.Contains(parent.FullPath)).Map(parent => (parent, (parent.FullPath, state.Seen.TryAdd(parent.FullPath))))));
+
+    public Option<AccessibilityNode> SelectionOwner(Key key) => Find(key).Bind(OwnerOf);
+
+    private Option<AccessibilityNode> OwnerOf(AccessibilityNode item)
+        => AncestorsOf(item).Find(static parent => !parent.CollectionWrapper).Filter(owner => owner.SelectsItems && item.OwnedBy(owner.Role));
+
+    public bool CanSelect(Key key, SelectionChange change) => Choice(key, _ => change).IsSome;
 
     public Option<InputEvent> Select(Key key, SelectionChange change)
-        => Find(key).Filter(item => CanSelect(item.FullPath, change) && change != (item.Selected ? SelectionChange.Include : SelectionChange.Exclude))
-            .Bind(item => item.Act(change));
+        => Choice(key, _ => change).Filter(held => change != (held.Item.Selected ? SelectionChange.Include : SelectionChange.Exclude)).Bind(held => held.Item.Act(change));
 
     public Option<InputEvent> Select(Key key, bool selected)
-        => Find(key).Filter(item => item.Selected != selected).Bind(item => Select(item.FullPath, !selected ? SelectionChange.Exclude
-            : SelectionOwner(item.FullPath).Exists(static owner => owner.Properties.MultiSelectable) ? SelectionChange.Include : SelectionChange.Replace));
+        => Choice(key, owner => !selected ? SelectionChange.Exclude : owner.Exists(static parent => parent.Properties.MultiSelectable) ? SelectionChange.Include : SelectionChange.Replace)
+            .Filter(held => held.Item.Selected != selected).Bind(static held => held.Item.Act(held.Change));
 
-    public Seq<AccessibilityNode> TitledBy(Key key) => Find(key).Bind(node => Indexed.Titles.Value.Find(node.FullPath)).IfNone([]);
+    private Option<(AccessibilityNode Item, SelectionChange Change)> Choice(Key key, Func<Option<AccessibilityNode>, SelectionChange> intended)
+        => from item in Find(key)
+           where item.Enabled && item.CanSelect
+           let owner = OwnerOf(item)
+           let change = intended(owner)
+           where owner.ForAll(parent => change == SelectionChange.Include ? item.Selected || parent.Properties.MultiSelectable || parent.SelectedCount is 0
+               : change != SelectionChange.Exclude || !item.Selected || !parent.SelectionRequired || parent.SelectedCount > 1)
+           select (item, change);
 
-    public Option<AccessibilityNode> HitTest(SKPoint point, Option<Key> root = default, Func<AccessibilityNode, bool>? eligible = null)
-        => root.Match(key => Find(key).ToSeq(), () => Roots.Rev())
-            .Choose(start => toSeq(SuperEnumerable.TraverseDepthFirst((Node: start, Hit: false), entry => {
-                bool contains = !entry.Hit && entry.Node.VisibleFrame.Exists(frame => frame.Contains(point));
-                Seq<(AccessibilityNode Node, bool Hit)> children = entry.Hit || (!contains && entry.Node.Role == AccessibilityRole.ScrollArea)
-                    ? [] : entry.Node.Children.Rev().Map(static child => (Node: child, Hit: false));
-                return contains ? children.Add((entry.Node, true)) : children;
-            })).Find(entry => entry.Hit && (eligible?.Invoke(entry.Node) ?? true)).Map(static entry => entry.Node)).Head;
+    public Seq<AccessibilityNode> TitledBy(Key key) => Find(key).Map(node => toSeq(Indexed.Titles.Value[node.FullPath])).IfNone([]);
+
+    public Option<AccessibilityNode> HitTest(SKPoint point, Option<Key> root = default, Func<AccessibilityNode, bool>? eligible = null) {
+        Option<AccessibilityNode> start = root.Bind(Find);
+        return root.IsSome && start.IsNone ? None : Indexed.Front.Value.Find(node => Contains(node)
+            && start.ForAll(parent => parent.Placed.IsSome ? node.Path.StartsWith(parent.Path)
+                : ReferenceEquals(node, parent) || AncestorsOf(node).Exists(ancestor => ReferenceEquals(ancestor, parent)))
+            && node.Placed.Match(place => place.Contains(point), () => AncestorsOf(node).ForAll(parent => parent.Role != AccessibilityRole.ScrollArea || Contains(parent)))
+            && (eligible?.Invoke(node) ?? true));
+
+        bool Contains(AccessibilityNode node) => node.VisibleFrame.Exists(frame => frame.Contains(point));
+    }
 
     internal bool Contains(Seq<Key> path) => FindByPath(new Key.Path(path)).IsSome;
 }

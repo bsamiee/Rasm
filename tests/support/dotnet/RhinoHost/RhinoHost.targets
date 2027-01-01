@@ -1,12 +1,10 @@
 <Project>
-    <Import Project="RhinoInstallation.targets" />
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Host">
         <RhinoHost>true</RhinoHost>
         <RhinoInProcess>true</RhinoInProcess>
-        <RhinoHostId>$([System.Guid]::Parse($([MSBuild]::StableStringHash('$(AssemblyName)', 'Sha256').Substring(0, 32))))</RhinoHostId>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>
     </PropertyGroup>
@@ -15,18 +13,14 @@
         <TargetFramework />
         <TargetFrameworks>$(RuntimeTargetFramework);$(RuntimeTargetFramework)-windows</TargetFrameworks>
         <EnableWindowsTargeting>true</EnableWindowsTargeting>
-        <RuntimeIdentifier Condition="'$(TargetFramework)' == ''" />
-        <RuntimeIdentifiers Condition="'$(TargetFramework)' == ''" />
     </PropertyGroup>
 
     <PropertyGroup Label="Target Platform" Condition="'$(TargetFramework)' != ''">
         <_RhinoPlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</_RhinoPlatform>
         <_IsHostTargetFramework>$([MSBuild]::IsOSUnixLike())</_IsHostTargetFramework>
         <_IsHostTargetFramework Condition="'$(_RhinoPlatform)' != ''">$([MSBuild]::IsOSPlatform('$(_RhinoPlatform)'))</_IsHostTargetFramework>
-        <RuntimeIdentifiers Condition="'$(_RhinoPlatform)' == ''">$(MacOSRuntimeIdentifier)</RuntimeIdentifiers>
         <RuntimeIdentifiers Condition="'$(_RhinoPlatform)' == 'windows'">$(WindowsRuntimeIdentifiers)</RuntimeIdentifiers>
-        <RuntimeIdentifier Condition="'$(_IsHostTargetFramework)' == 'false' or '$(_RhinoPlatform)' == ''" />
-        <RuntimeIdentifier Condition="'$(_RhinoPlatform)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">$(MacOSRuntimeIdentifier)</RuntimeIdentifier>
+        <RuntimeIdentifier Condition="'$(_RhinoPlatform)' == 'windows' and '$(_IsHostTargetFramework)' == 'true'">$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
     </PropertyGroup>
 
     <PropertyGroup Label="Foreign Platform" Condition="'$(_IsHostTargetFramework)' == 'false'">
@@ -102,8 +96,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Host">
-        <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute"><_Parameter1>$(RhinoHostId)</_Parameter1></AssemblyAttribute>
-        <Compile Include="$(MSBuildThisFileDirectory)RhinoPlatform.cs;$(MSBuildThisFileDirectory)ModelGrid.cs" LinkBase="Host" />
+        <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute">
+            <_Parameter1>$([System.Guid]::Parse($([MSBuild]::StableStringHash('$(AssemblyName)', 'Sha256').Substring(0, 32))))</_Parameter1>
+        </AssemblyAttribute>
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoPlatform.cs" LinkBase="Host" />
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
         <Using Include="Rasm.RhinoCommon.Host;Rasm.Testing" />
@@ -143,6 +139,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Windows" Condition="'$(TargetPlatformIdentifier)' == 'windows'">
+        <PackageReference Include="NuGet.Frameworks" />
         <Compile Include="$(MSBuildThisFileDirectory)Windows.cs" LinkBase="Host" />
     </ItemGroup>
 
@@ -169,17 +166,12 @@
         </PropertyGroup>
     </Target>
 
-    <Target Name="ResolveRhinoSuppliedFiles" DependsOnTargets="ResolveTargetingPackAssets;ResolvePackageAssets"
+    <Target Name="ResolveRhinoSuppliedFiles" BeforeTargets="ResolveLockFileCopyLocalFiles" DependsOnTargets="ResolveTargetingPackAssets"
             Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
         <ItemGroup>
             <_RhinoSuppliedFile Include="$(_RhinoResources)*.dll" AssetType="runtime" />
             <_RhinoSuppliedFile Remove="@(Reference->HasMetadata('FrameworkReferenceName'))" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
             <_RhinoSuppliedFile Remove="@(RuntimeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'Rhino.Inside'))" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" /> <!-- Its resolver loads before any file of Rhino's folder resolves -->
-        </ItemGroup>
-    </Target>
-
-    <Target Name="FilterRhinoPackageCopies" BeforeTargets="ResolveLockFileCopyLocalFiles" DependsOnTargets="ResolveRhinoSuppliedFiles" Condition="'$(_IsHostTargetFramework)' == 'true'">
-        <ItemGroup>
             <RuntimeCopyLocalItems Remove="@(_RhinoSuppliedFile)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
             <RuntimeTargetsCopyLocalItems Remove="@(_RhinoSuppliedFile)" MatchOnMetadata="Filename;Extension;AssetType" MatchOnMetadataOptions="CaseInsensitive" />
         </ItemGroup>
@@ -276,19 +268,17 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="RequireRhinoApplication;ResolveRhinoSuppliedFiles;ResolveRhinoAddressSanitizerRuntime" Condition="'$(_IsHostTargetFramework)' == 'true'">
-        <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
-            <RunCommand>$(_RhinoResources)dotnet/$(PlatformTarget)/dotnet</RunCommand>
-        </PropertyGroup>
-        <PropertyGroup Condition="$([MSBuild]::IsOSPlatform(`Linux`))">
-            <RunCommand>$([MSBuild]::NormalizePath('$(DOTNET_ROOT)', 'dotnet'))</RunCommand>
+    <Target Name="ConfigureRhinoProcess" AfterTargets="ResolveRhinoApplication" DependsOnTargets="ResolveRhinoSuppliedFiles;ResolveRhinoAddressSanitizerRuntime" Condition="'$(_IsHostTargetFramework)' == 'true'">
+        <PropertyGroup>
+            <RunCommand Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$(_RhinoResources)dotnet/$(PlatformTarget)/dotnet</RunCommand>
+            <RunCommand Condition="$([MSBuild]::IsOSPlatform(`Linux`))">$([MSBuild]::NormalizePath('$(DOTNET_ROOT)', 'dotnet'))</RunCommand>
         </PropertyGroup>
         <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'windows'">
             <_DotNetInstall>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\dotnet\Setup\InstalledVersions\$(PlatformTarget)', 'InstallLocation', '', RegistryView.Registry32))</_DotNetInstall>
             <RunCommand />
             <RunCommand Condition="'$(_DotNetInstall)' != ''">$([MSBuild]::NormalizePath('$(_DotNetInstall)', 'dotnet.exe'))</RunCommand>
         </PropertyGroup>
-        <ItemGroup Condition="'$(TargetPlatformIdentifier)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
+        <ItemGroup Condition="$([MSBuild]::IsOSPlatform(`OSX`))">
             <_InsertedLibrary Include="@(_RhinoAddressSanitizerRuntime);@(_CheckerLibrary);@(NativeAsset->WithMetadataValue('Inserted', 'true')->'$(TargetDir)%(Filename)%(Extension)')" />
             <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="@(_InsertedLibrary, ':')" Condition="'@(_InsertedLibrary)' != ''" />
             <RuntimeEnvironmentVariable Include="DYLD_FALLBACK_LIBRARY_PATH;DYLD_FALLBACK_FRAMEWORK_PATH" Value="$(_RhinoFrameworks)" />
@@ -320,10 +310,9 @@
             <Output TaskParameter="SelectedItems" ItemName="_PlugInBodyRuntimeNative" />
         </SelectRuntimeIdentifierSpecificItems>
         <ItemGroup>
-            <_PlugInBodyRuntimeNative Update="@(_PlugInBodyRuntimeNative)" Source="%(FullPath)" />
-            <_PlugInBodyAbsentNative Include="@(_PlugInBodyRuntimeNative->'%(Filename)%(Extension)')" Exclude="@(NativeCopyLocalItems->'%(Filename)%(Extension)')" />
+            <_PlugInBodyRuntimeNative Remove="@(NativeCopyLocalItems)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
             <Reference Include="@(_PlugInBody)" Exclude="@(_PlugInBodyNative)" Private="true" />
-            <ReferenceCopyLocalPaths Include="@(_PlugInBodyAbsentNative->'%(Source)')" DestinationSubDirectory="" />
+            <ReferenceCopyLocalPaths Include="@(_PlugInBodyRuntimeNative)" DestinationSubDirectory="" />
         </ItemGroup>
     </Target>
 

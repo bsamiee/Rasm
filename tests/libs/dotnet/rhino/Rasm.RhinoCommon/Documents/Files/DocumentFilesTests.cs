@@ -18,8 +18,8 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
     [Fact]
     public async Task AnExportHoldsTheChosenObjectsAloneAndLeavesTheDocumentItsSelectionAndPath() {
         const int OlderVersion = 7;
-        FilePath path = FilePath.From(await fixtures.PathAsync("模型.3dm")).ThrowIfFail();
-        FilePath older = FilePath.From(await fixtures.PathAsync("older.3dm")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("模型.3dm");
+        FilePath older = await fixtures.FileAsync("older.3dm");
         Point3d position = new(1.5, -7, 4);
         (Guid kept, string? before, Seq<DocumentSave> saves, string? after, bool selected) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from chosen in IO.lift(() => doc.Objects.AddPoint(position))
@@ -43,7 +43,7 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AMissingBackupDirectoryCannotLeaveTheExportSelectionActive() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("copy.3dm")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("copy.3dm");
         FolderPath missing = FolderPath.From(Path.Join(path.Folder.To(), "missing-backups")).ThrowIfFail();
         ModelFormat format = ModelFormat.Default with { Backups = Some(new Backups(Some(missing))) };
         (Guid before, Guid after, Fin<Seq<DocumentSave>> result) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
@@ -97,7 +97,7 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AModelAnotherRhinoHoldsKeepsItsContentAndIsNamed() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("shared.3dm")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("shared.3dm");
         await File.WriteAllTextAsync(path, "theirs", TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync($"{path}.rhl", "someone\nelsewhere\n", TestContext.Current.CancellationToken);
 
@@ -113,8 +113,8 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
     [InlineData(false)]
     [InlineData(true)]
     public async Task AFailedConversionPublishesNoOutputAndOnlyContinueStartsTheNextItem(bool continueOnFailure) {
-        FilePath rejected = FilePath.From(await fixtures.PathAsync("rejected.3dm")).ThrowIfFail();
-        FilePath next = FilePath.From(await fixtures.PathAsync("next.3dm")).ThrowIfFail();
+        FilePath rejected = await fixtures.FileAsync("rejected.3dm");
+        FilePath next = await fixtures.FileAsync("next.3dm");
         Error failure = Error.New(nameof(AFailedConversionPublishesNoOutputAndOnlyContinueStartsTheNextItem));
         Atom<Seq<ConversionProgress>> events = Atom(Seq<ConversionProgress>());
         FileConversion bad = new(new DocumentSource.Headless(), [rejected]) { Prepare = _ => IO.fail<Unit>(failure) };
@@ -133,7 +133,7 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AModelThatWouldReplaceAFileOfAnEarlierOneFailsAloneAndLeavesItAsItWas() {
-        FilePath shared = FilePath.From(await fixtures.PathAsync("wall.3dm")).ThrowIfFail();
+        FilePath shared = await fixtures.FileAsync("wall.3dm");
         Seq<FileConversion> models = toSeq(Enumerable.Range(1, 2)).Map(points => new FileConversion(new DocumentSource.Headless(), [shared]) {
             Prepare = doc => IO.lift(() => toSeq(Enumerable.Range(0, points)).Iter(at => ignore(doc.Objects.AddPoint(new Point3d(at, 0, 0))))),
         }).Strict();
@@ -160,39 +160,71 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
 
     // --- [IMPORTS]
 
-    [Theory]
-    [InlineData(ReadMode.Reference, HostSetting.Enabled)]
-    [InlineData(ReadMode.Insert, HostSetting.Enabled)]
-    [InlineData(ReadMode.Import, HostSetting.Disabled)]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task AnActiveDocumentOnlyReadCannotImportIntoTheWrongWindow(ReadMode mode, HostSetting scaleGeometry) {
-        FilePath path = FilePath.From(await fixtures.PathAsync("foreign.3dm")).ThrowIfFail();
-        using File3dm model = new();
-        model.Objects.AddPoint(new Point3d(3, 5, 7));
-        Assert.True(model.Write(path, new File3dmWriteOptions()));
-        RhinoDoc active = await fixtures.TakeAsync(RhinoHost.Document);
-        (Fin<Seq<Guid>> result, int activeCount, int headlessCount) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from result in doc.Read(new FileImport(path) { Mode = mode, ScaleGeometry = scaleGeometry }).Try().Run().As()
-            let live = new ObjectEnumeratorSettings()
-            select (result, active.Objects.ObjectCount(live), doc.Objects.ObjectCount(live))));
+    private ValueTask<FilePath> PointFileAsync(Point3d location, LengthUnit units)
+        => fixtures.ModelAsync("point.3dm", model => {
+            model.Settings.ModelUnits = units;
+            model.Objects.AddPoint(location);
+        });
 
-        Expect.FailedReason(result, RhinoReason.Unsupported);
-        Assert.Equal((0, 0), (activeCount, headlessCount));
+    private static IO<Unit> Millimeters(RhinoDoc doc)
+        => when(doc.ModelUnits != LengthUnit.Millimeters, Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Millimeters, scale: false))).As();
+
+    [Fact]
+    public async Task ImportingACopyIntoAnOpenedModelKeepsTheOriginalPointAndReportsOnlyTheNewIdentity() {
+        Point3d location = new(2, -3, 5);
+        FilePath path = await PointFileAsync(location, LengthUnit.Millimeters);
+        FilePath duplicate = await fixtures.FileAsync("duplicate.3dm");
+        File.Copy(path, duplicate);
+        uint serial = await RhinoHost.RunAsync(new DocumentSource.Read(path).Use(doc => (
+            from original in IO.lift(() => Assert.Single(doc.Objects.GetObjectList(ObjectType.Point)).Id)
+            from added in doc.Read(duplicate)
+            from retained in IO.lift(() => {
+                Guid copy = Assert.Single(added);
+                Assert.NotEqual(original, copy);
+                Assert.All([original, copy], id => Assert.Equal(location, Assert.IsType<PointObject>(doc.Objects.FindId(id)).PointGeometry.Location));
+                return doc.RuntimeSerialNumber;
+            }).OnMainThread
+            select retained).OnMainThread));
+
+        Assert.Null(await RhinoHost.RunOnMainThreadAsync(IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(serial))));
+    }
+
+    [Theory]
+    [InlineData(ReadMode.Reference, HostSetting.Enabled, UnitSystem.Millimeters)]
+    [InlineData(ReadMode.Insert, HostSetting.Enabled, UnitSystem.Millimeters)]
+    [InlineData(ReadMode.Import, HostSetting.Disabled, UnitSystem.Inches)]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task AReadWithExplicitOptionsImportsIntoTheHeadlessDocumentAndLeavesTheActiveWindowUnchanged(ReadMode mode, HostSetting scaleGeometry, UnitSystem sourceUnits) {
+        Point3d location = new(3, 5, 7);
+        FilePath path = await PointFileAsync(location, LengthUnit.FromKnownUnitSystem(sourceUnits));
+        Point3d imported = await RhinoHost.InDocumentAsync(fixtures, active => RhinoHost.Headless(doc =>
+            from units in Millimeters(doc)
+            let live = new ObjectEnumeratorSettings { ReferenceObjects = true, IdefObjects = true, HiddenObjects = true, LockedObjects = true }
+            let before = (active.Path, active.Modified)
+            from ready in IO.lift(() => Assert.Equal(active.RuntimeSerialNumber, RhinoDoc.ActiveDoc?.RuntimeSerialNumber))
+            from ids in doc.Read(new FileImport(path) { Mode = mode, ScaleGeometry = scaleGeometry })
+            from found in IO.lift(() => {
+                Assert.Equal(active.RuntimeSerialNumber, RhinoDoc.ActiveDoc?.RuntimeSerialNumber);
+                Assert.Equal(before, (active.Path, active.Modified));
+                Assert.Empty(active.Objects.GetObjectList(live));
+                PointObject point = Assert.IsType<PointObject>(Assert.Single(doc.Objects.GetObjectList(live)));
+                Assert.Equal(point.Id, Assert.Single(ids));
+                return point.PointGeometry.Location;
+            }).OnMainThread
+            select found));
+
+        RhinoHost.PointsClose(location, imported, RhinoMath.SqrtEpsilon);
     }
 
     [Fact]
     public async Task ImportReportsOnlyTheNewObjectsAtTheSamePhysicalLocations() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("inches.3dm")).ThrowIfFail();
-        using File3dm model = new();
-        model.Settings.ModelUnits = LengthUnit.Inches;
-        model.Objects.AddPoint(new Point3d(2, -3, 5));
-        Assert.True(model.Write(path, new File3dmWriteOptions()));
+        FilePath path = await PointFileAsync(new Point3d(2, -3, 5), LengthUnit.Inches);
         Point3d location = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from units in when(doc.ModelUnits != LengthUnit.Millimeters,
-                Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Millimeters, scale: false))).As()
+            from units in Millimeters(doc)
             from prior in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from ids in doc.Read(path)
-            select Assert.IsType<PointObject>(doc.Objects.FindId(Assert.Single(ids))).PointGeometry.Location));
+            from point in IO.lift(() => Assert.IsType<PointObject>(doc.Objects.FindId(Assert.Single(ids))).PointGeometry.Location).OnMainThread
+            select point));
         RhinoHost.PointsClose(new Point3d(50.8d, -76.2d, 127d), location, RhinoMath.SqrtEpsilon);
     }
 }

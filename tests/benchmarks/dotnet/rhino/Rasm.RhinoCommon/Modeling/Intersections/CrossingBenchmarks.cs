@@ -15,19 +15,12 @@ public enum ClashDensity {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Intersections")]
-public class CrossingBenchmarks {
-    private RhinoBenchHost.Scope? _scope;
-    private IO<Seq<Contact>>? _pairs;
-    private IO<Unit>? _verify;
-
+public class CrossingBenchmarks : OperationBenchmark<Seq<Contact>> {
     [Params(64, 256, 1_024, 4_096)]
     public int Meshes { get; init; }
 
     [ParamsAllValues]
     public ClashDensity Density { get; init; }
-
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
@@ -39,15 +32,13 @@ public class CrossingBenchmarks {
                     IO.lift(() => DigestValidator.Require(nameof(Density), copy.Translate(new Vector3d(0.75d, 0.5d, 0.25d)))).Map(_ => copy)))
                 : IO.pure(Seq<Mesh>())
             select originals + copies;
-        _scope = RhinoBenchHost.OpenSession(setup, (meshes, cancellation) => {
-            _pairs = new Crossing().Pairs(ModelGrid.Model, meshes, clearance: ModelGrid.Model.Absolute, most: Meshes);
-            ulong expected = Digest(RhinoBenchHost.Run(_pairs, cancellation));
-            _verify = _pairs.Bind(found => IO.lift(() => DigestValidator.RequireEqual(nameof(Pairs), expected, Digest(found))));
-        }, Cancellation).Scope;
+        _ = Open(setup, (meshes, cancellation) => {
+            PrepareWork(new Crossing().Pairs(ModelGrid.Model, meshes, clearance: ModelGrid.Model.Absolute, most: Meshes), nameof(Pairs), Digest, cancellation);
+        });
     }
 
     [Benchmark]
-    public Seq<Contact> Pairs() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_pairs));
+    public Seq<Contact> Pairs() => Measure();
 
     private ulong Digest(Seq<Contact> found) {
         int pairs = Density switch {
@@ -58,7 +49,4 @@ public class CrossingBenchmarks {
             && found.Map(static contact => (int.Min(contact.Subject, contact.Other), int.Max(contact.Subject, contact.Other))).Order().SequenceEqual(Enumerable.Range(0, pairs).Select(index => (index, index + pairs))));
         return DigestValidator.HashSpan([.. found.Select(static contact => contact.Start).OrderBy(static point => (point.X, point.Y, point.Z))]);
     }
-
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

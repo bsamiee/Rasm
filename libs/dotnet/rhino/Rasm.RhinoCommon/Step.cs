@@ -50,7 +50,7 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Step {
-    private static class Accessors<T, TValue> where T : class {
+    internal static class Accessors<T, TValue> where T : class {
         private static readonly ConcurrentDictionary<Seq<MemberInfo>, (Func<T, TValue> Read, Action<T, TValue> Write)> s_known = new();
 
         internal static Option<(Func<T, TValue> Read, Action<T, TValue> Write)> Of(Expression<Func<T, TValue>> property) {
@@ -232,7 +232,7 @@ public static class EditStage {
                 IO.lift(() => Optional(staged as SubD).Iter(static subd => {
                     subd.UpdateAllTagsAndSectorCoefficients();
                     subd.ClearEvaluationCache();
-                })) >> IO.lift(() => staged.IsValidWithLog(out string log) ? Fin.Succ(staged) : Fault.Of(RhinoReason.Invalid, staged.ObjectType, inner: Error.New(log))));
+                })) >> IO.lift(() => Calls.Validated<T>(staged, staged.ObjectType)));
 
     public static bool Held<T>(T live, Seq<Step<T>> steps) where T : class => steps.ForAll(step => step.Holds(live));
 }

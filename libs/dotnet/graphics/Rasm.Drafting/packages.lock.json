@@ -56,6 +56,12 @@
         "resolved": "5.1.1",
         "contentHash": "lFppVWAiTJexpalVIBajH9A1zltVqcmke3cugu59PEGO0DMr4VrfOzW0ZlUs8a8hsFojbgUQF/aqltTzMjnewA=="
       },
+      "SuperLinq": {
+        "type": "Direct",
+        "requested": "[6.6.0, )",
+        "resolved": "6.6.0",
+        "contentHash": "TdMr0a9t6/VB5BUoWHXITTueUov62HbKu9Uv0KrQl/jevTYl3f0GbuCrRzKW9JRPqUXYEDXsCjSaVUNyGhPOTQ=="
+      },
       "Thinktecture.Runtime.Extensions": {
         "type": "Direct",
         "requested": "[11.0.0-beta02, )",
@@ -105,24 +111,24 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
-          "Meziantou.Framework.Unicode": "[2.0.21, )",
-          "Meziantou.Framework.Unicode.Dictionaries": "[1.0.10, )",
+          "Meziantou.Framework.Unicode": "[3.0.0, )",
+          "Meziantou.Framework.Unicode.Dictionaries": "[1.0.11, )",
           "SuperLinq": "[6.6.0, )"
         }
       },
       "Meziantou.Framework.Unicode": {
         "type": "CentralTransitive",
-        "requested": "[2.0.21, )",
-        "resolved": "2.0.21",
-        "contentHash": "cswy/Dcg6h2\u002B1CpkKHJl4zvkTkW\u002BkCgw1XyE5uCzFZgkqzUy4KZcjVpqxJTHKLxqhRTJrTE\u002BXMOosvT1aio\u002BPg=="
+        "requested": "[3.0.0, )",
+        "resolved": "3.0.0",
+        "contentHash": "wZ/N0fTRyiwMcbiKrqA26L/fPJ34fK3WkeVWXrXXQ3vikQK8MBWBwnIJH8XMzeaQsbq6nBxtKl861wCEv5B/MA=="
       },
       "Meziantou.Framework.Unicode.Dictionaries": {
         "type": "CentralTransitive",
-        "requested": "[1.0.10, )",
-        "resolved": "1.0.10",
-        "contentHash": "FWEJMFoWbpKqpv/OthHsOMVMpo\u002BYBJufK\u002BlJd5DIboxIuP3zf8AuDG3l4VpA2KTaU4ANVdintDe0HOoFDnxnbA==",
+        "requested": "[1.0.11, )",
+        "resolved": "1.0.11",
+        "contentHash": "lZA7nWHwhjkiGlxBhCXbIwrcsZncNXf6FEQ3CJykSB3T7mWuGMoKBpNNDPZd9MqXLFDPXfSHp\u002BQzRcqGcyoSyA==",
         "dependencies": {
-          "Meziantou.Framework.Unicode": "2.0.21"
+          "Meziantou.Framework.Unicode": "2.0.22"
         }
       },
       "Microsoft.Extensions.Compliance.Abstractions": {
@@ -183,12 +189,6 @@
           "Microsoft.Extensions.ObjectPool": "10.0.16",
           "Microsoft.Extensions.Options": "10.0.16"
         }
-      },
-      "SuperLinq": {
-        "type": "CentralTransitive",
-        "requested": "[6.6.0, )",
-        "resolved": "6.6.0",
-        "contentHash": "TdMr0a9t6/VB5BUoWHXITTueUov62HbKu9Uv0KrQl/jevTYl3f0GbuCrRzKW9JRPqUXYEDXsCjSaVUNyGhPOTQ=="
       },
       "Thinktecture.Runtime.Extensions.SourceGenerator": {
         "type": "CentralTransitive",

@@ -65,7 +65,7 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
 
     // --- [MAPPING]
 
-    internal int ChannelOn(Seq<RhinoObject> owners) => Shape switch {
+    public int ChannelOn(params Seq<RhinoObject> owners) => Shape switch {
         TextureMappingType.OcsMapping => 0,
         _ => Channel.IfNone(() => TexturePlacement.AvailableChannel(owners)),
     };
@@ -99,10 +99,10 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
         return toSeq(mesh.Faces.ToIntArray(asTriangles: true).Select((vertex, corner) => (At: points[vertex], Lengths: lengths(vertex, corner))).Chunk(3)).Map(static face => toSeq(face)).Strict();
     }
 
-    protected static Seq<Seq<(Point3d At, Point2d Lengths)>> Textured(Mesh mesh)
+    protected internal static Seq<Seq<(Point3d At, Point2d Lengths)>> Textured(Mesh mesh)
         => Triangles(mesh, (vertex, _) => mesh.TextureCoordinates[vertex] switch { { X: var across, Y: var up } => new Point2d(across, up) });
 
-    protected static IO<TextureMapping> MeshMapping(Plane datum, Transform repeated, double width, Seq<Seq<(Point3d At, Point2d Lengths)>> faces)
+    protected internal static IO<TextureMapping> MeshMapping(Plane datum, Transform repeated, double width, Seq<Seq<(Point3d At, Point2d Lengths)>> faces)
         => from present in IO.lift(Fault.Unless(!faces.IsEmpty, RhinoReason.Missing, nameof(Mesh.Faces)))
            from sheet in use(static () => new Mesh())
            let local = Transform.PlaneToPlane(datum, Plane.WorldXY)

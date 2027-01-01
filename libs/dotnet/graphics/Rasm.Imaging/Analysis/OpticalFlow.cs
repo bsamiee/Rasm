@@ -38,18 +38,16 @@ public sealed record Retiming : IEffect<Retiming> {
     public EffectNeeds Needs => new() { Time = true, Shot = true };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Shot.Filter(shot => !shot.Unstated && context.Time.IsSome).Match(
-            Some: shot => Played(shot, context), None: static () => Option<EffectResult>.None);
-
-    private Fin<Option<EffectResult>> Played(Shot shot, EffectContext context) {
-        NodaTime.Duration time = NodaTime.Duration.Max(Start + context.Time.IfNone(NodaTime.Duration.Zero) * Speed, NodaTime.Duration.Zero);
-        int first = context.Numbered(time);
-        int last = shot.Frames.IfNone(int.MaxValue) - 1;
-        float moment = first >= last ? 0f : (float)(time.TotalSeconds * shot.Rate - first);
-        return from source in context.At(first > last ? NodaTime.Duration.FromSeconds(last / shot.Rate) : time)
-               let light = source.Input.Converted(source.Context.Encoding, context.Encoding)
-               from next in moment > 0f ? context.Neighbor(first + 1) : Option<(IEffect State, Picture Input, EffectContext Context)>.None
-               select Some<EffectResult>(next.Fold(light, (picture, other) => context.Generated(new PictureBetween(
-                   picture, other.Input.Converted(other.Context.Encoding, context.Encoding), Flow, moment) { Interval = (float)(1d / shot.Rate) })));
-    }
+        => (from shot in context.Shot.Filter(static shot => !shot.Unstated)
+            from now in context.Time
+            select (Time: NodaTime.Duration.Max(Start + now * Speed, NodaTime.Duration.Zero), Last: shot.Frames.IfNone(int.MaxValue) - 1, shot.Rate))
+            .Traverse(frame => {
+                int first = context.Numbered(frame.Time);
+                float moment = first >= frame.Last ? 0f : (float)(frame.Time.TotalSeconds * frame.Rate - first);
+                return from source in context.At(first > frame.Last ? NodaTime.Duration.FromSeconds(frame.Last / frame.Rate) : frame.Time)
+                       let light = source.Input.Converted(source.Context.Encoding, context.Encoding)
+                       from next in moment > 0f ? context.Neighbor(first + 1) : Option<(IEffect State, Picture Input, EffectContext Context)>.None
+                       select (EffectResult)next.Fold(light, (picture, other) => context.Generated(new PictureBetween(
+                           picture, other.Input.Converted(other.Context.Encoding, context.Encoding), Flow, moment) { Interval = (float)(1d / frame.Rate) }));
+            }).As();
 }

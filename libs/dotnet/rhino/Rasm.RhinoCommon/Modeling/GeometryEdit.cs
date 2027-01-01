@@ -38,26 +38,19 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     // --- [WHOLE]
 
-    public static GeometryEdit Linearize { get; } = new Plain(nameof(Linearize)) {
-        Curves = Some(static (Conditions conditions) => Fitted<Curve, NurbsCurve>(conditions.Tolerances, rhino_fit_kind.polyline, static curve => curve.Nurbs)),
-        Surfaces = Some(static (Conditions conditions) => Fitted<Surface, NurbsSurface>(conditions.Tolerances, rhino_fit_kind.linearize, static surface => surface.Nurbs)),
-    };
+    public static GeometryEdit Linearize { get; } = new Linearized();
+    public static GeometryEdit Straighten { get; } = new Straightened();
 
-    public static GeometryEdit Straighten { get; } = new Plain(nameof(Straighten)) {
-        Surfaces = Some(static (Conditions conditions) => Fitted<Surface, Surface>(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure)),
-        Breps = Some(static (Conditions conditions) => Fitted<Brep, Brep>(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure)),
-    };
+    private sealed record Linearized : GeometryEdit {
+        internal override Option<Step<Curve>> OnCurve(Conditions conditions) => Fitted<Curve, NurbsCurve>(conditions.Tolerances, rhino_fit_kind.polyline, static curve => curve.Nurbs);
+        internal override Option<Step<Surface>> OnSurface(Conditions conditions) => Fitted<Surface, NurbsSurface>(conditions.Tolerances, rhino_fit_kind.linearize, static surface => surface.Nurbs);
+        public override string ToString() => nameof(Linearize);
+    }
 
-    private sealed record Plain(string Name) : GeometryEdit {
-        internal Option<Func<Conditions, Step<Curve>>> Curves { get; init; }
-        internal Option<Func<Conditions, Step<Surface>>> Surfaces { get; init; }
-        internal Option<Func<Conditions, Step<Brep>>> Breps { get; init; }
-
-        internal override Option<Step<Curve>> OnCurve(Conditions conditions) => Curves.Map(steps => steps(conditions));
-        internal override Option<Step<Surface>> OnSurface(Conditions conditions) => Surfaces.Map(steps => steps(conditions));
-        internal override Option<Step<Brep>> OnBrep(Conditions conditions) => Breps.Map(steps => steps(conditions));
-
-        public override string ToString() => Name;
+    private sealed record Straightened : GeometryEdit {
+        internal override Option<Step<Surface>> OnSurface(Conditions conditions) => Fitted<Surface, Surface>(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure);
+        internal override Option<Step<Brep>> OnBrep(Conditions conditions) => Fitted<Brep, Brep>(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure);
+        public override string ToString() => nameof(Straighten);
     }
 
     public sealed record Repair : GeometryEdit {
@@ -144,8 +137,8 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
         private bool Moves => !BothSides && Face.IsNone && Varied.IsEmpty;
 
         internal override Option<Step<Curve>> OnCurve(Conditions conditions)
-            => Solid || BothSides || Direction.IsSome ? None : Step.Then<Curve>(curve => curve.TryGetPlane(out Plane plane, conditions.Tolerances.Absolute)
-                ? new CurveOffset.InPlane(plane, Distance).With(conditions, curve, static made => made.Only)
+            => !Moves || Solid || Direction.IsSome ? None : Step.Then<Curve>(curve => curve.TryGetPlane(out Plane plane, conditions.Tolerances.Absolute)
+                ? new CurveOffset.InPlane(plane, Distance) { Loose = Loose }.With(conditions, curve, static made => made.Only)
                 : IO.fail<Curve>(Fault.Of(RhinoReason.Unsupported, (this, nameof(Curve.IsPlanar)))));
 
         internal override Option<Step<Surface>> OnSurface(Conditions conditions)
@@ -174,16 +167,16 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
         internal override Option<IO<EditShapes>> Reported(Conditions conditions, GeometryBase subject)
             => subject switch {
                 Mesh mesh when Moves => Walled(mesh),
-                SubD subd when Moves && Direction.IsNone => Calls.Of(() => subd.Offset(Distance, Solid))
-                    .Bind(made => new SubDStage(this, made, conditions, Report: true).Unmapped(unitIO, renewed: true)),
+                SubD subd when Moves && Direction.IsNone => Scopes.Transfer(Calls.Of(() => subd.Offset(Distance, Solid)),
+                    made => new SubDStage(this, made, conditions, Report: true).Unmapped(unitIO, renewed: true)),
                 Brep or Surface when Varied.IsEmpty && Direction.IsNone => BrepConversion.Scoped(subject).Bind(brep => Shell.Thickened(conditions, this, brep)).Bracket(),
                 _ => None,
             };
 
         private IO<EditShapes> Walled(Mesh mesh)
-            => from made in Calls.Of(() => (mesh.Offset(Distance, Solid, Conversions.Unset(Direction), out List<int> walls), walls))
-               from turned in when(Solid, IO.lift(() => MeshEdit.Outward(made.Value))).As()
-               select new EditShapes(made.Value) { Added = Conversions.Rows(made.Out).Map(static face => new ComponentIndex(ComponentIndexType.MeshFace, face)).Strict() };
+            => (from made in Scopes.Captured(Calls.Of(() => (mesh.Offset(Distance, Solid, Conversions.Unset(Direction), out List<int> walls), walls)), static row => [row.Value])
+                from turned in when(Solid, IO.lift(() => MeshEdit.Outward(made.Value))).As()
+                select new EditShapes(made.Value) { Added = Conversions.Rows(made.Out).Map(static face => new ComponentIndex(ComponentIndexType.MeshFace, face)).Strict() }).BracketFail();
     }
 
     public sealed record Extrude(ExtrusionPath By) : GeometryEdit {
@@ -286,7 +279,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
             }, Parts.Map(static part => (part, false))))) : None;
     }
 
-    private static IO<T> Alone<T>(IO<EditShapes> made) where T : GeometryBase
+    private protected static IO<T> Alone<T>(IO<EditShapes> made) where T : GeometryBase
         => made.Bind(static shapes => Scopes.Transfer(shapes.Only, static only => IO.lift(Conversions.Cast<T>(only))));
 
     // --- [PARAMETERS]
@@ -467,16 +460,21 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 held, By, conditions.Tolerances.Absolute, TimeLimit.Map(static span => span.TotalSeconds).IfNone(0d), MultipleThreads))));
 
         internal override Option<Step<Mesh>> OnMesh(Conditions conditions)
-            => Step.Write<Mesh>(mesh => IO.lift(() => Fault.Unless(By.IsValid, RhinoReason.Invalid, By).Bind(_ => mesh.Within(Parts)).Bind(held => held
-                .Bind(part => part.ComponentIndexType switch {
+            => Step.Write<Mesh>(mesh => IO.lift(() =>
+                from valid in Fault.Unless(By.IsValid, RhinoReason.Invalid, By)
+                from held in mesh.Within(Parts)
+                from corners in Calls.Each<ComponentIndex, Seq<int>>(held, (part, index) => part.ComponentIndexType switch {
                     ComponentIndexType.MeshVertex => Seq(mesh.TopologyVertices.TopologyVertexIndex(part.Index)),
                     ComponentIndexType.MeshTopologyVertex => Seq(part.Index),
-                    ComponentIndexType.MeshTopologyEdge => mesh.TopologyEdges.GetTopologyVertices(part.Index) is var ends ? Seq(ends.I, ends.J) : [],
+                    ComponentIndexType.MeshTopologyEdge => toSeq(mesh.TopologyEdges.GetTopologyVertices(part.Index)),
                     ComponentIndexType.MeshFace => toSeq(mesh.TopologyVertices.IndicesFromFace(part.Index)),
-                    _ => [],
-                }).Distinct().Bind(corner => toSeq(mesh.TopologyVertices.MeshVertexIndices(corner))).Strict()
-                .FoldM(unit, (_, at) => Fault.Unless(
-                    By * mesh.Vertices.Point3dAt(at) is var to && mesh.Vertices.SetVertex(at, to.X, to.Y, to.Z, updateNormals: true), RhinoReason.Declined, at)).As())));
+                    ComponentIndexType.MeshNgon => toSeq(mesh.Ngons[part.Index].FaceIndexList()).Bind(face => toSeq(mesh.TopologyVertices.IndicesFromFace((int)face))),
+                    _ => Fault.Of(RhinoReason.Mismatched, part, index),
+                })
+                let vertices = corners.Flatten().Distinct().Bind(corner => toSeq(mesh.TopologyVertices.MeshVertexIndices(corner))).Strict()
+                from moved in vertices.FoldM(unit, (_, at) => Fault.Unless(
+                    By * mesh.Vertices.Point3dAt(at) is var to && mesh.Vertices.SetVertex(at, to.X, to.Y, to.Z, updateNormals: true), RhinoReason.Declined, at)).As()
+                select moved));
 
         internal override Option<Func<SubDStage, IO<EditShapes>>> OnSubD
             => Some<Func<SubDStage, IO<EditShapes>>>(stage => stage.Unchanged(
@@ -795,8 +793,10 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
     // --- [STEPS]
 
     private protected Step<T> Modified<T>(Func<T, T?> change, Seq<GeometryBase> guides = default, [CallerArgumentExpression(nameof(change))] string expression = "") where T : GeometryBase
-        => new(staged => Calls.OnGeometry(guides, Calls.Of(() => change(staged), expression))
-            | @catch(static error => error.IsExceptional && RhinoResults.NotCancelled(error), error => IO.fail<T>(Fault.Of(RhinoReason.Declined, this, inner: error))), this);
+        => new(staged => Modified(Calls.OnGeometry(guides, Calls.Of(() => change(staged), expression))), this);
+
+    private protected IO<T> Modified<T>(IO<T> edit)
+        => edit | @catch(static error => error.IsExceptional && RhinoResults.NotCancelled(error), error => IO.fail<T>(Fault.Of(RhinoReason.Declined, this, inner: error)));
 
     private protected Step<T> Refused<T>(RhinoReason reason) where T : GeometryBase => Step.Then<T>(_ => IO.fail<T>(Fault.Of(reason, this)));
 
@@ -805,7 +805,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     private protected static Seq<SurfaceDirection> Along(Option<SurfaceDirection> stated) => stated.Match(static direction => Seq(direction), static () => toSeq(SurfaceDirection.Items));
 
-    private protected static Fin<Seq<int>> Named(GeometryBase subject, ComponentIndexType kind, Seq<ComponentIndex> parts)
+    internal static Fin<Seq<int>> Named(GeometryBase subject, ComponentIndexType kind, Seq<ComponentIndex> parts)
         => Calls.Each(parts, (part, at) => Fault.Unless(part.ComponentIndexType == kind, RhinoReason.Mismatched, (part, kind), at).Map(_ => part.Index)).Bind(held => subject.Within(kind, held));
 
     private static unsafe Step<T> Fitted<T, TSource>(Tolerances tolerances, rhino_fit_kind kind, Func<T, IO<TSource>> input) where T : GeometryBase where TSource : T

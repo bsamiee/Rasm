@@ -41,7 +41,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
                 None: () => slot.Holds(typeof(T)) ? Failed(slot.Repeated(typeof(T)))
                     : typeof(T).IsAssignableTo(typeof(Shapes)) ? Shaping<T>(slot, StateShape.Of<T>())
                     : Slot.Element(typeof(T)).Map(inner => inner.Read(new Carried(slot, typeof(T)))).IfNone(() => StateShape.Of<T>() switch {
-                        StateShape.Sequence { Element: var element } => element.Read(new Listed(slot, typeof(T))),
+                        StateShape.Sequence sequence => Listed(slot, sequence),
                         StateShape.Mapping map => Pairs(slot, map),
                         StateShape.Record record => Members(slot.Within(typeof(T)), record.Members),
                         StateShape.Choice => Single<T>(slot, Slot.Selected<T>(), Access.Item, static Fin<object?> (held) => held),
@@ -72,8 +72,8 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
     private sealed class Carried(Slot slot, Type carrier) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
             => PortCodec.For<T>(Side.Output).Map(codec => carrier switch {
-                var type when type == typeof(Option<T>) => Single<T>(slot, codec, Access.Item, static held => Conversions.Cast<Option<T>>(held, typeof(T))
-                    .Map(static option => option.Match(Some: static object? (value) => value, None: static () => null))),
+                var type when StateShape.Of(type) is StateShape.Maybe maybe => Single<T>(slot, codec, Access.Item, Fin<object?> (held)
+                    => held is null || carrier.IsInstanceOfType(held) ? Fin.Succ(maybe.Present(held).ValueUnsafe()) : Fault.Of(RhinoReason.Mismatched, (carrier, held.GetType()))),
                 var type when type.GetGenericTypeDefinition() == typeof(Tagged<,>) => StateShape.Of(type.GenericTypeArguments[1]).Read(new Untagging<T>(slot, codec)),
                 _ => Single<T>(slot, codec, Slot.AccessOf<T>(carrier), static Fin<object?> (value) => value),
             }).IfNone(() => Failed(slot.Missing(typeof(T))));
@@ -85,32 +85,32 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
                 .Bind(static tagged => tagged.ToPear()).Map(static object? (pear) => pear));
     }
 
-    private sealed class Listed(Slot slot, Type carrier) : IShapeReader<Outlet> {
-        public Outlet Read<T>() where T : notnull
-            => Slot.Argument(typeof(T), typeof(Fin<>)).Map(failed => StateShape.Of(failed).Read(new Failures(slot)))
-                .IfNone(() => Slot.Argument(typeof(T), typeof(Option<>)).Map(inner => StateShape.Of(inner).Read(new Items(slot, carrier, optional: true)))
-                    .IfNone(() => new Items(slot, carrier).Read<T>()));
-    }
+    private static Outlet Listed(Slot slot, StateShape.Sequence sequence)
+        => Slot.Argument(sequence.Element.Type, typeof(Fin<>)).Map(failed => StateShape.Of(failed).Read(new Failures(slot)))
+            .IfNone(() => sequence.Element.Read(new Items(slot, sequence.Type)));
 
-    private sealed class Items(Slot slot, Type carrier, bool optional = false) : IShapeReader<Outlet> {
+    private sealed class Items(Slot slot, Type carrier, Access access = Access.Twig) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
             => PortCodec.For<T>(Side.Output).Match(
-                Some: codec => Single<T>(slot, codec, Access.Twig, held => optional
-                    ? Conversions.Cast<IEnumerable<Option<T>>>(held, carrier).Map(static object? (items) => items)
-                    : Conversions.Cast<IEnumerable<T>>(held, carrier).Map(static object? (items) => items)),
-                None: () => (optional, StateShape.Of<T>()) switch {
-                    (false, StateShape.Sequence sequence) => sequence.Element.Read(new Branches(slot)),
-                    (false, StateShape.Record record) => Rows(slot, record.Members),
-                    (_, StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe)
-                        => Failed(slot.Missing(optional ? carrier : typeof(T))),
+                Some: Projected,
+                None: () => StateShape.Of<T>() switch {
+                    StateShape.Maybe maybe => maybe.Inner.Read(new OptionalItems(this)),
+                    StateShape.Sequence sequence when access is Access.Twig => sequence.Element.Read(new Items(slot, carrier, Access.Tree)),
+                    StateShape.Record record when access is Access.Twig => Rows(slot, record.Members),
+                    StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping => Failed(Missing),
                 });
-    }
 
-    private sealed class Branches(Slot slot) : IShapeReader<Outlet> {
-        public Outlet Read<T>() where T : notnull
-            => PortCodec.For<T>(Side.Output).Map(codec => Single<T>(slot, codec, Access.Tree, static held => Conversions.Cast<IEnumerable>(held, typeof(T))
-                .Map(static object? (rows) => Garden.TreeFromTwigs(rows.Cast<IEnumerable<T>>().Select(static row => Garden.TwigFromList(row))))))
-                .IfNone(() => Failed(slot.Missing(typeof(T))));
+        private sealed class OptionalItems(Items items) : IShapeReader<Outlet> {
+            public Outlet Read<T>() where T : notnull => PortCodec.For<T>(Side.Output).Map(items.Projected).IfNone(() => Failed(items.Missing));
+        }
+
+        private Error Missing => slot.Missing(carrier);
+
+        private Outlet Projected<T>(PortCodec<T> codec) where T : notnull
+            => Single<T>(slot, codec, access, held => (access is Access.Twig
+                ? PortCodec<T>.Branch(held).Map(static object (twig) => twig)
+                : Optional(held).Bind(value => PortCodec<T>.Carried(access, value)).Map(static object (tree) => tree))
+                .ToFin(Fault.Of(RhinoReason.Mismatched, carrier)).Map(static object? (data) => data));
     }
 
     private sealed class Column(Slot slot) : IShapeReader<Outlet> {
@@ -118,7 +118,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
             => PortCodec.For<T>(Side.Output).Map(codec => Single<T>(slot, codec, Access.Twig, static held => Conversions.Cast<Seq<Option<object>>>(held, typeof(T))
                 .Bind(static cells => cells.Traverse(static cell => cell.Traverse(static value => Conversions.Cast<T>(value)).As()).As())
                 .Map(static object? (items) => items))).IfNone(() => StateShape.Of<T>() is StateShape.Sequence sequence
-                    ? Celled(sequence.Element.Read(new Branches(slot)), typeof(T))
+                    ? sequence.Element.Read(new Items(slot, typeof(T), Access.Tree))
                     : Failed(slot.Missing(typeof(T))));
     }
 
@@ -173,9 +173,6 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
         return new([port], (_, value) => shape(value).Map(held => new IterationResult(at => at.Assigned(port, held)))) { Project = shape };
     }
 
-    private static Outlet Celled(Outlet branches, Type type)
-        => branches with { Solved = (environment, value) => Conversions.Cast<Seq<Option<object>>>(value, type).Bind(cells => branches.Solved(environment, cells.Somes().Strict())) };
-
     // --- [PROJECTIONS]
 
     private static Outlet Projected<T>(Seq<(Outlet Part, Func<T, object?> Value)> parts, Func<object?, Fin<T>> read)
@@ -213,11 +210,12 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
         Seq<Port> ports = variants.Map((variant, index) => Slot.Placed(variant.Ports, union
             ? new Placement.Optional(slot.Category(cases.Type)) { Hidden = false }
             : new Placement.Optional(cases.Variants[index].Name))).Bind(static row => row).Strict();
-        return new(chooser.Ports + ports, (environment, value) => Optional(value).Bind(cases.Unmarshal)
-            .Bind(row => Conversions.Present(row.Index).Bind(at => variants.At(at)).Map(variant => (Variant: variant, row.Index, row.Payload)))
-            .ToFin(Fault.Of(RhinoReason.Mismatched, (key, value?.GetType())))
-            .Bind(row => chooser.Solved(environment, row.Index)
-                .Bind(chosen => row.Variant.Solved(environment, row.Payload).Map(result => result.With(chosen.Write))))) {
+        return new(chooser.Ports + ports, (environment, value) =>
+            from row in Optional(value).Bind(cases.Unmarshal).Filter(row => row.Index >= 0 && row.Index < variants.Count)
+                .ToFin(Fault.Of(RhinoReason.Mismatched, (key, value?.GetType())))
+            from chosen in chooser.Solved(environment, row.Index)
+            from result in variants[row.Index].Solved(environment, row.Payload)
+            select result.With(chosen.Write)) {
             Errors = variants.Bind(static variant => variant.Errors).Strict(),
             HasPreview = variants.Exists(static variant => variant.HasPreview),
             Refines = variants.Exists(static variant => variant.Refines),

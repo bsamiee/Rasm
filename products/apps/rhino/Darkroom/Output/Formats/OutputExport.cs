@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
-using System.Linq.Expressions;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -64,19 +63,18 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
 
 [SmartEnum<string>]
 internal sealed partial class ExportKind {
-    public static readonly ExportKind Lut = new(nameof(Lut), static () => Under(static edit => edit.Lut), static edit => new OutputExport.Lut(edit.Lut));
-    public static readonly ExportKind StMap = new(nameof(StMap), static () => [], static _ => new OutputExport.StMap());
-    public static readonly ExportKind Legend = new(nameof(Legend), static () => Under(static edit => edit.Legend), static edit => new OutputExport.Legend(edit.Legend));
-    public static readonly ExportKind Proof = new(nameof(Proof), static () => [Property.Of(static (ExportEdit edit) => edit.Proof)], static edit => new OutputExport.Proof(edit.Proof));
+    public static readonly ExportKind Lut = new(nameof(Lut), new(static () => Under(Property.Of(static (ExportEdit edit) => edit.Lut))), static edit => new OutputExport.Lut(edit.Lut));
+    public static readonly ExportKind StMap = new(nameof(StMap), new(static () => []), static _ => new OutputExport.StMap());
+    public static readonly ExportKind Legend = new(nameof(Legend), new(static () => Under(Property.Of(static (ExportEdit edit) => edit.Legend))), static edit => new OutputExport.Legend(edit.Legend));
+    public static readonly ExportKind Proof = new(nameof(Proof), new(static () => [Property.Of(static (ExportEdit edit) => edit.Proof)]), static edit => new OutputExport.Proof(edit.Proof));
 
-    [UseDelegateFromConstructor]
-    public partial Seq<Property<ExportEdit>> Settings();
+    public Lazy<Seq<Property<ExportEdit>>> Settings { get; }
 
     [UseDelegateFromConstructor]
     public partial OutputExport Export(ExportEdit edit);
 
-    private static Seq<Property<ExportEdit>> Under<T>(Expression<Func<ExportEdit, T>> settings) where T : notnull
-        => Property.Derived<T>().Map(property => property.Under(Property.Of(settings))).Strict();
+    private static Seq<Property<ExportEdit>> Under<T>(Property<ExportEdit, T> settings) where T : notnull
+        => Property.Derived<T>().Map(property => property.Under(settings)).Strict();
 }
 
 internal sealed record ExportEdit(ExportKind Type, EffectLut Lut, LegendChoice Legend, ProofPaper Proof);
@@ -84,6 +82,7 @@ internal sealed record ExportEdit(ExportKind Type, EffectLut Lut, LegendChoice L
 internal closed record OutputExport {
     internal sealed record Lut(EffectLut Table) : OutputExport {
         internal static Lut Default { get; } = new(new EffectLut().BoundedBy(PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail()));
+        internal long EstimatedTableBytes => (long)Table.Size * Table.Size * Table.Size * 3 * 12;
     }
 
     internal sealed record StMap : OutputExport;
@@ -102,18 +101,18 @@ internal closed record OutputExport {
     internal sealed record Legend(LegendChoice Choice) : OutputExport;
     internal sealed record Proof(ProofPaper Paper) : OutputExport;
 
-    public static CommandDefinition Command { get; } = new("DarkroomExport", static run => {
+    internal static IO<Unit> Command(CommandRun run) {
         Property<ExportEdit> type = Property.Of(static (ExportEdit edit) => edit.Type);
-        Preference<ExportEdit> stored = Preference.Of(SettingsNode.Of(run.Command), type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings())),
+        Preference<ExportEdit> stored = Preference.Of(SettingsNode.Of(run.Command), type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings.Value)),
             new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice(), new ProofPaper()));
         return from held in stored.Read
                from chosen in (Prompt.Edit(Wording.Write(LocalText.Culture, "Export.Prompt"), held, static edit => edit) with {
-                   Properties = edit => type.Cons(edit.Type.Settings()),
+                   Properties = edit => type.Cons(edit.Type.Settings.Value),
                }).Ask(run.Document)
                from kept in stored.Write(chosen)
                from ran in chosen.Type.Export(chosen).Run(run.Document)
                select ran;
-    });
+    }
 
     internal NamePart Part
         => this switch {
@@ -128,15 +127,15 @@ internal closed record OutputExport {
         => this switch {
             Lut { Table.Format.Extension: var extension } => FileExtension.From(extension).ToOption(),
             StMap or Reference => Some(OutputTarget.Exr.Suffix),
-            Proof => Some(FileExtension.Create(".pdf")),
+            Proof => Some(ProofSheet.Format.Extension),
             Legend => None,
         };
 
     // --- [PLANNING]
 
-    internal bool Fits(CameraView camera, EffectChain stack, SequenceNumber moment)
+    internal bool Fits(Option<CameraView> camera, EffectChain stack, SequenceNumber moment)
         => this switch {
-            StMap => HasLensMap(camera, stack),
+            StMap => camera.Exists(view => HasLensMap(view, stack)),
             Proof => moment == SequenceNumber.MinValue,
             Lut or Reference or Legend => false,
         };
@@ -144,8 +143,10 @@ internal closed record OutputExport {
     internal long EstimatedBytes(Size extent)
         => long.CreateSaturating((Int128)extent.Width * extent.Height * (this is Proof ? 3 : 4 * sizeof(float)));
 
-    internal static Seq<Effect<LensProfile>> Lenses(EffectChain stack)
-        => toSeq(stack.Effects.OfType<Effect<LensProfile>>()).Filter(static lens => lens.Runs).Strict();
+    private static Fin<Seq<Effect<LensProfile>>> Lenses(EffectChain stack) {
+        Seq<Effect<LensProfile>> lenses = toSeq(stack.Effects.OfType<Effect<LensProfile>>()).Filter(static lens => lens.Runs).Strict();
+        return Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix.Value is 1f), RhinoReason.Unsupported, nameof(LensProfile)).Map(_ => lenses);
+    }
 
     internal static IO<CameraView> MapCamera(RhinoDoc doc)
         => from extent in RenderSize.Rendering.Read(doc)
@@ -154,8 +155,7 @@ internal closed record OutputExport {
            select sized;
 
     internal static bool HasLensMap(CameraView view, EffectChain stack)
-        => view.Lens is CameraLens.Perspective
-            && Lenses(stack).ForAll(static lens => lens.Plain && lens.Mix.Value is 1f);
+        => view.Lens is CameraLens.Perspective && Lenses(stack).IsSucc;
 
     // --- [RUNS]
 
@@ -168,7 +168,7 @@ internal closed record OutputExport {
                 from grade in IO.lift(entry.Stack(workspace.Looks, workspace.Grade.Stack))
                 from newest in KeptFrames.At(entry.Id, 0)
                 from kept in IO.lift(newest.ToFin(Fault.Of(FinishingReason.Missing, entry.Label)))
-                from written in Saved(doc, stream => KeptFrames.Reading(doc, kept, KeptSize.Print, print =>
+                from written in Saved(doc, stream => KeptFrames.Reading(doc, kept, print =>
                     Encoded(print, grade, stream, entry.Print, entry.Caption(workspace.Looks, workspace.Grade.ActiveLook, workspace.Grade.Stack))))
                 select written,
             Lut or StMap or Reference => Saved(doc, stream => Encoded(doc, stack, stream, report: Some<Func<Seq<string>, IO<Unit>>>(
@@ -235,8 +235,7 @@ internal closed record OutputExport {
     internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent, Option<Rectangle> window = default)
         => from projection in IO.lift(view.Imaging.Bind(static camera =>
                camera.Rectilinear.ToFin(Fault.Of(FinishingReason.Missing, nameof(LensProjection.Rectilinear)))))
-           let lenses = Lenses(stack)
-           from valid in IO.lift(Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix.Value is 1f), RhinoReason.Unsupported, nameof(LensProfile)))
+           from lenses in IO.lift(Lenses(stack))
            let region = window.IfNone(() => new Rectangle(System.Drawing.Point.Empty, view.Pixels))
            from inside in IO.lift(view.Cropped(region))
            from native in IO.lift(PixelExtent.Validated(region.Width, region.Height))

@@ -11,7 +11,7 @@ namespace Rasm.Imaging.Benchmarks.Analysis;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Analysis", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Analysis", BenchHost.ProcessCounters)]
 public class AppearanceSearchBenchmarks {
     private PixelFrame? _photo;
     private PictureRegion? _region;

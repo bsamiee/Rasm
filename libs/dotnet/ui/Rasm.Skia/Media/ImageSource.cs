@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reactive.Disposables;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Values;
+using Rasm.Skia.Layout;
 using Rasm.Skia.Rendering;
 using SkiaSharp;
 
@@ -31,8 +32,10 @@ public sealed record ImageRules {
 
     public SKSize NaturalSize(SKSizeI sourcePixels) => Points(Framed(sourcePixels).Window.Size);
 
-    public SKRect Fitted(SKRect bounds, SKSizeI sourcePixels) {
-        (SKRect window, SKRect visible) = Framed(sourcePixels);
+    public SKRect Fitted(SKRect bounds, SKSizeI sourcePixels) => Placed(bounds, Framed(sourcePixels));
+
+    internal SKRect Placed(SKRect bounds, (SKRect Window, SKRect Visible) framing) {
+        (SKRect window, SKRect visible) = framing;
         SKRect placed = Placed(bounds, Points(window.Size));
         return window == visible ? placed : Drawable(ImageFit.Mapping(window, placed).MapRect(visible));
     }
@@ -46,11 +49,17 @@ public sealed record ImageRules {
         float Y(double edge) => (float)(edge * decoded.Height / sourcePixels.Height);
     }
 
-    internal (SKRect Window, SKRect Visible) Framed(SKSizeI sourcePixels) {
+    internal (SKRect Window, SKRect Visible) Framed(SKSizeI sourcePixels, Option<SKRect> registration = default) {
         SKRect full = SKRect.Create(sourcePixels);
         SKRect window = Source.IfNone(full);
         SKRect visible = SKRect.Intersect(window, full);
-        return FinitePositive(window.Size) && FinitePositive(visible.Size) ? (window, visible) : default;
+        SKRect crop = registration.ToNullable() switch {
+            null => window,
+            SKRect region when region == ImageFit.Unit => visible,
+            SKRect region => ImageFit.Mapping(ImageFit.Unit, visible).MapRect(region),
+        };
+        return FinitePositive(visible.Size) && FinitePositive(window.Size) && FinitePositive(crop.Size)
+            ? (crop, crop == window || crop == visible ? visible : SKRect.Intersect(crop, visible)) : default;
     }
 
     internal SKSize Points(SKSize pixels) {
@@ -66,15 +75,19 @@ public sealed record ImageRules {
 
     // --- [PIXELS]
 
-    public SKSizeI ResolvePixels(SKSize targetPoints, float scale, Option<SKSizeI> sourcePixels = default) {
-        SKSize target = Footprint.IfNone(targetPoints);
+    public SKSizeI ResolvePixels(SKSize targetPoints, float scale, Option<SKSizeI> sourcePixels = default)
+        => ResolvePixels(Footprint.IfNone(targetPoints), scale, sourcePixels, ImageFit.Unit.Size, None);
+
+    internal SKSizeI ResolvePixels(SKSize target, float scale, Option<SKSizeI> sourcePixels, SKSize magnification, Option<SKRect> registration) {
         Option<SKSizeI> source = sourcePixels.Filter(FootprintPolicy.Positive) || FootprintPolicy.IntrinsicLimit;
-        (double width, double height) = source.Map(pixels => {
-            SKSize window = Framed(pixels).Window.Size;
-            SKSize placed = Placed(SKRect.Create(target), Points(window)).Size;
-            return ((double)placed.Width * pixels.Width / window.Width, (double)placed.Height * pixels.Height / window.Height);
-        }).IfNone((target.Width, target.Height));
-        return FootprintPolicy.Rasterized(width, height, scale, source);
+        SKRect relative = registration.IfNone(ImageFit.Unit);
+        (SKRect window, SKRect visible) = source.ToNullable() is SKSizeI pixels ? Framed(pixels, registration) : (relative, SKRect.Intersect(relative, ImageFit.Unit));
+        SKSizeI full = source.IfNone(new SKSizeI(1, 1));
+        SKSize size = source.IsSome ? Placed(SKRect.Create(target), Points(window.Size)).Size : target;
+        return FinitePositive(visible.Size)
+            ? FootprintPolicy.Rasterized((double)size.Width * magnification.Width * full.Width / window.Width,
+                (double)size.Height * magnification.Height * full.Height / window.Height, scale, source)
+            : SKSizeI.Empty;
     }
 
     public SKSize LogicalFootprint(SKSize targetPoints, float scale, Option<SKSizeI> sourcePixels = default) {
@@ -107,7 +120,7 @@ public sealed record FootprintPolicy {
     public FootprintPolicy ConstrainedBy(SKSizeI budget) => Positive(budget) ? this with { Budget = Capped(budget, Budget) } : this;
 
     internal SKSizeI Rasterized(double width, double height, float scale, Option<SKSizeI> source) {
-        SKSizeI limit = Seq(source, IntrinsicLimit, Budget).Fold(new SKSizeI(int.MaxValue, int.MaxValue), Capped);
+        SKSizeI limit = Capped(Capped(source.IfNone(new SKSizeI(int.MaxValue, int.MaxValue)), IntrinsicLimit), Budget);
         double major = double.Max(width, height);
         double pixels = major * DeviceScale(scale) * (float)Detail.IfNone(Factor.Unit);
         double requested = Step.Filter(static step => step > 0u).Map(step => Tier(pixels, step)).IfNone(pixels);
@@ -134,12 +147,20 @@ public sealed record FootprintPolicy {
 }
 
 public sealed record ImageFit(Func<SKRect, SKSize, SKRect> Fitted) {
+    internal static SKRect Unit { get; } = SKRect.Create(1f, 1f);
     public static readonly ImageFit Stretch = new(static (content, _) => content);
     public static readonly ImageFit Contain = Guarded(static (content, natural) => content.AspectFit(natural));
     public static readonly ImageFit Cover = Guarded(static (content, natural) => content.AspectFill(natural));
     public static readonly ImageFit None = Guarded(Centered);
     public static readonly ImageFit ScaleDown = Guarded(static (content, natural)
         => natural.Width <= content.Width && natural.Height <= content.Height ? Centered(content, natural) : content.AspectFit(natural));
+
+    public static ImageFit Along(PhysicalAxis axis, Option<Fraction> alignment = default)
+        => Guarded((content, natural) => {
+            PhysicalAxis cross = axis.Cross;
+            float extent = (float)((double)axis.Of(content.Size) * cross.Of(natural) / axis.Of(natural));
+            return cross.Spanned(content, float.FusedMultiplyAdd(cross.Of(content.Size) - extent, alignment.IfNone(Fraction.Half), cross.Of(content.Location)), extent);
+        });
 
     internal static SKMatrix Mapping(SKRect from, SKRect to) {
         (float x, float left) = Axis(from.Left, from.Right, to.Left, to.Right);
@@ -230,7 +251,7 @@ public closed record ImageSource : IDisposable {
         Lease = _ownership;
     }
 
-    internal Option<IDisposable> Leased() => _ownership.GetDisposable() is var lease && !ReferenceEquals(lease, Disposable.Empty) ? Some(lease) : None;
+    internal Fin<IDisposable> Leased() => _ownership.GetDisposable() is var lease && !ReferenceEquals(lease, Disposable.Empty) ? Fin.Succ(lease) : Fault.Of(SkiaReason.Unreadable, Info);
 
     public virtual bool Equals([NotNullWhen(true)] ImageSource? other) => ReferenceEquals(_ownership, other?._ownership);
     public override int GetHashCode() => RuntimeHelpers.GetHashCode(_ownership);
@@ -250,6 +271,6 @@ public closed record ImageSource : IDisposable {
 
 public static class ImageSources {
     extension<T>(T source) where T : ImageSource {
-        public Option<T> Retain() => source.Leased().Map(lease => source with { Lease = lease });
+        public Option<T> Retain() => source.Leased().ToOption().Map(lease => source with { Lease = lease });
     }
 }

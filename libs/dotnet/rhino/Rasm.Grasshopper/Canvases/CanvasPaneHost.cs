@@ -6,6 +6,7 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Interactions;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -27,24 +28,26 @@ internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document
     private static readonly Key s_region = new Key.Named(nameof(Canvas));
 
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
-    private readonly Ref<Option<Owned<Unit>>> _motion = Ref(Option<Owned<Unit>>.None);
     private readonly Ref<Option<Stage>> _staged = Ref(Option<Stage>.None);
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
 
     private bool OwnsDocument => ReferenceEquals(canvas.Document, document);
-    private bool Interacting => canvas.FocusObject is PanInteraction or ZoomInteraction;
-    private bool Moving => _motion.Value.IsSome || Interacting;
+    private Responses? Interaction => canvas.FocusObject is (PanInteraction or ZoomInteraction) and { Responder: var responder } ? responder : null;
+    private Attachment<Responses> Gesture => field ??= new(responder =>
+        HostEvent.Of(handler => responder.LostFocus += handler, handler => responder.LostFocus -= handler).Within(_ => Settled, Delivery.Posted));
+    private IO<Unit> Settled => IO.lift(() => Interaction).Bind(active =>
+        Gesture.Set(active) >> when(active is null, Stage.Bind(Answered)).As()).Scoped(Some(_scope));
 
     // --- [OPENING]
 
     internal static IO<Unit> Opened<TState>(Canvas canvas, Document document, Interface<TState> declaration, StateSource<TState> state, TimeProvider clock,
         Func<Document, HashMap<Key, Guid>> targets, Option<Key> layoutKey) where TState : notnull
         => from control in Scopes.Acquired(IO.lift(() => new InterfaceControl(clock)))
-           from fonts in Scopes.Acquired(IO.lift(CanvasAppearance.Typography))
+           from fonts in CanvasAppearance.Fonts
            from host in Scopes.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, document, targets, fonts)))
            from covered in host.Cover
            from layout in IO.lift(() => Layout(Pinned(declaration.InitialLayout), layoutKey))
-           from session in Scopes.Acquired(declaration.Open(host, Bound(canvas, document, state), clock, layout))
+           from session in Scopes.Acquired(declaration.Open(host, host.Bound(state), clock, layout))
            from watched in host.Watch
            select unit;
 
@@ -56,10 +59,11 @@ internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document
 
     private static SessionLayout Pinned(SessionLayout layout) => layout with { Panel = PanelState.Undocked };
 
-    private static StateSource<TState> Bound<TState>(Canvas canvas, Document document, StateSource<TState> source) where TState : notnull {
-        IO<Unit> active = IO.lift(() => Fault.Unless(ReferenceEquals(canvas.Document, document), RhinoReason.Mismatched, document.Identity));
+    private StateSource<TState> Bound<TState>(StateSource<TState> source) where TState : notnull {
+        IO<Unit> active = IO.lift(() => Fault.Unless(OwnsDocument, RhinoReason.Mismatched, document.Identity));
         return source with {
             Targets = (active >> source.Targets).OnMainThread,
+            Locked = (active >> source.Locked).OnMainThread,
             Write = commit => (active >> source.Write(commit)).OnMainThread,
             Accept = (active >> source.Accept).OnMainThread,
         };
@@ -75,12 +79,12 @@ internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document
 
     private Stage Staged(Stage measured) {
         IMatrix projection = canvas.ContentToControl;
-        Option<ToneField> beneath = CanvasAppearance.Beneath(canvas.Skin);
+        ToneField beneath = CanvasAppearance.Beneath(canvas.Skin);
         Option<StageRegion> viewport = measured.Regions.Find(static region => region.Key == s_region);
         bool shown = OwnsDocument && canvas.Visible && canvas.ParentWindow is not { Visible: false } and not { WindowState: WindowState.Minimized };
         return measured with {
             Phase = shown ? measured.Phase : StagePhase.Hidden,
-            Moving = shown && Moving,
+            Moving = shown && (measured.Moving || Interaction is not null),
             Targets = shown ? viewport.Map(region => toHashMap(targets(document).AsIterable().Choose(row =>
                 from item in Optional(document.Objects.Find(row.Value))
                 let control = projection.TransformPoint(item.Attributes.Pivot)
@@ -93,24 +97,22 @@ internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => { _answer = answer; });
 
-    internal IO<Unit> Watch
+    private IO<Unit> Watch
         => from forwarded in docked.Listen(signal => signal switch {
             Stage measured => IO.lift(() => Staged(measured)).Bind(Answered).Map(static _ => false),
-            HostAppearance platform => OwnsDocument ? _answer(Appeared(platform)) : IO.pure(value: false),
-            InputEvent or NodaTime.Duration or Option<Spot> or null => OwnsDocument ? _answer(signal) : IO.pure(value: false),
+            _ when !OwnsDocument => IO.pure(value: false),
+            HostAppearance platform => _answer(Appeared(platform)),
+            InputEvent or NodaTime.Duration or Option<Spot> or null => _answer(signal),
         })
            let restage = Stage.Bind(Answered)
-           let settle = IO.lift(() => Interacting).Bind(held => unless(held, Scopes.Clear(_motion)
-               >> IO.lift(() => _staged.Value.Exists(stage => stage.Moving != Moving)).Bind(changed => when(changed, restage).As())).As())
-           let moved = IO.lift(() => _motion.Value.IsNone)
-               .Bind(resting => when(resting, Scopes.Replace(_motion, MainLoop.Idle.Within(_ => settle)).Scoped(Some(_scope))).As()) >> restage
+           let projection = HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler, handler => canvas.ProjectionChanged -= handler).Shared()
            from watched in (
                from appeared in CanvasAppearance.Watch(canvas).Within(_ => when(OwnsDocument,
                    Appearance.Bind(appearance => _answer(appearance)).Map(unit) >> restage).As())
-               from modified in CanvasOperations.ModelChanged(canvas, document).Signal(perTurn: true).Within(_ => restage)
-               from settled in Scopes.Released(Scopes.Clear(_motion))
-               from projected in HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler, handler => canvas.ProjectionChanged -= handler)
-                   .Within(_ => moved)
+               from modified in CanvasOperations.Changed(canvas, document).Within(_ => when(OwnsDocument, restage).As())
+               from projected in projection.Within(_ => docked.Stage.Map(stage => Staged(stage with { Moving = true })).Bind(Answered))
+               from settled in projection.Signal(perTurn: true).Within(_ => Settled)
+               from held in Gesture.Set(Interaction)
                from resized in when(OperatingSystem.IsWindows(), Resized).As()
                select unit).Scoped(Some(_scope))
            from measured in restage
@@ -118,14 +120,14 @@ internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document
 
     private IO<Unit> Answered(Stage next)
         => when(OwnsDocument && _staged.Value != Some(next),
-            _staged.Exchange(_ => Some(next)).Bind(last => _answer(next).Map(unit)
-                .Catch(error => _staged.Exchange(current => current == Some(next) ? last : current).Map(unit) >> IO.fail<Unit>(error)).As())).As();
+            _staged.Exchange(_ => Some(next)).Bind(last => Scopes.Restoring(_answer(next).Map(unit),
+                _staged.Exchange(current => current == Some(next) ? last : current).Map(unit)))).As();
 
     private IO<Unit> Resized
         => (HostEvent.Of<EventArgs>(handler => canvas.SizeChanged += handler, handler => canvas.SizeChanged -= handler).Signal()
             + HostEvent.Of<EventArgs>(handler => canvas.Shown += handler, handler => canvas.Shown -= handler).Signal()).Signal(perTurn: true).Within(_ => Cover);
 
-    public IO<Unit> Cover
+    private IO<Unit> Cover
         => IO.lift(() => OperatingSystem.IsWindows()
             ? Conversions.Required(canvas.ParentWindow, subject: nameof(canvas.ParentWindow)).Map(editor => new CoveredView(s_region, editor.NativeHandle) {
                 Part = Placed(editor.RectangleFromScreen(canvas.RectangleToScreen(new RectangleF(canvas.Size)))),

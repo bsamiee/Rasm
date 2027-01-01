@@ -28,12 +28,10 @@ public static class ComponentIcons {
                 (_, { } svg) => Svg(svg.ReadToEnd()).Map(static IIcon (icon) => icon).MapFail(error => Fault.Of(RhinoReason.Invalid, resource, inner: error)),
                 (var stream, null) => Optional(AbstractIcon.FromStream(stream)).ToFin(Fault.Of(RhinoReason.Invalid, resource)),
             };
-        }).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Invalid, resource, inner: error));
+        }).Run().MapFail(error => error.IsExceptional ? Fault.Of(RhinoReason.Invalid, resource, inner: error) : error);
 
     public static Fin<VectorIcon> Svg(string xml)
-        => Fault.Unless(!string.IsNullOrWhiteSpace(xml), RhinoReason.Invalid, nameof(xml))
-            .Bind(_ => Try.lift(() => SvgIcon.FromXml(xml)).Run().MapFail(static error => Fault.Of(RhinoReason.Invalid, nameof(Svg), inner: error)));
+        => Try.lift(() => SvgIcon.FromXml(xml)).Run().MapFail(static error => Fault.Of(RhinoReason.Invalid, nameof(Svg), inner: error));
 
     internal static Option<IIcon> Conventional(Assembly assembly, string name)
         => Seq($"{name}.ghicon", $"{name}.svg").Bind(file => $"grasshopper/{file}".Cons(Optional(Folders.TryFindResourceUri(assembly, file)).ToSeq()))

@@ -7,7 +7,6 @@ using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Panels;
-using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
@@ -33,7 +32,7 @@ internal static class StateEditor {
     internal const string Built = "As built";
 
     private static Fin<StudioState> Against(StudioState state, MaterialDesign design, string name)
-        => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(finish => state.With(bench =>
+        => state.RequiredFinish.Map(finish => state.With(bench =>
             bench.Comparing(new Subject.Draft(Guid.Empty, finish with { Design = design }, Some($"{state.Title}, {name}")), leads: true)));
 
     // --- [LIBRARY]
@@ -60,20 +59,17 @@ internal static class StateEditor {
             Name = "Values", Shown = static state => Moved(state).IsSome,
         },
         new Group<StudioState>(
-            StudioTools.Note("Kept", static state => Kept(state).Map(static _ => "Another version of the library formed the maps of this material. They stay as they are.")),
-            Row.Run<StudioState>("Form Again", static state => Kept(state).Map(static material => material.Renew).ToFin(Fault.Of(RhinoReason.Missing, nameof(DesignMaterial)))) with {
+            StudioTools.Note("Kept", static state => Conversions.Present(state.Held.NeedsRenewal, "Another version of the library formed the maps of this material. They stay as they are.")),
+            Row.Run<StudioState>("Form Again", static state => state.Stored.ToFin(Fault.Of(RhinoReason.Missing, nameof(DesignMaterial))).Map(entry => entry.Design(state.Document).Bind(static material => material.Renew))) with {
                 Help = "Form the material with the version you have now, on every wall that wears it. The look can change a little, and undo does not bring the old maps back.",
             }) {
-            Name = "Maps", Shown = static state => Kept(state).IsSome,
+            Name = "Maps", Shown = static state => state.Held.NeedsRenewal,
         }) {
         Name = nameof(Library),
-        Shown = static state => Moved(state).IsSome || Kept(state).IsSome,
+        Shown = static state => Moved(state).IsSome || state.Held.NeedsRenewal,
     };
 
     private static Option<(MaterialDesign Today, int Count)> Moved(StudioState state) => state.Finish.Bind(static finish => s_moved(finish.Design));
-
-    private static Option<DesignMaterial> Kept(StudioState state)
-        => state.Stored.Bind(entry => Contents.Live<DesignMaterial>(state.Document, entry.Id)).Filter(static material => material.IsFromAnotherVersion);
 
     // --- [STATES]
 
@@ -92,7 +88,7 @@ internal static class StateEditor {
         },
         Row.Choose<StudioState, Option<string>>("Compare with",
             static state => state.Finish.ToSeq().Bind(static finish => Option<string>.None.Cons(finish.Design.States.Map(static held => Some(held.Name))).Filter(held => held != finish.Design.State)),
-            static (state, other) => from finish in state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
+            static (state, other) => from finish in state.RequiredFinish
                                      from design in other.Match(Some: finish.Design.In, None: () => finish.Design.Whole())
                                      from compared in Against(state, design, other.IfNone(Built))
                                      select compared) with {

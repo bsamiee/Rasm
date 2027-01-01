@@ -288,18 +288,16 @@ public closed record Healing : IEffect<Healing> {
            select filled.Map(EffectResult (repair) => new Picture.Filtered(input, repair));
 
     private RepairFilter Around(Picture place, EffectContext context)
-        => new(new Picture.Positional(place, new PositionalOperation.Channels(place, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputRed))) {
+        => new(place.WithAlpha(place, ChannelSource.InputRed)) {
             Stage = Stage, Widest = (Widest.Map(across => across.Pixels(context.Canvas)) || Holes.Across(context)).Map(static across => (float)across), Origin = context.Origin, Grain = Grain, Noise = Known,
         };
 
     private Fin<(Picture Open, Picture Closed)> Lent(Picture light, EffectContext context)
         => Holes.Plane(light, context).Map(place => (
-            Open: place.Fold(light, static (whole, plane) => new Picture.Positional(whole, new PositionalOperation.Channels(
-                new Picture.Masked(whole, [
-                    new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Red, 0f, 1f / byte.MaxValue), Some(plane), Inverted: true),
-                    new Mask(MaskOperation.Multiply, MaskKey.Alpha, None, Inverted: false),
-                ]),
-                ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceRed))),
+            Open: place.Fold(light, static (whole, plane) => whole.WithAlpha(new Picture.Masked(whole, [
+                new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Red, 0f, 1f / byte.MaxValue), Some(plane), Inverted: true),
+                new Mask(MaskOperation.Multiply, MaskKey.Alpha, None, Inverted: false),
+            ]), ChannelSource.SourceRed)),
             Closed: place.Fold(light, (whole, plane) => new Picture.Filtered(whole, Around(plane, context)))));
 
     private Fin<RepairFilter> Filled(Picture input, Picture place, Option<Picture> allowed, EffectContext context) {
@@ -334,6 +332,8 @@ public sealed record DefectSearch(float Threshold, Gamut Working) : ImageFilter 
     public float Bright { get; init; } = 1f;
     public float Growth { get; init; } = 2f;
     public Option<Picture> Kept { get; init; }
+
+    internal double Across => 2d * (Spots + Growth);
 }
 
 public sealed record RepairFilter(Picture Holes) : ImageFilter {
@@ -370,9 +370,9 @@ public sealed record PatchSearch(float Reach) {
 
 [SmartEnum<string>]
 public sealed partial class RepairStage {
-    public static readonly RepairStage Light = new("light");
-    public static readonly RepairStage Photons = new("photons");
-    public static readonly RepairStage Density = new("density");
+    public static readonly RepairStage Light = new(Preset.Key());
+    public static readonly RepairStage Photons = new(Preset.Key());
+    public static readonly RepairStage Density = new(Preset.Key());
 }
 
 [SmartEnum]
@@ -508,9 +508,8 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from image in Backdrop.Traverse(context.Image).As()
            from color in Color.Traverse(held => context.Table([held])).As()
-           let grounds = color.Map(Picture (texel) => new Picture.Filtered(new Picture.Positional(texel, new PositionalOperation.AlphaConversion(AlphaConvention.Associated)), new ImageFilter.Scale(context.Extent, Resampling.Nearest))).ToSeq()
-               + image.Map(frame => new PictureSequence(frame.Extent, 1d, _ => Picture.Of(frame, context.Encoding)).Covering(0, context.Extent)).ToSeq()
-           let scene = grounds.Head.Map(ground => grounds.Tail.Fold(ground, static (below, layer) => BlendingMode.Normal.Composite(below, layer, 1f, [])))
+           let ground = color.Map(Picture (texel) => new Picture.Filtered(new Picture.Positional(texel, new PositionalOperation.AlphaConversion(AlphaConvention.Associated)), new ImageFilter.Scale(context.Extent, Resampling.Nearest)))
+           let scene = image.Map(frame => ground.Fold(Picture.Of(frame, context.Encoding).Covering(frame.Extent, context.Extent), static (layer, below) => BlendingMode.Normal.Composite(below, layer, 1f, []))) || ground
            from shown in context.Playback.Filter(_ => Steady).Match(
                Some: shot => Streamed(input, shot.Rate, context).Bind(found => found.Traverse(frame => Shown(input, frame.Settings, parts => context.Generated(frame with { Settings = parts }), scene, context)).As()),
                None: () => Still(input, scene, context))
@@ -534,22 +533,16 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
                None: () => lit.IfNone(() => drawn(settings)));
 
     private Fin<Option<PartedFrame>> Streamed(Picture input, double rate, EffectContext context)
-        => StreamFrame.Keys(context, [], context.Number + 1, number => NodaTime.Duration.FromSeconds(number / rate))
-            .Bind(keys => Framed(context.Number, (input, rate, keys), context));
-
-    private Fin<Option<PartedFrame>> Framed(int number, (Picture Input, double Rate, Seq<UInt128> Keys) shot, EffectContext context)
-        => from held in context.Ahead(number, None).BindFail(error => number == context.Number ? (State: this, shot.Input, Context: context) : error)
-           from settings in ((Cutout)held.State).Parted(held.Input, held.Context)
-           from before in context.Neighbor(number - 1)
-           select settings.Map(parted => new PartedFrame(parted, held.Input) {
-               Number = number,
-               Key = shot.Keys[number],
-               Earlier = earlier => Framed(earlier, shot, context).Bind(found => found.ToFin(Fault.Of(ImagingReason.Missing, (nameof(Matte), earlier))))
-                   .Map(StreamFrame (frame) => frame with { Settings = frame.Settings with { Part = ForegroundPart.Coverage }, Passing = Some(PixelExtent.Single) }),
-               Time = NodaTime.Duration.FromSeconds(number / shot.Rate),
-               Interval = Some(NodaTime.Duration.FromSeconds(1d / shot.Rate)),
-               Motion = before.Map(earlier => (held.Context.Motion(held.Input, earlier.Input), ShadingTypes.shading_motion_field_displacement((float)(-1d / shot.Rate)))),
-           });
+        => StreamFrame.Keyed<Option<PartedFrame>>(context, [], context.Number, rate, (at, earlier) =>
+            from held in context.Ahead(at.Number, None).BindFail(error => at.Number == context.Number ? (State: this, Input: input, Context: context) : error)
+            from settings in ((Cutout)held.State).Parted(held.Input, held.Context)
+            from before in context.Neighbor(at.Number - 1)
+            select settings.Map(parted => new PartedFrame(parted, held.Input) {
+                Number = at.Number, Key = at.Key, Time = at.Time, Interval = Some(NodaTime.Duration.FromSeconds(1d / rate)),
+                Earlier = index => earlier(index).Bind(found => found.ToFin(Fault.Of(ImagingReason.Missing, (nameof(Matte), index))))
+                    .Map(StreamFrame (frame) => frame with { Settings = frame.Settings with { Part = ForegroundPart.Coverage }, Passing = Some(PixelExtent.Single) }),
+                Motion = before.Map(previous => (held.Context.Motion(held.Input, previous.Input), ShadingTypes.shading_motion_field_displacement((float)(-1d / rate)))),
+            }));
 }
 
 public sealed record ForegroundFilter(Picture Matte, Foreground Edge) : ImageFilter {

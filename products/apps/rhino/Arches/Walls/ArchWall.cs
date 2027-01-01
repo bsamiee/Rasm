@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Units;
 using Rhino.DocObjects;
+using SuperLinq;
 
 namespace Arches.Walls;
 
@@ -19,12 +20,10 @@ internal sealed record ArchWall(double Top, double Depth) {
     private readonly record struct Leaf(Line Axis, Interval Depth, Interval Clearance);
     private readonly record struct Contact(Point3d Anchor, Seq<Leaf> Material);
 
-    private static readonly DictionaryCodec<Seq<Placed<double>>> s_courses = DictionaryCodec.Placed<double>("WallCourses", version: 1);
-
     private static readonly ICache<(uint Object, Arch Arch, Tolerances Tolerances), Option<ArchWall>> s_fits =
         new ConcurrentLruBuilder<(uint Object, Arch Arch, Tolerances Tolerances), Option<ArchWall>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
-    internal Seq<Placed<double>> Courses { get; init; }
+    internal Seq<Placed<WallCourses>> Courses { get; init; }
     public Option<double> CrestElevation { get; init; }
     public Seq<(double Across, double CrestElevation, double Depth)> Stations { get; init; }
     public Seq<Option<ArchWall>> Bays { get; init; }
@@ -69,19 +68,23 @@ internal sealed record ArchWall(double Top, double Depth) {
                ? Crossing(wall, new Line(face.PointAt(inset(box.Center.X), inset(box.Center.Y)), face.Normal), new Interval(box.Min.Z, box.Max.Z), tolerances)
                    .Map(static span => span.Length)
                : None)
-           select (new ObjectRevision(hit.Object.Id, hit.Object.RuntimeSerialNumber), depth);
+           select (ObjectRevision.Of(hit.Object), depth);
 
     public static Option<FaceHit> Facing(RhinoObject wall, Point3d near)
-        => Read(wall, solid => toSeq(solid.Brep.Faces).Choose(static face => face.TryGetPlane(out Rhino.Geometry.Plane plane) && double.Abs(plane.ZAxis.Z) <= Rhino.RhinoMath.SqrtEpsilon
-                    ? Some((Index: face.ComponentIndex(), Plane: face.OrientationIsReversed ? new Rhino.Geometry.Plane(plane.Origin, plane.YAxis, plane.XAxis) : plane, Size: face.GetBoundingBox(plane).Diagonal))
-                    : None)
-                .OrderBy(row => double.Round(double.Abs(row.Plane.DistanceTo(near)), 6, MidpointRounding.ToEven)).ThenByDescending(static row => row.Size.X * row.Size.Y).AsIterable().Head)
-            .Map(row => {
-                Rhino.Geometry.Plane placed = row.Plane with { Origin = row.Plane.ClosestPoint(near) };
-                return new FaceHit(wall, row.Index, placed) { Plane = placed };
+        => Units(wall).Bind(tolerances => Read(wall, solid => {
+            Seq<(BrepFace Face, Rhino.Geometry.Plane Plane, double Distance)> faces = toSeq(solid.Brep.Faces).Choose(face =>
+                face.TryGetPlane(out Rhino.Geometry.Plane plane, tolerances.Absolute) && plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis, tolerances.Angle)
+                    ? Closest.Distance(face, near).ToOption().Map(distance => (face, plane, distance)) : None).Strict();
+            double limit = faces.Map(static row => row.Distance).Min(double.PositiveInfinity) + tolerances.Absolute;
+            return toSeq(faces.Filter(row => row.Distance <= limit).MaxByWithTies(static row => {
+                Vector3d size = row.Face.GetBoundingBox(row.Plane).Diagonal;
+                return size.X * size.Y;
+            })).Head.Map(row => {
+                Point3d at = row.Plane.ClosestPoint(near);
+                Rhino.Geometry.Plane placed = row.Face.OrientationIsReversed ? new(at, row.Plane.YAxis, row.Plane.XAxis) : row.Plane with { Origin = at };
+                return new FaceHit(wall, row.Face.ComponentIndex(), placed) { Plane = placed };
             });
-
-    internal static Seq<Placed<double>> CoursesOf(RhinoObject wall) => s_courses.Read(wall).ToOption().Flatten().IfNone([]);
+        }));
 
     private static Option<Tolerances> Units(RhinoObject found)
         => Optional(found.Document).Bind(static doc => Tolerances.Validated(
@@ -100,7 +103,7 @@ internal sealed record ArchWall(double Top, double Depth) {
         => Units(source).Bind(tolerances => s_fits.GetOrAdd(
             (source.RuntimeSerialNumber, arch with { Wall = None, Walls = [] }, tolerances),
             key => Read(source, wall => Around(wall, key.Arch, key.Tolerances))))
-            .Map(wall => wall with { Courses = CoursesOf(source) });
+            .Map(wall => wall with { Courses = source.Placements<WallCourses>().IfFail([]) });
 
     internal static Option<ArchWall> Around(GeometryBase wall, Arch arch, Tolerances tolerances) => Read(wall, solid => Around(solid, arch, tolerances));
 
@@ -113,9 +116,8 @@ internal sealed record ArchWall(double Top, double Depth) {
            select depths.Choose(identity).Strict();
 
     private static Option<ArchWall> Around(Interior.Solid wall, Arch arch, Tolerances tolerances) {
-        Seq<Option<ArchWall>> bays = arch.Bays.ToOption()
-            .Map(arches => arches.Map(bay => Contacts(wall, bay, tolerances).ToOption()
-                .Bind(contacts => Measured(wall, bay, tolerances, contacts))).Strict()).IfNone([]);
+        Seq<Option<ArchWall>> bays = arch.Stood.Map(bay => Contacts(wall, bay, tolerances).ToOption()
+            .Bind(contacts => Measured(wall, bay, tolerances, contacts))).Strict();
         return bays.Choose(identity).Head.Map(first => bays is [_] ? first : first with { Bays = bays });
     }
 
@@ -132,8 +134,11 @@ internal sealed record ArchWall(double Top, double Depth) {
 
     private static Fin<Seq<Contact>> Samples(Interior.Solid wall, Arch bay, BoundingBox bound, Interval depths, Tolerances tolerances) {
         Rhino.Geometry.Plane frame = bay.Facing;
+        Func<Point3d, Point3d> through = bay.AtDepth(1d);
         Seq<Complex> roof = bay.OpeningOutline;
         double inset = tolerances.Absolute / bay.Length;
+        double low = double.Max(bay.Floor, bound.Min.Y / bay.Length);
+        double lead = 2d * tolerances.Absolute;
         double left = double.Max(roof.Map(static point => point.Real).Min(double.PositiveInfinity), bound.Min.X / bay.Length);
         double right = double.Min(roof.Map(static point => point.Real).Max(double.NegativeInfinity), bound.Max.X / bay.Length);
         Seq<(Complex Start, Complex End)> edges = roof.Zip(roof.Tail, static (start, end) => (Start: start, End: end)).Strict();
@@ -144,28 +149,23 @@ internal sealed record ArchWall(double Top, double Depth) {
         return right - left > 2d * inset && roof.Exists(point => point.Imaginary * bay.Length > bound.Min.Y)
             ? toSeq(Generate.LinearSpaced(samples, left, right)
                 .Concat(spans.Bind(along => Seq(along - inset, along + inset))).Distinct().Order())
-                .Traverse(along => Leaves(wall, bay, edges, double.Clamp(along, left + inset, right - inset), bound, depths, tolerances)
+                .Traverse(along => Leaves(double.Clamp(along, left + inset, right - inset))
                     .Map(leaves => new Contact(frame.PointAt(along * bay.Length, 0d), leaves))).As()
             : Seq<Contact>();
-    }
 
-    private static Fin<Seq<Leaf>> Leaves(Interior.Solid wall, Arch bay, Seq<(Complex Start, Complex End)> edges,
-        double across, BoundingBox bound, Interval depths, Tolerances tolerances) {
-        double roof = edges.Choose(edge => (across - edge.Start.Real) / (edge.End.Real - edge.Start.Real) is >= 0d and <= 1d and var share
-            ? Some(double.Lerp(edge.Start.Imaginary, edge.End.Imaginary, share)) : None).DefaultIfEmpty(bay.Floor).Max();
-        double low = double.Max(bay.Floor, bound.Min.Y / bay.Length);
-        double high = double.Min(roof, bound.Max.Y / bay.Length);
-        return high > low
-            ? Seq(0.125d, 0.5d, 0.875d).Traverse(share => {
-                Point3d point = bay.Facing.PointAt(across * bay.Length, double.Lerp(low, high, share) * bay.Length);
-                Line axis = new(point, bay.AtDepth(1d)(point));
-                double lead = 2d * tolerances.Absolute;
+        Fin<Seq<Leaf>> Leaves(double across) {
+            double crest = edges.Choose(edge => (across - edge.Start.Real) / (edge.End.Real - edge.Start.Real) is >= 0d and <= 1d and var share
+                ? Some(double.Lerp(edge.Start.Imaginary, edge.End.Imaginary, share)) : None).DefaultIfEmpty(bay.Floor).Max();
+            double high = double.Min(crest, bound.Max.Y / bay.Length);
+            return high > low ? Seq(0.125d, 0.5d, 0.875d).Traverse(share => {
+                Point3d point = frame.PointAt(across * bay.Length, double.Lerp(low, high, share) * bay.Length);
+                Line axis = new(point, through(point));
                 return Crossings(wall, axis, depths, tolerances).Map(spans => spans.Map(static (span, index) => (Span: span, Index: index))
                     .Find(row => Touches(row.Span, tolerances.Absolute / axis.Length)).Map(row => new Leaf(axis, row.Span, new Interval(
                         row.Index > 0 ? spans[row.Index - 1].T1 + lead : depths.T0 - lead,
                         row.Index + 1 < spans.Count ? spans[row.Index + 1].T0 - lead : depths.T1 + lead))));
-            }).As().Map(static rows => rows.Somes().Strict())
-            : Seq<Leaf>();
+            }).As().Map(static rows => rows.Somes().Strict()) : Seq<Leaf>();
+        }
     }
 
     private static Fin<Option<Interval>> Through(Arch bay, Seq<Leaf> leaves, Tolerances tolerances) {
@@ -199,7 +199,7 @@ internal sealed record ArchWall(double Top, double Depth) {
         });
         Seq<(double Across, double CrestElevation, double Depth)> stations = toSeq(measurements.AsEnumerable().DistinctBy(static station => station.Across)
             .OrderBy(static station => station.Across)).Strict();
-        return toSeq(stations.Where(static station => station.Depth > 0d).OrderBy(static station => double.Abs(station.Across))).Head.Map(middle => {
+        return toSeq(stations.Where(static station => station.Depth > 0d).MinByWithTies(static station => double.Abs(station.Across))).Head.Map(middle => {
             double top = bay.Springing + (middle.CrestElevation - frame.Origin.Z) * frame.YAxis.Z;
             return new ArchWall(top, middle.Depth) { CrestElevation = Some(middle.CrestElevation), Stations = stations };
         });

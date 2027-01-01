@@ -2,8 +2,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
-using Rasm.Skia.Media;
-using SkiaSharp;
+using Rasm.Traversals;
 
 namespace Rasm.Skia.Rendering;
 
@@ -13,18 +12,16 @@ public sealed class ResourceLease : IDisposable {
     private readonly Lock _gate = new();
     private Dictionary<object, IDisposable>? _held = [with(ReferenceEqualityComparer.Instance)];
 
-    internal void Pin(IDisposable resource) => Pin(resource, resource);
+    internal T Hold<T>(Lifetime<T> lifetime) where T : class, IDisposable => Pin(lifetime.Value, lifetime);
 
-    internal void Pin(IDisposable resource, object identity) {
-        IDisposable? rejected;
+    internal T Pin<T>(T value, IDisposable? lease = null) where T : class, IDisposable {
+        IDisposable resource = lease ?? value;
         lock (_gate)
-            rejected = _held switch {
-                null => resource,
-                var held when held.TryAdd(identity, resource) || ReferenceEquals(held[identity], resource) => null,
-                _ => resource,
-            };
+            if (_held is { } held && (held.TryAdd(value, resource) || ReferenceEquals(held[value], resource)))
+                return value;
 
-        rejected?.Dispose();
+        resource.Dispose();
+        return value;
     }
 
     public void Dispose() {
@@ -38,13 +35,12 @@ public sealed class ResourceLease : IDisposable {
 
 internal sealed class DerivedCache<TOwner, TKey, TValue>(int capacity) where TOwner : class where TKey : notnull {
     private readonly ConditionalWeakTable<TOwner, FastConcurrentLru<TKey, TValue>> _held = [];
-    private readonly ConditionalWeakTable<TOwner, FastConcurrentLru<TKey, TValue>>.CreateValueCallback _create = _ => new(capacity);
 
-    internal TValue GetOrAdd(TOwner owner, TKey key, Func<TKey, TOwner, TValue> derive) => _held.GetValue(owner, _create).GetOrAdd(key, derive, owner);
+    internal TValue GetOrAdd(TOwner owner, TKey key, Func<TKey, TOwner, TValue> derive) => _held.GetOrAdd(owner, static (_, size) => new(size), capacity).GetOrAdd(key, derive, owner);
 }
 
 internal interface ICacheSlot : IDisposable {
-    public Seq<(long Touched, long Bytes, Func<bool> Evict)> Entries { get; }
+    public Seq<(long Touched, long Bytes, Func<bool> Evict)> Candidates(Int128 through);
 }
 
 public sealed record RenderCachePolicy {
@@ -77,17 +73,18 @@ internal sealed class ResourcePool : IDisposable {
         long shown = Frame;
         Volatile.Write(ref _frame, long.Max(shown, long.CreateSaturating(now.ToInt128Nanoseconds() / NodaTime.NodaConstants.NanosecondsPerTick)));
         long excess = Volatile.Read(ref _bytes) - Policy.ByteBudget;
-        Int128 idleTicks = Policy.Idle.ToInt128Nanoseconds() / NodaTime.NodaConstants.NanosecondsPerTick;
-        if (excess <= 0L && (Int128)shown - _trimmed < idleTicks)
+        Int128 idle = (Int128)shown - Policy.Idle.ToInt128Nanoseconds() / NodaTime.NodaConstants.NanosecondsPerTick;
+        if (excess <= 0L && idle < _trimmed)
             return;
 
         _trimmed = shown;
-        foreach ((long touched, long bytes, Func<bool> evict) in Slots.Bind(static slot => slot.Entries).OrderBy(static held => held.Touched)) {
-            bool idle = (Int128)shown - touched >= idleTicks;
-            if (!idle && (excess <= 0L || touched >= shown))
+        Int128 through = excess > 0L ? Int128.Max(idle, (Int128)shown - 1) : idle;
+        Seq<(long Touched, long Bytes, Func<bool> Evict)> candidates = Slots.Bind(slot => slot.Candidates(through));
+        foreach ((long touched, long bytes, Func<bool> evict) in candidates.OrderBy(static held => held.Touched)) {
+            if (touched > idle && excess <= 0L)
                 break;
 
-            if ((idle || bytes > 0L) && evict())
+            if (evict())
                 excess -= bytes;
         }
     }
@@ -96,82 +93,58 @@ internal sealed class ResourcePool : IDisposable {
 }
 
 internal sealed class ResourceCache<TKey, TValue> : ICacheSlot where TKey : notnull where TValue : notnull {
-    private sealed class Entry(TValue value, long bytes, Action release) : IDisposable {
+    private sealed class Entry(ResourceCache<TKey, TValue> cache, TValue value) : IDisposable {
         internal TValue Value { get; } = value;
-        internal long Bytes { get; } = bytes;
+        internal long Bytes { get; private set; }
         internal long Touched { get => Volatile.Read(ref field); set => Volatile.Write(ref field, value); }
 
-        public void Dispose() => release();
+        internal Scoped<Entry> Counted(TKey key) {
+            Bytes = Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>() + (cache._bytes?.Invoke(key, Value) ?? 0L);
+            cache._pool?.Charge(Bytes);
+            return new(this);
+        }
+
+        public void Dispose() {
+            cache._pool?.Charge(-Bytes);
+            cache._release?.Invoke(Value);
+        }
     }
 
     private readonly Action<TValue>? _release;
+    private readonly Func<TKey, TValue, long>? _bytes;
     private readonly ResourcePool? _pool;
     private readonly IScopedCache<TKey, Entry> _cache;
     private bool _disposed;
 
-    internal ResourceCache(Action<TValue>? release = null, ResourcePool? pool = null) {
-        (_release, _pool) = (release, pool);
+    internal ResourceCache(Action<TValue>? release = null, ResourcePool? pool = null, Func<TKey, TValue, long>? bytes = null) {
+        (_release, _pool, _bytes) = (release, pool, bytes);
         _cache = new ConcurrentLruBuilder<TKey, Entry>().WithCapacity((pool?.Policy ?? RenderCachePolicy.Default).Capacity).AsScopedCache().WithAtomicGetOrAdd().Build();
         pool?.Join(this);
     }
 
-    public Seq<(long Touched, long Bytes, Func<bool> Evict)> Entries
+    public Seq<(long Touched, long Bytes, Func<bool> Evict)> Candidates(Int128 through)
         => toSeq(_cache).Choose(held => {
             using Lifetime<Entry>? lease = held.Value.TryCreateLifetime(out Lifetime<Entry>? live) ? live : null;
-            return Optional(lease).Map(scope => {
-                Entry entry = scope.Value;
-                long touched = entry.Touched;
-                return (Touched: touched, entry.Bytes, Evict: (Func<bool>)(() => entry.Touched == touched && _cache.TryRemove(held.Key)));
-            });
-        }).Strict();
+            return lease?.Value is { Touched: var touched } entry && touched <= through
+                ? Some((Touched: touched, entry.Bytes, Evict: (Func<bool>)(() => !held.Value.IsDisposed && entry.Touched == touched && _cache.TryRemove(held.Key)))) : None;
+        });
 
-    internal TValue GetOrAdd(ResourceLease resources, TKey key, Func<TValue> make) => Hold(resources, Acquire(key, _ => Counted(make())));
-    internal Fin<TValue> GetOrAdd(ResourceLease resources, TKey key, Func<Fin<TValue>> make) => Try.lift(() => Hold(resources, Acquire(key, _ => make().Map(value => Counted(value))))).Run();
+    internal TValue GetOrAdd(ResourceLease resources, TKey key, Func<TValue> make) => resources.Hold(Acquire(key, () => make())).Value;
 
-    internal Fin<TValue> GetOrAdd<TOwner>(ResourceLease resources, TKey key, Func<TKey, Fin<TOwner>> acquire, Func<TOwner, Fin<TValue>> make)
-        where TOwner : IDisposable
-        => Try.lift(() => Hold(resources, Acquire(key, lookup =>
-            acquire(lookup).Bind(owner => Try.lift(() => make(owner)).Run().BiMap(
-                Succ: value => Counted(value, owner),
-                Fail: error => owner.Using(_ => error)))))).Run();
+    internal Fin<TValue> GetOrAdd(ResourceLease resources, TKey key, Func<Fin<TValue>> make)
+        => Try.lift(() => resources.Hold(Acquire(key, make)).Value).Run();
 
     internal Fin<TResult> Use<TResult>(TKey key, Func<Fin<TValue>> make, Func<TValue, TResult> project)
-        => Try.lift(() => Acquire(key, _ => make().Map(value => Counted(value)))).Run().Map(lease => lease.Using(held => project(held.Value.Value)));
+        => Try.lift(() => Acquire(key, make).Using(held => project(held.Value.Value))).Run();
 
-    private Entry Counted(TValue value, IDisposable? owner = null) {
-        long bytes = _pool is null ? 0L : Bytes(value);
-        _pool?.Charge(bytes);
-        return new(value, bytes, () => {
-            try {
-                _release?.Invoke(value);
-            } finally {
-                _pool?.Charge(-bytes);
-                owner?.Dispose();
-            }
-        });
-    }
-
-    private static long Bytes(TValue value) {
-        return value switch {
-            SKImage image => Pixels(image),
-            SKPicture picture => picture.ApproximateBytesUsed,
-            Decoded decoded => decoded.ApproximateBytes,
-            Option<SKImage> image => image.Map(Pixels).IfNone(0L),
-            Option<SKPicture> picture => picture.Map(static held => held.ApproximateBytesUsed).IfNone(0),
-            Option<Paint.Image> image => image.Map(static held => Pixels(held.Source)).IfNone(0L),
-            _ => 0L,
-        };
-
-        static long Pixels(SKImage image) => image.Info.BytesSize64 * (image.IsTextureBacked ? 4L : 3L) / 3L;
-    }
-
-    private Lifetime<Entry> Acquire(TKey key, Func<TKey, Fin<Entry>> make) {
+    private Lifetime<Entry> Acquire(TKey key, Func<Fin<TValue>> make) {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
         try {
-            Lifetime<Entry> lease = _cache.ScopedGetOrAdd(key, lookup => {
-                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
-                return new Scoped<Entry>(make(lookup).IfFail(static error => throw error.ToException()));
-            });
+            Lifetime<Entry> lease = _cache.ScopedGetOrAdd(key, static (lookup, state) => {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref state.Cache._disposed), state.Cache);
+                return state.Make().Map(value => new Entry(state.Cache, value))
+                    .Transferring(entry => Fin.Succ(entry.Counted(lookup))).ThrowIfFail();
+            }, (Cache: this, Make: make));
             if (_pool is not null)
                 lease.Value.Touched = _pool.Frame;
             return lease;
@@ -181,14 +154,10 @@ internal sealed class ResourceCache<TKey, TValue> : ICacheSlot where TKey : notn
         }
     }
 
-    private static TValue Hold(ResourceLease resources, Lifetime<Entry> lease) {
-        Entry entry = lease.Value;
-        resources.Pin(lease, entry);
-        return entry.Value;
-    }
-
     public void Dispose() {
-        if (!Interlocked.Exchange(ref _disposed, value: true))
-            _cache.Clear();
+        if (!Interlocked.Exchange(ref _disposed, value: true) && Try.lift(_cache.Clear).Run() is Fin<Unit>.Fail(var error)) {
+            Fin<Seq<bool>> remaining = toSeq(_cache.Keys).Strict().Traverse(key => Try.lift(() => _cache.TryRemove(key)).Run()).As();
+            throw remaining.Match(_ => error, cleanup => error + cleanup).ToException();
+        }
     }
 }

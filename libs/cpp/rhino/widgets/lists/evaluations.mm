@@ -19,6 +19,7 @@
 #include <boost/scope/scope_fail.hpp>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
@@ -37,16 +38,9 @@ using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
-
-struct Decisions {
-    decltype(Evaluation::chosen) chosen{};
-    decltype(Evaluation::taken) taken{};
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [EVALUATIONS]
 
@@ -133,12 +127,6 @@ auto evaluate_parts(const List& list, Evaluation& evaluation, const View& view, 
     return evaluation;
 }
 
-auto decisions_for(List& list, const Evaluation& evaluation, const View& view, bool different_view) -> std::optional<Decisions> {
-    const auto shown = !evaluation.complete && !evaluation.measuring && evaluation.read_level == 0U ? list.evaluation(view.serial) : std::nullopt;
-    const bool shared = shown && &*shown != &evaluation && shown->view.id == view.id && shown->view.document == view.document;
-    return shared ? std::optional{Decisions{.chosen = shown->choices(), .taken = shown->taken}} : different_view ? std::optional{Decisions{}} : std::nullopt;
-}
-
 auto interaction_in(const Interaction& shared, unsigned int viewport) -> Interaction {
     const bool hovers = shared.hovered.visible_in(viewport);
     return {
@@ -151,22 +139,27 @@ auto interaction_in(const Interaction& shared, unsigned int viewport) -> Interac
     };
 }
 
-auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_point now, bool advances) -> Evaluation& {
+auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_point now, bool advances, std::optional<Frame> frame = {}) -> Evaluation& {
     const auto failed = boost::scope::make_scope_fail([&evaluation] noexcept {
+        evaluation.frame.reset();
         evaluation.refreshed.reset();
         evaluation.prepared.reset();
     });
     const Rows& rows = *list.rows;
-    const bool viewed = !evaluation.view.matches(view);
+    const ON_Xform& model = frame ? frame->model : ON_Xform::IdentityTransformation;
+    const bool viewed = !evaluation.view.matches(view) || model != (evaluation.frame ? evaluation.frame->model : ON_Xform::IdentityTransformation);
     const bool different_view = evaluation.view.id != view.id || evaluation.view.document != view.document;
+    const auto transformed = model.IsIdentity() ? std::nullopt : std::optional{view_in(view, model)};
+    const View& projected = transformed ? *transformed : view;
+    evaluation.frame = std::move(frame);
     evaluation.view = view;
     evaluation.dpi = view.dpi * rows.scale;
     evaluation.dark = view.dark;
     evaluation.unproject =
-        view.local
+        projected.local
         * ON_Xform::TranslationTransformation(ON_3dVector{static_cast<double>(std::min(view.port.left, view.port.right)), static_cast<double>(std::min(view.port.top, view.port.bottom)), 0.0})
         * ON_Xform::DiagonalTransformation(std::abs(view.port.Width()), std::abs(view.port.Height()), 1.0);
-    evaluation.screen = ON_Xform::DiagonalTransformation(1.0 / evaluation.dpi, 1.0 / evaluation.dpi, 1.0) * view.device;
+    evaluation.screen = ON_Xform::DiagonalTransformation(1.0 / evaluation.dpi, 1.0 / evaluation.dpi, 1.0) * projected.device;
     evaluation.pinned_depth =
         view.viewport
             .transform([&view](const ON_Viewport& camera) { return (view.device * (camera.CameraLocation() - std::midpoint(camera.FrustumNear(), camera.FrustumFar()) * camera.CameraZ())).z; })
@@ -183,18 +176,20 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     const Interaction interaction = evaluation.complete ? Interaction{} : interaction_in(list.interaction, view.serial);
     const auto resolved = [&](const Refresh_rows& due) -> Evaluation& {
         const auto frozen = [&] {
-            List_snapshot snapshot = list.snapshot();
-            snapshot.interaction = interaction;
-            return std::make_shared<const List_snapshot>(std::move(snapshot));
+            auto snapshot = std::make_shared<List_snapshot>(list.snapshot());
+            snapshot->interaction = interaction;
+            return snapshot;
         };
-        evaluation.prepared = view.viewport ? frozen() : nullptr;
+        const bool retained = evaluation.prepared && evaluation.prepared->interaction == interaction && evaluation.prepared->settled == list.settled;
+        evaluation.prepared = !view.viewport ? nullptr : retained ? evaluation.prepared : frozen();
         evaluation.revision += 1U;
-        std::ranges::for_each(due.frames, [&](std::uint32_t part) { evaluation.placements[part].frame = part_frame_of(Reader{list, evaluation, part}, view); });
+        std::ranges::for_each(due.frames, [&](std::uint32_t part) { evaluation.placements[part].frame = part_frame_of(Reader{list, evaluation, part}, projected); });
         const auto revision = evaluation.revision;
-        take(list, evaluation, view);
-        return evaluate_parts(list, evaluation, view, !redefined && revision != evaluation.revision ? rows.valued : due, now);
+        take(list, evaluation, projected);
+        return evaluate_parts(list, evaluation, projected, !redefined && revision != evaluation.revision ? rows.valued : due, now);
     };
     const auto revalued = [&](const Refresh_rows& due) -> Evaluation& {
+        evaluation.prepared.reset();
         sample_values(list, evaluation, now);
         evaluation.fading = false;
         const bool accepted = advances && !evaluation.complete && now >= list.sampled_at;
@@ -222,10 +217,12 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         return revalued(rows.defined);
     };
     const auto renewed = [&] -> Evaluation& {
-        evaluation.prepared.reset();
-        std::ranges::for_each(decisions_for(list, evaluation, view, different_view), [&evaluation](Decisions& held) {
-            evaluation.chosen = std::move(held.chosen);
-            evaluation.taken = std::move(held.taken);
+        const auto shown = !evaluation.complete && !evaluation.measuring && evaluation.read_level == 0U ? list.evaluation(view.serial) : std::nullopt;
+        const bool shared = shown && &*shown != &evaluation && shown->view.id == view.id && shown->view.document == view.document;
+        const auto inherited = [&] { return std::pair{shown->choices(), shown->taken}; };
+        auto decisions = shared ? std::optional{inherited()} : different_view ? std::optional{decltype(inherited()){}} : std::nullopt;
+        std::ranges::for_each(decisions, [&evaluation](auto& next) {
+            std::tie(evaluation.chosen, evaluation.taken) = std::move(next);
             evaluation.candidates.clear();
         });
         return redefined ? defined() : revaluing ? revalued(rows.valued) : resolved(rows.viewed);
@@ -233,34 +230,50 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     return revaluing || viewed ? renewed() : evaluation;
 }
 
-auto evaluations_of(List& list, bool measuring) -> std::list<Evaluation>& { return list.read_depth() > 1U ? list.nested_evaluations : measuring ? list.measurements : list.evaluations; }
+struct Workspaces {
+    std::reference_wrapper<List> owner;
+    std::size_t level;
+    std::reference_wrapper<std::list<Evaluation>> evaluations;
+    unsigned int viewport;
+    bool complete;
+    bool measuring;
 
-auto slots_of(List& list, unsigned int viewport, bool complete, bool measuring) {
-    const auto level = list.read_depth() > 1U ? list.read_depth() : 0U;
-    return evaluations_of(list, measuring)
-           | std::views::filter([=](const Evaluation& held) { return held.viewport == viewport && held.complete == complete && held.measuring == measuring && held.read_level == level; });
-}
+    Workspaces(List& list [[clang::lifetimebound]], unsigned int serial, bool output, bool measure)
+        : owner{list},
+          level{list.read_depth() > 1U ? list.read_depth() : 0U},
+          evaluations{
+              level != 0U ? list.nested_evaluations
+              : measure   ? list.measurements
+                          : list.evaluations
+          },
+          viewport{serial},
+          complete{output},
+          measuring{measure} {}
 
-auto workspace(List& list, unsigned int viewport, bool complete, bool measuring) -> Evaluation& {
-    const Rows& rows = *list.rows;
-    auto slots = slots_of(list, viewport, complete, measuring);
-    const auto available = std::ranges::find_if(slots, [](const Evaluation& held) static { return !held.published; });
-    Evaluation& working = available != slots.end()
-                              ? *available
-                              : evaluations_of(list, measuring)
-                                    .emplace_back(Evaluation{.read_level = list.read_depth() > 1U ? list.read_depth() : 0U, .viewport = viewport, .complete = complete, .measuring = measuring});
-    const auto sized = [&] -> Evaluation& {
-        working.memos.resize(rows.programs.size());
-        working.stack.resize(std::max(rows.stack, std::size_t{1}));
-        working.placements.assign(rows.parts.size(), Placement{});
-        working.standings.clear();
-        working.built.resize(rows.primitives.size());
-        working.tracks.resize(rows.tracks.size());
-        working.readouts.resize(rows.parts.size());
-        return working;
-    };
-    return working.refreshed && working.refreshed->lettering.defined == list.defined ? working : sized();
-}
+    auto slots() const {
+        return evaluations.get()
+               | std::views::filter([this](const Evaluation& held) { return held.viewport == viewport && held.complete == complete && held.measuring == measuring && held.read_level == level; });
+    }
+
+    auto acquire() const -> Evaluation& {
+        auto matching = slots();
+        const auto available = std::ranges::find_if(matching, [](const Evaluation& held) static { return !held.published; });
+        Evaluation& working =
+            available != matching.end() ? *available : evaluations.get().emplace_back(Evaluation{.read_level = level, .viewport = viewport, .complete = complete, .measuring = measuring});
+        const auto sized = [&] -> Evaluation& {
+            const Rows& source = *owner.get().rows;
+            working.memos.resize(source.programs.size());
+            working.stack.resize(std::max(source.stack, std::size_t{1}));
+            working.placements.assign(source.parts.size(), Placement{});
+            working.standings.clear();
+            working.built.resize(source.primitives.size());
+            working.tracks.resize(source.tracks.size());
+            working.readouts.resize(source.parts.size());
+            return working;
+        };
+        return working.refreshed && working.refreshed->lettering.defined == owner.get().defined ? working : sized();
+    }
+};
 
 auto frame_of(const CRhinoDisplayPipeline& pipeline, Clock::time_point at) -> Frame {
     return {
@@ -274,12 +287,11 @@ auto frame_of(const CRhinoDisplayPipeline& pipeline, Clock::time_point at) -> Fr
 
 }
 
-auto evaluation_for(List& list, unsigned int viewport, bool complete) -> Evaluation& { return workspace(list, viewport, complete, false); }
+auto evaluation_for(List& list, unsigned int viewport, bool complete) -> Evaluation& { return Workspaces{list, viewport, complete, false}.acquire(); }
 
 auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation& {
     const bool measured = view.serial != 0U;
-    Evaluation& evaluation = workspace(list, view.serial, false, measured);
-    evaluation.frame.reset();
+    Evaluation& evaluation = Workspaces{list, view.serial, false, measured}.acquire();
     return refresh(list, evaluation, view, now, !measured && evaluation.read_level == 0U);
 }
 
@@ -287,25 +299,25 @@ auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::tim
     const bool complete = viewport::output_pass(pipeline);
     return view_of(pipeline).and_then([&](const View& view) -> std::optional<Evaluation&> {
         Frame frame = frame_of(pipeline, now);
-        auto slots = slots_of(list, view.serial, complete, measuring);
         const auto same_frame = [&](const Evaluation& held) { return held.frame && held.frame->serial == frame.serial && held.frame->pipeline == frame.pipeline && held.view.matches(view); };
-        const auto current = std::ranges::find_if(slots, [&](const Evaluation& held) {
-            return same_frame(held) && held.frame->model == frame.model && held.frame->sections == frame.sections && held.refreshed && held.refreshed->revision == list.revision;
-        });
+        const Workspaces work{list, view.serial, complete, measuring};
+        auto matching = work.slots() | std::views::filter(same_frame);
+        const auto current = std::ranges::find_if(matching,
+            [&](const Evaluation& held) { return held.frame->model == frame.model && held.frame->sections == frame.sections && held.refreshed && held.refreshed->revision == list.revision; });
         const auto advanced = [&] -> Evaluation& {
-            const auto existing = std::ranges::find_if(slots, same_frame);
-            frame.at = existing != slots.end() ? existing->frame->at : now;
-            Evaluation& evaluation = workspace(list, view.serial, complete, measuring);
-            refresh(list, evaluation, view, frame.at, !measuring && evaluation.read_level == 0U).frame = std::move(frame);
+            frame.at = matching.empty() ? now : matching.front().frame->at;
+            Evaluation& evaluation = work.acquire();
+            const auto at = frame.at;
+            refresh(list, evaluation, view, at, !measuring && evaluation.read_level == 0U, std::move(frame));
             evaluation.sighted.reset();
             return evaluation;
         };
-        return current != slots.end() ? *current : advanced();
+        return current != matching.end() ? *current : advanced();
     });
 }
 
 auto publish(List& list, Evaluation& evaluation) -> void {
-    const auto publication = borrowed(evaluation.prepared && !evaluation.complete && evaluation.read_level == 0U && !evaluation.published ? &evaluation : nullptr);
+    const auto publication = borrowed(evaluation.prepared && !evaluation.complete && !evaluation.measuring && evaluation.read_level == 0U && !evaluation.published ? &evaluation : nullptr);
     std::ranges::for_each(publication, [&](Evaluation& shown) {
         const auto previous = list.evaluation(shown.viewport);
         std::ranges::for_each(previous, [](Evaluation& held) static { held.published.reset(); });
@@ -346,12 +358,15 @@ auto sight(const List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
     };
     const auto changed =
         evaluation.frame.and_then([&](const Frame& frame) { return evaluation.complete || std::exchange(evaluation.sighted, frame.serial) == frame.serial ? std::nullopt : measured(frame); });
-    std::ranges::for_each(changed, [&](const Frame& frame) { evaluate_parts(list, evaluation, evaluation.view, rows.sighting, frame.at); });
+    std::ranges::for_each(changed, [&](const Frame& frame) {
+        const auto refreshed = [&](const View& view) { evaluate_parts(list, evaluation, view, rows.sighting, frame.at); };
+        frame.model.IsIdentity() ? refreshed(evaluation.view) : refreshed(view_in(evaluation.view, frame.model));
+    });
 }
 
 auto evaluation_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation& {
     const auto view = view_of(pipeline);
-    return view ? refresh(list, workspace(list, view->serial, false, true), *view, now, true) : viewless(list, now);
+    return view ? refresh(list, Workspaces{list, view->serial, false, true}.acquire(), *view, now, true) : viewless(list, now);
 }
 
 auto viewless(List& list, Clock::time_point now) -> Evaluation& {
@@ -375,8 +390,7 @@ auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::t
                    && view.document == viewport.DocumentRuntimeSerialNumber() && view.viewport && view.viewport->ViewProjectionContentHash() == camera.ViewProjectionContentHash()
                    && view.viewport->ClipModXform() == camera.ClipModXform();
         };
-        const auto found = std::ranges::find_if(list.measurements, current);
-        return found == list.measurements.end() ? std::nullopt : std::optional<Evaluation&>{prepare(list, found->view, unseen.value_or(found->at))};
+        return data::outcomes::find(list.measurements, current).transform([&](const Evaluation& held) -> Evaluation& { return prepare(list, held.view, unseen.value_or(held.at)); });
     };
     return pipeline.and_then(view_of).and_then(displayed).or_else([&] { return source == View_source::sampled && viewport.DisplayPipeline() == nullptr ? measured() : std::nullopt; });
 }

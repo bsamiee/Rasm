@@ -109,7 +109,7 @@ internal static class PanelInterface {
         Shown = static workspace => !workspace.RenderingPreview && workspace.View.Naming.IsNone,
     };
 
-    public static Interface<Workspace> Definition { get; } = new(
+    internal static Interface<Workspace> Compose() => new(
         new Tool<Workspace>(Wording.Write(LocalText.Culture, "Files.Layer.Render"), RenderRows.Render) {
             Key = Render, Drawn = Some(Page(Render)), Search = s_unsearched,
         },
@@ -334,7 +334,7 @@ internal static class PanelInterface {
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
 internal static class FinishingPanel {
     internal static PanelDefinition<Workspace> Interface { get; } =
-        new(PanelInterface.Definition, Workspace.Mounted) {
+        new(PanelInterface.Compose, Workspace.Mounted) {
             Identity = typeof(FinishingPanel),
             Presentation = new(nameof(Darkroom)),
             Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Layers),

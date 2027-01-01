@@ -27,23 +27,15 @@ public sealed class MachinePowerTests {
         Assert.Equal(nameof(PowerReason), tooLong.Parameter);
     }
 
-    [Fact]
-    public async Task AwakeRejectsBlankReasonWithoutRunningBody() {
+    [Theory]
+    [InlineData("   ", AwakeScope.System, nameof(PowerReason))]
+    [InlineData("Rasm.Processes.Tests invalid scope", (AwakeScope)99, "scope")]
+    public async Task AwakeRejectsInvalidInputWithoutRunningBody(string reason, AwakeScope scope, string parameter) {
         Atom<bool> ran = Atom(value: false);
-        ProcessReason.Invalid rejection = (await MachinePower.Awake("   ", ran.SwapIO(static _ => true).Map(static _ => 1)).RequireFailureAsync())
+        ProcessReason.Invalid rejection = (await MachinePower.Awake(reason, ran.SwapIO(static _ => true).Map(static _ => 1), scope).RequireFailureAsync())
             .Single<ProcessReason.Invalid>();
 
-        Assert.Equal(nameof(PowerReason), rejection.Parameter);
-        Assert.False(ran.Value);
-    }
-
-    [Fact]
-    public async Task AwakeRejectsUndefinedScopeWithoutRunningBody() {
-        Atom<bool> ran = Atom(value: false);
-        ProcessReason.Invalid rejection = (await MachinePower.Awake("Rasm.Processes.Tests invalid scope", ran.SwapIO(static _ => true).Map(static _ => 1), (AwakeScope)99).RequireFailureAsync())
-            .Single<ProcessReason.Invalid>();
-
-        Assert.Equal("scope", rejection.Parameter);
+        Assert.Equal(parameter, rejection.Parameter);
         Assert.False(ran.Value);
     }
 

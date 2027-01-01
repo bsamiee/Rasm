@@ -1,4 +1,6 @@
+#if RHINO_SHELL
 using System;
+#endif
 using System.Reflection;
 using Grasshopper2.Framework;
 using Grasshopper2.UI.Icon;
@@ -25,7 +27,7 @@ public sealed class Components : Plugin {
 }
 #else
 internal static class Components<TDefinition> where TDefinition : IDefined<GrasshopperPluginDefinition> {
-    internal static PluginMembers OpenComponents(Plugin host)
+    internal static (Action Loaded, IIcon Icon, Func<Assembly[]> Satellites, string? Licence, string? Agreement, string? Documentation) OpenComponents(Plugin host)
 #if RHINO_COMPONENTS
         => PluginShell.Attach<TDefinition>(host, standalone: true);
 #else
@@ -35,12 +37,10 @@ internal static class Components<TDefinition> where TDefinition : IDefined<Grass
 #endif
 
 public static class GrasshopperEntry {
-    public static (Action Loaded, IIcon Icon, Func<Assembly[]> Satellites, string? Licence, string? Agreement, string? Documentation) Attach(Plugin host) {
+    public static (Action Loaded, IIcon Icon, Func<Assembly[]> Satellites, string? Licence, string? Agreement, string? Documentation) Attach(Plugin host)
 #if RHINO_SHELL
-        return Body.Invoke(host, Attach);
+        => Body.Invoke(host, Attach);
 #else
-        PluginMembers body = OpenComponents(host);
-        return (body.OnLoaded, body.Icon, body.SatelliteAssemblies, body.LicenceDescription, body.LicenceAgreement, body.DocumentationFolder);
+        => OpenComponents(host);
 #endif
-    }
 }

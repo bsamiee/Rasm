@@ -21,7 +21,7 @@ public sealed class DocumentSaveTests(Fixtures fixtures) {
         string texture = await fixtures.PathAsync("finish.png");
         using System.Drawing.Bitmap image = new(2, 3);
         image.Save(texture, System.Drawing.Imaging.ImageFormat.Png);
-        FilePath path = FilePath.From(await fixtures.PathAsync("revision.3dm")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("revision.3dm");
         (Guid added, string target) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from picture in IO.lift(() => doc.Objects.AddPictureFrame(Plane.WorldXY, texture, asMesh: false,
                 image.Width, image.Height, selfIllumination: false, embedBitmap: false))
@@ -39,7 +39,7 @@ public sealed class DocumentSaveTests(Fixtures fixtures) {
     [InlineData(HostSetting.Disabled)]
     [InlineData(HostSetting.Enabled)]
     public async Task AStatedTextureSettingWithoutTheNativeWriterIsRefusedBeforeAnythingIsWritten(HostSetting textures) {
-        FilePath path = FilePath.From(await fixtures.PathAsync("unwritten.3dm")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("unwritten.3dm");
         Fin<Seq<DocumentSave>> result = await RhinoHost.RunSafeAsync(RhinoHost.Headless(doc =>
             IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
                 .Bind(_ => doc.Write([new DocumentFile(path, ModelFormat.Default with { Textures = textures }) { UpdateDocumentPath = true }]))));

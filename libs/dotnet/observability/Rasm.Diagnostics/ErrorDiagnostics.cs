@@ -111,17 +111,14 @@ public static partial class ErrorDiagnostics {
     private static IEnumerable<Error> Traverse(Error error, Func<Error, Option<Error>> inner)
         => LanguageExt.List.unfold(Seq(error), pending => pending.Head.Map(item => (item, item switch {
             ManyErrors many => many.Errors + pending.Tail,
-            _ => inner(item).ToSeq() + pending.Tail,
+            _ => inner(item).Fold(pending.Tail, static (remaining, cause) => cause.Cons(remaining)),
         }))).Where(static item => item is not ManyErrors);
 
     // --- [RECORDS]
 
     public static Option<string> Stated<TState>(TState state, Exception? exception)
-        => (exception, state) switch {
-            (null, IEnumerable<KeyValuePair<string, object?>> fields) =>
-                Optional(fields.Where(static field => field.Key is ErrorMessageTag).Select(static field => field.Value).OfType<string>().FirstOrDefault()),
-            _ => None,
-        };
+        => exception is null && state is IEnumerable<KeyValuePair<string, object?>> fields
+            && fields.FirstOrDefault(static field => field is { Key: ErrorMessageTag, Value: string }).Value is string message ? Some(message) : None;
 
     internal static void AddTags(ITagCollector collector, TagList attributes) {
         foreach ((string key, object? value) in attributes)

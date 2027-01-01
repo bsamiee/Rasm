@@ -54,6 +54,10 @@ internal static class DeclaredOperations {
                 .All(static same => same);
     }
 
+    extension(IInvocationOperation call) {
+        internal IOperation? FirstCallback => call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate)?.Value;
+    }
+
     extension(InvocationExpressionSyntax invocation) {
         internal SimpleNameSyntax? InvokedName
             => invocation.Expression switch {
@@ -63,6 +67,8 @@ internal static class DeclaredOperations {
                 _ => null,
             };
     }
+
+    internal static bool IsStable(IPropertySymbol property) => property is { IsReadOnly: true, GetMethod: { } getter } && IsNonVirtual(getter) && HasBackingField(property);
 
     internal static IEnumerable<Edit> Retarget(IInvocationOperation call, IMethodSymbol method)
         => call.Syntax is InvocationExpressionSyntax { InvokedName: { } name } ? [

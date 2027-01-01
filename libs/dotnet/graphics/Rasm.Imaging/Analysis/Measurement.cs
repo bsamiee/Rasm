@@ -6,6 +6,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
+using SuperLinq;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Analysis;
@@ -119,8 +120,8 @@ public sealed record ScopeCells(PixelExtent Plot, ReadOnlyMemory2D<Vector4> Cell
         (int first, int end) = columns.IfNone((0, Cells.Width));
         return toSeq(from row in Enumerable.Range(0, Cells.Height)
                      from run in Enumerable.Range(first, end - first).Where(column => Cells.Span[row, column][plane] == cell)
-                         .Select(static (column, position) => (Gap: column - position, Column: column)).GroupBy(static hit => hit.Gap, static hit => hit.Column)
-                     select new UnitRect(UnitPoint.Clamped(new Vector2(run.First(), row) / Whole), UnitPoint.Clamped(new Vector2(run.Last() + 1, row + 1) / Whole))).Strict();
+                         .Segment(static (column, previous, _) => column != previous + 1)
+                     select new UnitRect(UnitPoint.Clamped(new Vector2(run[0], row) / Whole), UnitPoint.Clamped(new Vector2(run[^1] + 1, row + 1) / Whole))).Strict();
     }
 }
 

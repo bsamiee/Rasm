@@ -66,23 +66,18 @@ file static class ElementKey {
 
     private static Option<Seq<MemberInfo>> Members(Expression? node)
         => node switch {
-            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs, Operand: var inner } => Members(inner),
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs or ExpressionType.Quote, Operand: var inner } => Members(inner),
             MemberExpression { Member: var member, Expression: var owner } => Members(owner).Map(path => path.Add(member)),
-            MethodCallExpression { Arguments: [.., LambdaExpression { Body: var items }] } call when IsProjection(call) => Nested(call, items),
-            MethodCallExpression { Arguments: [.., UnaryExpression { NodeType: ExpressionType.Quote, Operand: LambdaExpression { Body: var items } }] } call when IsProjection(call) => Nested(call, items),
+            LambdaExpression { Body: var body } => Members(body),
+            MethodCallExpression { Arguments: [var source, var selector], Method: var method }
+                when (method.DeclaringType == typeof(Enumerable) || method.DeclaringType == typeof(Queryable))
+                    && method.Name is nameof(Enumerable.Select) or nameof(Enumerable.SelectMany)
+                => from outer in Members(source)
+                   from inner in Members(selector)
+                   select outer + inner,
             ParameterExpression => Some(Seq<MemberInfo>()),
             _ => None,
         };
-
-    private static bool IsProjection(MethodCallExpression call)
-        => call.Method.DeclaringType == typeof(Enumerable)
-            && call.Method.Name is nameof(Enumerable.Select) or nameof(Enumerable.SelectMany)
-            && call.Arguments.Count is 2;
-
-    private static Option<Seq<MemberInfo>> Nested(MethodCallExpression call, Expression items)
-        => from outer in Members(call.Object ?? call.Arguments[0])
-           from inner in Members(items)
-           select outer + inner;
 
     private static Fin<JsonTypeInfo> Element(JsonTypeInfo info)
         => info switch {
@@ -100,39 +95,18 @@ file static class ElementKey {
 }
 
 file static class TreeMerge {
-    internal closed record Side {
-        internal sealed record Held(JsonNode? Value) : Side;
-        internal sealed record Absent : Side;
+    internal readonly record struct Side(JsonNode? Node);
 
-        internal JsonNode? Node
-            => this switch {
-                Held { Value: var value } => value,
-                Absent => null,
-            };
-
-        internal Side Cloned
-            => this switch {
-                Held { Value: var value } => new Held(value?.DeepClone()),
-                Absent absent => absent,
-            };
-
-        internal Option<string> Text
-            => this switch {
-                Held { Value: var value } => Some(value?.ToJsonString() ?? "null"),
-                Absent => None,
-            };
-
-        internal bool Same(Side other)
-            => (this, other) switch {
-                (Held { Value: var left }, Held { Value: var right }) => JsonNode.DeepEquals(left, right),
-                (Absent, Absent) => true,
-                (Held, Absent) or (Absent, Held) => false,
-            };
+    extension(Option<Side> side) {
+        internal JsonNode? Node => side.IfNone(default(Side)).Node;
+        private Option<Side> Cloned => side.Map(static held => new Side(held.Node?.DeepClone()));
+        private Option<string> Text => side.Map(static held => held.Node?.ToJsonString() ?? "null");
+        private bool Same(Option<Side> other) => side.IsSome == other.IsSome && JsonNode.DeepEquals(side.Node, other.Node);
     }
 
-    internal sealed record Draft(Side Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts);
+    internal sealed record Draft(Option<Side> Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts);
 
-    private sealed record Split(Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Children, Func<string, Option<string>> Schema,
+    private sealed record Split(Seq<(string Name, Option<Side> Ancestor, Option<Side> Local, Option<Side> Remote)> Children, Func<string, string> Schema,
         Func<Seq<(string Name, JsonNode? Node)>, JsonNode> Rebuild, Option<(Option<string> Base, Option<string> Local, Option<string> Remote)> OrderConflict);
 
     internal static string Escaped(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
@@ -140,26 +114,25 @@ file static class TreeMerge {
     // --- [TRAVERSAL]
 
     internal static Fin<Draft> Of(Map<string, string> keys, JsonNode? ancestor, JsonNode? local, JsonNode? remote)
-        => Merged(keys, "", Some(""), new Side.Held(ancestor), new Side.Held(local), new Side.Held(remote)).Run();
+        => Merged(keys, "", "", Some(new Side(ancestor)), Some(new Side(local)), Some(new Side(remote))).Run();
 
     private static Trampoline<Fin<Draft>> Merged(
-        Map<string, string> keys, string pointer, Option<string> schema, Side ancestor, Side local, Side remote)
-        => (Keyed(schema.Bind(keys.Find), schema, ancestor, local, remote) ||
+        Map<string, string> keys, string pointer, string schema, Option<Side> ancestor, Option<Side> local, Option<Side> remote)
+        => (Keyed(keys.Find(schema), schema, ancestor, local, remote) ||
                 (from mine in Properties(local)
                  from theirs in Properties(remote)
                  from held in Based(ancestor, Properties)
                  let children = Aligned((held + mine + theirs).Map(static row => row.Name), toHashMap(held), toHashMap(mine), toHashMap(theirs))
                  where children
                      .Filter(static child => child.Name is ['$', ..])
-                     .ForAll(child => child.Local.Same(child.Remote) && (ancestor is Side.Absent || child.Ancestor.Same(child.Local)))
+                     .ForAll(child => child.Local.Same(child.Remote) && (ancestor.IsNone || child.Ancestor.Same(child.Local)))
                  select (Fin<Split>)new Split(
                      children,
-                     name => schema.Map(path => $"{path}/{Escaped(name)}"),
+                     name => $"{schema}/{Escaped(name)}",
                      static drafts => new JsonObject(drafts.Map(static draft => KeyValuePair.Create(draft.Name, draft.Node))), None)))
             .Map(candidate => candidate.Match(
-                Succ: split => MergedChildren(keys, pointer, split, 0, [], split.OrderConflict.Match(
-                    Some: conflict => Seq((pointer, conflict.Base, conflict.Local, conflict.Remote)),
-                    None: static () => Seq<(string, Option<string>, Option<string>, Option<string>)>())),
+                Succ: split => MergedChildren(keys, pointer, split, 0, [], split.OrderConflict
+                    .Map(conflict => (pointer, conflict.Base, conflict.Local, conflict.Remote)).ToSeq()),
                 Fail: error => Trampoline.Pure<Fin<Draft>>(error)))
             .IfNone(() => Trampoline.Pure<Fin<Draft>>(
                 (local.Same(ancestor), remote.Same(ancestor) || remote.Same(local)) switch {
@@ -168,91 +141,76 @@ file static class TreeMerge {
                     (false, false) => new Draft(local.Cloned, [(pointer, ancestor.Text, local.Text, remote.Text)]),
                 }));
 
-    private static Trampoline<Fin<Draft>> MergedChildren(
-        Map<string, string> keys,
-        string pointer,
-        Split split,
-        int index,
-        Seq<(string Name, JsonNode? Node)> kept,
+    private static Trampoline<Fin<Draft>> MergedChildren(Map<string, string> keys, string pointer, Split split, int index, Seq<(string Name, JsonNode? Node)> kept,
         Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> conflicts)
         => index >= split.Children.Count
-            ? Trampoline.Pure<Fin<Draft>>(
-                new Draft(new Side.Held(split.Rebuild(kept)), conflicts))
+            ? Trampoline.Pure<Fin<Draft>>(new Draft(Some(new Side(split.Rebuild(kept))), conflicts))
             : Trampoline.More(() => {
-                (string name, Side childAncestor, Side childLocal, Side childRemote) = split.Children[index];
-                return Merged(keys, $"{pointer}/{Escaped(name)}", split.Schema(name), childAncestor, childLocal, childRemote)
-                    .Bind(result => result.Match(Succ: child => MergedChildren(
-                        keys,
-                        pointer,
-                        split,
-                        index + 1,
-                        child.Value switch {
-                            Side.Held { Value: var value } => kept.Add((name, value)),
-                            Side.Absent => kept,
-                        },
-                        conflicts + child.Conflicts),
+                (string name, Option<Side> ancestor, Option<Side> local, Option<Side> remote) = split.Children[index];
+                return Merged(keys, $"{pointer}/{Escaped(name)}", split.Schema(name), ancestor, local, remote)
+                    .Bind(result => result.Match(
+                        Succ: child => MergedChildren(keys, pointer, split, index + 1, child.Value.Fold(kept, (rows, held) => rows.Add((name, held.Node))), conflicts + child.Conflicts),
                         Fail: error => Trampoline.Pure<Fin<Draft>>(error)));
             });
 
-    private static Option<Fin<Split>> Keyed(Option<string> key, Option<string> schema, Side ancestor, Side local, Side remote)
-        => key.Filter(_ => local.Node is JsonArray && remote.Node is JsonArray && (ancestor is Side.Absent || ancestor.Node is JsonArray))
+    private static Option<Fin<Split>> Keyed(Option<string> key, string schema, Option<Side> ancestor, Option<Side> local, Option<Side> remote)
+        => key.Filter(_ => local.Node is JsonArray && remote.Node is JsonArray && (ancestor.IsNone || ancestor.Node is JsonArray))
             .Map(name => from mine in Elements(local, name).ToFin(Fault.Of(StorageReason.Invalid, (schema, name, Side: nameof(local))))
                          from theirs in Elements(remote, name).ToFin(Fault.Of(StorageReason.Invalid, (schema, name, Side: nameof(remote))))
                          from held in Based(ancestor, side => Elements(side, name)).ToFin(Fault.Of(StorageReason.Invalid, (schema, name, Side: nameof(ancestor))))
-                         let order = Ordered(held.Map(static row => row.Name), mine.Map(static row => row.Name), theirs.Map(static row => row.Name))
+                         let order = Ordered(held, mine, theirs)
                          select new Split(
-                             Aligned(order.Names, toHashMap(held), toHashMap(mine), toHashMap(theirs)),
+                             order.Children,
                              _ => schema,
                              static drafts => new JsonArray([.. drafts.Map(static draft => draft.Node)]),
                              order.Conflicted ? Some((ancestor.Text, local.Text, remote.Text)) : None));
 
     // --- [CHILDREN]
 
-    private static Option<Seq<(string Name, Side Child)>> Based(Side ancestor, Func<Side, Option<Seq<(string Name, Side Child)>>> read)
-        => ancestor switch {
-            Side.Absent => Some(Seq<(string Name, Side Child)>()),
-            Side.Held => read(ancestor),
-        };
+    private static Option<Seq<(string Name, Side Child)>> Based(Option<Side> ancestor, Func<Option<Side>, Option<Seq<(string Name, Side Child)>>> read)
+        => ancestor.IsNone ? Some(Seq<(string Name, Side Child)>()) : read(ancestor);
 
-    private static Option<Seq<(string Name, Side Child)>> Elements(Side side, string key)
+    private static Option<Seq<(string Name, Side Child)>> Elements(Option<Side> side, string key)
         => side.Node switch {
             JsonArray elements => toSeq(elements)
                 .Traverse(element => element is JsonObject keyed && keyed.TryGetPropertyValue(key, out JsonNode? id)
-                    ? Some((Name: id?.ToJsonString() ?? "null", Child: (Side)new Side.Held(keyed)))
+                    ? Some((Name: id?.ToJsonString() ?? "null", Child: new Side(keyed)))
                     : None)
                 .As()
                 .Filter(static rows => rows.Map(static row => row.Name).Distinct().Count == rows.Count),
             _ => None,
         };
 
-    private static Option<Seq<(string Name, Side Child)>> Properties(Side side)
+    private static Option<Seq<(string Name, Side Child)>> Properties(Option<Side> side)
         => side.Node switch {
-            JsonObject fields => Some(toSeq(fields).Map(static field => (Name: field.Key, Child: (Side)new Side.Held(field.Value)))),
+            JsonObject fields => Some(toSeq(fields).Map(static field => (Name: field.Key, Child: new Side(field.Value)))),
             _ => None,
         };
 
-    private static (Seq<string> Names, bool Conflicted) Ordered(Seq<string> ancestor, Seq<string> local, Seq<string> remote) {
-        LanguageExt.HashSet<string> original = toHashSet(ancestor);
-        LanguageExt.HashSet<string> mine = toHashSet(local);
-        LanguageExt.HashSet<string> theirs = toHashSet(remote);
-        bool Shared(string key) => original.Contains(key) && mine.Contains(key) && theirs.Contains(key);
-        Seq<string> baseline = ancestor.Filter(Shared);
-        Seq<string> localOrder = local.Filter(Shared);
-        Seq<string> remoteOrder = remote.Filter(Shared);
+    private static (Seq<(string Name, Option<Side> Ancestor, Option<Side> Local, Option<Side> Remote)> Children, bool Conflicted) Ordered(
+        Seq<(string Name, Side Child)> ancestor, Seq<(string Name, Side Child)> local, Seq<(string Name, Side Child)> remote) {
+        HashMap<string, Side> original = toHashMap(ancestor);
+        HashMap<string, Side> mine = toHashMap(local);
+        HashMap<string, Side> theirs = toHashMap(remote);
+        bool Shared(string key) => original.ContainsKey(key) && mine.ContainsKey(key) && theirs.ContainsKey(key);
+        Seq<string> localNames = local.Map(static row => row.Name);
+        Seq<string> remoteNames = remote.Map(static row => row.Name);
+        Seq<string> baseline = ancestor.Map(static row => row.Name).Filter(Shared);
+        Seq<string> localOrder = localNames.Filter(Shared);
+        Seq<string> remoteOrder = remoteNames.Filter(Shared);
         bool localMoved = localOrder != baseline;
         bool remoteMoved = remoteOrder != baseline;
         bool conflict = localMoved && remoteMoved && localOrder != remoteOrder;
-        (Seq<string> spine, Seq<string> grafts, LanguageExt.HashSet<string> held) = !localMoved && remoteMoved ? (remote, local, theirs) : (local, remote, mine);
+        (Seq<string> spine, Seq<string> grafts, HashMap<string, Side> held) = !localMoved && remoteMoved ? (remoteNames, localNames, theirs) : (localNames, remoteNames, mine);
         HashMap<Option<string>, Seq<string>> runs = grafts
             .Fold(
                 (Anchor: Option<string>.None, Runs: HashMap<Option<string>, Seq<string>>()),
-                (state, key) => held.Contains(key) ? (Some(key), state.Runs) : (state.Anchor, state.Runs.AddOrUpdate(state.Anchor, run => run.Add(key), Seq(key))))
+                (state, key) => held.ContainsKey(key) ? (Some(key), state.Runs) : (state.Anchor, state.Runs.AddOrUpdate(state.Anchor, run => run.Add(key), Seq(key))))
             .Runs;
-        return (runs.Find(Option<string>.None).IfNone(Seq<string>()) + spine.Bind(key => key.Cons(runs.Find(Some(key)).IfNone(Seq<string>()))), conflict);
+        Seq<string> names = runs.Find(Option<string>.None).IfNone(Seq<string>()) + spine.Bind(key => key.Cons(runs.Find(Some(key)).IfNone(Seq<string>())));
+        return (Aligned(names, original, mine, theirs), conflict);
     }
 
-    private static Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Aligned(Seq<string> names, HashMap<string, Side> ancestor, HashMap<string, Side> local,
-        HashMap<string, Side> remote) => names.Distinct().Map(name => (name, Found(ancestor, name), Found(local, name), Found(remote, name)));
-
-    private static Side Found(HashMap<string, Side> side, string name) => side.Find(name).IfNone(static () => new Side.Absent());
+    private static Seq<(string Name, Option<Side> Ancestor, Option<Side> Local, Option<Side> Remote)> Aligned(Seq<string> names, HashMap<string, Side> ancestor, HashMap<string, Side> local,
+        HashMap<string, Side> remote) => names.Distinct().Map(name => (name, ancestor.Find(name), local.Find(name), remote.Find(name)));
 }

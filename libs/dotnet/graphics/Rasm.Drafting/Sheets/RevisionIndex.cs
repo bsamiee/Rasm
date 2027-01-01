@@ -4,6 +4,7 @@ using NodaTime;
 using NodaTime.Text;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
+using SuperLinq;
 using UnitsNet;
 
 namespace Rasm.Drafting.Sheets;
@@ -36,8 +37,8 @@ public sealed record RevisionScheme {
     [MethodShape]
     public static Fin<RevisionScheme> Validated(string letters, int minWidth, int maxWidth, int draftDigits, params Seq<string> stages)
         => (Fault.Unless(letters.Length is not 1 && letters.All(char.IsUpper) && stages.ForAll(static stage => stage.All(char.IsLetter)), DraftingReason.Characters, (letters, stages)),
-            Fault.Unless(toSeq(letters).Distinct().Count == letters.Length && stages.ForAll(prefix => stages.Count(stage =>
-                stage.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && stage.Length - prefix.Length <= maxWidth - minWidth
+            Fault.Unless(!letters.HasDuplicates() && stages.ForAll(prefix => stages.Count(stage =>
+                stage.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && stage.Length - prefix.Length <= (long)maxWidth - minWidth
                     && stage.Skip(prefix.Length).All(letter => letters.Contains(char.ToUpperInvariant(letter), StringComparison.Ordinal))) is 1), DraftingReason.Repeated, (letters, stages)),
             Fault.Unless(!stages.IsEmpty, DraftingReason.Empty, nameof(Stages)),
             Fault.Unless(minWidth >= 1 && minWidth <= maxWidth && draftDigits >= 0
@@ -61,15 +62,14 @@ public sealed record RevisionScheme {
         };
 
     private Option<(int Stage, int Ordinal)> Issue(string text)
-        => Stages.Map(static (stage, index) => (Stage: stage, Index: index))
-            .Filter(row => text.StartsWith(row.Stage, StringComparison.OrdinalIgnoreCase) && text.Length - row.Stage.Length is var width && width >= MinWidth && width <= MaxWidth)
-            .Choose(row => Ordinal(text[row.Stage.Length..]).Map(ordinal => (row.Index, ordinal))).Head;
+        => Stages.Choose((index, stage) => text.StartsWith(stage, StringComparison.OrdinalIgnoreCase) && text.Length - stage.Length is var width && width >= MinWidth && width <= MaxWidth
+            ? Ordinal(text[stage.Length..]).Map(ordinal => (index, ordinal)) : None).Head;
 
     private Option<int> Ordinal(string text)
         => Letters.Length is 0
             ? Whole(text)
-            : toSeq(text).Map(letter => Some(Letters.IndexOf(char.ToUpperInvariant(letter), StringComparison.Ordinal)).Filter(static at => at >= 0))
-                .Traverse(static digit => digit).As().Map(digits => digits.Fold(0, (total, digit) => total * Letters.Length + digit + 1) - Skipped);
+            : toSeq(text).Fold(Some(0), (total, letter) => Letters.IndexOf(char.ToUpperInvariant(letter), StringComparison.Ordinal) is >= 0 and var digit
+                ? total.Map(value => value * Letters.Length + digit + 1) : None).Map(value => value - Skipped);
 
     private static Option<int> Whole(string text) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : None;
 
@@ -122,21 +122,25 @@ public sealed record RevisionIndex : IComparable<RevisionIndex> {
 public sealed record RevisionEntry(RevisionIndex Index, LocalDate Date, string Description, Option<string> Approval = default, Option<string> Zone = default);
 
 public sealed record RevisionTableForm {
+    private readonly Seq<UnitsNet.Length> _edges;
+
     public string Title { get; }
     public UnitsNet.Length RowHeight { get; }
     public Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> Columns { get; }
     public Option<Clause> Source { get; private init; }
 
-    private RevisionTableForm(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns)
-        => (Title, RowHeight, Columns) = (title, rowHeight, columns);
+    private RevisionTableForm(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns) {
+        (Title, RowHeight, Columns) = (title, rowHeight, columns);
+        _edges = columns.Scan(UnitsNet.Length.Zero, static (at, column) => at + column.Width).Strict();
+    }
 
-    public UnitsNet.Length Width => Columns.Fold(UnitsNet.Length.Zero, static (total, column) => total + column.Width);
+    public UnitsNet.Length Width => _edges[^1];
 
     [MethodShape]
     public static Fin<RevisionTableForm> Validated(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns)
         => (Fault.Unless(SheetBounds.Positive(rowHeight), DraftingReason.Range, rowHeight),
             Fault.Unless(!columns.IsEmpty, DraftingReason.Empty, nameof(Columns)),
-            columns.Map(static (column, index) => Fault.Unless(SheetBounds.Positive(column.Width), DraftingReason.Range, column.Width, index)).Traverse(static held => held).As())
+            SheetBounds.Dimensions(columns.Map(static column => column.Width), SheetBounds.Positive))
             .Apply((_, _, _) => new RevisionTableForm(title, rowHeight, columns.Strict())).As();
 
     public static Fin<RevisionTableForm> AsmeY14(UnitsNet.Length description, bool zoned = true) {
@@ -153,14 +157,13 @@ public sealed record RevisionTableForm {
 
     internal DrawingMarks Marks(Seq<RevisionEntry> revisions, StyleMetrics style) {
         StrokeStyle thin = style.Lines.Narrow;
-        SheetBounds Cell(UnitsNet.Length left, UnitsNet.Length width, int row) => new(left, RowHeight * -(row + 1), left + width, RowHeight * -row);
+        SheetBounds Cell(int first, int end, int row) => new(_edges[first], RowHeight * -(row + 1), _edges[end], RowHeight * -row);
         UnitsNet.Length height = UnitMath.Min(style.Height, RowHeight / 2);
-        Seq<UnitsNet.Length> lefts = Columns.Scan(UnitsNet.Length.Zero, static (at, column) => at + column.Width).Strict();
         Seq<(SheetBounds Area, Option<string> Text, LabelAnchor Anchor)> cells =
-            (Area: Cell(UnitsNet.Length.Zero, Width, 0), Text: Some(Title), Anchor: LabelAnchor.Center)
-                .Cons(Columns.Map((column, index) => (Area: Cell(lefts[index], column.Width, 1), Text: Some(column.Heading), Anchor: LabelAnchor.Center)))
+            (Area: Cell(0, Columns.Count, 0), Text: Some(Title), Anchor: LabelAnchor.Center)
+                .Cons(Columns.Map((column, index) => (Area: Cell(index, index + 1, 1), Text: Some(column.Heading), Anchor: LabelAnchor.Center)))
             + revisions.Map((revision, row) => Columns.Map((column, index) => (
-                Area: Cell(lefts[index], column.Width, row + 2), Text: column.Text(revision), column.Anchor))).Flatten();
+                Area: Cell(index, index + 1, row + 2), Text: column.Text(revision), column.Anchor))).Flatten();
         return new(
             cells.Map(cell => (thin, cell.Area.Outline)),
             cells.Choose(cell => cell.Text.Filter(static text => text.Length > 0).Map(text => style.Written(text, cell.Area, cell.Area.Center.Y, height, cell.Anchor))));

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using SuperLinq;
 
 namespace Rasm.Drafting.Naming;
 
@@ -18,7 +19,7 @@ public sealed record StandardName : IComparable<StandardName> {
     private StandardName(NamingStandard standard, string text, Seq<(System.Range Slot, Option<int> Rank)> parts, Option<string> prefix = default) {
         (Standard, Text, _parts) = (standard, text, parts);
         Series = (standard, prefix.IfNone(() => text[..parts.Take(standard.SequenceAt).Map(static part => part.Slot.End.Value).Max(0)]));
-        Place = standard.SequenceAt < parts.Count ? parts[standard.SequenceAt].Rank.Map(value => (Series, value)) : None;
+        Place = parts.At(standard.SequenceAt).Bind(static part => part.Rank).Map(value => (Series, value));
         _hashCode = HashCode.Combine(standard, StringComparer.Ordinal.GetHashCode(text));
     }
 
@@ -36,14 +37,14 @@ public sealed record StandardName : IComparable<StandardName> {
 
     [MethodShape]
     public static Fin<StandardName> Validated(NamingStandard standard, HashMap<string, string> fields)
-        => toSeq(fields.Keys).Traverse(key => Fault.Unless(standard.FieldIndex(key).IsSome, DraftingReason.Undeclared, key)).As()
+        => toSeq(fields.Keys).Traverse(key => Fault.Unless(standard.Indices.ContainsKey(key), DraftingReason.Undeclared, key)).As()
             .Bind(_ => From(standard, standard.Layout.Compose(standard.Fields, fields)))
             .Bind(name => Fault.Unless(Keyed(name.Fields) == fields, DraftingReason.Ambiguous, name.Text).Map(_ => name));
 
     public static Fin<StandardName> From(NamingStandard standard, string text)
         => Parsed(standard, text).Match<Fin<StandardName>>(
             Some: static name => name,
-            None: () => Error.Many(standard.Layout.Refusals(standard.Fields, text).Map<Error>(refusal => refusal.In(text))));
+            None: () => Error.Many(standard.Layout.Refusals(standard, text).Map<Error>(refusal => refusal.In(text))));
 
     public static Option<StandardName> Detect(Seq<NamingStandard> standards, string text)
         => standards.Choose(standard => Parsed(standard, text)).Head;
@@ -55,29 +56,30 @@ public sealed record StandardName : IComparable<StandardName> {
 
     // --- [NAME_FIELDS]
 
-    public Option<string> Find(string key) => Standard.FieldIndex(key).Filter(at => _parts[at].Rank.IsSome).Map(at => Text[_parts[at].Slot]);
+    public Option<string> Find(string key) => Standard.Indices.Find(key).Filter(at => _parts[at].Rank.IsSome).Map(at => Text[_parts[at].Slot]);
 
     public Option<string> Meaning(string key)
-        => Standard.FieldIndex(key).Bind(at => _parts[at].Rank.Bind(rank => Standard.Fields[at].Codes.At(rank))).Map(static row => row.Meaning);
+        => Standard.Indices.Find(key).Bind(at => _parts[at].Rank.Bind(rank => Standard.Fields[at].Codes.At(rank))).Map(static row => row.Meaning);
 
-    public Fin<StandardName> WithField(string key, Option<string> value)
-        => Validated(Standard, value.Match(Some: text => Keyed(Fields).AddOrUpdate(key, text), None: () => Keyed(Fields).Remove(key)));
+    public Fin<StandardName> WithField(string key, Option<string> value) {
+        HashMap<string, string> fields = Keyed(Fields);
+        return Validated(Standard, value.Match(Some: text => fields.AddOrUpdate(key, text), None: () => fields.Remove(key)));
+    }
 
     public Fin<StandardName> WithSequence(int value)
         => Place.Match(
             Some: place => {
                 int index = Standard.SequenceAt;
                 System.Range slot = _parts[index].Slot;
-                NameField field = Standard.Fields[index];
                 int width = slot.End.Value - slot.Start.Value;
                 string digits = value.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0');
-                return digits.Length == width && Standard.Rank(index, digits).IsSome && Standard.Layout.CanReplace(digits, Standard.UnambiguousSequencePrefix)
+                return digits.Length == width && Standard.Classify(index, digits).Rank.IsSome && Standard.Layout.CanReplace(digits, Standard.UnambiguousSequencePrefix)
                         ? new StandardName(
                             Standard,
                             string.Concat(Text.AsSpan(..slot.Start), digits, Text.AsSpan(slot.End..)),
                             _parts.Map((part, at) => at == index ? (slot, Some(value)) : part).Strict(),
                             place.Series.Prefix)
-                        : Validated(Standard, Keyed(Fields).SetItem(field.Key, digits));
+                        : WithField(Standard.Fields[index].Key, digits);
             },
             None: () => Fault.Of(DraftingReason.Missing, Text));
 
@@ -91,17 +93,12 @@ public sealed record StandardName : IComparable<StandardName> {
                 return series.Select((place, index) => (place, least + index));
             })
             .ToDictionary();
-        (Seq<Error> faults, Seq<(TSheet Sheet, StandardName Number)> renumbered) = ordered.Map(entry => entry.Number.Place
+        return ordered.Traverse(entry => entry.Number.Place
             .Map(place => (place.Value, Next: places[place])).Filter(static move => move.Next != move.Value)
-            .Map(move => entry.Number.WithSequence(move.Next))
-            .IfNone(entry.Number).Map(number => (entry.Sheet, Number: number))).Partition();
-        Dictionary<StandardName, int> taken = renumbered.Map(static entry => entry.Number).Concat(in others).CountBy(static number => number).ToDictionary();
-        return faults.IsEmpty
-            ? renumbered.Choose((index, entry) => taken[entry.Number] is 1 ? None : Some<Error>(Fault.Of(DraftingReason.Taken, entry.Number, index))) switch {
-                { IsEmpty: true } => renumbered,
-                var conflicts => Error.Many(conflicts),
-            }
-            : Error.Many(faults);
+            .Map(move => entry.Number.WithSequence(move.Next)).IfNone(entry.Number).Map(number => (entry.Sheet, Number: number))).As().Bind(renumbered => {
+                FrozenSet<StandardName> taken = renumbered.Map(static entry => entry.Number).Concat(in others).Duplicates().ToFrozenSet();
+                return renumbered.Map((entry, index) => Fault.Unless(!taken.Contains(entry.Number), DraftingReason.Taken, entry.Number, index)).Traverse(identity).As().Map(_ => renumbered);
+            });
     }
 
     public static Seq<(TSheet Sheet, int Ordinal, int Count)> Positions<TSheet>(Seq<(TSheet Sheet, StandardName Number)> sheets)
@@ -122,8 +119,8 @@ public sealed record StandardName : IComparable<StandardName> {
         => other is null ? 1
         : ReferenceEquals(this, other) ? 0
         : Standard.CompareTo(other.Standard) is var standard and not 0 ? standard
-        : _parts.Zip(other._parts, (left, right) => left.Rank.CompareTo(right.Rank) is var rank and not 0
-            ? rank : Text.AsSpan(left.Slot).SequenceCompareTo(other.Text.AsSpan(right.Slot))).FirstOrDefault(static order => order is not 0);
+        : _parts.AsSpan().SequenceCompareTo(other._parts.AsSpan(), Comparer<(System.Range Slot, Option<int> Rank)>.Create((left, right) =>
+            left.Rank.CompareTo(right.Rank) is var rank and not 0 ? rank : Text.AsSpan(left.Slot).SequenceCompareTo(other.Text.AsSpan(right.Slot))));
 
     public static bool operator <(StandardName? left, StandardName? right) => Comparer<StandardName>.Default.Compare(left, right) < 0;
     public static bool operator <=(StandardName? left, StandardName? right) => Comparer<StandardName>.Default.Compare(left, right) <= 0;

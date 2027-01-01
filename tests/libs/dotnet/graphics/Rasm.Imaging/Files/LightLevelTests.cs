@@ -24,7 +24,7 @@ public sealed class LightLevelTests {
 
     [Fact]
     public async Task APngStatesItsLevelsAndItsDisplayInTheChunksOfThePngStandard() {
-        byte[] file = await WrittenAsync(new PictureFile.Raster(s_picture, ImageFormat.Png, OutputDepth.UInt16) { Alpha = false });
+        byte[] file = await ImageFiles.EncodedAsync(static stream => new PictureFile.Raster(s_picture, ImageFormat.Png, OutputDepth.UInt16) { Alpha = false }.Write(s_graded, stream));
 
         (ReadOnlyMemory<byte> levels, ReadOnlyMemory<byte> display) = (After(file, "cLLI"u8), After(file, "mDCV"u8));
         Assert.Equal((4_000_000u, 500_000u), (BinaryPrimitives.ReadUInt32BigEndian(levels.Span), BinaryPrimitives.ReadUInt32BigEndian(levels.Span[sizeof(uint)..])));
@@ -39,16 +39,10 @@ public sealed class LightLevelTests {
     [Theory]
     [MemberData(nameof(HeifFormats), DisableDiscoveryEnumeration = true)]
     public async Task AHeifFileStatesItsLevelsInWholeNitsInTheBoxOfItsStandard(ImageFormat format) {
-        byte[] file = await WrittenAsync(new PictureFile.Raster(s_picture, format, OutputDepth.UInt10) { Quality = 100 });
+        byte[] file = await ImageFiles.EncodedAsync(stream => new PictureFile.Raster(s_picture, format, OutputDepth.UInt10) { Quality = 100 }.Write(s_graded, stream));
 
         ReadOnlyMemory<byte> levels = After(file, "clli"u8);
         Assert.Equal((400, 50), (BinaryPrimitives.ReadUInt16BigEndian(levels.Span), BinaryPrimitives.ReadUInt16BigEndian(levels.Span[sizeof(ushort)..])));
-    }
-
-    private static async Task<byte[]> WrittenAsync(PictureFile file) {
-        await using MemoryStream stream = new();
-        await file.Write(s_graded, stream).RunAsync(TestContext.Current.CancellationToken);
-        return stream.ToArray();
     }
 
     private static ReadOnlyMemory<byte> After(byte[] file, ReadOnlySpan<byte> chunk) => file.AsMemory(file.AsSpan().IndexOf(chunk) + chunk.Length);

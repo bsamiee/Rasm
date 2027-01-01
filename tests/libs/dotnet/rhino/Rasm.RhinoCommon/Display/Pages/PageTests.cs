@@ -9,7 +9,6 @@ using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.Skia.Layout;
 using Rasm.Traversals;
@@ -24,8 +23,8 @@ namespace Rasm.RhinoCommon.Tests.Display.Pages;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class PageTests(Fixtures fixtures) {
-    private static IO<RhinoPageView> Page(RhinoDoc doc, double width, double height, bool active = true)
-        => Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, LengthUnit.Millimeters, scale: false))
+    private static IO<RhinoPageView> Page(RhinoDoc doc, double width, double height, bool active = true, LengthUnit? units = null)
+        => Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, units ?? LengthUnit.Millimeters, scale: false))
             .Bind(_ => use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), width, height, setActive: active)), static held => held.Close()));
 
     private static DetailViewObject Detail(RhinoDoc doc, Guid id) => Assert.IsType<DetailViewObject>(doc.Objects.FindId(id));
@@ -45,16 +44,14 @@ public sealed class PageTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ASheetRefusedWithItsEditLeavesNoPageOrBlockAndGivesAnExistingPageItsSizeBack() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (Fin<Unit> refused, string[] pages, double width, int blocks) = await RhinoHost.RunAsync((
+        (Fin<Unit> refused, string[] pages, double width, int blocks) = await RhinoHost.InDocumentAsync(fixtures, static doc =>
             from page in Page(doc, 297d, 210d, active: false)
             from frame in IO.lift(() => new MarkStyle(doc.Layers.CurrentLayer.Id, doc.DimStyles.Current.Id))
             from outcome in Commits.Commit(doc, "Outer", Seq(nameof(PageTests), "Added").IterM(name =>
                     IO.lift(LayoutName.Validated(name)).Bind(valid => Layouts.Ensure(doc, new LayoutSource.Created(
                         new LayoutSheet(valid, new Sheet(SheetSize.A3, SheetOrientation.Landscape), None, Some(frame), None)))).Map(static _ => unit))
                 >> IO.lift(() => doc.InstanceDefinitions.ActiveCount).Bind(static framed => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, framed)))).Try().Run().As()
-            select (outcome, doc.Views.GetPageViews().Select(static view => view.PageName).ToArray(), page.PageWidth, doc.InstanceDefinitions.ActiveCount))
-            .Bracket().OnMainThread);
+            select (outcome, doc.Views.GetPageViews().Select(static view => view.PageName).ToArray(), page.PageWidth, doc.InstanceDefinitions.ActiveCount));
 
         Assert.Equal(1, Expect.FailedReason(refused, RhinoReason.Declined).Subject);
         Assert.Equal([nameof(PageTests)], pages);
@@ -64,24 +61,24 @@ public sealed class PageTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ATitleWrittenAfterItsBlockWasDrawnShowsInTheBlock() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Sheet sheet = new(SheetSize.A3, SheetOrientation.Landscape);
         SheetNumbers numbers = new(NamingStandard.Ncs, HashMap<TitleField, TitleSource>((TitleField.Title, new TitleSource.LayoutText("title"))));
         TitleBlock block = TitleBlock.Validated([TitleField.Title], RevisionScheme.Iso7200, HashMap((TitleField.Title, "Plan"))).ThrowIfFail();
-        IO<string> shown =
-            from placed in IO.lift(() => Assert.Single(doc.Objects.OfType<InstanceObject>()))
-            let member = Assert.Single(placed.InstanceDefinition.GetObjects().OfType<TextObject>())
-            from text in FieldText.Format(doc, member.AnnotationGeometry.PlainTextWithFields, member, placed, placed)
-            select text;
-        (string first, string second) = await RhinoHost.RunAsync((
+        (string first, string second) = await RhinoHost.InDocumentAsync(fixtures, doc =>
             from page in Page(doc, 420d, 297d)
             from drawn in numbers.Draw(doc, page, sheet, block, new MarkStyle(doc.Layers.CurrentLayer.Id, doc.DimStyles.Current.Id))
-            from before in shown
+            from before in Shown(doc)
             from titled in numbers.Title(doc, page, sheet.Convention, HashMap((TitleField.Title, "Section")))
-            from after in shown
-            select (before, after)).Bracket().OnMainThread);
+            from after in Shown(doc)
+            select (before, after));
 
         Assert.Equal(("Plan", "Section"), (first, second));
+
+        static IO<string> Shown(RhinoDoc doc)
+            => from placed in IO.lift(() => Assert.Single(doc.Objects.OfType<InstanceObject>()))
+               let member = Assert.Single(placed.InstanceDefinition.GetObjects().OfType<TextObject>())
+               from text in FieldText.Format(doc, member.AnnotationGeometry.PlainTextWithFields, member, placed, placed)
+               select text;
     }
 
     // --- [DETAILS]
@@ -110,13 +107,11 @@ public sealed class PageTests(Fixtures fixtures) {
     [Theory]
     [InlineData(UnitSystem.Millimeters)]
     [InlineData(UnitSystem.Feet)]
-    public async Task AnActiveEllipticalDetailKeepsItsBoundaryAndAppearsOnceBesideTheSheet(UnitSystem system) {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+    public Task AnActiveEllipticalDetailKeepsItsBoundaryAndAppearsOnceBesideTheSheet(UnitSystem system) {
         LengthUnit length = LengthUnit.FromKnownUnitSystem(system);
         double millimeters = LengthUnit.Scale(in length, in LengthUnit.Millimeters);
-        await RhinoHost.RunAsync((
-            from adjusted in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, length, scale: false))
-            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d / millimeters, 210d / millimeters, setActive: true)), static held => held.Close())
+        return RhinoHost.InDocumentAsync(fixtures, doc =>
+            from page in Page(doc, 297d / millimeters, 210d / millimeters, units: length)
             from top in IO.lift(() => Assert.IsType<DetailViewObject>(
                 page.AddDetailView("Top", new Point2d(15, 15) / millimeters, new Point2d(120, 180) / millimeters, DefinedViewportProjection.Top)))
             let center = new Point3d(200d, 95d, 0d) / millimeters
@@ -141,17 +136,16 @@ public sealed class PageTests(Fixtures fixtures) {
                 Assert.Equal(sheet, all[0].Viewport.Id);
                 Assert.Equivalent(new[] { top.Viewport.Id, side.Viewport.Id }, all.Tail.Map(static row => row.Viewport.Id).ToArray(), strict: true);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
     }
 
     [Fact]
     public async Task ARefusedEditGivesADetailItsScaleAndFrameBackWithoutTakingItOffTheSheet() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         DrawingScale twentieth = DrawingScale.FromTerms(1, 20).ThrowIfFail();
         DrawingScale fifth = DrawingScale.FromTerms(1, 5).ThrowIfFail();
         Error refusal = Error.New(nameof(ARefusedEditGivesADetailItsScaleAndFrameBackWithoutTakingItOffTheSheet));
         Atom<int> returned = Atom(0);
-        (Fin<Unit> outcome, DetailState state, double width) = await RhinoHost.RunAsync((
+        (Fin<Unit> outcome, DetailState state, double width) = await RhinoHost.InDocumentAsync(fixtures, doc =>
             from page in Page(doc, 594d, 420d)
             from detail in Details.Add(page, "Elevation", new BoundingBox(20, 20, 0, 270, 400, 0), DefinedViewportProjection.Front, new DetailState(Scale: twentieth))
             from narrow in use(static () => new Rectangle3d(Plane.WorldXY, new Interval(20, 120), new Interval(20, 100)).ToNurbsCurve())
@@ -161,7 +155,7 @@ public sealed class PageTests(Fixtures fixtures) {
                     .Bind(_ => IO.fail<Unit>(refusal))).Try().Run().As())
             from rows in Details.Read(new DetailSource.Page(page))
             let row = Assert.Single(rows)
-            select (refused, row.State, row.Boundary.GetBoundingBox(accurate: true).Diagonal.X)).Bracket().OnMainThread);
+            select (refused, row.State, row.Boundary.GetBoundingBox(accurate: true).Diagonal.X));
 
         Assert.Same(refusal, outcome.RequireFailure());
         Assert.Equal((Some(twentieth), Some(value: true)), (state.Scale, state.ProjectionLocked));
@@ -173,18 +167,17 @@ public sealed class PageTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AHalfSizePrintMeasuresHalfThePageAndDrawsItsLinesHalfAsWide() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         PagePrint print = Halved(new PrintPaper(UnitsNet.Length.FromMillimeters(100), UnitsNet.Length.FromMillimeters(60)) {
             Printable = new SheetBounds(UnitsNet.Length.FromMillimeters(5), UnitsNet.Length.Zero, UnitsNet.Length.FromMillimeters(100), UnitsNet.Length.FromMillimeters(60)),
         });
-        Seq<(int Start, int Width)> inked = await RhinoHost.RunAsync((
+        Seq<(int Start, int Width)> inked = await RhinoHost.InDocumentAsync(fixtures, doc =>
             from page in Page(doc, 200d, 100d)
             from drawn in Seq(40d, 160d).MapM(x => Calls.Accepted(() => doc.Objects.AddLine(new Point3d(x, 10, 0), new Point3d(x, 90, 0), new ObjectAttributes {
                 Space = ActiveSpace.PageSpace, ViewportId = page.MainViewport.Id, ColorSource = ObjectColorSource.ColorFromObject, ObjectColor = Color.Black,
                 PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromObject, PlotWeight = 1d,
             }) != Guid.Empty))
             from runs in Inked(doc, page, print, down: false)
-            select runs).Bracket().OnMainThread);
+            select runs);
 
         Assert.Equal(2, inked.Count);
         Assert.All(inked, static run => Assert.InRange(run.Width, 4, 6));
@@ -193,9 +186,8 @@ public sealed class PageTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ASectionHatchIsHalfAsWideOnAHalfSizePrintAndItsObjectKeepsItsStyle() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         PagePrint print = Halved(new PrintPaper(UnitsNet.Length.FromMillimeters(100), UnitsNet.Length.FromMillimeters(50)));
-        (Seq<(int Start, int Width)> inked, PrintPreflight preflight, bool kept) = await RhinoHost.RunAsync((
+        (Seq<(int Start, int Width)> inked, PrintPreflight preflight, bool kept) = await RhinoHost.InDocumentAsync(fixtures, doc =>
             from model in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Millimeters, scale: false))
             from line in use(static () => new HatchLine { Offset = new Vector2d(0d, 20d) })
             from pattern in use(static () => new HatchPattern {
@@ -219,7 +211,7 @@ public sealed class PageTests(Fixtures fixtures) {
                 [ClippingPlanes.SetExtents(new Interval(0d, 120d), new Interval(0d, 80d)), ClippingPlanes.Viewports([Detail(doc, detail).DetailGeometry.Viewport.Id])])
             from found in print.Preflight(page)
             from runs in Inked(doc, page, print, down: true)
-            select (runs, found, Assert.IsType<BrepObject>(doc.Objects.FindId(id)).Attributes.SectionStyleIndex == index)).Bracket().OnMainThread);
+            select (runs, found, Assert.IsType<BrepObject>(doc.Objects.FindId(id)).Attributes.SectionStyleIndex == index));
 
         Assert.True(preflight.IsTrue, preflight.ToString());
         Assert.True(kept);
@@ -231,12 +223,11 @@ public sealed class PageTests(Fixtures fixtures) {
     // --- [FOCUS]
 
     [Fact]
-    public async Task AFocusedDetailActivatesItsPageUntilTheHoldEnds() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Preference<ViewportTarget> focus = Viewports.Focus(doc);
-        IO<(ViewportTarget Focus, Option<Guid> Active)> shown = focus.Read.Map(read => (read, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewportID)));
-        await RhinoHost.RunAsync((
+    public Task AFocusedDetailActivatesItsPageUntilTheHoldEnds()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
             from page in Page(doc, 297d, 210d, active: false)
+            let focus = Viewports.Focus(doc)
+            let shown = focus.Read.Map(read => (Focus: read, Active: Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewportID)))
             from detail in Details.Add(page, "Top", new BoundingBox(20, 20, 0, 120, 120, 0), DefinedViewportProjection.Top)
             let port = Detail(doc, detail).DetailGeometry.Viewport.Id
             let wanted = (ViewportTarget)detail
@@ -250,6 +241,5 @@ public sealed class PageTests(Fixtures fixtures) {
                 Assert.Equal(before, after);
                 Assert.NotEqual(wanted, after.Focus);
             })
-            select unit).Bracket().OnMainThread);
-    }
+            select unit);
 }

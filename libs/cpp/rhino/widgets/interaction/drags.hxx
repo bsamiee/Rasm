@@ -64,6 +64,7 @@ struct Motion_start {
 };
 
 struct Sample {
+    ON_3dPoint geared;
     ON_Line ray;
     std::optional<std::array<ON_3dVector, 2>> trackball;
     std::optional<ON_Xform> transform{};
@@ -136,6 +137,10 @@ struct Drag {
     std::uint32_t part;
     std::uint32_t primary;
     bool clamped{};
+
+    auto reader() & [[clang::lifetimebound]] -> Reader { return {base.snapshot, base.evaluation, part}; }
+
+    auto currents() & [[clang::lifetimebound]] -> std::span<double> { return std::span{workspace}.first(initials.size()); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -176,6 +181,10 @@ auto gear_of(std::uint32_t modifiers) -> double;
 
 // --- [PLACEMENTS]
 
+inline auto plane_values(const ON_Plane& plane) -> std::array<double, plane_components> {
+    return {plane.origin.x, plane.origin.y, plane.origin.z, plane.xaxis.x, plane.xaxis.y, plane.xaxis.z, plane.yaxis.x, plane.yaxis.y, plane.yaxis.z};
+}
+
 auto motion_xform_of(std::span<const rhino_motion> motions, std::invocable<const rhino_motion&> auto transform) -> ON_Xform {
     return std::ranges::fold_left(motions | std::views::transform(transform), ON_Xform::IdentityTransformation, std::multiplies{});
 }
@@ -188,18 +197,12 @@ auto carriers_of(const Rows& rows [[clang::lifetimebound]], std::uint32_t part) 
 
 // --- [INVERSES]
 
-auto invert(const Reader& reader,
-    const Drag& drag,
-    const Sample& sample,
-    std::span<const double> currents,
-    std::span<double> requested,
-    const std::flat_map<std::uint32_t, double>& increments,
-    std::span<std::optional<Track_position>> track_candidates) -> std::expected<void, values::Rhino_error>;
+auto invert(Drag& drag, const Sample& sample, std::span<double> requested, const std::flat_map<std::uint32_t, double>& increments) -> std::expected<void, values::Rhino_error>;
 
 // --- [SNAPS]
 
 auto name_of(const Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
-auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t component, std::span<double> trial, const ON_Interval& limit) -> std::optional<Magnet>;
+auto attract(const Reader& reader, Drag& drag, const ON_3dPoint& pointer, std::uint32_t component, std::span<double> trial, const ON_Interval& limit) -> std::optional<Magnet>;
 
 }

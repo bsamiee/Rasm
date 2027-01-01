@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.Intrinsics;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
@@ -19,6 +20,8 @@ internal sealed record SurfaceModel(
     internal const string FilmThickness = "thin_film_thickness";
     internal const float GltfCoatIndex = 1.5f;
     private const float UsualReflectance = 0.04f;
+
+    internal static float NanometersPerMicrometer { get; } = (float)UnitsNet.Length.FromMicrometers(1d).Nanometers;
 
     private static readonly Seq<MaterialProperty> s_coat = [
         MaterialProperty.Coat, MaterialProperty.CoatRoughness, MaterialProperty.CoatIor, MaterialProperty.CoatDarkening, MaterialProperty.CoatSlope,
@@ -54,7 +57,7 @@ internal sealed record SurfaceModel(
                 "coat_roughness" => Widened(port("coat_roughness").X, port("coat_anisotropy").X),
                 "coat_darkening" => Vector4.Zero,
                 "thin_film_weight" => new Vector4(port(FilmThickness).X > 0f ? 1f : 0f),
-                FilmThickness => port(FilmThickness) / 1000f,
+                FilmThickness => port(FilmThickness) / NanometersPerMicrometer,
                 "geometry_opacity" => new Vector4(Vector3.Dot(port("opacity").AsVector3(), new Vector3(1f / 3f))),
                 "geometry_tangent" => Turned(port("tangent"), port("normal"), port("specular_rotation").X),
                 "geometry_coat_tangent" => Turned(port("tangent"), port("coat_normal"), port("coat_rotation").X),
@@ -76,25 +79,24 @@ internal sealed record SurfaceModel(
         shading_surface_properties own = read.surface;
         (float metal, float depth, float abbe) = (Share(port("base_metalness")), own.transmission_depth, port("transmission_dispersion_abbe_number").X);
         (Vector4 normal, Vector4 outer) = (port("geometry_normal"), port("geometry_coat_normal"));
-        Vector3 optical = MaterialX.Each(Vector3.Max(own.transmission.AsVector3(), new Vector3(float.ScaleB(1f, -126))), static lane => -float.Log(lane));
+        Vector3 optical = -Vector3.Log(Vector3.Max(own.transmission.AsVector3(), new Vector3(float.ScaleB(1f, -126))));
         Vector3 scattered = port("transmission_scatter").AsVector3();
-        Vector3 reflecting = Vector3.Clamp(port("base_color").AsVector3() * port("base_weight").X, Vector3.Zero, new Vector3(1.1f));
+        Vector3 reflecting = Vector3.Clamp(port("base_color").AsVector3() * port("base_weight").X, Vector3.Zero, new Vector3(MaterialProperty.Conductor.Channel.Most));
         return read with {
             surface = own with {
                 conductor = new Vector4(metal > 0f ? reflecting : Vector3.One, metal).AsVector128(),
                 edge = metal > 0f ? own.specular.AsVector3() : Vector3.One,
                 conductor_weight = metal > 0f ? own.specular[3] : 1f,
                 anisotropy = Stretched(port("specular_roughness_anisotropy"), port("geometry_tangent"), normal),
-                scattering = new Vector4(depth > 0f ? new Vector3(Part(scattered.X, optical.X), Part(scattered.Y, optical.Y), Part(scattered.Z, optical.Z)) : Vector3.Zero, own.scattering[3]).AsVector128(),
-                dispersion = abbe > 0f ? float.Clamp(port("transmission_dispersion_scale").X / abbe, 0f, 0.2f) : 0f,
+                scattering = new Vector4(depth > 0f ? Vector3.ConditionalSelect(Vector3.GreaterThan(optical, Vector3.Zero),
+                    Vector3.Clamp(scattered / optical, Vector3.Zero, Vector3.One), Vector3.Zero) : Vector3.Zero, own.scattering[3]).AsVector128(),
+                dispersion = abbe > 0f ? float.Clamp(port("transmission_dispersion_scale").X / abbe, 0f, MaterialProperty.Dispersion.Channel.Most) : 0f,
                 subsurface_radius = new Vector4(own.subsurface_radius.AsVector3() * float.Max(port("subsurface_radius").X, 0f), own.subsurface_radius[3]).AsVector128(),
                 coat_anisotropy = Stretched(port("coat_roughness_anisotropy"), port("geometry_coat_tangent"), outer),
             },
             slope = SlopeOf(normal),
             coat_slope = SlopeOf(outer),
         };
-
-        static float Part(float scattering, float extinction) => extinction > 0f ? float.Clamp(scattering / extinction, 0f, 1f) : 0f;
     }
 
     private static Vector64<float> Stretched(Vector4 strength, Vector4 tangent, Vector4 normal) {
@@ -144,7 +146,7 @@ internal sealed record SurfaceModel(
             sheen = port("sheen_color").AsVector3(),
             sheen_roughness = Share(port("sheen_roughness")),
             film = Share(port("iridescence")),
-            film_thickness = port("iridescence_thickness").X / GltfAsset.NanometersPerMicrometer,
+            film_thickness = port("iridescence_thickness").X / NanometersPerMicrometer,
             film_index = port("iridescence_ior").X,
             retroreflection = port("retroreflection").X,
             emission = port("emissive").AsVector3() * port("emissive_strength").X,
@@ -224,7 +226,7 @@ internal sealed record SurfaceModel(
         Vector3 bare = Vector3.Min(cover is 0f || (darkening is 0f && tint == Vector3.One) ? shown : new Vector3(Beneath(shown.X, tint.X), Beneath(shown.Y, tint.Y), Beneath(shown.Z, tint.Z)), Vector3.One);
         Vector3 filter = Vector3.Max(Vector3.Lerp(Vector3.One, tint, cover), new Vector3(1e-6f));
         float facing = shading_surface_index_reflect(coated.IsSome ? shading_surface_index_cover(seen.index, cover, index) : seen.index);
-        Vector3 specular = new(Mirrored(seen.reflectance.X, shown.X, bare.X), Mirrored(seen.reflectance.Y, shown.Y, bare.Y), Mirrored(seen.reflectance.Z, shown.Z, bare.Z));
+        Vector3 specular = Ratio(seen.reflectance, Ratio(shown, bare) * facing);
         float strongest = Largest(specular);
         float roughness = shading_surface_roughness_gather(seen.roughness, cover, seen.coat_roughness);
         Vector2 stretch = material_exchange_leaning(seen.stretch * Fourth(seen.roughness), Fourth(roughness));
@@ -268,9 +270,7 @@ internal sealed record SurfaceModel(
 
         float Beneath(float light, float through) => shading_surface_coat_unveil(light, through, cover, darkening, trapped);
 
-        float Mirrored(float reflectance, float veiled, float beneath) => Ratio(reflectance, Ratio(veiled, beneath) * facing);
-
-        static float Ratio(float part, float whole) => whole > 0f ? part / whole : 1f;
+        static Vector3 Ratio(Vector3 part, Vector3 whole) => Vector3.ConditionalSelect(Vector3.GreaterThan(whole, Vector3.Zero), part / whole, Vector3.One);
 
         static Vector128<float> Tinted(Vector3 color, float strongest) => new Vector4(strongest > 0f ? color / strongest : Vector3.One, float.Min(strongest, 1f)).AsVector128();
 
@@ -279,6 +279,8 @@ internal sealed record SurfaceModel(
 
     internal static material_texel Mixed(material_texel under, material_texel over, float share) {
         (shading_surface_properties a, shading_surface_properties b) = (under.surface, over.surface);
+        material_texel difference = over;
+        TensorPrimitives.Subtract(MaterialTexels.Floats(ref over), MaterialTexels.Floats(ref under), MaterialTexels.Floats(ref difference));
         (shading_surface_properties bodies, shading_surface_properties metals) = (Between(Part(1f - a.conductor[3], 1f - b.conductor[3])).surface, Between(Part(a.conductor[3], b.conductor[3])).surface);
         bool parted = a.roughness != b.roughness || a.anisotropy != b.anisotropy;
         (shading_surface_properties narrow, shading_surface_properties wide, float broad) = a.roughness <= b.roughness ? (a, b, share) : (b, a, 1f - share);
@@ -313,11 +315,8 @@ internal sealed record SurfaceModel(
 
         material_texel Between(float at) {
             material_texel held = under;
-            material_texel last = over;
             Span<float> lanes = MaterialTexels.Floats(ref held);
-            ReadOnlySpan<float> next = MaterialTexels.Floats(ref last);
-            for (int lane = 0; lane < lanes.Length; lane++)
-                lanes[lane] += at * (next[lane] - lanes[lane]);
+            TensorPrimitives.MultiplyAdd(MaterialTexels.Floats(ref difference), at, lanes, lanes);
             return held;
         }
 

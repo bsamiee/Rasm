@@ -29,7 +29,6 @@ namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Key;
 struct List;
 struct List_snapshot;
 

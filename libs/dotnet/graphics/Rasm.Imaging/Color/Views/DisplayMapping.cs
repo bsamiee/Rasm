@@ -4,7 +4,6 @@ using CommunityToolkit.HighPerformance;
 using MathNet.Numerics.Statistics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Color.Views;
@@ -72,14 +71,31 @@ public closed record DisplayMapping {
         double tail = trim.Map(static fraction => (double)(float)fraction / 2d).IfNone(0.02d);
         return this switch {
             Color image => IO.pure(Displayed(image, frame, extent)),
-            Distance distance => Rasterized(frame.View, DistanceSignal(distance, frame, grid, tail)),
+            Distance distance => Rasterized(frame.View, Depth(distance)),
             Normal => Rasterized(frame.View, static sample => NormalSignal(sample.AsVector3())),
             Coordinates coordinates => Rasterized(frame.View, PositionSignal(coordinates, frame, grid, tail)),
-            Scalar scalar => Rasterized(frame.View, ScalarSignal(scalar, frame, grid, tail)),
+            Scalar scalar => Rasterized(frame.View, Channel(scalar)),
             Identifiers => frame.UInt32Samples.Match(
                 Some: identifiers => Rasterized(identifiers, Identity),
                 None: () => Rasterized(frame.View, static sample => Identity(sample.X))),
         };
+
+        (double Low, double High) Interval(Option<LevelRange> stated, Func<double, double> metric, Func<Vector4, double> sample)
+            => stated.Filter(static held => float.IsFinite(held.Low) && held.Low < held.High && float.IsFinite(held.High))
+                .Map(held => (metric(held.Low), metric(held.High))).IfNone(() => RangeOf(Samples(frame, grid).Select(sample), tail));
+
+        Func<Vector4, Vector4> Depth(Distance distance) {
+            double Metric(double value) => distance.Logarithmic ? double.Log2(value) : value;
+            double Measure(Vector4 sample) => sample.X is > 0f and < float.MaxValue ? Metric(distance.Reciprocal ? 1d / sample.X : sample.X) : double.NaN;
+            (double Low, double High) interval = Interval(distance.Interval.Filter(static held => held.Low > 0f), Metric, Measure);
+            return sample => Measure(sample) is var value && double.IsFinite(value) ? Gray(1f - Level(value, interval)) : Vector4.Zero;
+        }
+
+        Func<Vector4, Vector4> Channel(Scalar scalar) {
+            int component = scalar.Component.Key % (ChannelSource.SourceRed.Key - ChannelSource.InputRed.Key);
+            (double Low, double High) interval = Interval(scalar.Interval, identity, sample => sample[component]);
+            return sample => float.IsFinite(sample[component]) ? Gray(Level(sample[component], interval)) : Vector4.Zero;
+        }
 
         IO<Picture> Rasterized<T>(ReadOnlyMemory2D<T> source, Func<T, Vector4> map)
             => IO.lift(() => Picture.Of(new PixelFrame(default, extent, extent, s_signal, at => {
@@ -96,7 +112,7 @@ public closed record DisplayMapping {
         bool same = frame.Extent == extent && image.Exposure is 0f && image.Formation.IsNone;
         Picture pixels = Picture.Of(frame);
         return same ? pixels.Converted(source, ColorEncoding.Srgb)
-            : (frame.Extent == extent ? pixels.Converted(source, linear) : new Picture.Filtered(pixels.Converted(source, linear), new ImageFilter.Scale(extent, Resampling.Lanczos)))
+            : pixels.Converted(source, linear).Scaled(frame.Extent, extent, Resampling.Lanczos)
                 .Exposed(image.Exposure).Graded(image.Formation
                 .Map(view => view.Formed(linear, ColorEncoding.Srgb)).IfNone(() => linear.To(ColorEncoding.Srgb)));
     }
@@ -104,19 +120,6 @@ public closed record DisplayMapping {
     private static Vector4 NormalSignal(Vector3 normal)
         => Finite(normal) && normal != Vector3.Zero
             ? new Vector4(Vector3.Clamp(normal * 0.5f + new Vector3(0.5f), Vector3.Zero, Vector3.One), 1f) : Vector4.Zero;
-
-    private static Func<Vector4, Vector4> DistanceSignal(Distance distance, PixelFrame frame, PixelExtent grid, double tail) {
-        double Metric(double sample) => distance.Logarithmic ? double.Log2(sample) : sample;
-        double DistanceOf(Vector4 sample) => sample.X is > 0f and < float.MaxValue
-            ? Metric(distance.Reciprocal ? 1d / sample.X : sample.X) : double.NaN;
-
-        (double Low, double High) interval = distance.Interval.Filter(static held => held.Low > 0f && held.Low < held.High && float.IsFinite(held.High))
-            .Map(held => (Metric(held.Low), Metric(held.High))).IfNone(() => RangeOf(Samples(frame, grid).Select(DistanceOf), tail));
-        return sample => DistanceOf(sample) switch {
-            var value when double.IsFinite(value) => Gray(1f - Level(value, interval)),
-            _ => Vector4.Zero,
-        };
-    }
 
     private static Func<Vector4, Vector4> PositionSignal(Coordinates coordinates, PixelFrame frame, PixelExtent grid, double tail) {
         bool Valid(Vector4 sample) => Finite(sample.AsVector3()) && (!coordinates.UseAlpha || sample.W > 0f);
@@ -127,16 +130,6 @@ public closed record DisplayMapping {
                 return [.. Enumerable.Range(0, 3).Select(axis => RangeOf(valid.Select(value => (double)value[axis]), tail))];
             });
         return sample => Valid(sample) ? new Vector4(Level(sample.X, ranges[0]), Level(sample.Y, ranges[1]), Level(sample.Z, ranges[2]), 1f) : Vector4.Zero;
-    }
-
-    private static Func<Vector4, Vector4> ScalarSignal(Scalar scalar, PixelFrame frame, PixelExtent grid, double tail) {
-        int component = scalar.Component.Key % (ChannelSource.SourceRed.Key - ChannelSource.InputRed.Key);
-        (double, double) interval = scalar.Interval.Filter(static held => float.IsFinite(held.Low) && held.Low < held.High && float.IsFinite(held.High))
-            .Map(static held => ((double)held.Low, (double)held.High)).IfNone(() => RangeOf(Samples(frame, grid).Select(sample => (double)sample[component]), tail));
-        return sample => sample[component] switch {
-            var value when float.IsFinite(value) => Gray(Level(value, interval)),
-            _ => Vector4.Zero,
-        };
     }
 
     private static Vector4 Identity(float value) => value switch {

@@ -112,17 +112,17 @@ internal static class Placement {
         => from bed in Beds(state)
            let levels = bed.Held.Met.Filter(static edge => edge.IsLevel).Strict()
            where levels.Count > 1
-           from upper in toSeq(levels.OrderByDescending(static edge => edge.At)).Head
+           from upper in Optional(levels.MaxBy(static edge => edge.At))
            from fit in bed.Held.Fitted(bed.Bond, (upper.At, upper.Ends))
            let joint = Meters(bed.Held, fit.Joint) / bed.Finish.Scale
            select (joint, fit.Count, bed.Scale.Nearest(joint).Refusal.IsNone);
 
     private static IO<Unit> Meet(StudioState state, WallEdge edge)
-        => StudioState.Source(state.Document).Write(new Commit<StudioState>("Meet an Edge", now =>
+        => state.Commit("Meet an Edge", now =>
             from row in Bonded(now).ToFin(Fault.Of(RhinoReason.Missing, nameof(LaidBond)))
             let placed = Set(now, held => held.Meeting(row.Bond, edge))
             from closed in Between(placed).Filter(static fit => fit.Fits).Match(Some: fit => s_bed.Member.Written(placed, fit.Joint), None: () => placed)
-            select closed));
+            select closed);
 
     private static string Titled(StudioState state, WallEdge edge) => LocalText.Write("{edge} at {place}", ("edge", edge.Name), ("place", state.Units.Format(edge.At)));
 
@@ -154,15 +154,17 @@ internal static class Placement {
     internal static IO<Option<SettingOut>> Existing(StudioState state) => Worn(state).IsSome ? Read(state) : IO.pure(Option<SettingOut>.None);
 
     internal static IO<LaidSurface> Surface(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached, Option<UnitsNet.Length> detail = default) {
-        Option<SettingOut> set = state.Bench.SettingOut.Filter(held => held.Bonds.Find((finish.Design, finish.Formed)).ForAll(static bond => bond.IsSucc));
-        return from stones in IO.lift(() => WallArches.Stones(state.Document)).OnMainThread
-               let split = reached.Filter(surface => !stones.ContainsKey(surface.Placed.Object.Id)).Strict().Partition(surface => set.Exists(held => held.Covers(surface)))
-               let covered = split.First
-               let others = split.Second
-               from started in set.Filter(_ => !covered.IsEmpty).Traverse(held => Started(held).Map(surface => surface with {
-                   Faces = surface.Faces.Filter(face => covered.Exists(row => row.Placed.Object.Id == face.Wall && (row.Faces.IsEmpty || !face.Face.Target.Face.IsSet || row.Faces.Exists(part => part == face.Face.Target.Face)))).Strict(),
+        Option<SettingOut> set = state.Bench.SettingOut.Filter(held => held.Bonds.Find(LaidBond.Pattern(finish)).ForAll(static bond => bond.IsSucc));
+        return from walls in IO.lift(() => {
+            FrozenDictionary<Guid, LaidStone> stones = WallArches.Stones(state.Document, toSeq(reached.Map(static surface => surface.Placed.Object).DistinctBy(static found => found.Id)));
+            return reached.Filter(surface => !stones.ContainsKey(surface.Placed.Object.Id)).Strict();
+        }).OnMainThread
+               let split = walls.Partition(surface => set.Exists(held => held.Covers(surface)))
+               let covered = split.First.ToLookup(static row => row.Placed.Object.Id, static row => row.Faces)
+               from started in set.Filter(_ => covered.Count > 0).Traverse(held => Started(held).Map(surface => surface with {
+                   Faces = surface.Faces.Filter(face => covered[face.Wall].Any(parts => parts.IsEmpty || !face.Face.Target.Face.IsSet || parts.Exists(part => part == face.Face.Target.Face))).Strict(),
                })).As()
-               from worn in others.MapM(surface => (LaidSurface.Worn(state.Document, state.Units, finish, surface, detail).Map(static read => Some(read))
+               from worn in split.Second.MapM(surface => (LaidSurface.Worn(state.Document, state.Units, finish, surface, detail).Map(static read => Some(read))
                    | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<LaidSurface>.None))).Map(read => (Surface: surface, Read: read)))
                let unworn = worn.Filter(static row => row.Read.IsNone).Map(static row => row.Surface).Strict()
                let bare = unworn.Filter(static surface => surface.Placed.Within.IsEmpty).Bind(static surface => WallFace.Targets(surface)).Strict()
@@ -170,14 +172,14 @@ internal static class Placement {
                    : SettingOut.Read(state.Document, state.Units, bare).Bind(found => found.Traverse(Started).As()).Map(found => found.IfNone(new LaidSurface([], [], bare.Count)))
                select worn.Choose(static row => row.Read).Fold(started.IfNone(LaidSurface.Empty) + usual + new LaidSurface([], [], unworn.Count(static surface => !surface.Placed.Within.IsEmpty)), static (held, next) => held + next);
 
-        IO<LaidSurface> Started(SettingOut held) => LaidBond.Read(finish, held.Units).OffMainThread.Map(bond => held.Placed(finish, bond));
+        IO<LaidSurface> Started(SettingOut held) => held.Bond(finish).Map(static bond => IO.pure(bond)).IfNone(() => LaidBond.Read(finish, held.Units)).Map(bond => held.Placed(finish, bond)).OffMainThread;
     }
 
     internal static IO<LaidRun> Laid(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached, Option<UnitsNet.Length> detail = default)
         => Surface(state, finish, reached, Some(detail.IfNone(() => finish.Width / Fine))).Bind(surface => LaidRun.Read(finish, surface));
 
     private static Option<MaterialFinish> Worn(StudioState state)
-        => state.Selected.Head.Bind(static row => row.Material).Bind(id => state.Materials.Find(entry => entry.Id == id)).Bind(static entry => entry.Finish)
+        => state.Selected.Head.Bind(static row => row.Material).Bind(state.Stands).Bind(static entry => entry.Finish)
             .Filter(static finish => finish.IsMapped);
 
     private static IO<Option<SettingOut>> Read(StudioState state)
@@ -212,7 +214,7 @@ internal static class Placement {
 
     private static string Counted(StudioState state, SettingOut held)
         => state.Shown.Finish.Match(
-            Some: finish => held.Bonds.Find((finish.Design, finish.Formed)).Map(bond => bond.Match(
+            Some: finish => held.Bonds.Find(LaidBond.Pattern(finish)).Map(bond => bond.Match(
                 Succ: _ => held.Counted.Filter(count => count.At == held.At(finish)).Map(count => Summed(state, count.Run)).IfNone("Counting the bricks."),
                 Fail: refusal => state.Unformed.IfNone(() => UnitLayout.Of(finish.Design).Exists(static layout => layout.IsTurned)
                     ? "This pattern lies at an angle, so it has no level courses to set out." : refusal.Message))).IfNone("Reading the bricks from the material."),
@@ -222,7 +224,7 @@ internal static class Placement {
         => (run.Cuts.IsEmpty ? LocalText.Write("{whole, number} whole, none cut. {bought, number} to buy.", ("whole", run.Whole), ("bought", run.Bought))
                 : LocalText.Write("{whole, number} whole, {cut, number} cut, {short, number} of them under the least cut. The shortest is {least}. {bought, number} to buy.",
                     ("whole", run.Whole), ("cut", run.Cuts.Count), ("short", run.Cuts.Count(run.IsShort)), ("least", state.Units.Format(run.Narrowest)), ("bought", run.Bought)))
-            + (run.Mitered is 0 ? "" : LocalText.Write(" {count, number} mitered at the corners.", ("count", run.Mitered)))
+            + LocalText.Write("{count, plural, =0 {} other { {count, number} mitered at the corners.}}", ("count", run.Mitered))
             + LaidSurface.Told(run.Left, "a bond is set out on flat faces alone");
 
     // --- [CONTROLS]
@@ -252,7 +254,7 @@ internal static class Placement {
                 Ordered = false,
                 Removable = false,
                 Shown = static state => Bonded(state).IsSome,
-                Identity = Some<Func<(WallEdge Edge, Option<CutPiece> Cut), Key>>(static row => new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{row.Edge.Name} {row.Edge.Face} {row.Edge.At:R}"))),
+                Identity = Some<Func<(WallEdge Edge, Option<CutPiece> Cut), Key>>(static row => row.Edge.Key),
                 Holds = static (state, row) => state.Bench.SettingOut.Exists(held => held.Met.Exists(met => met == row.Edge)),
                 Face = static (state, row) => new Item<(WallEdge Edge, Option<CutPiece> Cut)>(Titled(state, row.Edge)) {
                     Note = state.Bench.SettingOut.Filter(static held => held.Counted.IsSome).Map(_ => Marked(state, row.Edge, row.Cut)),
@@ -294,8 +296,7 @@ internal static class Placement {
                 Hovered = Some<Func<StudioState, Option<LaidStart>, IO<Unit>>>(static (state, start) => Bring(state, held => start.Match(
                     Some: row => held with { Along = row.Along, Before = held.Before || Some(held.Along), Taken = None },
                     None: () => held.Before.Map(at => held with { Along = at, Before = None }).IfNone(held)))),
-                Activated = Some<Func<StudioState, LaidStart, IO<Unit>>>(static (state, start) => StudioState.Source(state.Document).Write(
-                    new Commit<StudioState>("Start the Bond", now => Set(now, held => held.Begun(start.Along))))),
+                Activated = Some<Func<StudioState, LaidStart, IO<Unit>>>(static (state, start) => state.Commit("Start the Bond", now => Set(now, held => held.Begun(start.Along)))),
                 Help = "Starts that meet a corner, a jamb or the middle of a pier or an opening. Rest on one to see it on the wall. Those with the longest cuts come first, and those under the least cut last.",
             },
             Row.Run<StudioState>("Move a Joint…", static state => StudioPanel.Interface.Prompted(state.Document,
@@ -304,8 +305,8 @@ internal static class Placement {
                 from corner in IO.lift(picked.Face.Bind(row.Run.Corner).ToFin(Fault.Of(RhinoReason.Missing, nameof(BrickCorner))))
                 from to in Prompt.Of("Pick where the joint goes", new PointRequest { Base = Some(corner.Place), Guide = new Guide { Constraint = Some<GuideConstraint>(corner.Face.Frame) } }).Ask(state.Document)
                 from spot in IO.lift(() => corner.Face.Frame.RemapToPlaneSpace(to.Point, out Point3d at) ? Fin.Succ(at) : Fault.Of(RhinoReason.Declined, to.Point))
-                from moved in StudioState.Source(state.Document).Write(new Commit<StudioState>("Move a Joint", now => Set(now, held =>
-                    held.Targets == row.Held.Targets ? Numbers(now, held).Map(bond => held.Moved(bond, corner, spot.X, spot.Y)).IfNone(held) : held)))
+                from moved in state.Commit("Move a Joint", now => Set(now, held =>
+                    held.Targets == row.Held.Targets ? Numbers(now, held).Map(bond => held.Moved(bond, corner, spot.X, spot.Y)).IfNone(held) : held))
                 select moved)) with {
                 Shown = static state => state.Bench.SettingOut.Exists(static held => held.Counted.IsSome),
                 Help = "Pick a joint and the place it goes to, with every snap of Rhino. On the wall, the joint nearest the pointer has a grip that does the same.",
@@ -352,7 +353,7 @@ internal static class Placement {
                 Help = "Objects that take their material from the layer follow.",
             },
             Row.Run<StudioState>("Ground Plane", static state => state.Assign(state.Shown, new MaterialTarget.Ground())),
-            Row.Run<StudioState>("Displace Object Mesh", static state => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
+            Row.Run<StudioState>("Displace Object Mesh", static state => state.RequiredFinish
                 .Map(finish => finish.Displace(state.Document, state.Selected.Map(static row => row.Target.Object).Distinct().Strict()))) with {
                 Shown = static state => state.Finish.Exists(static finish => !finish.Displacement) && !state.Selected.IsEmpty
                     && state.Selected.ForAll(static row => !row.Target.Face.IsSet),
@@ -376,8 +377,8 @@ internal static class Placement {
 
     private static Widget Starting(WidgetState<StudioState> state, SettingOut held) {
         StudioState studio = state.Value;
-        Plane at = held.Starting.Frame with { Origin = held.Point(held.Up) };
-        Ray3d rise = new(held.Point(0d), at.YAxis);
+        Plane at = held.Starting.Frame;
+        Ray3d rise = new(at.PointAt(held.Along, 0d), at.YAxis);
         Handle along = Handles.Of(new PartMotion.Along(state.Of(s_along.Member), new Track(held.Course(held.Up), 0d, held.Reach)) { FollowsTangent = true })
             .Arrowed(new Plane(Point3d.Origin, Vector3d.XAxis), 20d);
         Handle up = Handles.Along(state.Of(s_up.Member), rise).Arrowed(new Plane(rise.Position, rise.Direction), 20d);
@@ -388,7 +389,7 @@ internal static class Placement {
         Seq<Widget> parts = [
             along, up,
             .. Beds(studio).Map(bed => Bedded(state, held, bed.Bond, bed.Finish.Scale)).ToSeq(),
-            .. Numbers(studio, held).Map(bond => Brick(held, bond, WidgetRole.Line)).ToSeq(),
+            .. Numbers(studio, held).Map(bond => Brick(held.Start(held.Along), bond, WidgetRole.Line)).ToSeq(),
             .. state.Held ? [] : Edges(held).Map(row => Edged(studio, held, row.Edge, row.Cut)),
             .. state.Held ? [] : counted.Bind(count => Numbers(studio, held).Map(bond => count.Starts.Filter(start => double.Abs(start.Along - held.Along) > held.Tolerance)
                 .Map(start => Offered(state, held, bond, start)))).IfNone([]),
@@ -400,25 +401,23 @@ internal static class Placement {
             .. counted.Filter(_ => !state.Held).Map(count => Sided(studio, held, count.Run)).ToSeq(),
             .. (from finish in studio.Shown.Finish
                 from bond in held.Bond(finish)
-                select Widget.Deferred((held.At(finish), held.Targets, state.Held), Cuts(studio, held, finish, bond, state.Held), requiredForPresentation: false)).ToSeq(),
-            .. state.Held ? [] : (studio.Shown.Finish.ToSeq() + studio.Rival.Bind(static other => other.Finish).ToSeq()).Filter(finish => !held.Bonds.ContainsKey((finish.Design, finish.Formed))).Map(finish =>
-                Widget.Deferred((finish.Design, finish.Formed), Numbers(studio, finish).Bind(row => Bring(studio, now => now.With(row.Finish, row.Bond))).Map(static _ => Widget.Empty), requiredForPresentation: false)),
+                select Widget.Deferred((held.At(finish), state.Held), Cuts(studio, held, finish, bond, state.Held), requiredForPresentation: false)).ToSeq(),
+            .. state.Held ? [] : (studio.Shown.Finish.ToSeq() + studio.Rival.Bind(static other => other.Finish).ToSeq()).Filter(finish => !held.Bonds.ContainsKey(LaidBond.Pattern(finish))).Map(finish =>
+                Widget.Deferred(LaidBond.Pattern(finish), Numbers(studio, finish).Bind(row => Bring(studio, now => now.With(row.Finish, row.Bond))).Map(static _ => Widget.Empty), requiredForPresentation: false)),
         ];
         return Monoid.combine(parts);
     }
 
-    private static WidgetPart Brick(SettingOut held, LaidBond bond, WidgetRole role) {
-        Plane at = held.Starting.Frame with { Origin = held.Point(held.Up) };
-        return new WidgetPart(new Primitive.Path(at.Origin, at.PointAt(bond.Brick.Length, 0d), at.PointAt(bond.Brick.Length, bond.Brick.Height), at.PointAt(0d, bond.Brick.Height)) { Closed = true }) { Role = role };
-    }
+    private static WidgetPart Brick(Plane at, LaidBond bond, WidgetRole role)
+        => new(new Primitive.Path(at.Origin, at.PointAt(bond.Brick.Length, 0d), at.PointAt(bond.Brick.Length, bond.Brick.Height), at.PointAt(0d, bond.Brick.Height)) { Closed = true }) { Role = role };
 
     private static Widget Edged(StudioState state, SettingOut held, WallEdge edge, Option<CutPiece> cut) {
         const double Arm = 4d;
         Seq<(WallFace Face, Point3d From, Point3d To)> lines = held.Beside(edge).Bind(face => face.Lying(edge.IsLevel, edge.At).Map(line => (face, line.From, line.To))).Strict();
         bool met = held.Met.Exists(at => at == edge);
-        WidgetPart line = new(lines.IsEmpty ? Seq<Primitive>(new Primitive.Geometry(held.Course(edge.At))) : lines.Map<Primitive>(static row => new Primitive.Path(row.From, row.To)).Strict()) {
+        WidgetPart line = new(lines.IsEmpty ? Seq<Primitive>(held.Course(edge.At)) : lines.Map<Primitive>(static row => new Primitive.Path(row.From, row.To)).Strict()) {
             Role = WidgetRole.Edge,
-            Input = new PartInput.Press(new StateEdit((_, _) => Meet(state, edge))) { Key = Some<Key>(new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{edge.Name} {edge.Face} {edge.At:R}"))) },
+            Input = new PartInput.Press(new StateEdit((_, _) => Meet(state, edge))) { Key = Some(edge.Key) },
             Style = met ? new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Captured), Reveal = WidgetReveal.Always } : WidgetStyle.Empty,
             Tooltip = Some($"{Titled(state, edge)}. {(met ? "Click to let it go" : "Click to have the bond meet it")}"),
         };
@@ -435,10 +434,10 @@ internal static class Placement {
     }
 
     private static Widget Offered(WidgetState<StudioState> state, SettingOut held, LaidBond bond, LaidStart start) {
-        SettingOut there = held.Begun(start.Along);
+        Plane there = held.Start(start.Along);
         WidgetPart mark = new(new Primitive.Path(ScalarPoint.Origin)) {
             Role = WidgetRole.Handle,
-            Frame = new PartFrame.Model(there.Starting.Frame with { Origin = there.Point(there.Up) }),
+            Frame = new PartFrame.Model(there),
             Input = new PartInput.Choose(state.Of(s_along.Member), start.Along),
             Style = new WidgetStyle { Point = PointStyle.RoundControlPoint, Stroke = start.IsShort ? Some<WidgetPaint>(WidgetStyleSheet.Refused) : None },
             Tooltip = Some($"{start.Name}. {Told(state.Value, start)}"),
@@ -463,7 +462,8 @@ internal static class Placement {
     private static Widget Bedded(WidgetState<StudioState> state, SettingOut held, LaidBond bond, double scale) {
         Bound<double> bed = state.Of(s_bed.Member);
         double pitch = bond.Brick.Height + bed.Value.Map(width => width * scale).IfNone(bond.Joint.Above);
-        Option<Widget> handle = held.Sill(bond).Map(sill => (sill.Count, Foot: new Ray3d(held.Point(held.Up + sill.Count * bond.Brick.Height), held.Starting.Frame.YAxis)))
+        Plane frame = held.Starting.Frame;
+        Option<Widget> handle = held.Sill(bond).Map(sill => (sill.Count, Foot: new Ray3d(frame.PointAt(held.Along, held.Up + sill.Count * bond.Brick.Height), frame.YAxis)))
             .Map<Widget>(row => Handles.Along(bed, row.Foot, row.Count * scale).Arrowed(new Plane(row.Foot.Position, row.Foot.Direction), 6d, 18d));
         Seq<Primitive> courses = state.Holds(s_bed.Member) ? held.Faces.Bind(face => face.Courses(held.Up, pitch)).Strict() : [];
         return handle.IfNone(Widget.Empty) + (courses.IsEmpty ? Widget.Empty : new WidgetPart(courses) { Role = WidgetRole.Preview });
@@ -473,14 +473,17 @@ internal static class Placement {
         => from run in held.Laid(finish, bond).OffMainThread
            from starts in dragged ? IO.pure(Seq<LaidStart>())
                : held.Counted.Filter(count => count.At with { Along = held.Along } == held.At(finish)).Map(static count => IO.pure(count.Starts))
-                   .IfNone(() => held.Starts(finish, bond).OffMainThread)
+                   .IfNone(() => held.Starts(finish, bond, run).OffMainThread)
            from kept in unless(dragged, Bring(state, now => now with {
                Counted = Some(new LaidCount(held.At(finish), run, starts, held.Edges.Map(edge => (edge, run.Cut(held.Beside(edge), edge.IsLevel, edge.At))).Strict())),
            })).As()
            select Shaded(run) + (dragged ? Sided(state, held, run) : Widget.Empty);
 
     private static Widget Sided(StudioState state, SettingOut held, LaidRun run) {
-        (WallFace face, double at, Point3d place) = held.Taken.Map(static corner => (corner.Face, corner.At, corner.Place)).IfNone(() => (held.Starting, held.Along, held.Point(held.Up)));
+        (WallFace face, double at, Point3d place) = held.Taken.Map(static corner => (corner.Face, corner.At, corner.Place)).IfNone(() => {
+            WallFace first = held.Starting;
+            return (first, held.Along, first.Frame.PointAt(held.Along, held.Up));
+        });
         (Option<CutPiece> left, Option<CutPiece> right) = run.Beside(held.Wall(face), at, held.Tolerance);
         return new WidgetPart(new Primitive.Label(string.Join('\n', Said(left, "Narrowest on the left {length}", "Whole on the left"), Said(right, "Narrowest on the right {length}", "Whole on the right")), place) { Places = LabelPlace.Beside }) {
             Role = WidgetRole.Readout,

@@ -7,23 +7,28 @@ namespace Rasm.Drafting.Naming;
 
 public sealed record NamingStandard {
     private readonly ImmutableArray<SearchValues<char>> _allowed;
-    private readonly FrozenDictionary<string, int> _fieldIndices;
     private readonly int _hashCode;
+    private readonly Lazy<string> _order;
 
     public string Name { get; }
     public NameLayout Layout { get; }
     public Seq<NameField> Fields { get; }
     public Option<Clause> Source { get; private init; }
+    internal HashMap<string, int> Indices { get; }
+    internal Seq<int> Starts { get; }
     internal int SequenceAt { get; }
     internal bool UnambiguousSequencePrefix { get; }
 
     private NamingStandard(string name, NameLayout layout, Seq<NameField> fields) {
         (Name, Layout, Fields) = (name, layout, fields.Strict());
         _allowed = [.. Fields.Select(static field => SearchValues.Create(field.Characters))];
+        Starts = layout is NameLayout.Positional
+            ? Fields.Scan(0L, static (start, field) => start + field.MaxWidth.IfNone(0)).Take(Fields.Count).Map(static start => int.CreateSaturating(start)).Strict() : [];
         SequenceAt = Fields.TakeWhile(static field => field.FirstNumber.IsNone).Count();
         UnambiguousSequencePrefix = Fields.Take(SequenceAt).ForAll(static field => field.Required);
-        _fieldIndices = Fields.Index().ToFrozenDictionary(static row => row.Item.Key, static row => row.Index, StringComparer.Ordinal);
+        Indices = toHashMap(Fields.Map(static (field, index) => (field.Key, index)));
         _hashCode = HashCode.Combine(name, layout, Fields);
+        _order = new(() => (Name, Layout, Fields).ToString());
     }
 
     [MethodShape]
@@ -40,20 +45,19 @@ public sealed record NamingStandard {
                     && field.FirstNumber.ForAll(first => first >= 0 && field.Codes.IsEmpty) && field.Codes.ForAll(static row => row.Code.Length > 0)
                     && !string.IsNullOrWhiteSpace(field.Key)
                     && (layout is NameLayout.Delimited || field.MaxWidth.IsSome || index == fields.Count - 1),
-                    DraftingReason.Range, field.Key, index)).Traverse(static held => held).As())
+                    DraftingReason.Range, field.Key, index)).Traverse(identity).As())
             .Apply((_, _, _, _) => new NamingStandard(name.Trim(), layout, fields)).As();
     }
 
-    public Option<NameField> Field(string key) => FieldIndex(key).Map(index => Fields[index]);
+    public Option<NameField> Field(string key) => Indices.Find(key).Map(index => Fields[index]);
 
     public Seq<NameRefusal> Check(string text)
-        => Layout.Parse(this, text).IsSome ? [] : Layout.Refusals(Fields, text).Strict();
+        => Layout.Parse(this, text).IsSome ? [] : Layout.Refusals(this, text).Strict();
 
-    internal Option<int> Rank(int index, ReadOnlySpan<char> value) => Fields[index].Rank(value, _allowed[index]);
-    internal Option<int> FieldIndex(string key) => _fieldIndices.TryGetValue(key, out int index) ? Some(index) : None;
+    internal (Option<int> Rank, Option<DraftingReason> Refusal) Classify(int index, ReadOnlySpan<char> value) => Fields[index].Classify(value, _allowed[index]);
 
     internal int CompareTo(NamingStandard other)
-        => ReferenceEquals(this, other) ? 0 : string.CompareOrdinal((Name, Layout, Fields).ToString(), (other.Name, other.Layout, other.Fields).ToString());
+        => ReferenceEquals(this, other) ? 0 : string.CompareOrdinal(_order.Value, other._order.Value);
 
     public bool Equals([NotNullWhen(true)] NamingStandard? other)
         => other is not null && (ReferenceEquals(this, other)

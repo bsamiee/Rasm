@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
@@ -28,8 +29,8 @@ public sealed class ReducedLines {
 
     public Fin<(int Offset, int Capacity)> RunRange(int line)
         => Line(line).Map(index => {
-            int capacity = _buckets.samples is 0 ? (int)ChartGeometry.chart_series_runs(_buckets) : (int)(_offsets[index + 1] - _offsets[index]) / 2;
-            return (_buckets.samples is 0 ? index * capacity : (int)_offsets[index] / 2, capacity);
+            int capacity = (int)ChartGeometry.chart_series_runs(_buckets);
+            return _buckets.samples is 0 ? (index * capacity, capacity) : ((int)_offsets[index] / 2, (int)(_offsets[index + 1] - _offsets[index]) / 2);
         });
 
     public Fin<Picture> Band(Picture target, int upper, PlotResponse color, Option<int> lower = default, double level = 0d, float opacity = 1f)
@@ -37,7 +38,7 @@ public sealed class ReducedLines {
            from bottom in lower.Traverse(Line).As()
            from table in PlotTable.Of(_drawing, [], [color])
            select _drawing.Inked(target, table, nameof(Planners.chart_band_plan), new chart_band {
-               frame = _drawing.Frame, page = _drawing.Page, buckets = _buckets, color = table.Channel(0), level = (float)(level - _drawing.Up.Origin),
+               frame = _drawing.Frame, page = _drawing.Page, buckets = _buckets, color = table[color], level = (float)(level - _drawing.Up.Origin),
                upper = (uint)top, lower = bottom.Map(static index => (uint)index).IfNone(InternalMetalTypes.chart_series_none), opacity = opacity,
            }, [(chart_ink_role.paths, Paths), (chart_ink_role.joints, Joints)]);
 
@@ -49,7 +50,7 @@ public sealed class ReducedLines {
 public static class PlotGeometry {
     private static readonly Seq<(chart_series_role Role, int Stride)> s_series = [
         (chart_series_role.buckets, Unsafe.SizeOf<chart_bucket>()), (chart_series_role.joints, Unsafe.SizeOf<vector_joint>()), (chart_series_role.distances, sizeof(float)),
-        (chart_series_role.counts, 3 * sizeof(uint)), (chart_series_role.runs, Unsafe.SizeOf<vector_ribbon>()), (chart_series_role.paths, Unsafe.SizeOf<vector_ribbon_path>()),
+        (chart_series_role.counts, Unsafe.SizeOf<MTLDispatchThreadgroupsIndirectArguments>()), (chart_series_role.runs, Unsafe.SizeOf<vector_ribbon>()), (chart_series_role.paths, Unsafe.SizeOf<vector_ribbon_path>()),
     ];
 
     private static readonly Seq<(chart_flow_role Role, int Stride)> s_flow = [
@@ -65,7 +66,7 @@ public static class PlotGeometry {
                    from plan in Fault.Ensure(ChartGeometry.chart_buckets_over(frame, pixel, InternalMetalTypes.chart_most_buckets, drawing.Across.Origin),
                        static held => held.count > 0, ImagingReason.Range)
                    from table in PlotTable.Of(drawing, lines)
-                   let rows = indices.Map(table.Row).Strict()
+                   let rows = table.Rows
                    let boundaries = rows.ForAll(row => Ordered(frame, row)) ? [] : rows.Scan(0L, static (at, row) => at + long.Max(2L, (row.count + 1L) & -2L)).Strict()
                    from samples in Fault.Ensure(boundaries.LastOrDefault(), static last => last <= int.MaxValue, ImagingReason.Range)
                    let offsets = boundaries.Map(static at => (uint)at).ToArray()
@@ -96,7 +97,7 @@ public static class PlotGeometry {
                    },
                    trails = new chart_trails {
                        life = life, tail = tail, pace = pace, time = time, stations = (uint)stations, density = density, thickness = thickness, strength = strength, fading = fading,
-                       color = table.Channel(0), encoding = drawing.Page.encoding,
+                       color = table[color], encoding = drawing.Page.encoding,
                    },
                }
                from run in table.Run(drawing.Size, nameof(Planners.chart_flow_plan), settings, s_flow, role => ChartGeometry.chart_flow_size(settings, drawing.Size.Width, drawing.Size.Height, role), [

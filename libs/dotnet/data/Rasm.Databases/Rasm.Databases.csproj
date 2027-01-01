@@ -16,7 +16,6 @@
         <PackageReference Include="DistributedLock.Redis" />
         <PackageReference Include="JasperFx" />
         <PackageReference Include="JasperFx.Events" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="linq2db" />
         <PackageReference Include="Marten" />

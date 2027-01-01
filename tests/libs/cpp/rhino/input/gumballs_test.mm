@@ -72,7 +72,6 @@ namespace rhino::input {
 TEST_CASE("Gumball scale reports a unitless ratio even when the distance moved is different", "[rhino][gumball]") {
     const auto mode = GENERATE(gb_mode_scalex, gb_mode_scaley, gb_mode_scalez, gb_mode_scalexy, gb_mode_scaleyz, gb_mode_scalezx);
     CAPTURE(std::to_underlying(mode));
-    ON::Begin();
     CRhinoGumballFrame base;
     REQUIRE(base.SetFromPlane(ON_Plane::World_xy));
     base.m_scale_grip_distance = ON_3dVector{3.0, 4.0, 5.0};
@@ -89,7 +88,6 @@ TEST_CASE("Gumball scale reports a unitless ratio even when the distance moved i
 }
 
 TEST_CASE("A gumball pane reads turns in degrees, axis drags in signed distance, and nothing in an idle mode", "[rhino][gumball]") {
-    ON::Begin();
     const auto [mode, motion, value, distance] = GENERATE(table<GUMBALL_MODE, ON_Xform, std::optional<double>, bool>(
         {{gb_mode_translatex, ON_Xform::TranslationTransformation(7.0, 0.0, 0.0), 7.0, true},
             {gb_mode_rotatez, ON_Xform::RotationTransformationFromAngleRadians(ON_RadiansFromDegrees(90.0), ON_3dVector::ZAxis, ON_3dPoint::Origin), 90.0, false},

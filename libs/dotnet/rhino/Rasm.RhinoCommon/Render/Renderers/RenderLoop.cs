@@ -14,23 +14,27 @@ namespace Rasm.RhinoCommon.Render.Renderers;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record RenderOpening(RenderEngine Engine, RhinoDoc Document, RenderTarget Target, RenderWindow Window, ViewInfo View, CameraView Camera) {
+    internal RenderFrame Frame { get; } = RenderFrame.Of(Window);
     internal Option<int> Limit { get; init; }
-    internal Option<bool> DrawsObjects { get; init; }
-    internal Func<ViewInfo, uint> Frame { get; init; } = static _ => 0u;
-    internal required Func<RenderProgress, IO<Unit>> Shown { get; init; }
+    internal Func<ViewInfo, uint> ViewportCrc { get; init; } = static _ => 0u;
+    internal Func<RenderProgress, IO<Unit>> Shown {
+        get => field ?? Report;
+        init;
+    }
     internal Func<Fin<Unit>, IO<Unit>> Ended { get; init; } = static _ => unitIO;
 
-    internal IO<RenderWork> Open(RenderFrame frame, SceneQueue scene, (Seq<RenderChannel> Filled, Seq<Guid> Unfilled) channels,
-        Atom<RenderProgress> progress, AsyncAutoResetEvent turns)
-        => from work in Engine.Open(new EngineStart(Document, Target, Camera, frame, scene) {
+    internal IO<RenderWork> Open(SceneQueue scene, (Seq<RenderChannel> Filled, Seq<Guid> Unfilled) channels, Atom<RenderProgress> progress, AsyncAutoResetEvent turns)
+        => from work in Engine.Open(new EngineStart(Document, Target, Camera, Frame, scene) {
             Channels = channels.Filled,
             Unfilled = channels.Unfilled,
             Status = text => progress.SwapIO(held => held with { Status = Conversions.Present(text) }).Bind(Shown),
             Restart = progress.SwapIO(held => held.Restarted(Engine.Clock.GetCurrentInstant())).Map(unit) >> IO.lift(turns.Set),
         })
-           from valid in IO.lift(work.Valid(DrawsObjects))
+           from valid in IO.lift(work.Valid(Target))
            from limited in progress.SwapIO(held => held with { Limit = held.Limit || work.Passes })
            select work;
+
+    private IO<Unit> Report(RenderProgress progress) => Frame.Progress(progress.Status.IfNone(Engine.Caption.Local), (float)progress.Share.IfNone(0d));
 }
 
 internal sealed record PassState(CameraView Camera, uint Frame) {
@@ -76,7 +80,7 @@ internal sealed record PassState(CameraView Camera, uint Frame) {
         };
 }
 
-internal sealed class RenderLoop {
+internal sealed class RenderLoop(RenderOpening opening, SceneQueue scene, RenderWork work, Atom<RenderProgress> status, AsyncAutoResetEvent turns) {
     private sealed class EffectControl(Atom<RenderProgress> progress, RenderWork work) : PostEffectExecutionControl {
         private readonly Atom<(int Pass, HashSet<Guid> Ran, bool Ready)> _ran = Atom((0, HashSet<Guid>(), false));
 
@@ -89,19 +93,11 @@ internal sealed class RenderLoop {
                 : (pass, HashSet<Guid>().Add(effect), pass > 0)).Ready;
     }
 
-    private readonly RenderOpening _opening;
-    private readonly RenderFrame _frame;
-    private readonly SceneQueue _scene;
-    private readonly Atom<RenderProgress> _progress;
-    private readonly AsyncAutoResetEvent _turns;
+    private readonly PassState _first = new(opening.Camera, opening.ViewportCrc(opening.View));
 
-    internal RenderWork Work { get; }
-
-    private RenderLoop(RenderOpening opening, RenderFrame frame, SceneQueue scene, RenderWork work, Atom<RenderProgress> progress, AsyncAutoResetEvent turns)
-        => (_opening, _frame, _scene, Work, _progress, _turns) = (opening, frame, scene, work, progress, turns);
-
-    internal RenderProgress Progress => _progress.Value;
-    private IO<Unit> Woken => IO.liftAsync(environment => _turns.WaitAsync(environment.Token).ToUnit());
+    internal RenderWork Work { get; } = work;
+    internal RenderProgress Progress => status.Value;
+    private IO<Unit> Woken => IO.liftAsync(environment => turns.WaitAsync(environment.Token).ToUnit());
 
     internal static IO<RenderLoop> Started(RenderOpening opening)
         => Scopes.Started<RenderLoop>(ready => Opened(opening).OnMainThread
@@ -115,64 +111,63 @@ internal sealed class RenderLoop {
            let wires = opening.Engine.HostWireframe && viewport is null
            let progress = Atom(new RenderProgress(size, now, Pass: 0, opening.Limit, viewport is { ForCapture: true }))
            let turns = new AsyncAutoResetEvent()
-           let frame = RenderFrame.Of(opening.Window)
            from sized in when(opening.Window.Size() != size, IO.lift(() => opening.Window.SetSize(size))).As()
-           from requested in frame.RequestedChannels
+           from requested in opening.Frame.RequestedChannels
            let channels = EngineStart.Assigned(opening.Engine.RenderChannels, requested, opening.Engine.InitialChannel.Filter(_ => viewport is null), wires)
-           from added in frame.Add(channels.Filled)
+           from added in opening.Frame.Add(channels.Filled)
            from scene in SceneQueue.Of(
-               opening.Document, opening.View, opening.Engine.Scene(opening.Target) with { Frame = opening.Frame }, Optional(viewport).Bind(static shown => shown.Attributes), Some(IO.lift(turns.Set)))
+               opening.Document, opening.View, opening.Engine.Scene(opening.Target) with { Frame = opening.ViewportCrc }, Optional(viewport).Bind(static shown => shown.Attributes), Some(IO.lift(turns.Set)))
            from world in scene.World
-           from work in opening.Open(frame, scene, channels, progress, turns)
+           from work in opening.Open(scene, channels, progress, turns)
            from gated in when(work.EffectsOncePerPass || work.EffectReady.IsSome,
                use(() => new EffectControl(progress, work)).Bind(control => IO.lift(() => opening.Window.RegisterPostEffectExecutionControl(control)))).As()
-           select new RenderLoop(opening, frame, scene, work, progress, turns);
+           select new RenderLoop(opening, scene, work, progress, turns);
 
     internal IO<Unit> Change(Func<RenderProgress, Instant, RenderProgress> change)
-        => from now in IO.lift(_opening.Engine.Clock.GetCurrentInstant)
-           from prior in _progress.ValueIO
-           from next in _progress.SwapIO(held => change(held, now))
+        => from now in IO.lift(opening.Engine.Clock.GetCurrentInstant)
+           from prior in status.ValueIO
+           from next in status.SwapIO(held => change(held, now))
            from heard in when(prior.Control != next.Control, Work.Controlled.Map(controlled => controlled(next.Control)).IfNone(unitIO)).As()
-           from woken in IO.lift(_turns.Set)
-           from shown in _opening.Shown(next)
+           from woken in IO.lift(turns.Set)
+           from shown in opening.Shown(next)
            select unit;
 
     private IO<Unit> Rendered
-        => Monad.recur(new PassState(_opening.Camera, _opening.Frame(_opening.View)), Turn).As()
+        => Monad.recur(_first, Turn).As()
             | @catch(RhinoResults.NotCancelled, error => Change((held, _) => held with { Failed = true, Status = Some(error.Message) }) >> IO.fail<Unit>(error));
 
     private K<IO, Next<PassState, Unit>> Turn(PassState state)
-        => (from held in _progress.ValueIO
-            from changes in held.Listens ? _scene.Take : IO.pure(SceneChanges.None)
+        => (from held in status.ValueIO
+            from changes in held.Listens ? scene.Take : IO.pure(SceneChanges.None)
             from progress in changes.IsEmpty ? IO.pure(held) : Disturbed(held)
             from camera in IO.lift(progress.Size is { Width: > 0, Height: > 0 } size
-                ? changes.View.Filter(_ => _opening.Target is RenderTarget.Viewport { ForCapture: false }).IfNone(state.Camera).Sized(size)
+                ? changes.View.Filter(_ => opening.Target is RenderTarget.Viewport { ForCapture: false }).IfNone(state.Camera).Sized(size)
                 : state.Camera)
-            let next = state.After(changes, camera, progress, _opening.Engine.KeepsHistory)
+            let next = state.After(changes, camera, progress, opening.Engine.KeepsHistory)
             from turned in progress switch {
                 { Rests: false } => Drawn(next, progress),
-                { Completed: true } when _opening.Target is RenderTarget.Window => IO.pure(Next.Done<PassState, Unit>(unit)),
+                { Completed: true } when opening.Target is RenderTarget.Window => IO.pure(Next.Done<PassState, Unit>(unit)),
                 _ => Woken.Map(_ => Next.Loop<PassState, Unit>(next)),
             }
             select turned).Bracket();
 
     private IO<RenderProgress> Disturbed(RenderProgress held)
         => held.PausedAt.IsSome
-            ? Change(static (paused, now) => paused.Changed(now)).Bind(_ => _progress.ValueIO)
-            : IO.lift(_opening.Engine.Clock.GetCurrentInstant).Bind(now => _progress.SwapIO(running => running.Changed(now)));
+            ? Change(static (paused, now) => paused.Changed(now)).Bind(_ => status.ValueIO)
+            : IO.lift(opening.Engine.Clock.GetCurrentInstant).Bind(now => status.SwapIO(running => running.Changed(now)));
 
     private IO<Next<PassState, Unit>> Drawn(PassState state, RenderProgress progress)
-        => from sized in when(_opening.Window.Size() != progress.Size, IO.lift(() => _opening.Window.SetSize(progress.Size))).As()
+        => from sized in when(opening.Window.Size() != progress.Size, IO.lift(() => opening.Window.SetSize(progress.Size))).As()
            let areas = RenderPass.Areas(progress.Size, Work.Area)
            let pass = state.Pass(progress.Pass)
            from outcome in areas.Index().FoldWhileM((Whole: true, Done: Some(1d)), (held, row) => Filled(pass.In(row.Item), progress.Restarts, (row.Index + 1d) / areas.Count, held.Done))
-           from shown in when(outcome.Whole, _progress.SwapIO(held => held.Restarts == progress.Restarts ? held.Passed(outcome.Done, state.Frame) : held).Bind(_opening.Shown)).As()
+           from shown in when(outcome.Whole, status.SwapIO(held => held.Restarts == progress.Restarts ? held.Passed(outcome.Done, state.Frame) : held).Bind(opening.Shown)).As()
            select Next.Loop<PassState, Unit>(outcome.Whole ? state.Drawn : state);
 
     private IO<Next<(bool Whole, Option<double> Done), (bool Whole, Option<double> Done)>> Filled(RenderPass pass, int restarts, double portion, Option<double> done)
-        => from resumed in _progress.ValueIO.Bind(held => held.PausedAt.IsSome && (held.Locked || !_scene.HasChanges) ? Woken.Map(static _ => false) : IO.pure(value: true))
+        => from resumed in status.ValueIO.Bind(held => held.PausedAt.IsSome && (held.Locked || !scene.HasChanges) ? Woken.Map(static _ => false) : IO.pure(value: true))
             .RepeatUntil(static resumed => resumed).Map(unit)
-           from progress in _progress.ValueIO
+           from progress in status.ValueIO
            from next in pass.Opens || progress.Restarts == restarts
                ? Painted(pass, portion).Map(share => Next.Loop<(bool, Option<double>), (bool, Option<double>)>((true, from least in done from here in share select double.Min(least, here))))
                : IO.pure(Next.Done<(bool, Option<double>), (bool, Option<double>)>((false, None)))
@@ -180,10 +175,10 @@ internal sealed class RenderLoop {
 
     private IO<Option<double>> Painted(RenderPass pass, double portion)
         => from share in Work.Pass(pass)
-           from published in unless(_opening.Target is RenderTarget.Viewport,
-               from invalidated in _frame.Invalidate(Some(pass.Area))
-               from progress in _progress.SwapIO(held => held with { Portion = portion })
-               from shown in _opening.Shown(progress)
+           from published in unless(opening.Target is RenderTarget.Viewport,
+               from invalidated in opening.Frame.Invalidate(Some(pass.Area))
+               from progress in status.SwapIO(held => held with { Portion = portion })
+               from shown in opening.Shown(progress)
                select unit).As()
            select share;
 }

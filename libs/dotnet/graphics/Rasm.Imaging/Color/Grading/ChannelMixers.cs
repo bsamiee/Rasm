@@ -40,27 +40,27 @@ public sealed record ChannelMixer(Vector3 Red, Vector3 Green, Vector3 Blue, Vect
 
 [SmartEnum<string>]
 public sealed partial class LensFilter {
-    public static readonly LensFilter Clear = new("clear", shortest: 0f, longest: 660f);
-    public static readonly LensFilter Yellow = new("yellow", shortest: 495f, longest: 660f);
-    public static readonly LensFilter Orange = new("orange", shortest: 555f, longest: 660f);
-    public static readonly LensFilter Red = new("red", shortest: 600f, longest: 660f);
-    public static readonly LensFilter Green = new("green", shortest: 500f, longest: 565f);
-    public static readonly LensFilter Blue = new("blue", shortest: 0f, longest: 475f);
+    public static readonly LensFilter Clear = new(Preset.Key(), shortest: 0f, longest: 660f);
+    public static readonly LensFilter Yellow = new(Preset.Key(), shortest: 495f, longest: 660f);
+    public static readonly LensFilter Orange = new(Preset.Key(), shortest: 555f, longest: 660f);
+    public static readonly LensFilter Red = new(Preset.Key(), shortest: 600f, longest: 660f);
+    public static readonly LensFilter Green = new(Preset.Key(), shortest: 500f, longest: 565f);
+    public static readonly LensFilter Blue = new(Preset.Key(), shortest: 0f, longest: 475f);
 
     public float Shortest { get; }
     public float Longest { get; }
 
     internal Fin<Vector3> Response(Gamut working)
         => from rows in StandardObserver.Matching(working)
-           let normal = rows.Fold(new Matrix4x4 { M44 = 1f }, static (sum, row) => sum + new Matrix4x4(
-               row.Matching.X * row.Matching.X, row.Matching.X * row.Matching.Y, row.Matching.X * row.Matching.Z, 0f,
-               row.Matching.Y * row.Matching.X, row.Matching.Y * row.Matching.Y, row.Matching.Y * row.Matching.Z, 0f,
-               row.Matching.Z * row.Matching.X, row.Matching.Z * row.Matching.Y, row.Matching.Z * row.Matching.Z, 0f, 0f, 0f, 0f, 0f))
-           let seen = rows.Fold(Vector3.Zero, (sum, row) => sum + row.Matching * Passed(row.Wavelength))
-           from inverse in ColorTransform.Affine.Inverted(normal)
-           let weights = Vector3.Transform(seen, inverse)
-           from exposed in Fault.Unless(Vector3.Sum(weights) > 0f, ImagingReason.Degenerate, this)
-           select weights / Vector3.Sum(weights);
+           let system = rows.Fold(default(Matrix4x4), (sum, row) => {
+               Vector4 basis = row.Matching.AsVector4();
+               return sum + Matrix4x4.Create(basis.X * basis, basis.Y * basis, basis.Z * basis, basis * Passed(row.Wavelength));
+           })
+           from inverse in ColorTransform.Affine.Inverted(system with { W = Vector4.UnitW })
+           let weights = Vector3.Transform(system.W.AsVector3(), inverse)
+           let total = Vector3.Sum(weights)
+           from exposed in Fault.Unless(total > 0f, ImagingReason.Degenerate, this)
+           select weights / total;
 
     private float Passed(float wavelength) {
         const float Slope = 8f;
@@ -81,9 +81,9 @@ public sealed record Monochrome(LensFilter Filter, [property: Unit(RatioUnit.Dec
 
 [SmartEnum<string>]
 public sealed partial class ConeKind {
-    public static readonly ConeKind Long = new("long", axis: Vector3.UnitX, anchor: Vector3.UnitZ);
-    public static readonly ConeKind Medium = new("medium", axis: Vector3.UnitY, anchor: Vector3.UnitZ);
-    public static readonly ConeKind Short = new("short", axis: Vector3.UnitZ, anchor: Vector3.UnitX);
+    public static readonly ConeKind Long = new(Preset.Key(), axis: Vector3.UnitX, anchor: Vector3.UnitZ);
+    public static readonly ConeKind Medium = new(Preset.Key(), axis: Vector3.UnitY, anchor: Vector3.UnitZ);
+    public static readonly ConeKind Short = new(Preset.Key(), axis: Vector3.UnitZ, anchor: Vector3.UnitX);
 
     private static readonly Matrix4x4 s_cones = Gamut.Columns(static xyz => new Vector3(
         Vector3.Dot(new(0.210576f, 0.855098f, -0.0396983f), xyz), Vector3.Dot(new(-0.417076f, 1.17726f, 0.0722496f), xyz), 0.516573f * xyz.Z));
@@ -95,8 +95,9 @@ public sealed partial class ConeKind {
         => from response in Fin.Succ(working.ToXyz * s_cones)
            from inverse in ColorTransform.Affine.Inverted(response)
            let normal = Vector3.Cross(Vector3.Transform(Vector3.One, response), Vector3.Transform(Anchor, response))
-           from seen in Fault.Unless(Vector3.Dot(normal, Axis) is not 0f, ImagingReason.Degenerate, this)
-           select response * Gamut.Columns(cones => cones - severity * (Vector3.Dot(normal, cones) / Vector3.Dot(normal, Axis)) * Axis) * inverse;
+           let projection = Vector3.Dot(normal, Axis)
+           from seen in Fault.Unless(projection is not 0f, ImagingReason.Degenerate, this)
+           select response * Gamut.Columns(cones => cones - severity * (Vector3.Dot(normal, cones) / projection) * Axis) * inverse;
 }
 
 public sealed record ColorVision(ConeKind Cone, [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)] float Severity = 1f)
@@ -128,5 +129,5 @@ public sealed record GradientMapping(ColorRamp Ramp) : IEffect<GradientMapping> 
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Ramp(Ramp).Map(table => EffectResult.Graded(input, ColorTransform.Of([
-            context.Signal.Decode, new ColorTransform.Ramp(table, context.Working, ColorTransform.Of([])), context.Signal.Encode])));
+            context.Encoding.Decode, new ColorTransform.Ramp(table, context.Working, ColorTransform.Of([])), context.Encoding.Encode])));
 }

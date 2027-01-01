@@ -28,7 +28,7 @@ public sealed class DecodingTests(RasterFixture raster) {
         SKImageInfo info = raster.Format.WithSize(film.Info.Size);
         using SKSurface target = SKSurface.Create(info);
         Assert.NotNull(target);
-        using PaneRenderer renderer = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
+        using PaneRenderer renderer = raster.Renderer(info);
         Mount mounted = raster.Stage(SKRect.Create(info.Width, info.Height))
             .Show([RasterFixture.Panel(new View.Image(film).Grown())], NodaTime.Duration.Zero).ThrowIfFail().Next;
 

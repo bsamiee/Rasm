@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using Rasm.Imaging.Masks;
+using Rasm.Imaging.Shading;
+using ShimSkiaSharp;
 
 namespace Rasm.Imaging.Color;
 
@@ -29,37 +31,39 @@ public closed record BlendingSpace(Gamut Working) {
 
 [SmartEnum<string>]
 public sealed partial class BlendingMode {
-    public static readonly BlendingMode Normal = new("normal", "norm"u8);
-    public static readonly BlendingMode Multiply = new("multiply", "mul "u8);
-    public static readonly BlendingMode Screen = new("screen", "scrn"u8);
-    public static readonly BlendingMode Overlay = new("overlay", "over"u8);
-    public static readonly BlendingMode Darken = new("darken", "dark"u8);
-    public static readonly BlendingMode Lighten = new("lighten", "lite"u8);
-    public static readonly BlendingMode ColorDodge = new("color-dodge", "div "u8);
-    public static readonly BlendingMode ColorBurn = new("color-burn", "idiv"u8);
-    public static readonly BlendingMode HardLight = new("hard-light", "hLit"u8);
-    public static readonly BlendingMode SoftLight = new("soft-light", "sLit"u8);
-    public static readonly BlendingMode Difference = new("difference", "diff"u8);
-    public static readonly BlendingMode Exclusion = new("exclusion", "smud"u8);
-    public static readonly BlendingMode Hue = new("hue", "hue "u8);
-    public static readonly BlendingMode Saturation = new("saturation", "sat "u8);
-    public static readonly BlendingMode Color = new("color", "colr"u8);
-    public static readonly BlendingMode Luminosity = new("luminosity", "lum "u8);
-    public static readonly BlendingMode Add = new("add", "lddg"u8);
-    public static readonly BlendingMode Subtract = new("subtract", "fsub"u8);
-    public static readonly BlendingMode Divide = new("divide", "fdiv"u8);
-    public static readonly BlendingMode LinearLight = new("linear-light", "lLit"u8);
-    public static readonly BlendingMode Dissolve = new("dissolve", "diss"u8);
-    public static readonly BlendingMode LinearBurn = new("linear-burn", "lbrn"u8);
-    public static readonly BlendingMode DarkerColor = new("darker-color", "dkCl"u8);
-    public static readonly BlendingMode LighterColor = new("lighter-color", "lgCl"u8);
-    public static readonly BlendingMode VividLight = new("vivid-light", "vLit"u8);
-    public static readonly BlendingMode PinLight = new("pin-light", "pLit"u8);
-    public static readonly BlendingMode HardMix = new("hard-mix", "hMix"u8);
+    public static readonly BlendingMode Normal = new(Preset.Key(), "norm"u8, shading_blend_mode.normal, SKBlendMode.SrcOver);
+    public static readonly BlendingMode Multiply = new(Preset.Key(), "mul "u8, shading_blend_mode.multiply, SKBlendMode.Multiply);
+    public static readonly BlendingMode Screen = new(Preset.Key(), "scrn"u8, shading_blend_mode.screen, SKBlendMode.Screen);
+    public static readonly BlendingMode Overlay = new(Preset.Key(), "over"u8, shading_blend_mode.overlay, SKBlendMode.Overlay);
+    public static readonly BlendingMode Darken = new(Preset.Key(), "dark"u8, shading_blend_mode.darken, SKBlendMode.Darken);
+    public static readonly BlendingMode Lighten = new(Preset.Key(), "lite"u8, shading_blend_mode.lighten, SKBlendMode.Lighten);
+    public static readonly BlendingMode ColorDodge = new(Preset.Key(), "div "u8, shading_blend_mode.color_dodge, SKBlendMode.ColorDodge);
+    public static readonly BlendingMode ColorBurn = new(Preset.Key(), "idiv"u8, shading_blend_mode.color_burn, SKBlendMode.ColorBurn);
+    public static readonly BlendingMode HardLight = new(Preset.Key(), "hLit"u8, shading_blend_mode.hard_light, SKBlendMode.HardLight);
+    public static readonly BlendingMode SoftLight = new(Preset.Key(), "sLit"u8, shading_blend_mode.soft_light, SKBlendMode.SoftLight);
+    public static readonly BlendingMode Difference = new(Preset.Key(), "diff"u8, shading_blend_mode.difference, SKBlendMode.Difference);
+    public static readonly BlendingMode Exclusion = new(Preset.Key(), "smud"u8, shading_blend_mode.exclusion, SKBlendMode.Exclusion);
+    public static readonly BlendingMode Hue = new(Preset.Key(), "hue "u8, shading_blend_mode.hue, SKBlendMode.Hue);
+    public static readonly BlendingMode Saturation = new(Preset.Key(), "sat "u8, shading_blend_mode.saturation, SKBlendMode.Saturation);
+    public static readonly BlendingMode Color = new(Preset.Key(), "colr"u8, shading_blend_mode.color, SKBlendMode.Color);
+    public static readonly BlendingMode Luminosity = new(Preset.Key(), "lum "u8, shading_blend_mode.luminosity, SKBlendMode.Luminosity);
+    public static readonly BlendingMode Add = new(Preset.Key(), "lddg"u8, shading_blend_mode.add, SKBlendMode.Plus);
+    public static readonly BlendingMode Subtract = new(Preset.Key(), "fsub"u8, shading_blend_mode.subtract);
+    public static readonly BlendingMode Divide = new(Preset.Key(), "fdiv"u8, shading_blend_mode.divide);
+    public static readonly BlendingMode LinearLight = new(Preset.Key(), "lLit"u8, shading_blend_mode.linear_light);
+    public static readonly BlendingMode Dissolve = new(Preset.Key(), "diss"u8, shading_blend_mode.dissolve);
+    public static readonly BlendingMode LinearBurn = new(Preset.Key(), "lbrn"u8, shading_blend_mode.linear_burn);
+    public static readonly BlendingMode DarkerColor = new(Preset.Key(), "dkCl"u8, shading_blend_mode.darker_color);
+    public static readonly BlendingMode LighterColor = new(Preset.Key(), "lgCl"u8, shading_blend_mode.lighter_color);
+    public static readonly BlendingMode VividLight = new(Preset.Key(), "vLit"u8, shading_blend_mode.vivid_light);
+    public static readonly BlendingMode PinLight = new(Preset.Key(), "pLit"u8, shading_blend_mode.pin_light);
+    public static readonly BlendingMode HardMix = new(Preset.Key(), "hMix"u8, shading_blend_mode.hard_mix);
 
     internal uint BlendModeKey { get; }
+    public shading_blend_mode Mode { get; }
+    internal Option<SKBlendMode> Svg { get; }
 
-    private BlendingMode(string key, ReadOnlySpan<byte> blendModeKey) : this(key, BinaryPrimitives.ReadUInt32BigEndian(blendModeKey)) { }
+    private BlendingMode(string key, ReadOnlySpan<byte> blendModeKey, shading_blend_mode mode, Option<SKBlendMode> svg = default) : this(key, BinaryPrimitives.ReadUInt32BigEndian(blendModeKey), mode, svg) { }
 
     public Picture.Composited Composite(
         Picture backdrop, Picture layer, float opacity, Seq<Mask> masks, AlphaComposition alpha = AlphaComposition.SrcOver, Option<BlendingSpace> space = default,

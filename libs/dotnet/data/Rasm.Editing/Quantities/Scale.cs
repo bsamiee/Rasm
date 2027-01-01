@@ -65,13 +65,15 @@ public sealed record Scale(Notation Notation) {
     private double PeriodicStart => double.IsFinite(Low.At) ? Low.At : Origin;
     private Option<double> Pitch => Step is > 0d and < double.PositiveInfinity ? Some(Step) : Grid.Map(static grid => grid.Step);
 
-    private (double Low, double High) Stated
+    public (double Low, double High) Limits
         => Turn.Filter(_ => double.IsPositiveInfinity(High)).Map(period => (PeriodicStart, PeriodicStart + period)).IfNone((Signed ? -High.At : Low.At, High.At));
 
-    public static Scale Of(Notation notation)
-        => s_presets.Find(preset => preset.Notation == notation with { Stored = None }).Map(preset => notation.Stored.IsNone ? preset
+    public static Scale Of(Notation notation) {
+        Notation shown = notation with { Stored = None };
+        return s_presets.Find(preset => preset.Notation == shown).Map(preset => notation.Stored.IsNone ? preset
             : new Scale(notation).Within(notation.Kept(preset.Low), notation.Kept(preset.High)) with { Step = notation.Kept(preset.Step) })
             .IfNone(() => new Scale(notation));
+    }
 
     public static Scale Storing(UnitKey unit) => Of(Notation.Storing(unit));
 
@@ -120,20 +122,17 @@ public sealed record Scale(Notation Notation) {
 
     public Limit Nearest(double value)
         => !double.IsFinite(value)
-            ? new(double.IsNegative(value) ? Stated.Low : Stated.High, Some<Error>(Fault.Of(EditingReason.Range, value)))
+            ? new(double.IsNegative(value) ? Limits.Low : Limits.High, Some<Error>(Fault.Of(EditingReason.Range, value)))
             : Passed(value).Match<Limit>(
                 Some: limit => new(Held(value, Stopped(limit)), limit.Refusal || Some<Error>(Fault.Of(EditingReason.Range, value))),
                 None: () => Bounded(value));
 
     private Option<Limit> Passed(double value)
-        => (Wraps: Turn.IsSome, Size: Sized(value)) switch {
-            (false, var size) when Under(size) => Low,
-            (false, var size) when Over(size) => High,
+        => Turn.IsSome ? None : Sized(value) switch {
+            var size when (Low.Excluded && !(size > Low)) || (!(size >= Low) && !Near(size, Low)) => Low,
+            var size when (High.Excluded && size >= High) || (size > High && !Near(size, High)) => High,
             _ => None,
         };
-
-    private bool Under(double size) => Low.Excluded ? !(size > Low) : !(size >= Low) && !Near(size, Low);
-    private bool Over(double size) => High.Excluded ? size >= High : size > High && !Near(size, High);
 
     private double Stopped(Limit limit)
         => Pitch.Filter(_ => limit.Excluded).Map(step => Settled(limit, step, limit.At.Equals(High.At) ? -1d : 1d)).IfNone(limit);
@@ -143,9 +142,8 @@ public sealed record Scale(Notation Notation) {
             * double.Max(double.Max(double.Abs(value), double.Abs(at)), Step is > 0d and < double.PositiveInfinity ? Step : double.Min(Rescaling, High.At - Low.At)));
 
     private double Bounded(double value) {
-        double start = PeriodicStart;
         return Turn.Match(
-            Some: period => Wrapped(value, start, period),
+            Some: period => Wrapped(value, PeriodicStart, period),
             None: () => Held(value, double.Min(double.Max(Sized(value), Low), High)));
 
         static double Wrapped(double value, double start, double period) {
@@ -182,10 +180,9 @@ public sealed record Scale(Notation Notation) {
 
     // --- [REACH]
 
-    public bool Endless => Usual.IsNone && !(double.IsFinite(Stated.Low) && double.IsFinite(Stated.High));
+    public bool Endless => Usual.IsNone && Limits is var (low, high) && !(double.IsFinite(low) && double.IsFinite(high));
 
-    public (double Low, double High) Ends => Grasped.IfNone(Stated);
-    public (double Low, double High) Limits => Stated;
+    public (double Low, double High) Ends => Grasped.IfNone(Limits);
 
     public Scale Over(Seq<double> values)
         => this with {
@@ -202,7 +199,8 @@ public sealed record Scale(Notation Notation) {
         double at = Curve.Warped(value);
         double span = Curve.Warped(value + (Grid.IsSome ? Magnitude(value) : Grain(value)) * (StepSize.Coarse.Factor / StepSize.Fine.Factor)) - at;
         double end = Curve.Unwarped(at + direction * span);
-        return double.Clamp(double.IsFinite(end) ? end : value, double.Max(double.MinValue, Stated.Low), double.Min(double.MaxValue, Stated.High));
+        (double low, double high) = Limits;
+        return double.Clamp(double.IsFinite(end) ? end : value, double.Max(double.MinValue, low), double.Min(double.MaxValue, high));
     }
 
     private double Grain((double Low, double High) range) => Grain(double.Max(double.Abs(range.Low), double.Abs(range.High)));
@@ -215,12 +213,13 @@ public sealed record Scale(Notation Notation) {
 
     public Option<Detent> DetentAt(double value) => Detents.Find(mark => Near(Sized(value), mark.At));
 
-    private double Caught(double value) {
-        double sized = Sized(value);
-        return Pitch.Bind(reach => Optional(Detents.MinBy(Distance)).Filter(mark => Distance(mark) <= reach)).Map(mark => Held(value, mark.At)).IfNone(value);
+    private double Caught(double value)
+        => Pitch.Bind(reach => {
+            double at = Coordinate(Sized(value));
+            return Optional(Detents.MinBy(Distance)).Filter(mark => Distance(mark) <= reach);
 
-        double Distance(Detent mark) => double.Abs(Coordinate(sized) - Coordinate(mark.At));
-    }
+            double Distance(Detent mark) => double.Abs(at - Coordinate(mark.At));
+        }).Map(mark => Held(value, mark.At)).IfNone(value);
 
     // --- [MOVES]
 

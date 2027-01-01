@@ -35,7 +35,7 @@
     <ItemGroup Label="Fixtures">
         <Compile Remove="Panels/WpfDialogTests.cs" Condition="'$(TargetPlatformIdentifier)' != 'windows'" />
         <Compile Include="../../../../support/dotnet/Imaging/Snapshots.cs;../../../../support/dotnet/Panes/PresentedPanes.cs" LinkBase="Host" />
-        <Compile Include="../../../../support/dotnet/RhinoHost/SceneSpec.cs;../../../../support/dotnet/RhinoHost/PythonEngine.cs" LinkBase="Host" />
+        <Compile Include="../../../../support/dotnet/RhinoHost/ModelGrid.cs;../../../../support/dotnet/RhinoHost/SceneSpec.cs;../../../../support/dotnet/RhinoHost/PythonEngine.cs" LinkBase="Host" />
         <None Update="Render/PostEffects/Effects.3dm" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

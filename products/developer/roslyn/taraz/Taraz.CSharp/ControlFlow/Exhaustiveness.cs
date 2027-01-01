@@ -50,16 +50,11 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
             };
         (IOperation Test, IOperation Value, INamedTypeSymbol Owner, ITypeSymbol Case)? ConditionalTest(IOperation operation, CancellationToken token)
             => (operation switch {
-                IConditionalOperation { Type: not null, Condition: var condition } => TypeTest(SkipConversions(condition)),
-                ICoalesceOperation { Value: var value } when SkipConversions(value) is IConversionOperation { IsTryCast: true } cast => cast,
+                IConditionalOperation { Type: not null, Condition: var condition } => TypeTest(condition),
+                ICoalesceOperation { Value: var value } when SkipConversions(value) is IConversionOperation { IsTryCast: true, Operand: var operand, Type: { } type } cast
+                    => (cast, operand, type),
                 _ => null,
-            }) is { } test
-            && (test switch {
-                IIsPatternOperation { Value: var value, Pattern.NarrowedType: var type } => (value, type),
-                IIsTypeOperation { ValueOperand: var value, TypeOperand: var type } => (value, type),
-                IConversionOperation { Operand: var value, Type: { } type } => (value, type),
-                _ => default,
-            }) is ( { } tested, { } narrowed)
+            }) is (var test, var tested, var narrowed)
             && Subject(tested) is (var owner, var subject) && IsCase(owner, narrowed, token)
                 ? (test, subject, owner, narrowed)
                 : null;
@@ -136,15 +131,15 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
             && choice.Arms.Where(static arm => arm.Guard is null).SelectMany(static arm => Constants(arm.Pattern)).Where(static value => value is not null).ToImmutableHashSet()
                 is { IsEmpty: false } covered
             && UncoveredMembers(type, covered) is var uncovered
-            && catchAlls.Where(arm => (uncovered.IsEmpty || IsInSource(type) || uncovered.Length is 1) && !ReturnsSubject(choice, arm))
-                .ToImmutableArray() is { IsEmpty: false } reported
+            && (uncovered.Length <= 1 || IsInSource(type))
+            && catchAlls.RemoveAll(arm => ReturnsSubject(choice, arm)) is { IsEmpty: false } reported
             && !IsCapturedAsSyntax(choice, host) && HasDeclaredValue(choice.Value, type, host, analysis)
-            ? reported.Select(arm => CatchAll(choice, arm, owner: type, uncovered, model, analysis.CancellationToken))
+            ? reported.SelectMany(arm => CatchAll(choice, arm, type, uncovered, model, analysis.CancellationToken))
             : [];
 
     private static bool HasDeclaredValue(IOperation value, INamedTypeSymbol type, CompilationStart host, OperationAnalysisContext analysis) {
         ImmutableHashSet<object?> declared = [.. type.GetMembers().OfType<IFieldSymbol>().Where(static field => field.HasConstantValue).Select(static field => field.ConstantValue)];
-        DataFlow flow = host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+        DataFlow flow = host.Flow(analysis, value);
         ImmutableArray<IMethodSymbol> definitions = GetMethods(host.Type(typeof(Enum)), nameof(Enum.IsDefined));
         bool Named(IOperation origin)
             => origin.ConstantValue is { HasValue: true, Value: var constant } && SymbolEqualityComparer.Default.Equals(origin.Type, type) && declared.Contains(constant);
@@ -223,40 +218,36 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
                     cases, [.. choice.Arms.TakeWhile(other => other != caught).Where(static other => other.Guard is null).SelectMany(static other => MatchedTypes(other.Pattern))],
                     ImmutableHashSet.Create<ITypeSymbol>(SymbolEqualityComparer.Default, owner), token).ToImmutableArray<ISymbol>() is var uncovered
                 && (uncovered.IsEmpty || (uncovered.All(type => model.IsAccessible(arm.Syntax.SpanStart, type)) && !ReturnsSubject(choice, caught)))
-                && (!NeedsNullArm(choice, caught, owner, model, token) || caught.Pattern is IDiscardPatternOperation || !owner.IsUnion)
-                ? [CatchAll(choice, caught, owner, uncovered, model, token)]
+                ? CatchAll(choice, caught, owner, uncovered, model, token)
                 : [];
 
-    private static Diagnostic CatchAll(
-        ISwitchExpressionOperation choice, ISwitchExpressionArmOperation arm, INamedTypeSymbol owner, ImmutableArray<ISymbol> uncovered, SemanticModel model, CancellationToken token)
-        => (uncovered.Select(symbol => symbol is ITypeSymbol type ? $"`{type.ToMinimalDisplayString(model, arm.Syntax.SpanStart)}`" : EnumMemberName(symbol))
-                .ToImmutableArray(),
-            NeedsNullArm(choice, arm, owner, model, token)) switch {
-                ([], false) when owner.TypeKind is TypeKind.Enum
-                    => Descriptors.CoveredCatchAll.With(arm.Syntax.GetLocation(), model, [Edits.Remove(arm.Syntax, token)], token, owner.Name),
-                (var names, var lacksNull) => Descriptors.FallbackCatchAll.With(
-                    arm.Syntax.GetLocation(), model,
-                    (names, lacksNull, arm.Pattern, uncovered.OfType<ITypeSymbol>().ToImmutableArray()) switch {
-                        ([], false, _, _) => [Edits.Remove(arm.Syntax, token)],
-                        ([], true, IDiscardPatternOperation discard, _) => [Edits.Replace(discard.Syntax, $"null")],
-                        (_, true, IDiscardPatternOperation discard, { IsEmpty: false } types) => [Edits.Replace(discard.Syntax, $"{types: or} or null")],
-                        (_, false, IDiscardPatternOperation discard, { IsEmpty: false } types) => [Edits.Replace(discard.Syntax, $"{types: or}")],
-                        _ => [],
-                    },
-                    token, CatchAllArm, owner.Name,
-                    (names, lacksNull) switch {
-                        ([], false) => "delete it, as every case has an arm",
-                        ([], true) => "write `null` in its place",
-                        (_, true) => CaseAdvice([.. names, "`null`"]),
-                        _ => CaseAdvice(names),
-                    }),
-            };
+    private static IEnumerable<Diagnostic> CatchAll(
+        ISwitchExpressionOperation choice, ISwitchExpressionArmOperation arm, INamedTypeSymbol owner, ImmutableArray<ISymbol> uncovered, SemanticModel model, CancellationToken token) {
+        bool lacksNull = TypePatterns.MatchesNull(arm.Pattern) is true
+            && !choice.Arms.TakeWhile(other => other != arm).Any(static other => other.Guard is null && TypePatterns.MatchesNull(other.Pattern) is true)
+            && (owner.IsUnion || (choice.Value.Type is { IsReferenceType: true } or { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
+                && model.GetTypeInfo(choice.Value.Syntax, token).Nullability.FlowState is not NullableFlowState.NotNull));
+        if (lacksNull && owner.IsUnion && arm.Pattern is not IDiscardPatternOperation) return [];
 
-    private static bool NeedsNullArm(ISwitchExpressionOperation choice, ISwitchExpressionArmOperation arm, INamedTypeSymbol owner, SemanticModel model, CancellationToken token)
-        => TypePatterns.MatchesNull(arm.Pattern) is true
-        && !choice.Arms.TakeWhile(other => other != arm).Any(static other => other.Guard is null && TypePatterns.MatchesNull(other.Pattern) is true)
-        && (owner.IsUnion || (choice.Value.Type is { IsReferenceType: true } or { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
-            && model.GetTypeInfo(choice.Value.Syntax, token).Nullability.FlowState is not NullableFlowState.NotNull));
+        ImmutableArray<Edit> edits = (uncovered, lacksNull, arm.Pattern) switch {
+            ([], false, _) => [Edits.Remove(arm.Syntax, token)],
+            ([], true, IDiscardPatternOperation discard) => [Edits.Replace(discard.Syntax, $"null")],
+            ([ITypeSymbol, ..], _, IDiscardPatternOperation discard) => [lacksNull
+                ? Edits.Replace(discard.Syntax, $"{uncovered.OfType<ITypeSymbol>(): or} or null")
+                : Edits.Replace(discard.Syntax, $"{uncovered.OfType<ITypeSymbol>(): or}")],
+            _ => [],
+        };
+        return uncovered.IsEmpty && !lacksNull && owner.TypeKind is TypeKind.Enum
+            ? [Descriptors.CoveredCatchAll.With(arm.Syntax.GetLocation(), model, edits, token, owner.Name)]
+            : [Descriptors.FallbackCatchAll.With(arm.Syntax.GetLocation(), model, edits, token, CatchAllArm, owner.Name, (uncovered, lacksNull) switch {
+                ([], false) => "delete it, as every case has an arm",
+                ([], true) => "write `null` in its place",
+                _ => CaseAdvice([
+                    .. uncovered.Select(symbol => symbol is ITypeSymbol type ? $"`{type.ToMinimalDisplayString(model, arm.Syntax.SpanStart)}`" : EnumMemberName(symbol)),
+                    .. lacksNull ? ["`null`"] : Array.Empty<string>(),
+                ]),
+            })];
+    }
 
     private static string CaseAdvice(ImmutableArray<string> names)
         => names switch {
@@ -269,11 +260,11 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
 
     // --- [CONDITIONALS]
 
-    private static IOperation? TypeTest(IOperation condition)
-        => condition switch {
-            IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd, OperatorMethod: null, LeftOperand: var first } => TypeTest(SkipConversions(first)),
-            IIsPatternOperation { Pattern: IDeclarationPatternOperation or ITypePatternOperation or IRecursivePatternOperation } or IIsTypeOperation { IsNegated: false }
-                => condition,
+    private static (IOperation Test, IOperation Subject, ITypeSymbol Case)? TypeTest(IOperation condition)
+        => SkipConversions(condition) switch {
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd, OperatorMethod: null, LeftOperand: var first } => TypeTest(first),
+            IIsPatternOperation { Pattern: IDeclarationPatternOperation or ITypePatternOperation or IRecursivePatternOperation, Pattern.NarrowedType: { } type } test => (test, test.Value, type),
+            IIsTypeOperation { IsNegated: false } test => (test, test.ValueOperand, test.TypeOperand),
             _ => null,
         };
 

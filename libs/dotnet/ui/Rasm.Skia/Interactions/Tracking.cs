@@ -19,7 +19,7 @@ internal sealed record Tracking<TState> where TState : notnull {
     internal Func<TState, TState> Released { get; init; } = static state => state;
     internal Func<TState, Option<Vector2>> Detent { get; init; } = static _ => None;
     internal Func<TState, Option<Figure>> Preview { get; init; } = static _ => None;
-    internal Func<TState, Option<(Seq<Key> Keys, IO<DataTransfer> Transfer)>> Lifted { get; init; } = static _ => None;
+    internal Option<(Seq<Key> Keys, Lift Source)> Lifted { get; init; }
 
     internal Tracking(TState start, Seq<Func<EditPhase, TState, TState, Option<IO<Unit>>>> observers, CursorShape cursor) {
         Start = start;
@@ -29,14 +29,14 @@ internal sealed record Tracking<TState> where TState : notnull {
     }
 
     private Track Track
-        => new(gesture => Step(Start, Last, gesture).Map(state => Continued(state, gesture is Gesture.Press { Dragged.IsSome: true }))
-                .IfNone(() => new Reply([], Some(Track))),
-            gesture => Ended(Released(Step(Start, Last, gesture).IfNone(Last))),
-            () => Held.Filter(static held => held.Opened).Choose(held => held.Emit(EditPhase.Cancel, Start, Start))) {
+        => new() {
+            Step = Began,
+            Released = gesture => Ended(Released(Step(Start, Last, gesture).IfNone(Last))),
+            Cancelled = () => Held.Filter(static held => held.Opened).Choose(held => held.Emit(EditPhase.Cancel, Start, Start)),
             Cursor = Dragging && Cursor == CursorShape.Grab ? CursorShape.Grabbing : Cursor,
             Detent = Detent(Last),
             Preview = Preview(Last),
-            Lifted = Dragging ? Lifted(Last) : None,
+            Lifted = Lifted,
         };
 
     internal static Func<EditPhase, TState, TState, Option<IO<Unit>>> Observe<T>(Func<TState, T> project, Func<EditPhase, T, IO<Unit>> write, bool settles = false)
@@ -54,7 +54,7 @@ internal sealed record Tracking<TState> where TState : notnull {
         => from state in next(Start)
            let effects = Held.Choose(held => held.Emit(phase.IfNone(EditPhase.Commit), Start, state)).Strict()
            where !effects.IsEmpty
-           select new Reply(effects, None);
+           select new Reply(effects);
 
     private Reply Continued(TState state, bool dragging) {
         Seq<(Func<EditPhase, TState, TState, Option<IO<Unit>>> Emit, bool Opened, Option<IO<Unit>> Effect)> moved = Held.Map(held => {

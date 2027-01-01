@@ -1,3 +1,4 @@
+using MathNet.Numerics;
 using Rasm.Editing.Values;
 
 namespace Rasm.Skia.Motion;
@@ -95,11 +96,7 @@ public closed record TimingCurve {
            let angle = root * phase
            let decay = double.Exp(-phase * (damping > 1d ? 1d / (damping + root) : damping))
            let trig = damping < 1d ? double.SinCos(angle) : default
-           let half = (damping > 1d, angle < 1d) switch {
-               (true, true) => decay * double.Exp(-angle) * double.Sinh(angle),
-               (true, false) => 0.5d * decay * (1d - double.Exp(-2d * angle)),
-               (false, _) => 0d,
-           }
+           let half = damping > 1d ? -0.5d * decay * SpecialFunctions.Expm1(-2d * angle) : 0d
            let parts = damping switch {
                < 1d => (Even: decay * trig.Cos, Odd: decay * trig.Sin / root),
                > 1d => (Even: decay - half, Odd: half / root),

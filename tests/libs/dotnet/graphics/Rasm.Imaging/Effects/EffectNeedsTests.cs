@@ -31,7 +31,7 @@ public sealed class EffectNeedsTests {
         Picture input = new Picture.Frame();
         EffectChain chain = EffectSamples.Chain(state);
 
-        Assert.Same(input, chain.Graph(input, EffectSamples.Context(), EffectFiles.Create()).Run().Root);
+        Assert.Same(input, chain.Graph(input, EffectSamples.Context, EffectFiles.Create()).Run().Root);
         Assert.Equal(EffectNeeds.None, chain.Needs);
     }
 
@@ -41,7 +41,7 @@ public sealed class EffectNeedsTests {
 
         Assert.Equal<PlaneRole>([PlaneRole.Depth], chain.Needs.Guides);
         Assert.Equal(s_dark.Lamps[0].Place, Expect.FailedReason(
-            chain.Graph(new Picture.Frame(), EffectSamples.Context(), EffectFiles.Create()).RunSafe(), ImagingReason.Missing).Subject);
+            chain.Graph(new Picture.Frame(), EffectSamples.Context, EffectFiles.Create()).RunSafe(), ImagingReason.Missing).Subject);
     }
 
     [Fact]

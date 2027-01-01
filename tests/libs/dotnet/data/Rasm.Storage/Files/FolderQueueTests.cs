@@ -9,9 +9,7 @@ namespace Rasm.Storage.Tests.Files;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class FolderQueueTests(Fixtures fixtures) : QueueTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => new FolderAddress(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
-
+public sealed class FolderQueueTests(Fixtures fixtures) : QueueTests(async _ => await fixtures.FolderAsync()) {
     [Fact]
     public async Task WorkWrittenByALaterVersionStaysClaimableAndADamagedFileHoldsBackNothingElse() {
         CancellationToken token = TestContext.Current.CancellationToken;

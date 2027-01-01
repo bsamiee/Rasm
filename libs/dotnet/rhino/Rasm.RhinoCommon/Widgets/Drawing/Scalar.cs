@@ -3,6 +3,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Input;
 using Rhino;
+using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
@@ -17,7 +18,10 @@ public closed record Scalar {
 
     internal sealed record Placed(WidgetPart Of, int Axis) : Scalar;
     internal sealed record Projected(WidgetPart Of, int Axis) : Scalar;
-    internal sealed record Pane(Key Owner, Key Control, UnitPoint At, int Axis) : Scalar;
+    internal sealed record Pane(Key Owner, Key Control, UnitPoint At, int Axis) : Scalar {
+        internal Option<Point2d> In(HashMap<(Key Pane, Key Control), SKRect> controls)
+            => controls.Find((Owner, Control)).Map(box => new Point2d(box.Left + box.Width * (float)At.X, box.Top + box.Height * (float)At.Y));
+    }
     internal sealed record ViewportPoint(UnitPoint At, int Axis) : Scalar;
     internal sealed record ViewportPlace(UnitPoint At, int Axis) : Scalar;
     internal sealed record PointAt(WidgetPart Of) : Scalar;
@@ -148,7 +152,7 @@ public closed record Scalar {
             _ when ReferenceEquals(scalar, known.Source) => known.Value,
             Constant { Amount: var value } => value,
             Read read => scope.Read(read),
-            Pane pane => scope.Place(scope.Control(pane.Owner, pane.Control, pane.At))[pane.Axis],
+            Pane pane => scope.Place(pane.In(scope.Controls()).IfNone(Point2d.Unset))[pane.Axis],
             ViewportPoint point => scope.Viewport(point.At)[point.Axis],
             ViewportPlace place => scope.Place(scope.Viewport(place.At))[place.Axis],
             Placed { Of: var part, Axis: var axis } => scope.Placed(scope, part, axis),
@@ -228,7 +232,7 @@ internal sealed record ScalarScope(Func<Bound, int, double> Component, Func<Scal
     internal Func<Bound, int, double> InitialComponent { get => field ?? Component; init; }
     internal Func<Bound, int, double> RequestedComponent { get => field ?? Component; init; }
     internal Option<(double Value, ReadoutFormat Format)> Displacement { get; init; }
-    internal Func<Key, Key, UnitPoint, Point2d> Control { get; init; } = static (_, _, _) => Point2d.Unset;
+    internal Func<HashMap<(Key Pane, Key Control), SKRect>> Controls { get; init; } = static () => default;
     internal Func<UnitPoint, Point2d> Viewport { get; init; } = static _ => Point2d.Unset;
     internal Func<Point2d, Point3d> Place { get; init; } = static _ => new Point3d(double.NaN, double.NaN, double.NaN);
     internal Func<WidgetPart, double> Proximity { get; init; } = static _ => double.MaxValue;

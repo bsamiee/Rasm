@@ -74,7 +74,7 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
         => Fields.TryGetValue(Maps, out string held) ? uint.CreateTruncating(XxHash3.HashToUInt64(MemoryMarshal.AsBytes(held.AsSpan()))) : 0u;
 
     internal IO<Unit> Kept(MaterialBake bake, bool refresh = false)
-        => unless(IO.lift(() => IsDisposed || (!refresh && Shown.Exists(held => (held.Identity, held.Build, held.Gamma) == (bake.Identity, bake.Build, bake.Gamma)))),
+        => unless(IO.lift(() => IsDisposed || (!refresh && Shown.Exists(held => (held.Identity, held.Build, held.Gamma, held.TextureGamma) == (bake.Identity, bake.Build, bake.Gamma, bake.TextureGamma)))),
             (Scopes.Acquired(IO.lift(() => BeginChange(ChangeContexts.Ignore)), _ => IO.lift(EndChange)) >> IO.lift(() => {
                 Fields.Set(Maps, bake.Write());
                 Fields.Set(PhysicalMaterial.Multiplier, bake.Emission);
@@ -86,7 +86,7 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
            from forgotten in _opened.SwapIO(static _ => None)
            select unit;
 
-    private protected IO<Option<MaterialBake>> Unpacked(Option<RhinoDoc> document, float gamma)
+    private protected IO<Option<MaterialBake>> Unpacked(Option<RhinoDoc> document, (float Color, float Texture) gamma)
         => from held in IO.lift(() => Shown).OnMainThread
            from unpacked in held.Traverse(bake => bake.Unpack(document)).As()
            from coded in held.Traverse(bake => bake.Coded(gamma)).As()
@@ -103,7 +103,7 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
         => from bake in textures is RenderTexture.TextureGeneration.Allow ? Renewed : IO.pure(Option<MaterialBake>.None)
            from finish in IO.lift(() => Binding.Read().Bind(Worn)).OnMainThread
            from material in bake.Match(
-               Some: held => held.Physical(doc, finish, Conversions.Present(Name)),
+               Some: held => IO.lift(() => Conversions.Present(Name)).OnMainThread.Bind(name => held.Physical(doc, finish, name)),
                None: () => Scopes.Acquired(Calls.Of(() => ConvertToPhysicallyBased(textures)?.Material))
                    .Bind(simulation => Scopes.Transfer(Calls.Of(() => FromMaterial(simulation, doc)), created =>
                        Contents.Edit(created, DesignMaterial.Remember(finish)).Map(_ => created))).Bracket().OnMainThread)
@@ -118,12 +118,11 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
         => Some<Func<RenderContent, TState, IO<Seq<string>>>>(static (content, _) => Optional(content as TSelf).Map(static held => held.Files).IfNone(IO.pure(Seq<string>())));
 
     private IO<Seq<string>> Files
-        => from document in IO.lift(() => Optional(DocumentAssoc))
-           from finish in IO.lift(() => Finish.ToOption())
-           from design in finish.Traverse(held => DesignMaterial.Resolve(held.Design, document)).As()
-           from unpacked in Shown.Traverse(bake => bake.Unpack(document)).As()
+        => from state in IO.lift(() => (Document: Optional(DocumentAssoc), Finish: Finish.ToOption(), Shown)).OnMainThread
+           from design in state.Finish.Traverse(held => DesignMaterial.Resolve(held.Design, state.Document)).As()
+           from unpacked in state.Shown.Traverse(bake => bake.Unpack(state.Document)).As()
            select (design.ToSeq().Bind(static held => held.Images.Filter(static image => image.Picture.IsNone).Map(static image => image.Path))
-               + Shown.ToSeq().Bind(static bake => bake.Pictures.Map(static file => file.To()))).Distinct().Strict();
+               + state.Shown.ToSeq().Bind(static bake => bake.Pictures.Map(static file => file.To()))).Distinct().Strict();
 
     protected override void Dispose(bool disposing) {
         _disposed = true;
@@ -422,13 +421,17 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
            from settled in when(IO.lift(() => formed && Current(request)), _settled.SwapIO(_ => Some(request.Finish.Formation)).Map(unit)).As()
            select unit;
 
-    private IO<Unit> Formed(Request request, Option<RhinoDoc> document, float gamma)
-        => from maps in request.Finish.Source(document)
-           from stages in IO.lift(MaterialBake.Stages(request.Finish).Traverse(static side => PixelExtent.Validated(side, side)).As())
-           let asked = request.Preview && Standing(request.Finish, maps, stages[^1]).IsNone ? stages : [stages[^1]]
-           from formed in asked.IterM(extent => when(IO.lift(() => Current(request) && !(request.Preview && _settled.Value == Some(request.Finish.Formation))),
-               Standing(request.Finish, maps, extent).Match(Some: bake => bake.Coded(gamma), None: () => MaterialBake.Of(maps, request.Finish, extent, gamma)).Bind(bake => Live(request).Bind(_ => Kept(bake)).OnMainThread)).As())
-           select formed;
+    private IO<Unit> Formed(Request request, Option<RhinoDoc> document, (float Color, float Texture) gamma) {
+        return from maps in request.Finish.Source(document)
+               from stages in IO.lift(MaterialBake.Stages(request.Finish).Traverse(static side => PixelExtent.Validated(side, side)).As())
+               from asked in IO.lift(() => request.Preview && Current(request) && Standing(request.Finish, maps, stages[^1]).IsNone ? stages : [stages[^1]]).OnMainThread
+               from formed in asked.IterM(extent => IO.lift(() => Conversions.Present(Current(request) && !(request.Preview && _settled.Value == Some(request.Finish.Formation)), extent)
+                       .Map(size => Standing(request.Finish, maps, size))).OnMainThread
+                   .Bind(staged => staged.ToSeq().IterM(held => MaterialBake.Of(maps, request.Finish, extent, gamma, held).Bind(Publish))))
+               select formed;
+
+        IO<Unit> Publish(MaterialBake bake) => Live(request).Bind(_ => Kept(bake)).OnMainThread;
+    }
 
     private IO<Unit> Completed(Request request)
         => _requested.SwapIO(active => active.Filter(held => !ReferenceEquals(held, request))).Map(unit);

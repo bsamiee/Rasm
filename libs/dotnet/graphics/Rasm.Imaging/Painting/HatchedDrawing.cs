@@ -55,21 +55,21 @@ public sealed record HatchedDrawing(
 
     public int Seed { get; init; }
 
-    public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None) + new EffectNeeds { Images = Map.ToSeq() };
+    public EffectNeeds Needs => FormGuides.Needs(Form) + new EffectNeeds { Images = Map.ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = ColorEncoding.Linear(context.Working);
         Picture seen = input.Converted(context.Encoding, light);
         float scale = (float)Spacing.Pixels(context.Canvas) / Layers.Head.Map(static layer => layer.Spacing).IfNone(1f);
         Seq<HatchLayer> laid = Layers.Map(layer => layer with { Spacing = float.Max(1f, scale * layer.Spacing) }).Strict();
-        float closest = laid.Fold(float.PositiveInfinity, static (held, layer) => float.Min(held, layer.Spacing));
+        float closest = laid.Map(static layer => layer.Spacing).Min(float.PositiveInfinity);
         return from valid in Fault.Unless(
                    Layers.Count is >= 1 and <= imaging_hatch_most_layers && float.IsNormal(scale) && scale > 0f && float.IsFinite(closest), ImagingReason.Range,
                    (Layers.Count, Spacing))
                from map in Map.Traverse(context.Image).As()
-               from lead in Form.Traverse(guides => guides.Led(seen, light, 0.5f * closest, context)).As()
+               from lead in FormGuides.Led(Form, seen, light, 0.5f * closest, context)
                let drawn = new Picture.Filtered(seen, new HatchFilter(laid, context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {
-                   Hand = Hand, Lead = lead.IfNone(static () => new FormLead()), Following = Form.IsSome ? Following : 0f, Smoothing = 0.5d * closest, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
+                   Hand = Hand, Lead = lead, Following = Form.IsSome ? Following : 0f, Smoothing = 0.5d * closest, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
                    Relief = map.Map(frame => (Relief, Picture.Of(frame), Bend)),
                })
                select Some<EffectResult>(drawn.Converted(light, context.Encoding));

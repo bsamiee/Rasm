@@ -34,9 +34,9 @@ public class PictureGraphBenchmarks {
         _support = renderer.Support;
         (_pass, _readings) = RetainsIntermediates ? RetainedLook(Stages) : (FusedChain(Stages), []);
         PictureGraph probe = Lower(_pass);
-        Seq<(Node Node, bool Required)> identified = probe.Identified();
+        Seq<(UInt128 Digest, Work.Supplied Supplied, bool Required)> identified = probe.Identified();
         DigestValidator.Require(nameof(Compile), identified.Count is 1 && identified[0].Required == RetainsIntermediates);
-        _contents = HashMap((identified[0].Node.Digest, UInt128.One));
+        _contents = HashMap((identified[0].Digest, UInt128.One));
         Seq<Node> compiled = probe.Compiled(_contents, static _ => None);
         _expectedNodes = compiled.Count;
         DigestValidator.Require(nameof(Compile), RetainsIntermediates ? _expectedNodes > Stages : _expectedNodes is 2);

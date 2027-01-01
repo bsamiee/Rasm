@@ -4,7 +4,6 @@ using Grasshopper2.Eto.Drawing;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Skinning;
-using GrasshopperIO;
 using Rasm.Editing;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon;
@@ -19,7 +18,7 @@ public sealed record CanvasObjectDefinition<TState>(Guid Id, StoredValueKey<TSta
     internal override Fin<ObjectFactory> Host<TMarker>() => Factory<CanvasObjectHost<TMarker, TState>>();
 }
 
-internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomIoId, IStateHost
+internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, GrasshopperIO.ICustomIoId, IStateHost
     where TMarker : IDefined<ObjectDefinition> where TState : notnull {
     private sealed class Anchor(IDocumentObject owner) : Attributes<IDocumentObject>(owner) {
         public override void InvalidateLayout() { }
@@ -30,29 +29,25 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
     private static readonly CanvasObjectDefinition<TState> s_definition =
         Conversions.Cast<CanvasObjectDefinition<TState>>(ObjectDeclaration<TMarker>.Definition, typeof(TMarker)).ThrowIfFail();
 
-    private ObjectConnectivity? _connectivity;
+    public CanvasObjectHost() : base(ObjectDeclaration<TMarker>.Label) => s_definition.Attach(this);
 
-    public CanvasObjectHost() : base(s_definition.Named(typeof(TMarker))) => s_definition.Attach(this);
-
-    public CanvasObjectHost(IReader reader) : base(reader) {
-        _ = s_definition.Renamed(this, typeof(TMarker));
+    public CanvasObjectHost(GrasshopperIO.IReader reader) : base(reader) {
+        ModifyNameAndInfo(ObjectDeclaration<TMarker>.Label.Name, ObjectDeclaration<TMarker>.Label.Info);
         s_definition.Attach(this);
     }
 
     public Guid CustomIoId => s_definition.Id;
 
     private StateSource<TState> Source
-        => field ??= this.Setting(s_definition.Key, s_definition.Initial, Nomen) switch {
-            var held => StateSource.Of(held.Read, held.State.Changed,
-                commit => this.Revise(s_definition.Key, s_definition.Initial, commit.Change, (commit.Name, Nomen.Name))) with { Atomic = true },
-        };
+        => field ??= StateSource.Of(IO.lift(() => this.Held(s_definition.Key, s_definition.Initial)).OnMainThread, this.Changed(s_definition.Key).Feed,
+            commit => this.Revise(s_definition.Key, s_definition.Initial, commit.Change, (commit.Name, Nomen.Name))) with { Atomic = true };
 
-    protected override IIcon IconInternal => s_definition.Iconed(typeof(TMarker), () => base.IconInternal);
+    protected override IIcon IconInternal => ObjectDeclaration<TMarker>.Icon(() => base.IconInternal);
     public override Grasshopper2.Doc.Phase Phase => Grasshopper2.Doc.Phase.Irrelevant;
     public override ObjectSolutionState State => ObjectSolutionState.Irrelevant;
 
-    public override IObjectConnectivity Connectivity => _connectivity is { Owner: var id } connected && id == InstanceId
-        ? connected : _connectivity = new ObjectConnectivity(InstanceId);
+    public override IObjectConnectivity Connectivity => field is { Owner: var id } connected && id == InstanceId
+        ? connected : field = new ObjectConnectivity(InstanceId);
 
     Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Source, typeof(T));
     public override void Expire() { }

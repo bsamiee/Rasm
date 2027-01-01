@@ -13,7 +13,7 @@ public sealed record Varying<T>(T Value) where T : notnull {
     [Range(-1d, 1d)]
     public float Least { get; init; }
 
-    public EffectNeeds Needs => Follows.Map(static coverage => coverage.Needs).IfNone(EffectNeeds.None);
+    public EffectNeeds Needs => Follows.IfNone(Coverage.Whole).Needs;
 
     public Varying<TOther> Map<TOther>(Func<T, TOther> map) where TOther : notnull => new(map(Value)) { Follows = Follows, Least = Least };
 

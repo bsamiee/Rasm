@@ -44,7 +44,7 @@ struct Dash {
     template <std::floating_point Length = float>
     auto pixels(double dpi) const {
         const bool continuous = previous.empty() || lengths.empty() || previous.size() == lengths.size();
-        const double progress = std::min(std::max(transition, 0.0), 1.0);
+        const double progress = std::clamp(transition, 0.0, 1.0);
         const auto from = progress < 1.0 && continuous ? previous : lengths;
         const auto to = continuous && progress > 0.0 ? lengths : from;
         return std::views::indices(std::max(from.size(), to.size())) | std::views::transform([from, to, progress, dpi](std::size_t index) {
@@ -68,6 +68,8 @@ struct Resolved_style {
     double dpi;
     double halo_width;
     Dash dash{};
+
+    auto outline() const -> std::optional<ON_Color>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -112,9 +114,7 @@ inline auto painted(const ON_Color& color, double opacity) -> std::optional<ON_C
     return visible(faded) ? std::optional{faded} : std::nullopt;
 }
 
-inline auto shades(const CDisplayPipelineMaterial& material, const ON_Color& fill, const ON_Xform& model) -> bool {
-    return visible(fill) && (material.m_FrontMaterial.m_textures.Count() == 0 || model.IsSimilarity() != 0);
-}
+inline auto Resolved_style::outline() const -> std::optional<ON_Color> { return width > 0.0 ? painted(stroke, opacity) : std::nullopt; }
 
 inline auto pixel_length(const Resolved_style& style, double length) -> float { return static_cast<float>(length * style.dpi); }
 

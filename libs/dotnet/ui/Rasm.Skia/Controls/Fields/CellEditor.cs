@@ -21,6 +21,7 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using SkiaSharp;
+using SuperLinq;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.Controls.Fields;
@@ -32,13 +33,12 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
         internal static Option<ImageSource> Drawn(CellColors held) {
             FrozenDictionary<T, SKColorF> palette = held.Grid.Cells.Distinct().ToFrozenDictionary(static kind => kind,
                 kind => held.Of(kind).Map(static color => color.ToSKColorF()).IfNone(SKColorF.Empty));
-            SKColorF[] colors = [.. held.Grid.Cells.Select(kind => palette[kind])];
-            Span<float> lanes = MemoryMarshal.Cast<SKColorF, float>(colors.AsSpan());
-            using SpanOwner<Half> pixels = SpanOwner<Half>.Allocate(lanes.Length);
-            TensorPrimitives.ConvertToHalf(lanes, pixels.Span);
-            using SKColorSpace space = SKColorSpace.CreateSrgb();
-            return Optional(SKImage.FromPixelCopy(new SKImageInfo(held.Grid.Columns, held.Grid.Rows, SKColorType.RgbaF16, SKAlphaType.Unpremul, space),
-                MemoryMarshal.AsBytes(pixels.Span))).Map<ImageSource>(static image => new ImageSource.Still(image));
+            SKImageInfo info = new(held.Grid.Columns, held.Grid.Rows, SKColorType.RgbaF16, SKAlphaType.Unpremul, SkiaColors.Srgb);
+            using SpanOwner<SKColorF> colors = SpanOwner<SKColorF>.Allocate(held.Grid.Cells.Length);
+            _ = held.Grid.Cells.Select(kind => palette[kind]).CopyTo(colors.Span);
+            using SKData pixels = SKData.Create(info.BytesSize64);
+            TensorPrimitives.ConvertToHalf(MemoryMarshal.Cast<SKColorF, float>(colors.Span), MemoryMarshal.Cast<byte, Half>(pixels.Span));
+            return Optional(SKImage.FromPixels(info, pixels)).Map<ImageSource>(static image => new ImageSource.Still(image));
         }
 
         private Option<Unicolour> Of(T kind)

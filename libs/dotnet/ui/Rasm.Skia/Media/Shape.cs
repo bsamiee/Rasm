@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using Rasm.Geometry.Curves;
 using Rasm.Skia.Rendering;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Media;
@@ -55,27 +57,35 @@ public closed record Shape {
 
     public sealed record Outlined : Shape {
         private readonly int _hash;
+        private readonly Either<string, VectorPath> _source;
 
-        public string PathData { get; }
+        public string PathData => _source.IfRight(static path => path.To());
 
-        internal SKPath Path { get; }
+        internal VectorPath Geometry { get; }
         internal SKRect Bounds { get; }
 
-        private Outlined(SKPath path, SKRect bounds, string data) => (Path, Bounds, PathData, _hash) = (path, bounds, data, StringComparer.Ordinal.GetHashCode(data));
+        private Outlined(SKPath path, SKRect bounds, Either<string, VectorPath> source)
+            => (Geometry, Bounds, _source, _hash) = (source.IfLeft(_ => path.Outline()), bounds, source, source.GetHashCode());
 
         [MethodShape]
         public static Fin<Outlined> Validated(string pathData)
             => Fault.Unless(!string.IsNullOrWhiteSpace(pathData), SkiaReason.Unreadable, pathData)
                 .Bind(_ => Optional(SKPath.ParseSvgPathData(pathData)).ToFin(Fault.Of(SkiaReason.Unreadable, pathData)))
-                .Bind(path => {
-                    SKRect bounds = path.TightBounds;
-                    return Fault.Unless(path.SegmentMasks is not default(SKPathSegmentMask)
-                            && bounds is { Width: > 0f } or { Height: > 0f }
-                            && float.IsFinite(bounds.Width) && float.IsFinite(bounds.Height), SkiaReason.Unreadable, pathData)
-                        .BiMap(Succ: _ => new Outlined(path, bounds, pathData), Fail: refused => path.Using(_ => refused));
-                });
+                .Bind(path => Measured(path, pathData));
 
-        public bool Equals([NotNullWhen(true)] Outlined? other) => other is not null && _hash == other._hash && string.Equals(PathData, other.PathData, StringComparison.Ordinal);
+        public static Fin<Outlined> Validated(VectorPath path)
+            => Try.lift(path.Drawn).Run().Bind(drawn => Measured(drawn, path));
+
+        private static Fin<Outlined> Measured(SKPath path, Either<string, VectorPath> source)
+            => path.Using(held => {
+                SKRect bounds = held.TightBounds;
+                return Fault.Unless(held.SegmentMasks is not default(SKPathSegmentMask)
+                        && bounds is { Width: > 0f } or { Height: > 0f }
+                        && float.IsFinite(bounds.Width) && float.IsFinite(bounds.Height), SkiaReason.Unreadable, source.Match<object>(identity, identity))
+                    .Map(_ => new Outlined(held, bounds, source));
+            });
+
+        public bool Equals([NotNullWhen(true)] Outlined? other) => other is not null && _hash == other._hash && _source == other._source;
 
         public override int GetHashCode() => _hash;
     }

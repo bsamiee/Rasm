@@ -84,7 +84,7 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
 
     public static TheoryData<ColorEncoding, int, int, int, int> ProfileColors { get; } = new() {
         { new(Gamut.StandardRgb, Transfer.Gamma.Srgb), 128, 32, 128, 224 },
-        { new(Gamut.DisplayP3, new Transfer.Linear()), 188, 57, 190, 246 },
+        { ColorEncoding.Linear(Gamut.DisplayP3), 188, 57, 190, 246 },
         { new(Gamut.Rec2020, Transfer.Gamma.Rec1886), 121, 0, 126, 231 },
     };
 
@@ -94,7 +94,7 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         DateTimeOffset stamp = new(2026, 6, 15, 12, 30, 45, TimeSpan.Zero);
         byte[] bytes = encoding.Icc(stamp).IfNone(static () => throw new InvalidOperationException("Expected an ICC profile")).ToByteArray();
 
-        IccReport report = await probe.ReadIccAsync(bytes, TestContext.Current.CancellationToken);
+        IccReport report = await probe.ReadIccAsync(bytes);
 
         Assert.Collection(report.ConvertedSamples,
             static black => Assert.Equal([0, 0, 0], black),

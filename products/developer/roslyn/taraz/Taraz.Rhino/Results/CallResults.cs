@@ -32,11 +32,10 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
         ImmutableArray<ISymbol> successes = host.Members("F:Rhino.PlugIns.LoadPlugInResult.Success", "F:Rhino.PlugIns.LoadPlugInResult.SuccessAlreadyLoaded");
         INamedTypeSymbol? guid = host.Type(typeof(Guid));
         ImmutableArray<ISymbol> emptyIds = host.Members($"F:{typeof(Guid).FullName}.{nameof(Guid.Empty)}");
-        ImmutableArray<ISymbol> equalities = host.Members(
-            "M:System.Object.Equals(System.Object,System.Object)", "M:System.Object.Equals(System.Object)", "M:System.IEquatable`1.Equals(`0)");
+        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
 
         ImmutableArray<ISymbol> counts = [
-            .. host.Table(static start => new RhinoCommonSymbols(start)).TableTypes.SelectMany(static table => table.GetMembers("ActiveCount")).OfType<IPropertySymbol>(),
+            .. sdk.TableTypes.SelectMany(static table => table.GetMembers("ActiveCount")).OfType<IPropertySymbol>(),
         ];
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
         ImmutableArray<ISymbol> ranges = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Range)}");
@@ -56,12 +55,12 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
             new AnalyzerAction.MemberReference(grasshopper.TreeEdits, (operation, analysis)
                 => operation is IInvocationOperation edit && IsResultDiscarded(edit) && !edit.Arguments.Any(argument => argument.Parameter?.RefKind is RefKind.Out
                     && argument.Value is not (IDiscardOperation or IDeclarationExpressionOperation { Expression: IDiscardOperation })
-                    && (!AssignedVariables(argument).Any() || host.Flow(edit, analysis.GetControlFlowGraph(), analysis.CancellationToken).Reads(argument).Any()))
+                    && (!AssignedVariables(argument).Any() || host.Flow(analysis).Reads(argument).Any()))
                     ? [Diagnostic.Create(Descriptors.DroppedTreeEdit, NameLocation(edit), edit.TargetMethod.Name, edit.TargetMethod.ReturnType.ToDisplayString(s_displayFormat))]
                     : []),
             new AnalyzerAction.MemberReference(host.Members("O:Grasshopper2.Components.IDataAccess.GetUnitScaling"), (operation, analysis)
                 => operation is IInvocationOperation call && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.RefKind is RefKind.Out) is { } output
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     && flow.Copies(output).Any(read => Variable(read) is not null
                         && flow.ReachingDefinitions(read) is { IsEmpty: false } factors && factors.All(origin => origin.Syntax == output.Syntax) && IsFactor(read)
                         && flow.Guarded(read, (condition, outcome) => outcome && flow.ReachingDefinitions(condition) is { IsEmpty: false } tests
@@ -69,7 +68,7 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
                     ? [Diagnostic.Create(Descriptors.UnitScalingResult, NameLocation(call), call.TargetMethod.Name)]
                     : []),
             new AnalyzerAction.MemberReference(host.Members("M:Rhino.PlugIns.PlugIn.LoadPlugIn(System.String,System.Guid@)"), (operation, analysis)
-                => operation is IInvocationOperation load && host.Flow(load, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                => operation is IInvocationOperation load && host.Flow(analysis) is var flow
                     ? from output in load.Arguments
                       where output.Parameter?.RefKind is RefKind.Out
                       from read in flow.Copies(output)
@@ -80,7 +79,7 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
                     : []),
             new AnalyzerAction.MemberReference(counts, (count, analysis)
                 => count is IPropertyReferenceOperation { Instance: { } table, Property: var property }
-                    && host.Flow(count, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     ? (from bound in flow.Copies(count)
                        from iteration in Iterations(bound)
                        from read in iteration.Body.DescendantsAndSelf().OfType<IPropertyReferenceOperation>()
@@ -101,7 +100,7 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
 
         bool Compares(IOperation condition, IOperation source, Func<IOperation, bool> isExpected, bool equal, DataFlow flow) {
             bool IsSource(IOperation value) => flow.ReachingDefinitions(value) is [var origin] && origin.Syntax == source.Syntax;
-            return DataFlow.Compared(condition, equalities) is (var left, var right, var comparesEqual)
+            return DataFlow.Compared(condition, sdk.ValueEqualities) is (var left, var right, var comparesEqual)
                 ? comparesEqual == equal && ((isExpected(left) && IsSource(right)) || (isExpected(right) && IsSource(left)))
                 : SkipConversions(condition) is IConstantPatternOperation constant && equal && MatchedValue(constant) is { } tested && IsSource(tested) && isExpected(constant.Value);
         }

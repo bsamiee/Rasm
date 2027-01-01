@@ -90,8 +90,8 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
                 compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error), key.Entry), error), key);
         }), compiles);
 
-    internal Fin<Lifetime<IMTLRenderPipelineState>> Drawing(RenderKey drawn, bool compiles = true)
-        => Cached(_draws, drawn, key => key.Pass.Metal4 ? DrawnByMetal4(key) : DrawnByMetal3(key), compiles);
+    internal Fin<Lifetime<IMTLRenderPipelineState>> Drawing(RenderKey drawn)
+        => Cached(_draws, drawn, key => key.Pass.Metal4 ? DrawnByMetal4(key) : DrawnByMetal3(key));
 
     private Fin<IMTLRenderPipelineState> DrawnByMetal4(RenderKey key)
         => Compiled(key.Fragment, (library, archive, fragment) => Specialized(library, key.Vertex, [], vertex => {
@@ -138,7 +138,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             : compiles ? Try.lift(() => cache.ScopedGetOrAdd(key, static (missing, factory) => new Scoped<T>(factory(missing).ThrowIfFail()), create)).Run()
             : Fault.Of(MetalReason.Unsupported, key);
 
-    internal static IScopedCache<TKey, T> Scoped<TKey, T>(int capacity) where TKey : notnull where T : IDisposable
+    private static IScopedCache<TKey, T> Scoped<TKey, T>(int capacity) where TKey : notnull where T : IDisposable
         => new ConcurrentLruBuilder<TKey, T>().WithCapacity(capacity).AsScopedCache().WithAtomicGetOrAdd().Build();
 
     // --- [SHADER_FUNCTIONS]
@@ -168,10 +168,11 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private static Seq<Constant> Declared(IMTLFunction function)
         => toSeq(function.FunctionConstants.Values).Map(static constant => new Constant((uint)constant.Index, constant.Type, constant.IsRequired)).Strict();
 
-    private static Seq<scheduling_constant> Supplied(Seq<Constant> declared, Seq<(int Index, uint Value)> constants)
-        => declared.Choose(constant => (constants.Rev().Find(stated => stated.Index == constant.Index).Map(static stated => stated.Value)
-            || (constant.Required ? Some(0u) : None))
+    private static Seq<scheduling_constant> Supplied(Seq<Constant> declared, Seq<(int Index, uint Value)> constants) {
+        HashMap<long, uint> values = HashMap<long, uint>().AddOrUpdateRange(constants.Map(static item => ((long)item.Index, item.Value)));
+        return declared.Choose(constant => (values.Find(constant.Index) || (constant.Required ? Some(0u) : None))
             .Map(value => new scheduling_constant { index = constant.Index, type = (scheduling_constant_type)constant.Type, value = value })).Strict();
+    }
 
     private static Fin<T> WithConstants<T>(IMTLLibrary library, string name, Seq<(int Index, uint Value)> constants, Func<IMTLFunction, MTLFunctionConstantValues?, Fin<T>> compile) {
         using IMTLFunction? function = library.CreateFunction(name);

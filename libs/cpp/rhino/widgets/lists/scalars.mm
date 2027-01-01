@@ -15,6 +15,7 @@
 #include <span>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
@@ -50,13 +51,6 @@ struct Observation {
             .measures = measures || other.measures, .sights = sights || other.sights, .per_reader = per_reader || other.per_reader, .pointer = pointer || other.pointer, .pins = pins || other.pins
         };
     }
-};
-
-struct Measurement {
-    std::size_t current{};
-    std::size_t deepest{};
-    std::uint64_t digest{};
-    Observation observation{};
 };
 
 struct Step {
@@ -233,18 +227,11 @@ auto words_of(const Rows& rows, const rhino_operation& operation) {
                                                                             : std::array<std::uint64_t, 2>{0U, operation.component};
     const auto [second_id, second_index] = operation.kind == rhino_operation_kind_taken ? reference(rows.parts, operation.second) : std::array<std::uint64_t, 2>{0U, operation.second};
     return std::array{
-        std::bit_cast<std::uint64_t>(operation.constant),
-        std::bit_cast<std::uint64_t>(operation.ordinate),
-        std::uint64_t{operation.axis},
-        std::uint64_t{std::to_underlying(operation.kind)},
-        first_id,
-        first_index,
-        second_id,
-        second_index
+        word_of(operation.constant), word_of(operation.ordinate), std::uint64_t{operation.axis}, std::uint64_t{std::to_underlying(operation.kind)}, first_id, first_index, second_id, second_index
     };
 }
 
-auto advance(const Rows& rows, const rhino_operation& operation, const Measurement& held) -> std::expected<Measurement, values::Rhino_error> {
+auto depth_after(const Rows& rows, const rhino_operation& operation, std::size_t depth) -> std::expected<std::size_t, values::Rhino_error> {
     return require(std::to_underlying(operation.kind) < steps.size(), values::Rhino_error::invalid).and_then([&] {
         const Step& step = step_of(operation);
         const Operand operand = step.operand;
@@ -261,80 +248,72 @@ auto advance(const Rows& rows, const rhino_operation& operation, const Measureme
         const bool stated = (operation.kind != rhino_operation_kind_state || (operation.second >= 1U && operation.second <= states))
                             && (operation.kind != rhino_operation_kind_state_weight || (operation.second >> states) == 0U);
         const std::size_t inputs = operation.kind == rhino_operation_kind_proximity ? operation.second : operand == Operand::binary ? pair : 0U;
-        return all(require(valid && offset && stated, values::Rhino_error::invalid), require(named, values::Rhino_error::out_of_range), require(held.current >= inputs, values::Rhino_error::invalid))
-            .transform([&] {
-                const std::size_t current = held.current - inputs + 1U;
-                return Measurement{
-                    .current = current,
-                    .deepest = std::max(held.deepest, current),
-                    .digest = std::ranges::fold_left(words_of(rows, operation), held.digest, mixed),
-                    .observation = held.observation | step.observation
-                };
-            });
+        return all(require(valid && offset && stated, values::Rhino_error::invalid), require(named, values::Rhino_error::out_of_range), require(depth >= inputs, values::Rhino_error::invalid))
+            .transform([&] { return depth - inputs + 1U; });
     });
 }
 
 }
 
-auto same_program(const Rows& before, rhino_range left, const Rows& after, rhino_range right) -> bool {
+auto same_scalar(const Rows& before, const rhino_scalar& left, const Rows& after, const rhino_scalar& right) -> bool {
     const auto words = [](const Rows& rows, rhino_range range) static {
         return slice(rows.operations, range) | std::views::transform([&rows](const rhino_operation& operation) { return words_of(rows, operation); });
     };
-    return std::ranges::equal(words(before, left), words(after, right));
+    return identical(left.constant, right.constant) && std::ranges::equal(words(before, left.program), words(after, right.program));
 }
 
 auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
     Programs programs{};
     rows.programs.clear();
+    std::vector<std::uint32_t> measured;
+    std::vector<std::uint32_t> sighted;
+    std::vector<std::array<std::uint32_t, 2>> places;
     rows.stack = 0U;
     rows.tracks_pointer = false;
-    const Scalar_walk walk{rows, [&programs](const rhino_scalar& scalar) { programs.reads.try_emplace(std::bit_cast<std::uint64_t>(scalar.program)); }};
-    walk(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readout_runs, rows.tracks, rows.motions, rows.joins, rows.primitives, rows.parts);
+    const Scalar_walk scan{rows, [&programs](const rhino_scalar& scalar) { programs.reads.try_emplace(std::bit_cast<std::uint64_t>(scalar.program)); }, false};
+    scan(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readout_runs, rows.tracks, rows.motions, rows.joins, rows.primitives, rows.parts);
     return each(programs.reads, [&](auto& entry) {
         auto& [key, reads] = entry;
         const auto program = std::bit_cast<rhino_range>(key);
         const auto reason = refused_in(rhino_display_pool_operations, program.first);
-        const auto step = [&rows](const Measurement& held, const rhino_operation& operation) { return advance(rows, operation, held); };
-        const auto accept = [&](const Measurement& measurement) {
-            const auto components = [operations = slice(rows.operations, program)](Operand operand) {
-                return operations
-                       | std::views::filter([operand](const rhino_operation& operation) { return step_of(operation).operand == operand; })
-                       | std::views::transform(&rhino_operation::component)
-                       | std::ranges::to<std::flat_set<std::uint32_t>>();
-            };
-            reads = Program_reads{
-                .parts = components(Operand::placed),
-                .components = components(Operand::component),
-                .digest = measurement.digest,
-                .sights = measurement.observation.sights,
-                .measures = measurement.observation.measures,
-                .pins = measurement.observation.pins,
-                .varies = program.count != 0U
-            };
-            rows.stack = std::max(rows.stack, measurement.deepest);
-            rows.tracks_pointer = rows.tracks_pointer || measurement.observation.pointer;
-            const auto shared = program.count > 1U && !measurement.observation.per_reader ? std::optional{key} : std::nullopt;
-            rows.programs.insert(shared.begin(), shared.end());
+        std::vector<std::uint32_t> parts;
+        std::vector<std::uint32_t> components;
+        Observation observed{};
+        std::size_t depth{};
+        const auto measure = [&](const rhino_operation& operation) {
+            return depth_after(rows, operation, depth).transform([&](std::size_t next) {
+                const auto& step = step_of(operation);
+                depth = next;
+                rows.stack = std::max(rows.stack, next);
+                reads.digest = std::ranges::fold_left(words_of(rows, operation), reads.digest, mixed);
+                observed = observed | step.observation;
+                const auto component = [&](bool uses) { return uses ? std::optional{operation.component} : std::nullopt; };
+                parts.append_range(component(step.operand == Operand::placed));
+                components.append_range(component(step.operand == Operand::component));
+                measured.append_range(component(operation.kind == rhino_operation_kind_point_at));
+                sighted.append_range(component(operation.kind == rhino_operation_kind_seen));
+                places.append_range(operation.kind == rhino_operation_kind_taken ? std::optional{std::array{operation.component, operation.second}} : std::nullopt);
+            });
         };
         return require(holds(rows.operations.size(), program), values::Rhino_error::out_of_range)
             .transform_error(reason)
-            .and_then([&] { return data::outcomes::fold(slice(rows.operations, program), Measurement{}, step, reason); })
-            .and_then([&](const Measurement& measurement) {
-                return require(measurement.current == std::min(program.count, 1U), values::Rhino_error::invalid).transform_error(reason).transform([&] { accept(measurement); });
+            .and_then([&] { return each(slice(rows.operations, program), measure, reason); })
+            .and_then([&] { return require(depth == std::min(program.count, 1U), reason(values::Rhino_error::invalid)); })
+            .transform([&] {
+                reads.parts = std::flat_set<std::uint32_t>{std::move(parts)};
+                reads.components = std::flat_set<std::uint32_t>{std::move(components)};
+                reads.sights = observed.sights;
+                reads.measures = observed.measures;
+                reads.pins = observed.pins;
+                reads.varies = program.count != 0U;
+                rows.tracks_pointer = rows.tracks_pointer || observed.pointer;
+                const auto shared = program.count > 1U && !observed.per_reader ? std::optional{key} : std::nullopt;
+                rows.programs.insert(shared.begin(), shared.end());
             });
     }).transform([&] {
-        const auto operations_of = [&rows](std::uint64_t key) { return slice(rows.operations, std::bit_cast<rhino_range>(key)); };
-        const auto reading = [&](rhino_operation_kind kind) {
-            return programs.reads | std::views::keys | std::views::transform(operations_of) | std::views::join | std::views::filter([kind](const rhino_operation& operation) {
-                return operation.kind == kind;
-            });
-        };
-        const auto parts = [&reading](rhino_operation_kind kind) { return reading(kind) | std::views::transform(&rhino_operation::component) | std::ranges::to<std::flat_set<std::uint32_t>>(); };
-        programs.measured = parts(rhino_operation_kind_point_at);
-        rows.sighted = parts(rhino_operation_kind_seen).extract();
-        rows.places = reading(rhino_operation_kind_taken)
-                      | std::views::transform([](const rhino_operation& operation) static { return std::array{operation.component, operation.second}; })
-                      | std::ranges::to<std::flat_set<std::array<std::uint32_t, 2>>>();
+        programs.measured = std::flat_set<std::uint32_t>{std::move(measured)};
+        rows.sighted = std::flat_set<std::uint32_t>{std::move(sighted)}.extract();
+        rows.places = decltype(rows.places){std::move(places)};
         rows.anchors = std::flat_set<std::uint32_t>{std::from_range, rows.places | std::views::join}.extract();
         return std::move(programs);
     });

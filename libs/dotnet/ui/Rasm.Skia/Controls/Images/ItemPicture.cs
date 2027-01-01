@@ -32,7 +32,7 @@ public closed record ItemPicture {
     public Option<SKSizeI> Size
         => this switch {
             Loaded loaded => loaded.Content.Current.Map(static source => source.Info.Size),
-            Drawn drawn => drawn.Footprint.Map(static footprint => footprint.ToSizeI()).Filter(static size => size is { Width: > 0, Height: > 0 }),
+            Drawn drawn => drawn.Footprint.Map(static footprint => footprint.ToSizeI()).Filter(FootprintPolicy.Positive),
             Live => None,
         };
 
@@ -72,9 +72,7 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
         ImageRules measured = inherited with { Footprint = None };
         View Placed(View child) => Propagate(child, measured);
         View Filled(View child) => Propagate(child, inherited);
-        ImageRules Merged(ImageRules local) => (local with { Footprint = local.Footprint.Filter(ImageRules.FinitePositive) }).Inherit(inherited) with {
-            Scale = inherited.Scale || local.Scale,
-        };
+        ImageRules Merged(ImageRules local) => local.Inherit(inherited) with { Scale = inherited.Scale || local.Scale };
 
         return view switch {
             LivePicture live => live with { Rules = Merged(live.Rules) },

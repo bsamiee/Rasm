@@ -123,7 +123,7 @@ internal static class QueuePlanning {
                     : blocked.Head.Map(issue => Finding(workspace, issue).Name),
                 Progress = blocked.Head.Map<Progress>(static finding => new Progress.Failed(finding.Reason)),
                 Actions = remedies.Head.Map(first => (Command<QueuedRender>)Row.Run<QueuedRender>(remedies.Count is 1 ? first.Caption
-                    : Wording.Write(LocalText.Culture, "Check.FindThem"), _ => remedies.MapM(static step => step.Run).Map(static _ => unit)) with {
+                    : Wording.Write(LocalText.Culture, "Check.FindThem"), _ => remedies.IterM(static step => step.Run)) with {
                     Emphasis = Emphasis.Primary,
                 }).ToSeq() + face.Actions,
             };
@@ -137,8 +137,7 @@ internal static class QueuePlanning {
                 PanelLayout.Button(Wording.Write(LocalText.Culture, "AddView.Open"), ViewRows.Added(workspace), icon: Overlays.IconFor("Add")),
             ],
         };
-        Option<string> hint = run.Summary(DarkroomPlugIn.Zone, LocalText.Culture)
-            || run.SpaceShortage.Map(shortage => Wording.Write(LocalText.Culture, "Queue.NoRoom", ("frames", shortage.MissingFrames),
+        Option<string> hint = run.SpaceShortage.Map(shortage => Wording.Write(LocalText.Culture, "Queue.NoRoom", ("frames", shortage.MissingFrames),
                 ("missing", Wording.FormatBytes(shortage.MissingBytes, LocalText.Culture))))
             || Conversions.Present(chosen.IsEmpty, Wording.Write(LocalText.Culture, "Queue.NoViewOn"))
             || start.Filter(_ => follows).Map(at => timeline.Finish.Match(
@@ -151,7 +150,7 @@ internal static class QueuePlanning {
                 .IfNone(() => Wording.Write(LocalText.Culture, entries.Exists(entry => entry.Active
                     && issues.ContainsKey(entry.Id)) ? "Queue.RenderOther" : "Queue.RenderCount", ("count", chosen.Count)));
         Fin<IO<Unit>> render = from some in guard<Error>(!chosen.IsEmpty, static () => Wording.Reason(LocalText.Culture, "Queue.NoViewOn")).ToFin()
-                               from ready in RenderFinding.Accepted(run.Findings.Filter(static finding => finding.Jobs.IsEmpty))
+                               from ready in RenderFinding.Accepted(QueueChecks.Global(run.Findings))
                                select QueueRun.Start(workspace.Document, workspace.Queue.Target);
         return PanelLayout.Stage(layout, title, [
             .. run.Other.Map(Other).ToSeq(),
@@ -195,9 +194,7 @@ internal static class QueuePlanning {
             None: () => finding.Owner.IsSome && finding.Jobs.Count < workspace.Run.Planned.Count ? finding.Jobs.Choose(at => workspace.Run.Planned.At(at)).Strict() : []);
         Seq<string> names = workspace.Queue.Entries.Filter(entry => affected.Exists(id => id == entry.Id))
             .Map(entry => Overlays.CameraName(workspace, Some(entry)));
-        bool block = (finding.Reason.AsIterable() + finding.Reason.Inner.ToSeq().AsIterable())
-            .Exists(static error => !error.FoldM(static leaf => guard<Seq>(leaf is Fault<RhinoReason> fault
-                && (fault.Reason == Some(RhinoReason.Unreadable) || fault.Reason == Some(RhinoReason.Mismatched)))).As().IsEmpty);
+        bool block = finding.Reason.HasReason<RhinoReason>(static reason => reason == RhinoReason.Unreadable || reason == RhinoReason.Mismatched);
         string title = finding.Asset.Map(path =>
             Wording.Write(LocalText.Culture, block ? "Check.MovedBlock" : "Check.MissingTexture", ("file", Path.GetFileName(path)))).IfNone(finding.Reason.Message);
         return new Item<RenderFinding>(title) {
@@ -229,6 +226,7 @@ internal static class QueuePlanning {
                select unit;
 
         string place = Wording.Write(LocalText.Culture, "Queue.RunIn");
+        static string PlaceText(QueueTarget target) => Wording.Write(LocalText.Culture, target.Choice.Label);
         View target = locked ? PanelLayout.Line(place, new View.Text(PlaceText(workspace.Queue.Target)))
             : PanelLayout.Setting(place, workspace.Queue.Target, QueueTarget.All(workspace.Queue.Output), PlaceText,
                 next => ViewRows.Edited(workspace.Document, place, queue => queue with { Target = next }));
@@ -279,12 +277,4 @@ internal static class QueuePlanning {
                from chosen in ViewRows.Chosen(workspace, "Queue.Clear", choices[0], choices, static choice => new Item<(string Caption, IO<Unit> Run)>(choice.Caption), static choice => choice.Run)
                select chosen;
     }
-
-    private static string PlaceText(QueueTarget target)
-        => Wording.Write(LocalText.Culture, target switch {
-            QueueTarget.Here => "Queue.Place.Here",
-            QueueTarget.OtherRhino { Quits: true } => "Queue.Place.OtherQuit",
-            QueueTarget.OtherRhino => "Queue.Place.Other",
-            QueueTarget.JobFile => "Queue.Place.JobFile",
-        });
 }

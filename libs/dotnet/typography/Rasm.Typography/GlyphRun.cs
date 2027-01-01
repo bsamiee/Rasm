@@ -25,20 +25,19 @@ public sealed record GlyphRun {
     internal float Rise { get; init; }
     internal ResolvedStyle Style { get; }
     internal int Start { get; init; }
-    internal int Length { get; init; }
+    internal int Length => Carets.Length - 1;
     internal byte BidiLevel { get; init; }
     internal ReadOnlyMemory<int> Clusters { get; init; }
     internal ReadOnlyMemory<float> Carets { get; init; }
     internal ReadOnlyMemory<int> Unsafe { get; init; }
-    internal ReadOnlyMemory<int> Joins { get; init; }
-    internal float Em { get; init; }
+    internal Option<(Seq<int> Stops, ushort Glyph, float Bearing, float Ink, float Advance)> Kashida { get; init; }
     internal bool HasColorBitmaps { get; init; }
     internal bool IsTab { get; private init; }
 
     internal GlyphRun(ResolvedStyle style, SKTypeface typeface) => (Style, Typeface) = (style, typeface);
 
     public Option<int> Source => Style.Source;
-    public float Size => Style.FontSize * Em;
+    public float Size { get; internal init; }
     public TextDirection Direction => Bidi.Direction(BidiLevel);
     public float Width => AdvanceTo(End);
     internal float Origin => Direction is TextDirection.RightToLeft ? Carets.Span[^1] : Carets.Span[0];
@@ -110,28 +109,26 @@ public sealed record GlyphRun {
         };
 
     internal GlyphRun Slice(int start, int end, RunKind kind) {
-        bool full = start == Start && end == End;
-        System.Range glyphs = full ? System.Range.All : Direction is TextDirection.RightToLeft ? Bound(end)..Bound(start) : Bound(start)..Bound(end);
-        return full
-            ? Kind == kind ? this : this with { Kind = kind }
-            : this with {
-                Start = start,
-                Length = end - start,
-                Glyphs = Glyphs[glyphs],
-                Positions = Positions[glyphs],
-                Advances = Advances[glyphs],
-                Clusters = Clusters[glyphs],
-                Carets = Carets.Slice(start - Start, end - start + 1),
-                Kind = kind,
-            };
-
-        int Bound(int point)
-            => (Clusters.Span.BinarySearch(point, Order), Direction) switch {
-                ( < 0 and var index, _) => ~index,
-                (var index, TextDirection.RightToLeft) => Clusters.Span[index..].IndexOfAnyExcept(point) switch { < 0 => Clusters.Length, var after => index + after },
-                (var index, _) => Clusters.Span[..index].LastIndexOfAnyExcept(point) + 1,
-            };
+        if (start == Start && end == End)
+            return Kind == kind ? this : this with { Kind = kind };
+        System.Range glyphs = Direction is TextDirection.RightToLeft ? Bound(end)..Bound(start) : Bound(start)..Bound(end);
+        return this with {
+            Start = start,
+            Kind = kind,
+            Glyphs = Glyphs[glyphs],
+            Positions = Positions[glyphs],
+            Advances = Advances[glyphs],
+            Clusters = Clusters[glyphs],
+            Carets = Carets.Slice(start - Start, end - start + 1),
+        };
     }
+
+    private int Bound(int point)
+        => (Clusters.Span.BinarySearch(point, Order), Direction) switch {
+            ( < 0 and var index, _) => ~index,
+            (var index, TextDirection.RightToLeft) => Clusters.Span[index..].IndexOfAnyExcept(point) switch { < 0 => Clusters.Length, var after => index + after },
+            (var index, _) => Clusters.Span[..index].LastIndexOfAnyExcept(point) + 1,
+        };
 
     internal GlyphRun Widened(Seq<(int At, float Width, bool Joined)> gaps) {
         if (gaps.IsEmpty)
@@ -145,29 +142,40 @@ public sealed record GlyphRun {
             carets[index] += carets[index - stride];
         SKPoint[] placed = Positions.ToArray();
         for (int index = 0; index < placed.Length; index++)
-            placed[index].X += carets[int.Clamp(Clusters.Span[index] - Start, 0, Length)];
+            placed[index].X += carets[Clusters.Span[index] - Start];
         for (int index = 0; index < carets.Length; index++)
             carets[index] += Carets.Span[index];
-        Seq<(int At, float Width, bool Joined)> joins = gaps.Filter(static gap => gap.Joined).Strict();
-        return joins.IsEmpty ? this with { Carets = carets, Positions = placed } : Elongated();
+        GlyphRun widened = this with { Carets = carets, Positions = placed };
+        if (Kashida.ToNullable() is not { } mark || !gaps.Exists(static gap => gap.Joined))
+            return widened;
+        float step = float.Min(mark.Ink, mark.Advance);
+        Seq<(int Index, float X)> inserts = toSeq(
+            from gap in gaps.AsEnumerable()
+            where gap.Joined
+            let index = Bound(gap.At)
+            orderby index
+            let count = (int)float.Ceiling(gap.Width / step)
+            let middle = carets[gap.At - Start] + gap.Width * (rtl ? 0.5f : -0.5f) - mark.Bearing - mark.Ink / 2f
+            from part in Enumerable.Range(0, count)
+            select (index, middle + step * (part - (count - 1) / 2f))).Strict();
+        return widened with {
+            Glyphs = Insert(Glyphs, _ => mark.Glyph),
+            Positions = Insert(widened.Positions, part => new SKPoint(part.X, -Rise)),
+            Advances = Insert(Advances, _ => mark.Advance),
+            Clusters = Insert(Clusters, part => Clusters.Span[rtl ? part.Index : part.Index - 1]),
+        };
 
-        GlyphRun Elongated() {
-            using SKFont font = Font();
-            ushort glyph = font.GetGlyph(Justification.Kashida);
-            float advance = font.GetGlyphWidths([glyph])[0];
-            Seq<float> kashidas = joins.Filter(_ => advance > 0f).Bind(gap => {
-                float covered = gap.Width + Size / 25f;
-                int count = int.Max(1, (int)float.Ceiling(covered / advance));
-                float step = (covered - advance) / int.Max(1, count - 1);
-                float middle = carets[gap.At - Start] + gap.Width * (rtl ? 0.5f : -0.5f);
-                return toSeq(Range(0, count)).Map(index => middle - (count is 1 ? advance : covered) / 2f + index * step);
-            }).Strict();
-            return this with {
-                Carets = carets,
-                Glyphs = (ushort[])[.. Glyphs.Span, .. kashidas.Map(_ => glyph)],
-                Positions = (SKPoint[])[.. placed, .. kashidas.Map(x => new SKPoint(x, -Rise))],
-                Advances = (float[])[.. Advances.Span, .. kashidas.Map(_ => advance)],
-            };
+        ReadOnlyMemory<T> Insert<T>(ReadOnlyMemory<T> source, Func<(int Index, float X), T> value) {
+            T[] expanded = new T[source.Length + inserts.Count];
+            (int previous, int added) = (0, 0);
+            foreach ((int Index, float X) part in inserts) {
+                source.Span[previous..part.Index].CopyTo(expanded.AsSpan(previous + added));
+                expanded[part.Index + added++] = value(part);
+                previous = part.Index;
+            }
+
+            source.Span[previous..].CopyTo(expanded.AsSpan(previous + added));
+            return expanded;
         }
     }
 }

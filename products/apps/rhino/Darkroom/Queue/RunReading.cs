@@ -3,7 +3,6 @@ using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using NodaTime;
-using Rasm.Editing.Fields;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Render;
@@ -21,7 +20,7 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
 
     public QueueSettings Settings { get; init; } = new();
     public bool Working { get; init; }
-    public bool CanControlRenderer { get; init; }
+    internal Option<QueuedJob> Local { get; init; }
     public Option<RenderSessionState> CurrentRender { get; init; }
     public Option<OtherRun> Other { get; init; }
     internal HashMap<Guid, KeptGeneration> Kept { get; init; }
@@ -57,15 +56,6 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
     public bool CanRetry(Guid entry) => JobOf(entry).Exists(job => job.Unfinished || (job.Job.State is JobState.Finished && !HasKept(entry)));
     public bool CanMove(Guid entry) => JobOf(entry).Exists(static job => !job.Job.Ended && !job.Active);
     public bool CanCancel(Guid entry) => JobOf(entry).Exists(static job => !job.Job.Ended);
-
-    public Option<Progress> Of(Guid entry)
-        => JobOf(entry).Map(static job => job.LeftOut.Match<Progress>(
-            Some: static reason => new Progress.Failed(Error.New(reason)),
-            None: () => (job.Active, job.Job.Saved >= job.Job.Frames) switch {
-                (true, _) => new Progress.Running(Some((Done: (long)job.Job.Saved, Total: (long)job.Job.Frames))),
-                (_, true) => new Progress.Done(),
-                (_, false) => new Progress.Waiting(),
-            }));
 
     public Option<NodaTime.Duration> Time(QueuedRender entry)
         => JobOf(entry.Id).Bind(job => job.Time(entry));
@@ -134,7 +124,7 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
     public bool HasKept(Guid entry) => AvailablePrints.ContainsKey(entry);
 
     internal HashMap<int, KeptGeneration> FramesOf(ViewJob job)
-        => Chosen.Find(job.Entry.Id).IfNone([]).AsIterable().Fold(job.Committed, static (frames, chosen) => frames.TrySetItem(chosen.Key, chosen.Value));
+        => job.Committed.TrySetItems(Chosen.Find(job.Entry.Id).IfNone([]).AsIterable());
 
     public Option<KeptGeneration> Generation(Guid entry, int moment) => JobOf(entry).Bind(job => FramesOf(job).Find(moment));
 
@@ -147,21 +137,16 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
     public HashMap<string, Seq<Guid>> Affected => Checks.Affected;
     public Seq<RenderFinding> MissingAssets => Checks.MissingAssets;
 
-    public Option<(long MissingFrames, long MissingBytes)> SpaceShortage {
-        get {
-            long frames = PlannedFrames > 0 ? PlannedFrames : Planned.Count;
-            return Findings.Bind(finding => finding.Reason.FoldM(leaf => leaf is Fault<RhinoReason> {
-                Reason: var reason,
-                Subject: ValueTuple<FolderPath, long, long>(_, var free, var needed),
-            } && reason == Some(RhinoReason.Unwritable) && needed > free
-            ? Seq((
-                MissingFrames: PlannedBytes > 0 && PlannedFrames > 0
-                    ? long.Clamp(long.CreateSaturating(((Int128)(needed - free) * PlannedFrames + PlannedBytes - 1) / PlannedBytes), 1L, PlannedFrames)
-                    : long.Max(1L, frames),
-                MissingBytes: needed - free))
-            : []).As()).Head;
-        }
-    }
+    public Option<(long MissingFrames, long MissingBytes)> SpaceShortage
+        => Findings.Bind(static finding => finding.Reason.Faults<RhinoReason>())
+            .Filter(static fault => fault.HasReason(RhinoReason.Unwritable))
+            .Choose(static fault => fault.SubjectAs<(FolderPath Folder, long Free, long Needed)>())
+            .Find(static size => size.Needed > size.Free).Map(size => {
+                long missing = size.Needed - size.Free;
+                return (PlannedBytes > 0 && PlannedFrames > 0
+                    ? long.Clamp(long.CreateSaturating(((Int128)missing * PlannedFrames + PlannedBytes - 1) / PlannedBytes), 1L, PlannedFrames)
+                    : long.Max(1L, PlannedFrames > 0 ? PlannedFrames : Planned.Count), missing);
+            });
 
     private CheckIndex Checks => _checks.Findings == Findings && _checks.Planned == Planned ? _checks.Index : Indexed(Findings, Planned);
 

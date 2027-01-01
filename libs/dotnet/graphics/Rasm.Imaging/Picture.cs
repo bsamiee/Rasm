@@ -151,10 +151,10 @@ public closed class Picture : KernelResource {
                     => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
                 PositionalOperation.Matte or EdgeSource or PositionalOperation.WorldPosition
                     or PositionalOperation.Reciprocal => s_values,
-                PositionalOperation.Channels channels when channels.Alpha == ChannelSource.SourceAlpha
-                    && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
-                    => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
-                PositionalOperation.Channels => pass.Input.Content,
+                PositionalOperation.Channels channels => pass.Input.Content switch {
+                    PixelContent.Colors colors when colors.Alpha == AlphaConvention.Opaque && channels.Alpha != ChannelSource.InputAlpha => colors with { Alpha = AlphaConvention.Straight },
+                    var content => content,
+                },
                 PositionalOperation.AlphaConversion { Convention: var held } => pass.Input.Content.WithAlpha(held),
             },
             Generated { Generator: TableSlice slice } => slice.Table.Content,
@@ -202,6 +202,20 @@ public closed class Picture : KernelResource {
     public Picture Converted(ColorEncoding source, ColorEncoding target)
         => source == target ? this : new Transformed(this, source.To(target)) { Encoding = target };
 
+    public Picture Scaled(PixelExtent source, PixelExtent target, Option<Resampling> sampling = default)
+        => source == target ? this : new Filtered(this, new ImageFilter.Scale(target, sampling.IfNone(Resampling.Linear)));
+
+    internal Picture Blurred(double sigma, WrapMode border) => sigma > 0d ? new Filtered(this, new ImageFilter.Gaussian(sigma, border)) : this;
+
+    internal Picture Covering(PixelExtent source, PixelExtent target) {
+        double scale = double.Max((double)target.Width / source.Width, (double)target.Height / source.Height);
+        Size kept = new(int.Clamp((int)double.Round(target.Width / scale, MidpointRounding.ToEven), 1, source.Width), int.Clamp((int)double.Round(target.Height / scale, MidpointRounding.ToEven), 1, source.Height));
+        Picture cut = kept == new Size(source.Width, source.Height)
+            ? this
+            : new Filtered(this, new ImageFilter.Crop(new Rectangle(new Point((source.Width - kept.Width) / 2, (source.Height - kept.Height) / 2), kept)));
+        return kept == new Size(target.Width, target.Height) ? cut : new Filtered(cut, new ImageFilter.Scale(target, Resampling.Lanczos));
+    }
+
     public Reading<T> Read<T>(IMeasurement<T> measurement) where T : notnull {
         Measured request = measurement.Of(this);
         return new([request], found => found(request).Bind(Fin<T> (value) => value is T held ? held : Fault.Of(ImagingReason.Mismatch, request.Measurement)));
@@ -216,8 +230,10 @@ public closed class Picture : KernelResource {
 
     // --- [ADJUSTMENTS]
 
-    public Picture WithAlpha(Picture source)
-        => new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+    public Picture WithAlpha(Picture source, Option<ChannelSource> channel = default)
+        => new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, channel.IfNone(ChannelSource.SourceAlpha)));
+
+    internal Picture Channel(ChannelSource source) => new Positional(this, new PositionalOperation.Channels(this, source, source, source, source)).Opaque;
 
     public Picture Times(Picture light) => BlendingMode.Multiply.Composite(Opaque, light.Opaque, 1f, []).WithAlpha(this);
 
@@ -259,16 +275,6 @@ public sealed record PictureSequence(PixelExtent Extent, double Rate, Func<int, 
     public int At(NodaTime.Duration time) => At(time, Rate);
 
     internal static int At(NodaTime.Duration time, double rate) => int.CreateSaturating(double.Floor(time.TotalSeconds * rate + 1e-6d));
-
-    internal Picture Covering(int index, PixelExtent extent) {
-        double scale = double.Max((double)extent.Width / Extent.Width, (double)extent.Height / Extent.Height);
-        Size kept = new(int.Clamp((int)double.Round(extent.Width / scale, MidpointRounding.ToEven), 1, Extent.Width), int.Clamp((int)double.Round(extent.Height / scale, MidpointRounding.ToEven), 1, Extent.Height));
-        Picture whole = Picture(index);
-        Picture cut = kept == new Size(Extent.Width, Extent.Height)
-            ? whole
-            : new Picture.Filtered(whole, new ImageFilter.Crop(new Rectangle(new Point((Extent.Width - kept.Width) / 2, (Extent.Height - kept.Height) / 2), kept)));
-        return kept == new Size(extent.Width, extent.Height) ? cut : new Picture.Filtered(cut, new ImageFilter.Scale(extent, Resampling.Lanczos));
-    }
 
     internal UInt128 Key(int index) {
         return Named(Picture(index)).IfNone((UInt128)(uint)index);

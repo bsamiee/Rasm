@@ -122,11 +122,6 @@ internal closed record Keyspace {
             None: () => [key, channel, notice, publishCommand, condition, expectedRev, "DEL", expectedType, RedisValue.EmptyString]);
     }
 
-    internal static long ReadMutationCode(RespResult reply) {
-        using (reply)
-            return reply.ReadScalar().ReadInt64();
-    }
-
     internal Fin<bool> InterpretMutation(long code, string key)
         => code switch {
             1L => true,

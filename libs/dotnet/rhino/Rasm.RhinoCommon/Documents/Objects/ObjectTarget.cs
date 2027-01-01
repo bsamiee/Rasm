@@ -1,10 +1,12 @@
 using System.Collections.Generic;
 using Rasm.Editing;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Views;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -49,7 +51,12 @@ public closed record ObjectTarget {
     }
 
     public sealed record Selected(GripTargets Grips = GripTargets.Excluded, bool IncludeSubObjects = false, bool UseFastSelection = false) : ObjectTarget {
+        public bool IncludeInactive { get; init; }
+
         internal ObjectEnumeratorSettings Filter => new() {
+            HiddenObjects = IncludeInactive,
+            ReferenceObjects = IncludeInactive,
+            IncludeMarkups = IncludeInactive,
             IncludeLights = true,
             IncludeGrips = Grips is not GripTargets.Excluded,
             IncludePhantoms = true,
@@ -105,12 +112,16 @@ public closed record ObjectTarget {
     public sealed record Where(ObjectTarget Source, Func<RhinoObject, bool> Predicate) : ObjectTarget;
 
     public static Where InRegion(ObjectEnumeratorSettings settings, BoundingBox region)
-        => new(new All(settings), found => found.Geometry?.GetBoundingBox(accurate: false) is { IsValid: true } box && BoundingBox.Intersection(box, region).IsValid);
+        => new(new All(settings), found => found.Geometry?.GetBoundingBox(accurate: false).IsDisjoint(region) is false);
 
     public static Lookup UserString(string key, Option<string> value = default, bool caseSensitive = true, bool searchGeometry = false, bool searchAttributes = true, ObjectType filter = ObjectType.AnyObject)
         => new(objects => objects.FindByUserString(key, value.IfNone("*"), caseSensitive, searchGeometry, searchAttributes, filter));
 
     // --- [RESOLUTION]
+
+    internal IO<Seq<T>> In<T>(RhinoDoc doc) where T : RhinoObject
+        => In(doc).Bind(static found => IO.lift(() => Calls.Each<RhinoObject, T>(found, static (item, index) =>
+            item is T typed ? typed : Fault.Of(RhinoReason.Mismatched, (item.Id, item.ObjectType, typeof(T)), index)))).OnMainThread;
 
     public IO<Seq<RhinoObject>> In(RhinoDoc doc)
         => (this switch {
@@ -279,16 +290,69 @@ public sealed record PickCapture(
     Option<double> CurveParameter,
     Option<(double U, double V)> SurfaceParameter,
     Option<Guid> Viewport) {
-    public static IO<PickCapture> Of(ObjRef reference)
-        => IO.lift(reference.SelectionMethod).Map(method => new PickCapture(
-            reference.ObjectId,
-            Conversions.Present(reference.GeometryComponentIndex),
-            method,
-            Conversions.Present(reference.SelectionPoint()),
-            method is SelectionMethod.MousePick && reference.CurveParameter(out double t) is not null ? Conversions.Present(t) : None,
-            reference.SurfaceParameter(out double u, out double v) is not null && RhinoMath.IsValidDouble(u) && RhinoMath.IsValidDouble(v) ? Some((u, v)) : None,
-            Conversions.Present(reference.SelectionViewDetailSerialNumber())
-                .Bind(serial => Optional(reference.Document?.Objects.Find(serial)))
-                .Bind(static found => found is DetailViewObject detail ? Conversions.Present(detail.Viewport.Id) : None)
-            || Optional(reference.SelectionView()).Map(static view => view.MainViewport.Id)));
+    public Option<uint> Document { get; init; }
+    public Option<int> TrimIndex { get; init; }
+
+    internal static ComponentIndex ComponentOf(Option<ComponentIndex> component, Option<int> trim)
+        => trim.Map(static index => new ComponentIndex(ComponentIndexType.BrepTrim, index)).IfNone(() => Conversions.Unset(component));
+
+    public static IO<PickCapture> Of(ObjRef reference) => IO.lift(() => Read(reference)).OnMainThread;
+
+    internal static unsafe PickCapture Read(ObjRef reference) {
+        SelectionMethod method = reference.SelectionMethod();
+        rhino_pick_location location = RhinoApp.IsOnMainThread && Native.Available
+            ? Native.Value<rhino_pick_location>(reference.ObjectId, value => NativeMethods.rhino_pick_location_read((CRhinoObjRef*)reference.ConstPointer(), value), reference).ThrowIfFail()
+            : Managed(reference, method);
+        RhinoDoc? document = reference.Document;
+        return new(reference.ObjectId, Conversions.Present(reference.GeometryComponentIndex), method, Conversions.Present(location.point),
+            Conversions.Present(location.curve_parameter), Conversions.Present(location.surface_parameter.IsValid, (location.surface_parameter.X, location.surface_parameter.Y)),
+            reference.SelectionViewDetailSerialNumber() switch {
+                0 => Optional(reference.SelectionView()).Bind(static view => Conversions.Present(view.MainViewport.Id)),
+                var serial when document?.Objects.Find(serial) is DetailViewObject detail => Conversions.Present(Viewports.Id(detail)),
+                _ => None,
+            }) { Document = Conversions.Serial(document), TrimIndex = Conversions.Present(location.trim_index) };
+    }
+
+    private static rhino_pick_location Managed(ObjRef reference, SelectionMethod method) {
+        using GeometryBase? surface = Calls.Owner(reference.SurfaceParameter(out double u, out double v));
+        BrepTrim? trim = reference.Trim();
+        using GeometryBase? trimOwner = Calls.Owner(trim);
+        return new() {
+            point = reference.SelectionPoint(),
+            curve_parameter = method is SelectionMethod.MousePick ? Conversions.Unset(Parameter(reference.CurveParameter(out double t), t)) : RhinoMath.UnsetValue,
+            surface_parameter = surface is null ? Point2d.Unset : new Point2d(u, v),
+            trim_index = trim?.TrimIndex ?? -1,
+        };
+    }
+
+    internal static Option<double> Parameter(Curve? curve, double parameter) {
+        using GeometryBase? owner = Calls.Owner(curve);
+        return owner is null ? None : Conversions.Present(parameter);
+    }
+
+    public IO<T> WithReference<T>(RhinoDoc doc, Func<ObjRef, IO<T>> body)
+        => (from matched in IO.lift(() => Fault.Unless(Document.ForAll(serial => serial == doc.RuntimeSerialNumber), RhinoReason.Mismatched, (Document, doc.RuntimeSerialNumber, ObjectId)))
+            let parameterized = CurveParameter.IsSome || SurfaceParameter.IsSome
+            let native = Native.Available && (parameterized || (SelectionPoint.IsSome && (TrimIndex.IsSome || Viewport.IsNone)))
+            from reference in use(() => new ObjRef(doc, ObjectId, native ? Conversions.Unset(GeometryComponentIndex) : ComponentOf(GeometryComponentIndex, TrimIndex)))
+            from owner in IO.lift(() => Conversions.Required(reference.Object(), subject: ObjectId))
+            from marked in native ? IO.lift(() => Located(reference))
+                : (from point in SelectionPoint from id in Viewport select (Point: point, Id: id)).Match(
+                    Some: pick => Viewports.With(doc, pick.Id, row => Viewports.InViewport(row.View, row.Viewport, row.Pending,
+                        Calls.Accepted(() => reference.SetSelectionPoint(pick.Point, row.View)))),
+                    None: () => SelectionPoint.IsSome || parameterized ? IO.fail<Unit>(Native.Unavailable) : unitIO)
+            from value in body(reference)
+            select value).Bracket().OnMainThread;
+
+    private unsafe Fin<Unit> Located(ObjRef reference) {
+        rhino_pick_location location = new() {
+            point = Conversions.Unset(SelectionPoint),
+            curve_parameter = Conversions.Unset(CurveParameter),
+            surface_parameter = SurfaceParameter.Map(static uv => new Point2d(uv.U, uv.V)).IfNone(Point2d.Unset),
+            trim_index = Conversions.Unset(TrimIndex),
+        };
+        Fin<Unit> result = NativeMethods.rhino_pick_location_set((CRhinoObjRef*)reference.NonConstPointer(), &location, Conversions.Unset(Viewport)).ToFin(this, unit);
+        GC.KeepAlive(reference);
+        return result;
+    }
 }

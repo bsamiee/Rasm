@@ -10,6 +10,7 @@ namespace Rasm.RhinoCommon.Tests.Documents.Blocks;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+[Collection(typeof(PythonEngine))]
 public sealed class InstancesTests {
 
     // --- [PLACEMENT]

@@ -4,13 +4,13 @@ using Microsoft.VisualStudio.Threading;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Views;
+using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
-using Rhino.Input;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -98,7 +98,7 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
                 : Some(rhino_input_state_flags.none))
             .Filter(state => (state & (rhino_input_state_flags.overlay_entering | rhino_input_state_flags.in_command | rhino_input_state_flags.prompt_active))
                     is rhino_input_state_flags.none
-                && !document.IsCommandRunning && !RhinoGet.InGet(document) && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == document.RuntimeSerialNumber
+                && RhinoCommands.IsIdle(document) && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == document.RuntimeSerialNumber
                 && (!OperatingSystem.IsMacOS() || ReceivesKeys(document)));
 
     [SupportedOSPlatform("macos")]
@@ -167,8 +167,7 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
                     && available.Exists(candidate => ReferenceEquals(candidate.Mount, route.Mount))).ToSeq()
                 + toSeq(available.Filter(route => route.Focus.IsSome || route.Hovered || (!focused && !stroke.PlainText))
                     .OrderByDescending(static route => route.Focus.IsSome).ThenByDescending(static route => route.Hovered)))
-            .FoldWhileM(Option<(Route Route, Match Match)>.None, (absent, route) => route.At(stroke)
-                .Map<Next<Option<(Route Route, Match Match)>, Option<(Route Route, Match Match)>>>(found => found.IsSome ? Pure(found) : Loop(absent)));
+            .PickM(route => route.At(stroke));
     }
 }
 

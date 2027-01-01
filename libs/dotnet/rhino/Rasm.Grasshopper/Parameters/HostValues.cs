@@ -32,7 +32,8 @@ internal static class HostValues {
                 from v in Enumerable.Range(0, cage.VCount)
                 from u in Enumerable.Range(0, cage.UCount)
                 select cage[u, v, w].ToVector3D()).Strict()),
-            static net => Fault.Unless(net.Axes.Count is 3 && !net.IsRational && net.Axes.ForAll(static axis => axis.IsBezier), RhinoReason.Unsupported, (net.Axes.Count, net.IsRational))
+            static net => Fault.Unless(net.Axes.Count is 3 && !net.IsRational && net.Axes.ForAll(static axis => axis is { IsBezier: true, Count: >= 2 and <= 8 }),
+                    RhinoReason.Unsupported, (net.Axes.Count, net.IsRational))
                 .Map(_ => new Cage(net.Axes[0].Count, net.Axes[1].Count, net.Axes[2].Count, [
                     .. from u in Enumerable.Range(0, net.Axes[0].Count)
                        from v in Enumerable.Range(0, net.Axes[1].Count)
@@ -56,9 +57,9 @@ internal static class HostValues {
         Recognized(static (surface, tolerance) => Conversions.Present(surface.TryGetFiniteCylinder(out Cylinder cylinder, tolerance), cylinder), static cylinder => cylinder.ToRevSurface()),
         Recognized(static (surface, tolerance) => Conversions.Present(surface.TryGetCone(out Cone cone, tolerance), cone), static cone => cone.ToRevSurface()),
         Recognized(static (surface, tolerance) => Conversions.Present(surface.TryGetTorus(out Torus torus, tolerance), torus), static torus => torus.ToRevSurface()),
-        Quantity(1, UnitsNet.Length.FromMeters, static length => length.Meters),
-        Quantity(2, UnitsNet.Area.FromSquareMeters, static area => area.SquareMeters),
-        Quantity(3, UnitsNet.Volume.FromCubicMeters, static volume => volume.CubicMeters),
+        Quantity<UnitsNet.Length>(),
+        Quantity<UnitsNet.Area>(),
+        Quantity<UnitsNet.Volume>(),
         new PortCodec<Function>().ReadAs(static function => Fin.Succ(function.Y)),
         new PortCodec<Function>().ReadAs<Law>(static function => new Law(function.Y)),
         new PortCodec<Field>().ReadAs(static field => Capable(field, FieldType.Scalar).Map(static held => new Func<Point3d, double>(held.ScalarAt))),
@@ -81,28 +82,33 @@ internal static class HostValues {
             (at, surface) => at.Tolerance.Bind(tolerance => read(surface, tolerance.Absolute).ToFin(Fault.Of(RhinoReason.Mismatched, (surface.GetType(), typeof(TPrimitive))))),
             (_, primitive) => Optional(write(primitive)).ToFin(Fault.Of(RhinoReason.Invalid, primitive)));
 
-    private static PortCodec<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
-        => new PortCodec<double> { Pins = [UnitSystemPin.Id] }.Map(
+    private static PortCodec<TQuantity> Quantity<TQuantity>() where TQuantity : struct, UnitsNet.IQuantityOfType<TQuantity> {
+        UnitsNet.UnitKey meters = TQuantity.Info.BaseUnitInfo.UnitKey;
+        static Fin<UnitsNet.QuantityValue> Factor(LengthUnit source, LengthUnit destination)
+            => LengthUnit.Scale(in source, in destination) is > 0d and < double.PositiveInfinity and var scale
+                ? UnitsNet.QuantityValue.Pow(Quantities.Exact(scale), TQuantity.Info.BaseDimensions.Length)
+                : Fault.Of(RhinoReason.OutOfRange, (source, destination));
+
+        return new PortCodec<double> { Pins = [UnitSystemPin.Id] }.Map(
             (at, number) => from valid in Fault.Unless(RhinoMath.IsValidDouble(number), RhinoReason.Invalid, number)
                             from unit in at.Length
-                            from factor in Factor(unit, LengthUnit.Meters, power)
-                            select made(Quantities.Exact(number) * factor),
+                            from factor in Factor(unit, LengthUnit.Meters)
+                            select TQuantity.Create(Quantities.Exact(number) * factor, meters),
             (at, quantity) => from unit in at.Length
-                              from factor in Factor(LengthUnit.Meters, unit, power)
-                              let number = (based(quantity) * factor).ToDouble()
+                              from factor in Factor(LengthUnit.Meters, unit)
+                              let number = (UnitsNet.UnitConverter.Default.ConvertValue(quantity.Value, quantity.UnitKey, meters) * factor).ToDouble()
                               from valid in Fault.Unless(RhinoMath.IsValidDouble(number), RhinoReason.OutOfRange, quantity)
                               select number);
-
-    private static Fin<UnitsNet.QuantityValue> Factor(LengthUnit source, LengthUnit destination, int power)
-        => LengthUnit.Scale(in source, in destination) is > 0d and < double.PositiveInfinity and var scale
-            ? UnitsNet.QuantityValue.Pow(Quantities.Exact(scale), power)
-            : Fault.Of(RhinoReason.OutOfRange, (source, destination));
+    }
 
     // --- [COLOUR]
 
-    internal static Unicolour ToUnicolour(Colour colour) => Oklab(colour.WithSpace(Grasshopper2.Types.Colour.Space.Oklab));
+    internal static Unicolour ToUnicolour(Colour colour) {
+        Colour oklab = colour.WithSpace(Grasshopper2.Types.Colour.Space.Oklab);
+        return new(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
+    }
+
     internal static Colour ToColour(Unicolour colour) => Colour.FromOklab(colour.Oklab.L, colour.Oklab.A, colour.Oklab.B, (float)colour.Alpha.A);
-    private static Unicolour Oklab(Colour oklab) => new(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
 
     // --- [REGIONS]
 
@@ -115,7 +121,7 @@ internal static class HostValues {
 
     private static Fin<PlanarRegion> ReadRegion(Grasshopper2.Types.Shapes.Region region, int index)
         => region.ToCurves(index) switch {
-            [var boundary, .. var holes] curves => PlanarRegion.Validated(boundary, toSeq(holes))
+            [var boundary, .. var holes] curves => Try.lift(() => PlanarRegion.Validated(boundary, toSeq(holes))).Run()
                 .MapFail(error => Calls.Disposed(toSeq(curves)).Return(error)),
             _ => Fault.Of(RhinoReason.Missing, region, index),
         };

@@ -123,8 +123,8 @@ public:
     // --- [ENUMERATION]
 
     auto entries(this auto& self [[clang::lifetimebound]]) noexcept {
-        const auto occupied = [&self](std::size_t index) noexcept { return self.slots_[index].occupied() ? std::optional{index} : std::nullopt; };
-        return std::views::indices(self.empty() ? 0UZ : self.slots_.size()) | std::views::transform(occupied) | std::views::join | std::views::transform([&self](std::size_t index) noexcept {
+        const auto occupied = [&self](std::size_t index) noexcept { return self.slots_[index].occupied(); };
+        return std::views::indices(self.empty() ? 0UZ : self.slots_.size()) | std::views::filter(occupied) | std::views::transform([&self](std::size_t index) noexcept {
             auto& slot = self.slots_[index];
             auto& value = slot.stored->value;
             const Key key{.index = static_cast<decltype(Key::index)>(index), .generation = slot.generation, .pool = self.serial_};

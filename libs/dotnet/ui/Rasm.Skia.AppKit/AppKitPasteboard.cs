@@ -2,6 +2,7 @@ using System.Diagnostics;
 using AppKit;
 using CoreGraphics;
 using Foundation;
+using ImageIO;
 using ObjCRuntime;
 using Rasm.Editing;
 using Rasm.Skia.Hosting;
@@ -21,7 +22,7 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
     internal AppKitDragging() { }
     internal AppKitDragging(NativeHandle handle) : base(handle) { }
 
-    private Option<DataTransfer> Read(nint sequence, NSPasteboard board) {
+    internal Option<DataTransfer> Read(nint sequence, NSPasteboard board) {
         nint count = board.ChangeCount;
         return _read.Filter(held => held.Sequence == sequence && held.ChangeCount == count).Match(
             Some: static held => held.Value,
@@ -32,24 +33,22 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
             });
     }
 
-    // --- [DESTINATION]
-
-    internal Option<DataTransfer> Read(INSDraggingInfo sender) => Read(sender.DraggingSequenceNumber, sender.DraggingPasteboard);
-    internal void Finished() => _read = None;
+    internal void Finished(nint sequence) => _read = _read.Filter(held => held.Sequence != sequence);
 
     // --- [SOURCE]
 
     internal Fin<Unit> Begun(NSView source, NSEvent dragged, HostRequest.Drag request, Option<NSImage> preview) {
         using NSImage? image = preview.ValueUnsafe();
-        return AppKitPasteboard.Written(request.Transfer, copied: false, writers => {
-            Seq<NSDraggingItem> items = toSeq(writers.Index()).Map(held => Item(held.Item, preview.Filter(_ => held.Index is 0), request.At)).Strict();
-            try {
+        return AppKitPasteboard.Written(request.Transfer, copied: false, writers => writers
+            .Traverse(writer => use(() => new NSDraggingItem(writer))).As()
+            .Bind(items => IO.lift(() => {
+                SKPoint at = request.At;
+                items.Iter(item => item.DraggingFrame = new CGRect(at.X, at.Y, 1, 1));
+                preview.Iter(picture => items.Head.Iter(item => item.SetDraggingFrame(
+                    new CGRect(at.X - picture.Size.Width / 2, at.Y - picture.Size.Height / 2, picture.Size.Width, picture.Size.Height), picture)));
                 return Optional(source.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(SkiaReason.Refused, request.Pane))
                     .Map(session => request.Outside.Iter(outside => _followed = _followed.Add(session.DraggingSequenceNumber, outside)));
-            } finally {
-                items.Iter(static item => item.Dispose());
-            }
-        });
+            })).Bracket().RunSafe());
     }
 
     [Export("draggingSession:sourceOperationMaskForDraggingContext:")]
@@ -70,27 +69,25 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
         nint sequence = session.DraggingSequenceNumber;
         Option<Func<EditPhase, IO<bool>>> ended = _followed.Find(sequence);
         _followed = _followed.Remove(sequence);
+        Finished(sequence);
         ended.Iter(outside =>
             ignore(Followed(outside, operation is NSDragOperation.None && NSEvent.CurrentPressedMouseButtons is 0u ? EditPhase.Commit : EditPhase.Cancel)));
-        _read = _read.Filter(held => held.Sequence != sequence);
-    }
-
-    private static NSDraggingItem Item(INSPasteboardWriting writer, Option<NSImage> picture, SKPoint at) {
-        NSDraggingItem item = new(writer);
-        picture.Match(
-            Some: image => item.SetDraggingFrame(new CGRect(at.X - image.Size.Width / 2, at.Y - image.Size.Height / 2, image.Size.Width, image.Size.Height), image),
-            None: () => item.DraggingFrame = new CGRect(at.X, at.Y, 1, 1));
-        return item;
     }
 
     private static bool Followed(Func<EditPhase, IO<bool>> outside, EditPhase phase)
-        => HostFaults.Observed(outside(phase).RunSafe(), nameof(HostRequest.Drag.Outside), None).IfFail(alternative: false);
+        => HostFaults.Observed(IO.lift(() => outside(phase)).Flatten().RunSafe(), nameof(HostRequest.Drag.Outside), None).IfFail(alternative: false);
 
     // --- [CLEANUP]
 
     protected override void Dispose(bool disposing) {
-        if (disposing) (_followed, _read) = ([], None);
-        base.Dispose(disposing);
+        try {
+            if (!disposing) return;
+            HashMap<nint, Func<EditPhase, IO<bool>>> followed = _followed;
+            (_followed, _read) = ([], None);
+            followed.Iter(static (_, outside) => ignore(Followed(outside, EditPhase.Cancel)));
+        } finally {
+            base.Dispose(disposing);
+        }
     }
 }
 
@@ -99,17 +96,11 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
 public static class AppKitPasteboard {
     private static readonly Class s_url = new(typeof(NSUrl));
 
-    internal static string[] Kinds => [DataTransfer.Format, FileType, ColorType, TextType, PngType, TiffType];
+    internal static string[] Kinds => [DataTransfer.Format, Named(NSPasteboardType.FileUrl), Named(NSPasteboardType.Color), Named(NSPasteboardType.String),
+        Named(NSPasteboardType.Png), Named(NSPasteboardType.Tiff)];
 
-    private static string TextType => Named(NSPasteboardType.String.GetConstant());
-    private static string FileType => Named(NSPasteboardType.FileUrl.GetConstant());
-    private static string ColorType => Named(NSPasteboardType.Color.GetConstant());
-
-    private static string PngType => Named(NSPasteboardType.Png.GetConstant());
-    private static string TiffType => Named(NSPasteboardType.Tiff.GetConstant());
-
-    internal static bool IsText(string kind) => string.Equals(kind, TextType, StringComparison.Ordinal);
-    private static string Named(NSString? constant) => constant?.ToString() ?? throw new UnreachableException();
+    internal static bool IsText(string kind) => string.Equals(kind, Named(NSPasteboardType.String), StringComparison.Ordinal);
+    private static string Named(NSPasteboardType type) => type.GetConstant()?.ToString() ?? throw new UnreachableException();
 
     // --- [READING]
 
@@ -119,32 +110,33 @@ public static class AppKitPasteboard {
             || ReadColor(board)
             || DataTransfer.Read(Text(board), () => ReadPicture(board));
 
-    internal static Option<string> Text(NSPasteboard board) => Optional(board.GetStringForType(TextType));
+    internal static Option<string> Text(NSPasteboard board) => Optional(board.GetStringForType(Named(NSPasteboardType.String)));
 
-    private static Option<DataTransfer> ReadFiles(NSPasteboard board) {
-        if (board.GetAvailableTypeFromArray([FileType]) is null) return None;
-        Seq<NSObject> items = toSeq(board.ReadObjectsForClasses([s_url], options: null)).Strict();
-        try {
-            return DataTransfer.Files(items.Choose(static item => Optional(item as NSUrl))
-                .Filter(static url => url.IsFileUrl)
-                .Choose(static url => Optional(url.FilePathUrl?.Path ?? url.Path)));
-        } finally {
-            items.Iter(static item => item.Dispose());
-        }
-    }
+    private static Option<DataTransfer> ReadFiles(NSPasteboard board) => board.GetAvailableTypeFromArray([Named(NSPasteboardType.FileUrl)]) is null
+            ? (Option<DataTransfer>)None
+            : toSeq(board.ReadObjectsForClasses([s_url], options: null)).Traverse(static item => use(() => item)).As()
+            .Map(static items => DataTransfer.Files(items.Choose(static item => item is NSUrl { IsFileUrl: true } url ? Optional(url.FilePathUrl?.Path ?? url.Path) : None)))
+            .Bracket().Run();
 
     private static Option<DataTransfer> ReadColor(NSPasteboard board) {
-        if (board.GetAvailableTypeFromArray([ColorType]) is null) return None;
+        if (board.GetAvailableTypeFromArray([Named(NSPasteboardType.Color)]) is null) return None;
         using NSColor? color = NSColor.FromPasteboard(board);
         return Optional(color).Bind(AppKitAppearance.Tone).Map(static DataTransfer (tone) => tone);
     }
 
     private static Option<SKData> ReadPicture(NSPasteboard board) {
-        if (board.GetAvailableTypeFromArray([PngType, TiffType]) is not { } type) return None;
+        if (board.GetAvailableTypeFromArray([Named(NSPasteboardType.Png), Named(NSPasteboardType.Tiff)]) is not { } type) return None;
         using NSData? data = board.GetDataForType(type);
-        using NSBitmapImageRep? bitmap = data is null || string.Equals(type, PngType, StringComparison.Ordinal) ? null : new(data);
+        return Optional(data).Bind(static held => Png(held, static encoded => SKData.CreateCopy(encoded.Bytes, encoded.Length)));
+    }
+
+    private static Option<T> Png<T>(NSData data, Func<NSData, T> consume) where T : notnull {
+        using CGImageSource? source = CGImageSource.FromData(data);
+        if (string.Equals(source?.TypeIdentifier, Named(NSPasteboardType.Png), StringComparison.Ordinal)) return Some(consume(data));
+        using CGImage? image = source?.CreateImage(0, new CGImageOptions());
+        using NSBitmapImageRep? bitmap = image is null ? null : new(image);
         using NSData? encoded = bitmap?.RepresentationUsingTypeProperties(NSBitmapImageFileType.Png);
-        return Optional(encoded ?? data).Map(static held => SKData.CreateCopy(held.Bytes, held.Length));
+        return Optional(encoded).Map(consume);
     }
 
     // --- [WRITING]
@@ -158,16 +150,17 @@ public static class AppKitPasteboard {
 
     internal static bool Write(NSPasteboard board, string text) {
         _ = board.ClearContents();
-        return board.SetStringForType(text, TextType);
+        return board.SetStringForType(text, Named(NSPasteboardType.String));
     }
 
     internal static Fin<Unit> Written(DataTransfer transfer, bool copied, Func<Seq<INSPasteboardWriting>, Fin<Unit>> consume) {
         Option<string> token = transfer.Lend(copied);
         return Try.lift(Fin<Unit> () => transfer switch {
             null or Seq<FileSystemInfo> { IsEmpty: true } => Fault.Of(SkiaReason.Missing, transfer),
-            Seq<FileSystemInfo> files => Consumed(files.Map(static entry => NSUrl.FromFilename(entry.FullName)).Strict()),
+            Seq<FileSystemInfo> files => files.Traverse(static entry => use(() => NSUrl.FromFilename(entry.FullName))).As()
+                .Bind(urls => IO.lift(() => consume(urls.Map(static INSPasteboardWriting (url) => url)))).Bracket().RunSafe(),
             CarriedItems => Item(static _ => true),
-            string text => Item(item => item.SetStringForType(text, TextType)),
+            string text => Item(item => item.SetStringForType(text, Named(NSPasteboardType.String))),
             Unicolour color => Item(item => Colored(item, color)),
             SKData picture => Item(item => Pictured(item, picture)),
         }).Run();
@@ -177,25 +170,18 @@ public static class AppKitPasteboard {
             return Fault.Unless(token.ForAll(identity => item.SetStringForType(identity, DataTransfer.Format)) && fill(item), SkiaReason.Refused, transfer).Bind(_ => consume([item]));
         }
 
-        Fin<Unit> Consumed(Seq<NSUrl> urls) {
-            try {
-                return consume(urls.Map(static INSPasteboardWriting (url) => url));
-            } finally {
-                urls.Iter(static url => url.Dispose());
-            }
-        }
-
         static bool Pictured(NSPasteboardItem item, SKData picture) {
             using NSData data = NSData.FromBytes(picture.Data, (nuint)picture.Size);
             GC.KeepAlive(picture);
-            return item.SetDataForType(data, PngType);
+            return Png(data, encoded => item.SetDataForType(encoded, Named(NSPasteboardType.Png))).IfNone(noneValue: false);
         }
 
         static bool Colored(NSPasteboardItem item, Unicolour color) {
             using NSColor native = AppKitAppearance.Tint(color);
-            using NSObject? encoded = native.GetPasteboardPropertyListForType(ColorType);
-            return encoded is { } value && (value is NSData data ? item.SetDataForType(data, ColorType) : item.SetPropertyListForType(value, ColorType))
-                && item.SetStringForType(color.ConvertToConfiguration(Configuration.Default).Hex, TextType);
+            string type = Named(NSPasteboardType.Color);
+            using NSObject? encoded = native.GetPasteboardPropertyListForType(type);
+            return encoded is { } value && (value is NSData data ? item.SetDataForType(data, type) : item.SetPropertyListForType(value, type))
+                && item.SetStringForType(color.ConvertToConfiguration(Configuration.Default).Hex, Named(NSPasteboardType.String));
         }
     }
 }

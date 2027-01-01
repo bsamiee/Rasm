@@ -7,6 +7,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
+using SuperLinq;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -99,13 +100,9 @@ public sealed partial record PrintProof {
     private Seq<PrintScreen> AllScreens => Plates.Map(static plate => plate.Screen) + Screens;
     internal Seq<int> Fields => AllScreens.Filter(static screen => screen is { Layout: ScreenLayout.Form, Ruling: > 0f }).Map(static screen => screen.Field).Distinct().Strict();
 
-    public Seq<(string Name, PrintPlate Plate)> Named() {
-        Seq<string> names = Plates.Map(static plate => plate.Name.IfNone(() => Item.Of(plate.Ink).Name)).Strict();
-        return names.Map((name, index) => (names.Take(index).Count(earlier => string.Equals(earlier, name, StringComparison.Ordinal)) switch {
-            0 => name,
-            var repeats => string.Create(CultureInfo.InvariantCulture, $"{name} {repeats + 1}"),
-        }, Plates[index])).Strict();
-    }
+    public Seq<(string Name, PrintPlate Plate)> Named()
+        => toSeq(Plates.Map(static plate => (Name: plate.Name.IfNone(() => Item.Of(plate.Ink).Name), Plate: plate)).IndexBy(static row => row.Name, StringComparer.Ordinal))
+            .Map(static row => row.index is 0 ? row.item : (string.Create(CultureInfo.InvariantCulture, $"{row.item.Name} {row.index + 1}"), row.item.Plate)).Strict();
 
     public PrintProof EachPlate(Func<PrintPlate, PrintPlate> change) => this with { Plates = Plates.Map(change).Strict() };
 

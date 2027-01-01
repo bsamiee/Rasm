@@ -286,19 +286,23 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             ? from found in Tested(key, None)
               from deleted in found.Traverse(_ => Remove(key, None)).As()
               select deleted.IfNone(noneValue: false)
-            : IO.lift(Requires(S3Conditions.DeleteMatching)).Bind(_ =>
-                Change(key, (s3, token) => s3.DeleteObjectAsync(new DeleteObjectRequest {
-                    BucketName = Name, Key = StorageKey(key), IfMatch = condition.IfMatch,
-                }, token), condition.Refusal)
-                    .Map(static _ => true)
+            : DeleteObject(key, condition).Map(static _ => true)
                 | @catch(error => StorageReason.Conflict.IsCauseOf(error) && IsHttp412(error),
-                    error => Tested(key, None).Bind(found => IO.fail<bool>(found.IsSome ? error : Fault.Of(StorageReason.NotFound, key, inner: error)))));
+                    error => Tested(key, None).Bind(found => IO.fail<bool>(found.IsSome ? error : Fault.Of(StorageReason.NotFound, key, inner: error))));
 
     internal IO<bool> Remove(string key, Option<Precondition> condition)
-        => Found(Change(key, (s3, token) => s3.DeleteObjectAsync(new DeleteObjectRequest {
+        => Found(DeleteObject(key, condition)).Map(static found => found.IsSome);
+
+    private IO<DeleteObjectResponse> DeleteObject(string key, Option<Precondition> condition)
+        => Change(key, (s3, token) => s3.DeleteObjectAsync(new DeleteObjectRequest {
             BucketName = Name, Key = StorageKey(key), IfMatch = condition.IfMatch,
-        }, token), condition.Refusal))
-            .Map(static found => found.IsSome);
+        }, token), condition.Refusal);
+
+    internal static IO<Seq<T>> Settled<T>(Seq<Fin<T>> outcomes) {
+        (Seq<Error> errors, Seq<T> receipts) = outcomes.Partition();
+        return errors.IsEmpty ? IO.pure(receipts) : IO.fail<Seq<T>>(receipts.IsEmpty
+            ? Error.Many(errors) : new StorageFailure(WriteDisposition.Partial, receipts, Error.Many(errors)));
+    }
 
     internal IO<Seq<Fin<bool>>> DeleteRound(Seq<(string Key, Option<Precondition> When)> items)
         => from observed in items.MapM(Concurrency, item => (item.When.IsSome ? IO.pure(value: true) : Tested(item.Key, None).Map(static held => held.IsSome)).Try().runFin.As())

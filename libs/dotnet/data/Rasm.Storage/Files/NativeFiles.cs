@@ -105,11 +105,6 @@ internal static partial class NativeFiles {
 
     // --- [ANSWERS]
 
-    internal static IO<T> OffUi<T>(IO<T> work)
-        => IO.liftVAsync(env => SynchronizationContext.Current is null
-            ? work.RunAsync(env)
-            : new ValueTask<T>(Task.Run(() => work.RunAsync(env).AsTask(), env.Token)));
-
     internal static bool Missing(Error error) => StorageReason.NotFound.IsCauseOf(error) || error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>();
 
     internal static IO<T> Answered<T>(object subject, IO<T> access)

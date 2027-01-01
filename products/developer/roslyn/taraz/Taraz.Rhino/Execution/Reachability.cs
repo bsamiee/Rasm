@@ -22,8 +22,8 @@ internal enum ExecutionThread {
 }
 
 internal closed record Observation {
-    internal sealed record Call(CallGraph.Edge Edge, ExecutionThread Thread, ISymbol? Worker, string? Read, bool RequiresMultipleIterations, bool OnCoreThread) : Observation;
-    internal sealed record ParameterInvocation(IParameterSymbol Parameter, ExecutionThread Thread, ISymbol? Worker) : Observation;
+    internal sealed record Call(CallGraph.Edge Edge, (ExecutionThread Thread, ISymbol? Worker) Context, string? Read, bool RequiresMultipleIterations, bool OnCoreThread) : Observation;
+    internal sealed record ParameterInvocation(IParameterSymbol Parameter, (ExecutionThread Thread, ISymbol? Worker) Context) : Observation;
     internal sealed record Constructor(ISymbol Owner, IMethodSymbol Target) : Observation;
     internal sealed record Mode(ISymbol Owner, ExecutionThread Thread, ISymbol? Field = null) : Observation;
     internal sealed record Document(Location Site, ISymbol? Parameter, ImmutableArray<object> Identity, ImmutableArray<ISymbol> Origins) : Observation;
@@ -37,7 +37,9 @@ internal closed record Observation {
     internal sealed record TokenUse(ISymbol Source, ISymbol? Parameter, Location Site) : Observation;
     internal sealed record AssemblyResolver(IMethodSymbol Owner) : Observation;
     internal sealed record Unconditional(Location Site) : Observation;
-    internal sealed record SdkReference(ISymbol Body, ISymbol Member, Location Site) : Observation;
+    internal sealed record SdkReference(ISymbol Body, ISymbol Member, Location Site) : Observation {
+        internal string Name => Member is ITypeSymbol type ? type.ToDisplayString(s_displayFormat) : DisplayName(Member);
+    }
 }
 
 internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhino, GrasshopperSymbols grasshopper)
@@ -83,7 +85,7 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
     protected override IEnumerable<Observation> Facts(IOperation operation, OperationAnalysisContext analysis) {
         ImmutableArray<CallGraph.Edge> edges = [.. CallGraph.Edges(host, operation, analysis)];
         DataFlow? flow = null;
-        DataFlow Flow() => flow ??= host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+        DataFlow Flow() => flow ??= host.Flow(analysis);
         return [
             .. edges.IsEmpty ? [] : Calls(operation, edges, Flow, analysis.CancellationToken),
             .. _threads.InvokedParameter(operation, analysis.ContainingSymbol, Flow) is { } invocation ? new[] { invocation } : [],
@@ -135,13 +137,13 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
         bool IsPosted(ISymbol member) => IsOneOf(member, rhino.AsynchronousDispatchers);
         return [
             .. from watcher in rhino.Deletions
-               from call in graph.Reached(graph.HandlersOf(raised => IsSame(raised, watcher)), rhino.Edits.IsScript, IsPosted)
+               from call in graph.Reached(graph.HandlersOf(raised => IsSame(raised, watcher)), rhino.Edits.Scripts.Contains, IsPosted)
                group DisplayName(watcher) by call.Site into sites
                select Diagnostic.Create(Descriptors.ScriptInEventWatcher, sites.Key, sites.OrderBy(static name => name, StringComparer.Ordinal).First()),
             .. from command in commands
                let style = BaseTypesAndSelf(command.Type).Select(type => FindAttribute(type, rhino.CommandStyle)).FirstOrDefault(static attribute => attribute is not null)
                where style?.ConstructorArguments is not [{ Value: int flags }] || rhino.ScriptRunner?.ConstantValue is not int runner || (flags & runner) is 0
-               where graph.Reached([command.Method], rhino.Edits.IsScript, member => IsPosted(member) || rhino.Workers.Contains(member)).Any()
+               where graph.Reached([command.Method], rhino.Edits.Scripts.Contains, member => IsPosted(member) || rhino.Workers.Contains(member)).Any()
                from location in command.Type.Locations.Where(static location => location.IsInSource).Take(1)
                select Diagnostic.Create(Descriptors.ScriptRunner, location, command.Type.Name),
         ];
@@ -188,9 +190,9 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
                   .Any(constructor => !constructor.IsImplicitlyDeclared && !IsSame(constructor, references.Key) && HasResolver(constructor)) is not true
               where graph.EdgesFrom(references.Key, static _ => false, static edge => edge.Taker is not null).Any(edge => Initializes(edge.Member)
                   || graph.Reached(edge.Bodies, Initializes, static _ => false, inner => inner.Taker is not null || !unconditional.Contains(inner.Site)).Any())
-              let first = references.OrderBy(static reference => reference.Site.SourceSpan.Start).First()
-              let name = first.Member is ITypeSymbol type ? type.ToDisplayString(s_displayFormat) : DisplayName(first.Member)
-              select Diagnostic.Create(Descriptors.TypeBeforeResolver, first.Site, name, DisplayName(_resolvers[0]));
+              let first = references.OrderBy(static reference => reference.Site.SourceSpan)
+                  .ThenBy(static reference => reference.Site.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static reference => reference.Name, StringComparer.Ordinal).First()
+              select Diagnostic.Create(Descriptors.TypeBeforeResolver, first.Site, first.Name, DisplayName(_resolvers[0]));
     }
 
     private ISymbol? ReferencedSdkMember(IOperation operation)

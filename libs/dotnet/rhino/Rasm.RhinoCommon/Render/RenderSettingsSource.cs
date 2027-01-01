@@ -93,7 +93,7 @@ public readonly union RenderSettingsSource(RhinoDoc, ICollapsibleSection, File3d
             RhinoDoc document => Opened(document, live => s_replay.Value.Find(document.RuntimeSerialNumber).Match(
                 Some: replay => use(Copied(live)).Bind(merged => Restore(replay.Desired, replay.Original, merged).Bind(_ => read(merged))).Bracket(),
                 None: () => read(live))).OnMainThread,
-            ICollapsibleSection section => SectionModels.Read(section, Provider.RhinoSettings, data => use(Calls.Of(data.GetRenderSettings)).Bind(read).Bracket()),
+            ICollapsibleSection section => SectionModels.Read(section, data => use(Calls.Of(data.GetRenderSettings)).Bind(read).Bracket()),
             File3dm file => IO.lift(() => file.Settings.RenderSettings).Bind(read),
             RenderSettings settings => read(settings),
         };
@@ -112,7 +112,7 @@ public readonly union RenderSettingsSource(RhinoDoc, ICollapsibleSection, File3d
         return source switch {
             RhinoDoc doc => use(Snapshot(doc)).Bind(Apply)
                 .Bind(edited => doc.UndoRecordingIsActive ? Recorded(doc, edited) : Written(doc, edited)).Bracket().OnMainThread,
-            ICollapsibleSection section => SectionModels.Write(section, Provider.RhinoSettings, data =>
+            ICollapsibleSection section => SectionModels.Write(section, data =>
                 use(Calls.Of(data.GetRenderSettings)).Bind(Apply).Bind(edited => IO.lift(() => {
                     data.SetRenderSettings(edited);
                     data.CustomImageSizeIsPreset = !edited.UseViewportSize && data.GetCustomRenderSizes().Contains(edited.ImageSize);

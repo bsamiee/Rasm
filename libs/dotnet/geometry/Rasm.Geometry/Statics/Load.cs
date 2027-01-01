@@ -1,5 +1,5 @@
 using System.Numerics;
-using MathNet.Numerics.Integration;
+using MathNet.Numerics;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 using Rasm.Geometry.Curves;
@@ -10,9 +10,6 @@ namespace Rasm.Geometry.Statics;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Load(Complex At, Complex Force) {
-    private static readonly GaussLegendreRule s_sides = new(0d, 1d, 16);
-    private static readonly GaussLegendreRule s_columns = new(0d, 1d, 2);
-
     internal bool IsFinite => Complex.IsFinite(At) && Complex.IsFinite(Force);
 
     internal static Fin<Complex> Pull(Option<Complex> gravity)
@@ -38,28 +35,37 @@ public sealed record Load(Complex At, Complex Force) {
            from sized in Fault.Unless(area is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, region.Shell)
            let box = local.Bounds
            let reach = level.Dot(origin)
-           from shaped in (Fault.Unless(IsSimple(local, 1e-4d * Complex.Abs(box.Size.Planar)), GeometryReason.Shape, region.Shell),
+           from shaped in (Fault.Unless(local.IsSimple(32d * Precision.DoublePrecision * Complex.Abs(box.Size.Planar)), GeometryReason.Shape, region.Shell),
                    Fault.Unless(!revolved || box.Min.X + reach >= 0d || box.Max.X + reach <= 0d, GeometryReason.OutOfRange, (box.Min.X + reach, box.Max.X + reach)))
                .Apply(static (_, _) => unit).As()
-           let mass = Massed(local, revolved ? (double.Abs(reach), double.Sign(box.Center.X + reach)) : (1d, 0))
-           from load in Weight(revolved ? mass.Volume : area, origin + level * mass.Centroid, density, pull)
+           let moments = local.Rings.Flatten().Map(side => Moments(side, revolved))
+               .Fold((First: Complex.Zero, Second: Complex.Zero), static (sum, side) => (sum.First + side.First, sum.Second + side.Second))
+           let measure = revolved ? reach * area + moments.First.Real : area
+           let centroid = (revolved ? reach * moments.First + moments.Second : moments.First) / measure
+           from load in Weight(double.Abs(measure), origin + level * centroid, density, pull)
            select load;
 
-    private static bool IsSimple(ArcPolygon region, double tolerance) {
-        Seq<LinearRing> rings = region.Flattened(tolerance)
-            .Map(static line => GeometryFactory.Default.CreateLinearRing([.. line.Map(static at => new Coordinate(at.Real, at.Imaginary))])).Strict();
-        return GeometryFactory.Default.CreatePolygon(rings[0], [.. rings.Tail]).IsValid;
-    }
+    private static (Complex First, Complex Second) Moments(CircularArc side, bool revolved) {
+        Complex middle = (side.Start + side.End) / 2d;
+        Complex half = (side.End - side.Start) / 2d;
+        double triangle = middle.Cross(half);
+        Complex first = middle * (2d * triangle / 3d);
+        Complex second = revolved ? triangle * (middle * (middle.Real / 2d) + half * (half.Real / 6d)) : Complex.Zero;
+        return side.IsLine ? (first, second) : Segment();
 
-    private static (double Volume, Complex Centroid) Massed(ArcPolygon region, (double AtOrigin, int Widening) thickness) {
-        (double volume, Complex moment) = region.Rings.Flatten()
-            .Bind(static side => toSeq(Range(0, s_sides.Order)).Map(node => (At: side.At(s_sides.GetAbscissa(node)), Rise: s_sides.GetWeight(node) * side.Velocity(s_sides.GetAbscissa(node)).Imaginary)))
-            .Fold((Volume: 0d, Moment: Complex.Zero), (sum, node) => {
-                (double x, double y) = (node.At.Real, node.At.Imaginary);
-                double across = x * (thickness.AtOrigin + thickness.Widening * x / 2d);
-                return (sum.Volume + across * node.Rise, sum.Moment + node.Rise * new Complex(x * x * (thickness.AtOrigin / 2d + thickness.Widening * x / 3d), across * y));
-            });
-        return (volume, moment / volume);
+        (Complex First, Complex Second) Segment() {
+            double area = side.SignedSegmentArea;
+            double square = half.Dot(half);
+            double bulge = side.Bulge;
+            double offset = (1d / bulge - bulge) / 2d;
+            double shift = (bulge * bulge) switch {
+                < 0.001d and var b => square * b * (8d / 15d + b * (16d / 105d + b * (-8d / 315d + b * (32d / 3465d - b * 40d / 9009d)))),
+                _ => double.FusedMultiplyAdd(-offset, area, 2d * square / 3d),
+            };
+            Complex normal = -Complex.ImaginaryOne * half * shift;
+            Complex moment = middle * area + normal;
+            return (first + moment, revolved ? second + middle * moment.Real + normal * side.Center.Real + square * (area - offset * shift) / 4d : second);
+        }
     }
 
     // --- [FILL]
@@ -110,12 +116,20 @@ public sealed record Load(Complex At, Complex Force) {
                 double middle = (part.First + part.Second) / 2d;
                 return under.Head.Map(_ => under.MaxBy(row => double.Lerp(row.Start, row.End, middle)))
                     .Filter(row => double.Lerp(row.Start, row.End, middle) < double.Lerp(top.Start, top.End, middle))
-                    .Map(row => Range(0, s_columns.Order).Fold((row.Block, Volume: 0d, Moment: Complex.Zero), (sum, node) => {
-                        double at = double.Lerp(part.First, part.Second, s_columns.GetAbscissa(node));
-                        (double above, double below) = (double.Lerp(top.Start, top.End, at), double.Lerp(row.Start, row.End, at));
-                        double volume = s_columns.GetWeight(node) * (part.Second - part.First) * (to - from) * (above - below) * double.Lerp(startDepth, endDepth, at);
-                        return (sum.Block, sum.Volume + volume, sum.Moment + volume * new Complex(double.Lerp(from, to, at), (above + below) / 2d));
-                    }));
+                    .Map(row => {
+                        (double height, double depth, Complex start) = Slice(part.First);
+                        (double rise, double breadth, Complex end) = Slice(part.Second);
+                        double share = (part.Second - part.First) * (to - from) / 12d;
+                        double mixed = (height + rise) * (depth + breadth);
+                        double left = share * (mixed + 2d * height * depth);
+                        double right = share * (mixed + 2d * rise * breadth);
+                        return (row.Block, Volume: left + right, Moment: left * start + right * end);
+
+                        (double Height, double Depth, Complex Center) Slice(double at) {
+                            (double above, double below) = (double.Lerp(top.Start, top.End, at), double.Lerp(row.Start, row.End, at));
+                            return (above - below, double.Lerp(startDepth, endDepth, at), new(double.Lerp(from, to, at), (above + below) / 2d));
+                        }
+                    });
             });
         }
 

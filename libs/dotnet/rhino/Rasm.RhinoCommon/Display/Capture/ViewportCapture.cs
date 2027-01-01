@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -16,7 +17,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Display.Capture;
 
@@ -47,12 +47,11 @@ public sealed record ViewportScene(uint Document, Guid Viewport, DocumentStamp M
 
     internal static IO<ViewportScene> Shown(RhinoDoc doc, ViewportTarget target, DocumentStamp model)
         => Viewports.With(doc, target, row => IO.lift(() => {
-            Guid view = row.Viewport.Id;
-            HashSet<int> layers = toHashSet(doc.Layers.Where(layer => !layer.IsDeleted && layer.IsVisible && layer.PerViewportIsVisible(view)).Select(static layer => layer.Index));
+            HashSet<int> layers = toHashSet(doc.Layers.Where(layer => !layer.IsDeleted && layer.IsVisible && layer.PerViewportIsVisible(row.Id)).Select(static layer => layer.Index));
             ObjectEnumeratorSettings visible = new() {
                 SpaceFilter = Viewports.SpaceIn(row.Viewport).Key, ViewportFilter = row.Viewport, NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
             };
-            return new ViewportScene(doc.RuntimeSerialNumber, view, model,
+            return new ViewportScene(doc.RuntimeSerialNumber, row.Id, model,
                 toHashSet(doc.Objects.GetObjectList(visible).Where(item => layers.Contains(item.Attributes.LayerIndex)).Select(static item => item.Id)),
                 toHashMap(doc.Objects.FindClippingPlanesForViewport(row.Viewport, includeHidden: true).Select(static clip => (clip.Id, clip.ClippingPlaneGeometry.DataCRC(0u)))));
         }));
@@ -97,9 +96,9 @@ public sealed record ViewportCapture(ViewportSet Views) {
             }, over, read))
             select drawn).Bracket().OnMainThread;
 
-    private IO<(Seq<CameraView> Cameras, Guid Mode, bool Renders)> Shown(RhinoDoc doc, Guid view)
+    private IO<(Seq<CameraView> Cameras, Guid Mode, bool Renders)> Shown(RhinoDoc doc, ViewportRef row)
         => from sampled in IO.lift(Fault.Unless(Samples.ForAll(static count => count > 0), RhinoReason.OutOfRange, Samples))
-           from stated in Viewports.With(doc, view, row => IO.lift(() => Framed(doc, row)))
+           from stated in IO.lift(() => Framed(doc, row))
            from renders in DisplayModes.With(stated.Mode, static mode => IO.lift(() => DisplayModes.HostsRenderer(mode)))
            select (stated.Cameras, stated.Mode, renders);
 
@@ -112,7 +111,7 @@ public sealed record ViewportCapture(ViewportSet Views) {
 
     [SupportedOSPlatform("macos")]
     private IO<Seq<T>> Drawn<T>(RhinoDoc doc, Guid view, Func<ViewTile, IO<T>> read)
-        => (from shown in Shown(doc, view)
+        => (from shown in Viewports.With(doc, view, row => Shown(doc, row))
             from parts in IO.lift(shown.Cameras.Traverse(camera => Tiles.Of(camera.Pixels).Map(tiles => tiles.Map(part => (Camera: camera, Part: part)).Strict())).As()).Map(static rows => rows.Flatten().Strict())
             let lasting = shown.Renders || parts.Count > 1
             from kept in lasting || Scene.IsSome ? Marked(doc, view).Map(Some) : IO.pure(Option<(DocumentMark Mark, ViewportScene Scene)>.None)
@@ -144,9 +143,9 @@ public sealed record ViewportCapture(ViewportSet Views) {
     private IO<T> Taken<T>(
         RhinoDoc doc, ViewportRef port, Guid mode, DisplayModeDescription? draft, CameraView whole, PictureTile part, Option<IO<Unit>> pause, Func<ViewTile, IO<T>> read)
         => (from camera in IO.lift(() => whole.Cropped(part.Area))
-            from drawn in IO.lift(() => whole.Cropped(part.Drawn))
-            from view in use(() => new ViewInfo(port.Viewport))
-            from posed in IO.lift(() => drawn.Write(view))
+            from drawn in part.Drawn == part.Area ? IO.pure(camera) : IO.lift(() => whole.Cropped(part.Drawn))
+            from view in use(IO.lift(() => (drawn with { Blur = drawn.Blur || Some(Viewports.ReadInfo(port.Viewport, FocalBlur.Of)) }).Info()))
+            from posed in IO.lift(() => { view.Viewport.Id = port.Id; })
             let request = new rhino_view_capture {
                 viewport = port.Id, mode = mode, document = doc.RuntimeSerialNumber, samples = Samples.IfNone(0), conduits = IncludesPlugInDrawing || pause.IsSome,
                 screen_scale = ScaleScreenItems ? Enlarged(whole.Pixels, port.Viewport.Size) : 1f,
@@ -167,12 +166,12 @@ public sealed record ViewportCapture(ViewportSet Views) {
 
     internal IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Pictures(RhinoDoc doc)
         => (from rows in Viewports.Resolve(doc, Views)
-            from pictures in toSeq(rows.DistinctBy(static row => row.View.RuntimeSerialNumber)).Strict().MapM(row => Pictures(doc, row))
-            select pictures.Flatten().Strict()).OnMainThread;
+            from pictures in rows.MapM(row => Pictures(doc, row))
+            select pictures.Flatten().Strict()).Bracket().OnMainThread;
 
     private IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Pictures(RhinoDoc doc, ViewportRef row)
-        => Shown(doc, row.Id).Map(shown => shown.Cameras.Map(camera =>
-            use(Native.Available && row.View is not RhinoPageView ? Joined(doc, row.Id, camera) : Hosted(row, shown.Mode, camera))
+        => Shown(doc, row).Map(shown => shown.Cameras.Map(camera =>
+            use(Native.Available && row.View is not RhinoPageView ? Joined(doc, row.Target, camera) : Hosted(doc, row.Target, shown.Mode, camera))
                 .Map(bitmap => (Bitmap: bitmap, Density))).Strict());
 
     [SupportedOSPlatform("macos")]
@@ -181,9 +180,10 @@ public sealed record ViewportCapture(ViewportSet Views) {
             (this with { Views = view, Cameras = [camera], Pixels = None }).Read(doc, tile => tile.Picture((pixels, _) => pixels.Write(picture, tile.Area.Location)).Bind(static written => IO.lift(written)))
                 .Map(_ => picture));
 
-    private IO<Bitmap> Hosted(ViewportRef row, Guid mode, CameraView camera)
+    private IO<Bitmap> Hosted(RhinoDoc doc, ViewportTarget target, Guid mode, CameraView camera)
         => IO.lift(Fault.Unless(IncludesPlugInDrawing, RhinoReason.Unsupported, nameof(IncludesPlugInDrawing)))
             .Bind(_ => Styled(mode, draft =>
+                from row in Viewports.Resolve(doc, target)
                 from id in draft is null ? IO.pure(mode) : Scopes.Acquired(IO.lift(() => {
                     draft.InMenu = false;
                     return Conversions.Present(DisplayModeDescription.AddDisplayMode(draft)).ToFin(Fault.Of(RhinoReason.Declined, mode));
@@ -257,7 +257,7 @@ public sealed class ViewTile {
 
     private IO<T> Rendered<T>(rhino_view_layer layer, Func<rhino_view_image, Fin<T>> read)
         => _render.Match(
-            Some: render => render.Started.Bind(started => Finished(Area, started, layer, read)
+            Some: render => render.Started.Bind(started => Finished((Area, layer, _request.samples), started, layer, read)
                     .Bind(found => found.IsSome ? IO.pure(found) : render.Pause.Map(_ => found)).RepeatUntil(static found => found.IsSome))
                 .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, Area)))),
             None: () => Drawn(_request with { layer = layer }, read));
@@ -270,13 +270,13 @@ public sealed class ViewTile {
     // --- [HOST]
 
     private static unsafe Fin<T> Image<T>(object subject, ViewInfo view, rhino_view_capture request, Func<rhino_view_image, Fin<T>> read, DisplayModeDescription? draft = null)
-        => Native.Rows(subject, read, rows => {
+        => Native.One(subject, read, rows => {
             rhino_view_capture capture = Stated(view, request, draft);
             return NativeMethods.rhino_view_capture_read(&capture, *rows);
-        }, view, draft).Bind(images => images.Head.ToFin(Fault.Of(RhinoReason.Missing, subject))).Bind(identity);
+        }, view, draft);
 
-    internal static unsafe IO<rhino_handle> Render(object subject, ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
-        => Native.Acquire(subject, (session, render) => {
+    internal static unsafe IO<rhino_handle> Render(Rectangle area, ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
+        => Native.Acquire((area, request.mode, request.samples), (session, render) => {
             rhino_view_capture capture = Stated(view, request, draft);
             rhino_status status = NativeMethods.rhino_view_render_start(session, &capture, render);
             GC.KeepAlive(view);
@@ -291,27 +291,26 @@ public sealed class ViewTile {
            select value;
 
     internal static unsafe Fin<T> Laid<T>(Size size, ViewInfo view, rhino_view_capture request, Option<ReadOnlyMemory2D<byte>> over, Func<PixelView, T> read) {
-        byte[] copied = GC.AllocateUninitializedArray<byte>(over.Match(Some: static picture => int.CreateChecked(picture.Length), None: static () => 0));
-        over.Iter(picture => picture.Span.CopyTo(copied));
-        fixed (byte* data = copied) {
-            rhino_pixels picture = new() {
-                data = data, length = (nuint)copied.Length, stride = (nuint)(size.Width * sizeof(uint)), region = new Rectangle(System.Drawing.Point.Empty, size),
-                format = rhino_pixel_format.rgba8, pixel_size = sizeof(uint),
-            };
-            return Image(size, view, request with { lines_over = over.IsSome ? &picture : null }, image => PixelView.Read(image.pixels, read));
-        }
+        Fin<T> Read(rhino_view_image image) => PixelView.Read(image.pixels, read);
+
+        return over.Match(
+            Some: background => {
+                using MemoryOwner<byte> copy = MemoryOwner<byte>.Allocate(int.CreateChecked(background.Length));
+                background.Span.CopyTo(copy.Span);
+                fixed (byte* data = copy.Span) {
+                    rhino_pixels picture = new() {
+                        data = data, length = (nuint)copy.Length, stride = (nuint)background.Width, region = new Rectangle(System.Drawing.Point.Empty, size),
+                        format = rhino_pixel_format.rgba8, pixel_size = sizeof(uint),
+                    };
+                    return Image(size, view, request with { lines_over = &picture }, Read);
+                }
+            },
+            None: () => Image(size, view, request, Read));
     }
 
     private static unsafe rhino_view_capture Stated(ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
         => request with {
-            view = new rhino_render_view {
-                viewport = (ON_Viewport*)Interop.NativeNonConstPointer(view.Viewport),
-                blur = (rhino_focal_blur)view.FocalBlurMode,
-                blur_distance = view.FocalBlurDistance,
-                blur_aperture = view.FocalBlurAperture,
-                blur_jitter = view.FocalBlurJitter,
-                blur_samples = view.FocalBlurSampleCount,
-            },
+            view = (ON_3dmView*)view.NonConstPointer(),
             description = draft is null ? null : (DisplayAttrsMgrListDesc*)draft.NonConstPointer(),
         };
 }

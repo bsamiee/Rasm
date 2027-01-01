@@ -430,9 +430,9 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
         => from specs in Sources.Schema.Specs<TRow>().ToFin(Fault.Of(StorageReason.Unsupported, typeof(TRow)))
            let entity = Mapping.GetEntityDescriptor(typeof(TRow))
            let fields = specs.AsEnumerable().OfType<SchemaSpec<TRow>.Bm25>()
-               .SelectMany(spec => spec.Columns.AsEnumerable(), static (spec, side) => (spec.Name, spec.Config, side.Column.MemberName, side.Weight))
+               .SelectMany(spec => spec.Columns.AsEnumerable(), static (spec, side) => (spec.Name, spec.Config, side.Column, side.Weight))
            from lexical in toSeq(fields)
-               .Traverse(side => entity.Described(side.MemberName)
+               .Traverse(side => entity.Described(side.Column)
                    .Map(column => (Column: column, side.Weight, Index: PostgresSources.Qualified(entity, PostgresSchema.IndexName(side.Name, column)), side.Config)))
                .As()
            select (Entity: entity, Lexical: lexical, Vectors: toSeq(specs.AsEnumerable().OfType<SchemaSpec<TRow>.Vector>()).Strict());
@@ -475,7 +475,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
         return from supported in Fault.Unless(!specs.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), Dimensions: embedding.Length))
                from spec in specs.Find(candidate => candidate.Dimensions == embedding.Length)
                    .ToFin(Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Dimensions: specs.Map(static candidate => candidate.Dimensions), embedding.Length)))
-               from column in entity.Described(spec.Column.MemberName)
+               from column in entity.Described(spec.Column)
                from present in (!Filter.IsNull(spec.Column)).Predicate(Mapping)
                let vector = column.Value<TRow, Vector>()
                let query = new DataParameter { Value = new Vector(embedding), DataType = DataType.Udt, DbType = "vector" }

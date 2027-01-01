@@ -193,14 +193,7 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
         => !left.HasValue || !right.HasValue ? null
             : comparison is BinaryOperatorKind.NotEquals ? !Compare(BinaryOperatorKind.Equals, left, right)
             : (left.Value, right.Value) switch {
-                (double first, double second) => comparison switch {
-                    BinaryOperatorKind.Equals => first == second,
-                    BinaryOperatorKind.GreaterThan => first > second,
-                    BinaryOperatorKind.GreaterThanOrEqual => first >= second,
-                    BinaryOperatorKind.LessThan => first < second,
-                    BinaryOperatorKind.LessThanOrEqual => first <= second,
-                    _ => null,
-                },
+                (double first, double second) => CompareNumbers(comparison, first, second),
                 (null, _) or (_, null) => comparison is BinaryOperatorKind.Equals && left.Value is null && right.Value is null,
                 (ISymbol first, ISymbol second) when comparison is BinaryOperatorKind.Equals => SymbolEqualityComparer.Default.Equals(first, second),
                 (not Array and { } first, { } second) when comparison is BinaryOperatorKind.Equals && first.GetType() == second.GetType() => Equals(first, second),
@@ -222,7 +215,7 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
                        && FirstAncestor<IAnonymousFunctionOperation>(operation, function => IsSame(function.Parent?.Type, expression)) is null
                        && (Converted(operation).Parent is IVariableInitializerOperation or ISimpleAssignmentOperation
                            || family.Values.Any(value => FindUse(operation, value, family, tests) is not null))
-                       ? from use in UntestedUses(operation, family, tests, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                       ? from use in UntestedUses(operation, family, tests, host.Flow(analysis))
                          select Diagnostic.Create(SupportedDiagnostics[0], use.Syntax.GetLocation(), DisplayName(member), use.Syntax, family.ValueText)
                        : []);
     }

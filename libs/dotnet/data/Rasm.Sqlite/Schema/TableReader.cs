@@ -9,7 +9,7 @@ namespace Rasm.Sqlite.Schema;
 
 internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<string> vec0) : EntityReader<Fin<SqliteTable>> {
     private sealed record Definition<T>(
-        Seq<SqliteObject> Parts, Seq<(ColumnDescriptor Column, SchemaSpec<T> Spec, string Text)> Clauses = default,
+        Seq<SqliteObject> Parts = default, Seq<(ColumnDescriptor Column, SchemaSpec<T> Spec, string Text)> Clauses = default,
         Seq<SqliteForeignKey> ForeignKeys = default, Seq<SqliteIndex> Indexes = default, Option<SqliteLexical> Lexical = default, Option<SqliteVector> Vector = default)
         where T : class;
 
@@ -47,14 +47,10 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
                        && (!searched || alias.IsSome || !typed.Exists(row => string.Equals(row.Column.ColumnName.IdentifierKey(), rowId.IdentifierKey(), StringComparison.Ordinal))),
                    StorageReason.Invalid,
                    (Row: typeof(T), Keys: keys))
-               from renamed in retirements
-                   .Choose(static retirement => retirement is Retirement<T>.RenamedColumn { From: var former, To: var next } ? Some((Former: former, Next: next)) : None)
-                   .Traverse(Renamed)
-                   .As()
-               from retyped in retirements
-                   .Choose(static retirement => retirement is Retirement<T>.RetypedColumn { Column: var member } ? Some(member) : None)
-                   .Traverse(member => table.Described(member))
-                   .As()
+               from renamed in toSeq(retirements.AsEnumerable().OfType<Retirement<T>.RenamedColumn>())
+                   .Traverse(old => table.Described(old.To).Map(column => (Column: column, Former: old.From))).As()
+               from retyped in toSeq(retirements.AsEnumerable().OfType<Retirement<T>.RetypedColumn>())
+                   .Traverse(old => table.Described(old.Column)).As()
                let types = toHashMap(typed)
                from lowered in specs.Traverse(spec => Parts(spec, table, rowId, types)).As()
                let clauses = lowered.Bind(static part => part.Clauses).ToLookup(static clause => clause.Column)
@@ -83,12 +79,10 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
                    lowered.Bind(static part => part.Parts),
                    lowered.Choose(static part => part.Lexical).Head,
                    lowered.Choose(static part => part.Vector).Head,
-                   retirements.Choose(static retirement => retirement is Retirement<T>.RenamedTable { From: var former } ? Some(former) : None).Last,
-                   toHashSet(retirements.Choose(static retirement => retirement is Retirement<T>.DroppedColumn { Column: var gone } ? Some(gone) : None)));
+                   toSeq(retirements.AsEnumerable().OfType<Retirement<T>.RenamedTable>()).Last.Map(static old => old.From),
+                   toHashSet(retirements.AsEnumerable().OfType<Retirement<T>.DroppedColumn>().Select(static old => old.Column)));
 
         static Fin<(ColumnDescriptor Column, StrictType Type)> Declared(ColumnDescriptor column) => SqliteStorage.Declared(column).Map(type => (Column: column, Type: type));
-
-        Fin<(ColumnDescriptor Column, string Former)> Renamed((string Former, ColumnRef<T> Next) rename) => table.Described(rename.Next).Map(column => (Column: column, rename.Former));
     }
 
     private static SqliteColumn Column<T>(ColumnDescriptor column, StrictType type, Option<ColumnDescriptor> alias, bool unique,
@@ -134,9 +128,9 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
                     },
                     (members + included).Traverse(member => IndexedColumn(member, descending)).As(),
                     where.Traverse(filter => dialect.ToSql(mapping, _options, filter)).As())
-                .Apply((_, unique, columns, condition) => new Definition<T>([], Indexes: [new SqliteIndex(index, unique, columns, condition)]))
+                .Apply((_, unique, columns, condition) => new Definition<T>(Indexes: [new SqliteIndex(index, unique, columns, condition)]))
                 .As(),
-            SchemaSpec<T>.Traffic or SchemaSpec<T>.Statistics or SchemaSpec<T>.Notices => new Definition<T>([]),
+            SchemaSpec<T>.Traffic or SchemaSpec<T>.Statistics or SchemaSpec<T>.Notices => new Definition<T>(),
             SchemaSpec<T>.TemporalUnique or SchemaSpec<T>.Partitioned or SchemaSpec<T>.ForeignKey { Period.IsSome: true }
                 => Fault.Of(StorageReason.Unsupported, (table.ObjectType, spec)),
             SchemaSpec<T>.Bm25 { Name: var index, Columns: var weighted, Config: var config } => (
@@ -162,12 +156,11 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
                     Indexed(kind, quantization, dimensions))
                 .Apply((column, distance, indexed) => {
                     SqliteVector vector = new(index, column, dimensions, metric, distance);
+                    string embedding = string.Create(CultureInfo.InvariantCulture, $"embedding float[{dimensions}] distance_metric={distance}");
                     return vec0.IsSome
                         ? new Definition<T>(
-                            new SqliteObject(SqliteObjectKind.Vector, table.Name.Name, index, string.Create(
-                                    CultureInfo.InvariantCulture,
-                                    $"CREATE VIRTUAL TABLE {index.Quoted()} USING vec0(embedding float[{dimensions}] distance_metric={distance}"
-                                    + $"{string.Concat(indexed.Map(static method => $" INDEXED BY {method}").ToSeq())})"))
+                            new SqliteObject(SqliteObjectKind.Vector, table.Name.Name, index,
+                                    $"CREATE VIRTUAL TABLE {index.Quoted()} USING vec0({indexed.Fold(embedding, static (field, method) => $"{field} INDEXED BY {method}")})")
                                 .Cons(Triggers(
                                     table.Name.Name,
                                     index,
@@ -176,7 +169,7 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
                                     + $"WHERE new.{column.ColumnName.Quoted()} IS NOT NULL",
                                     $"DELETE FROM {index.Quoted()} WHERE rowid = old.{rowId.Quoted()}")),
                             Vector: vector)
-                        : new Definition<T>([], Vector: vector);
+                        : new Definition<T>(Vector: vector);
                 })
                 .As(),
             SchemaSpec<T>.Check { Name: var check, Condition: var condition } => dialect.ToSql(mapping, _options, condition)
@@ -184,17 +177,12 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
             SchemaSpec<T>.Default { Column: var member, Expression: var expression } => Clause(spec, table, member, $" DEFAULT ({expression})"),
             SchemaSpec<T>.Computed { Column: var member, Expression: var expression } => Clause(spec, table, member, $" GENERATED ALWAYS AS ({expression}) VIRTUAL"),
             SchemaSpec<T>.Stored { Column: var member, Expression: var expression } => Clause(spec, table, member, $" GENERATED ALWAYS AS ({expression}) STORED"),
-            SchemaSpec<T>.ForeignKey { Name: var constraint, Target: var target, Columns: var pairs, OnDelete: var action } => Fault
-                .Unless(!pairs.IsEmpty, StorageReason.Invalid, (table.ObjectType, spec))
-                .Bind(_ => References(table, mapping.GetEntityDescriptor(target), pairs))
-                .Map(columns => new Definition<T>([], ForeignKeys: [
-                    new SqliteForeignKey(
-                        constraint,
-                        columns.Map(static column => column.Local).Strict(),
-                        mapping.GetEntityDescriptor(target).Name.Name,
-                        columns.Map(static column => column.Remote).Strict(),
-                        action),
-                ])),
+            SchemaSpec<T>.ForeignKey { Name: var constraint, Target: var target, Columns: var pairs, OnDelete: var action } =>
+                from stated in Fault.Unless(!pairs.IsEmpty, StorageReason.Invalid, (table.ObjectType, spec))
+                let other = mapping.GetEntityDescriptor(target)
+                from linked in pairs.Traverse(pair => (table.Described(pair.From), other.Described(pair.To))
+                    .Apply(static (local, remote) => (Local: local.ColumnName, Remote: remote.ColumnName)).As()).As()
+                select new Definition<T>(ForeignKeys: [new SqliteForeignKey(constraint, other.Name.Name, linked, action)]),
         };
 
         Fin<(string Column, bool Descending)> IndexedColumn(ColumnRef<T> member, Seq<ColumnRef<T>> descending)
@@ -208,15 +196,8 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
                select (Column: column, entry.Weight);
     }
 
-    private static Fin<Seq<(string Local, string Remote)>> References<T>(EntityDescriptor table, EntityDescriptor target, Seq<(ColumnRef<T> From, string To)> pairs)
-        where T : class
-        => pairs.Traverse(pair => (table.Described(pair.From), target.Described(pair.To))
-                .Apply(static (local, remote) => (Local: local.ColumnName, Remote: remote.ColumnName))
-                .As())
-            .As();
-
     private static Fin<Definition<T>> Clause<T>(SchemaSpec<T> spec, EntityDescriptor table, ColumnRef<T> member, string text) where T : class
-        => table.Described(member).Map(column => new Definition<T>([], [(column, spec, text)]));
+        => table.Described(member).Map(column => new Definition<T>(Clauses: [(column, spec, text)]));
 
     private static Definition<T> Lexical<T>(string table, string rowId, string index, Seq<(ColumnDescriptor Column, double Weight)> columns, string tokenizer,
         Func<string, string> folded) where T : class {

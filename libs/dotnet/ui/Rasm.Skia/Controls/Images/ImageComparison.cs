@@ -56,13 +56,18 @@ public closed record ComparisonMode {
         public Option<Fraction> ChosenShare { get; init; }
         public Fraction LeastShare { get; init; }
 
-        internal TrackPartition Shared(int count, Option<int> chosen, Option<int> hovered) {
+        internal TrackPartition Shared(Seq<Key> keys, Option<Key> chosen, Option<int> focus) {
+            int count = keys.Count;
             float least = float.Min(1f / count, LeastShare);
-            Option<int> anchor = chosen.Filter(_ => count > 1 && ChosenShare.IsSome);
-            float held = anchor.Bind(_ => ChosenShare).Map(share => float.Clamp(share, least, float.Max(least, 1f - (count - 1) * least))).IfNone(0f);
-            float even = (1f - held) / (anchor.IsSome ? count - 1 : count);
-            return TrackPartition.FromWidths(TrackSize.Distributed(toSeq(Range(0, count)).Map(index => anchor == Some(index) ? new TrackSize(held)
-                : hovered == Some(index) ? new TrackSize(float.Max(HoveredShare, even), Floor: least, Tier: 0) : new TrackSize(least, Weight: 1f)), 1f));
+            float most = float.Max(least, 1f - (count - 1) * least);
+            return (from share in ChosenShare
+                    from anchor in chosen.Bind(key => keys.Position(key))
+                    let held = float.Clamp(share, least, most)
+                    let hover = float.Max(HoveredShare, (1f - held) / (count - 1))
+                    select TrackPartition.FromWidths(TrackSize.Distributed(keys.Map((_, index) => anchor == index ? new TrackSize(held)
+                        : focus == Some(index) ? new TrackSize(hover, Floor: least, Tier: 0) : new TrackSize(least, Weight: 1f)), 1f)))
+                .IfNone(() => focus.Map(index => TrackPartition.Focused(count, index, Fraction.Clamped(float.Min(HoveredShare, most))))
+                    .IfNone(() => TrackPartition.Equal(count)));
         }
     }
 
@@ -80,6 +85,15 @@ public closed record ComparisonMode {
         """, children: [("ramp", new Paint.Gradient(ramp, new GradientShape.Linear(0f)))]).ThrowIfFail());
 
     public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;
+
+    internal bool Pieces => this is SideBySide or Slices;
+    internal StyleLength Gutter => this is Slices ? new StyleLength(1f) : Gap.Cell;
+
+    internal int Panes(int count) => this switch {
+        SideBySide => count,
+        Difference => int.Max(1, count - 1),
+        Slices or Wipe => 1,
+    };
 }
 
 public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : View.Component {
@@ -98,28 +112,25 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
     public bool Captions { get; init; } = true;
     public Option<Bound<Selection>> Chosen { get; init; }
     public Option<Key> Hover { get; init; }
-    internal Option<TrackPartition> Partition { get; init; }
-    internal Option<Interaction.Choose> Choice { get; init; }
-    internal Option<Func<Key, View, View>> Face { get; init; }
 
-    internal StyleLength Gutter => Spacing.IfNone(() => Shown is ComparisonMode.Slices ? new StyleLength(1f) : Gap.Cell);
+    public override View Build(BuildContext context) => Build(context, identity, None).Stage;
 
-    private Seq<(Key Key, ComparedPicture Picture)> Keyed
-        => Pictures.Map(static (picture, index) => (picture.Key.IfNone(() => new Key.Ordinal((uint)index)), picture)).Strict();
-
-    public override View Build(BuildContext context) {
+    internal (View Stage, TrackPartition Partition) Build(BuildContext context, Func<TrackPartition, TrackPartition> sample,
+        Option<(Interaction.Choose Choice, Func<Key, float, View, View> Face)> tiles) {
         Option<Factor> aspect = Pictures.Choose(picture => picture.Picture.Size.Bind(size =>
             picture.Registration.IfNone(ImageRegistration.Whole).DisplayExtent(size, picture.Rules.IfNone(Rules)))).Head
             .Bind(static extent => Factor.Validated(extent.X / extent.Y).ToOption());
-        return Staged(context, aspect, context.RightToLeft,
+        (View view, TrackPartition partition) = Compose(context, aspect, context.RightToLeft,
             (picture, rendering) => picture.Placed(ImageRegistration.Whole, Rules, rendering, Backing),
-            (pictured, dividers, captions) => new Layers(pictured(None).Grown().Cons(dividers + captions)) { BoxSizing = Framed(aspect) }) with {
+            (pictured, dividers, captions) => new Layers(pictured(None).Grown().Cons(dividers + captions)) { BoxSizing = Framed(aspect) },
+            sample, tiles.Filter(_ => Shown.Pieces));
+        return (view with {
             Accessibility = new() {
                 Role = Shown is ComparisonMode.Difference ? AccessibilityRole.Image : AccessibilityRole.Group,
                 Label = context.Format.Listed(Pictures.Choose(static picture => picture.Name)),
                 Orientation = Shown.Along,
             },
-        };
+        }, partition);
     }
 
     internal static BoxSizing Framed(Option<Factor> aspect)
@@ -127,96 +138,89 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
 
     // --- [MODES]
 
-    internal View Staged(BuildContext context, Option<Factor> aspect, bool mirrors, Func<ComparedPicture, Option<ImageRendering>, View> place,
-        Func<Func<Option<ImageRendering>, View>, Seq<View>, Seq<View>, View> stage) {
-        Seq<(Key Key, ComparedPicture Picture)> pictures = Keyed;
-        return (Shown, pictures) switch {
+    internal (View Stage, TrackPartition Partition) Compose(BuildContext context, Option<Factor> aspect, bool mirrors, Func<ComparedPicture, Option<ImageRendering>, View> place,
+        Func<Func<Option<ImageRendering>, View>, Seq<View>, Seq<View>, View> stage, Func<TrackPartition, TrackPartition> sample,
+        Option<(Interaction.Choose Choice, Func<Key, float, View, View> Face)> tiles = default) {
+        Seq<(Key Key, ComparedPicture Picture)> pictures = Pictures.Map(static (picture, index) => (picture.Key.IfNone(() => new Key.Ordinal((uint)index)), picture)).Strict();
+        Seq<Key> keys = pictures.Map(static picture => picture.Key).Strict();
+        TrackPartition partition = sample((Shown, keys.Count) switch {
+            (ComparisonMode.Slices slices, > 1) => slices.Shared(keys, Selection.Of(tiles.Bind(static tile => tile.Choice.Chosen) || Chosen).Lead,
+                Hover.Match(Some: key => keys.Position(key), None: () => context.Hovered.Bind(path => path.Choose(key => keys.Position(key)).Head))),
+            (ComparisonMode.Wipe wipe, > 1) => TrackPartition.FromEdges(Fraction.Partition(keys.Count + 1)
+                .Map((at, index) => (float)(index is 0 ? at : wipe.Edges.At(index - 1).Bind(static edge => edge.Value).IfNone(at)))),
+            (ComparisonMode.SideBySide or ComparisonMode.Difference, _) or (_, <= 1) => TrackPartition.Equal(keys.Count),
+        });
+        View content = (Shown, pictures) switch {
             (_, []) => Empty,
-            (_, [var only]) => stage(rendering => place(only.Picture, rendering), [], Captioned([only.Picture.Name])),
-            (ComparisonMode.SideBySide, _) => Beside(pictures.Map(held =>
-                (held.Key, stage(rendering => place(held.Picture, rendering), [], Captioned([held.Picture.Name])))), aspect),
-            (ComparisonMode.Difference difference, _) => pictures.Tail is [var single] ? Subtracted(difference, single.Picture)
-                : Beside(pictures.Tail.Map(held => (held.Key, Subtracted(difference, held.Picture))), aspect),
-            (ComparisonMode.Slices, _) => stage(rendering => Sliced(pictures, Partitioned(context), mirrors, picture => place(picture, rendering)), [], []),
-            (ComparisonMode.Wipe wipe, _) => Wiped(wipe, Partitioned(context)),
+            (_, [var only]) when tiles.IsNone => Single(only.Picture),
+            (ComparisonMode.SideBySide, _) => Beside(pictures, Single, partition),
+            (ComparisonMode.Difference difference, _) => Beside(pictures.Tail, other => Subtracted(difference, other), TrackPartition.Equal(Shown.Panes(keys.Count))),
+            (ComparisonMode.Slices or ComparisonMode.Wipe, _) => Divisions(),
         };
+        return (content, partition);
+
+        Seq<View> Names(params Seq<Option<string>> names) => Captions && tiles.IsNone ? Captioned(Shown.Along, names) : [];
+        View Single(ComparedPicture picture) => stage(rendering => place(picture, rendering), [], Names(picture.Name));
+
+        View Beside(Seq<(Key Key, ComparedPicture Picture)> panes, Func<ComparedPicture, View> show, TrackPartition widths)
+            => panes is [var pane] && tiles.IsNone ? show(pane.Picture) : Tiled(panes.Map(held => (held.Key, show(held.Picture))), widths, tiles) with {
+                BoxSizing = Framed(aspect.Map(held => Factor.Clamped(Shown.Along.Map(horizontal: (float)held * panes.Count, vertical: (float)held / panes.Count)))),
+            };
 
         View Subtracted(ComparisonMode.Difference difference, ComparedPicture other)
             => stage(rendering => new Layers(place(pictures[0].Picture, rendering).Grown(), new Layers(place(other, rendering).Grown()) {
                 Style = ElementStyle.Styled(s_blended, ImageRegistration.Viewport with { Blend = difference.Blend }),
-            }.Grown()) { Style = difference.Reading }, [], Captioned([
-                from first in pictures[0].Picture.Name from second in other.Name select $"\u2068{first}\u2069 \u2212 \u2068{second}\u2069",
-            ]));
+            }.Grown()) { Style = difference.Reading }, [], Names(
+                from first in pictures[0].Picture.Name from second in other.Name select $"\u2068{first}\u2069 \u2212 \u2068{second}\u2069"));
 
-        View Wiped(ComparisonMode.Wipe wipe, TrackPartition partition) {
-            Seq<(Key Key, ComparedPicture Picture, float Start, float End)> spans = pictures.Zip(partition.Spans)
-                .Map(static held => (held.First.Key, held.First.Picture, held.Second.Start, held.Second.End)).Strict();
+        View Divisions() {
+            bool reversed = Shown is ComparisonMode.Slices && mirrors && Shown.Along == PhysicalAxis.Horizontal;
+            Seq<(Key Key, ComparedPicture Picture, SKRect Bounds)> pieces = pictures.Zip(partition.Spans, (held, span) =>
+                (held.Key, held.Picture, Shown.Along.Spanned(ImageFit.Unit, reversed ? 1f - span.End : span.Start, span.End - span.Start))).Strict();
+            if (Shown is not ComparisonMode.Wipe wipe)
+                return stage(rendering => Tiled(pieces.Map(piece => {
+                    View slice = ImageView.Projected(place(piece.Picture, rendering), piece.Bounds).IfNone(Empty);
+                    return (piece.Key, (View)new Layers(slice.Grown().Cons(Names(piece.Picture.Name))));
+                }), partition, tiles).Grown(), [], []);
+
+            Seq<(Key Key, ComparedPicture Picture, SKRect Bounds)> shown = wipe.Blend.IsSome ? pieces.Init : pieces;
             return stage(rendering => wipe.Blend.IsSome
-                    ? new Layers(place(pictures[^1].Picture, rendering).Grown().Cons(Revealed(spans.Init, rendering))) { Style = ImageRegistration.Isolated }
-                    : new Layers(Revealed(spans, rendering)),
-                Divided(wipe, partition), Captioned(pictures.Map(static held => held.Picture.Name)));
+                    ? new Layers(place(pictures[^1].Picture, rendering).Grown().Cons(Revealed(rendering))) { Style = ImageRegistration.Isolated }
+                    : new Layers(Revealed(rendering)),
+                Divided(wipe, partition), Names(pictures.Map(static held => held.Picture.Name)));
 
-            Seq<View> Revealed(Seq<(Key Key, ComparedPicture Picture, float Start, float End)> shown, Option<ImageRendering> rendering)
-                => shown.Filter(static span => span.End > span.Start).Map(span => new Layers(place(span.Picture, rendering).Grown()) {
+            Seq<View> Revealed(Option<ImageRendering> rendering)
+                => shown.Filter(static span => Figure.HasArea(span.Bounds)).Map(span => new Layers(place(span.Picture, rendering).Grown()) {
                     Key = span.Key,
-                    Style = ElementStyle.Styled(s_revealed, ImageRegistration.Viewport with {
-                        Blend = wipe.Blend,
-                        Shape = new Shape.Placed(s_rectangle, wipe.Along.Spanned(ImageRegistration.Unit, span.Start, span.End - span.Start)),
-                    }),
+                    Style = ElementStyle.Styled(s_revealed, ImageRegistration.Viewport with { Blend = wipe.Blend, Shape = new Shape.Placed(s_rectangle, span.Bounds) }),
                 }.Grown());
         }
     }
 
-    internal TrackPartition Partitioned(BuildContext context) {
-        Seq<Key> keys = Keyed.Map(static held => held.Key).Strict();
-        return Partition.IfNone(() => Shown switch {
-            ComparisonMode.Slices slices => slices.Shared(keys.Count,
-                Selection.Of(Choice.Bind(static choice => choice.Chosen) || Chosen).Lead.Bind(key => keys.Position(key)),
-                (Hover || context.Hovered.Bind(path => path.Find(key => keys.Exists(held => held == key)))).Bind(key => keys.Position(key))),
-            ComparisonMode.Wipe wipe => TrackPartition.FromEdges([0f, .. toSeq(Range(1, int.Max(0, keys.Count - 1))).Map(index =>
-                wipe.Edges.At(index - 1).Bind(static edge => edge.Value).Map(static at => (float)at).IfNone((float)index / keys.Count)), 1f]),
-            ComparisonMode.SideBySide or ComparisonMode.Difference => TrackPartition.Equal(keys.Count),
-        });
-    }
-
     // --- [PIECES]
 
-    private View Beside(Seq<(Key Key, View View)> panes, Option<Factor> aspect)
-        => Tiled(panes, TrackPartition.Equal(panes.Count)) with {
-            BoxSizing = Framed(aspect.Map(held => Factor.Clamped(Shown.Along.Map(horizontal: (float)held * panes.Count, vertical: (float)held / panes.Count)))),
-        };
-
-    private View Sliced(Seq<(Key Key, ComparedPicture Picture)> pictures, TrackPartition partition, bool mirrors, Func<ComparedPicture, View> place)
-        => Tiled(pictures.Zip(partition.Spans).Map(held => {
-            (float start, float end) = held.Second;
-            View slice = ImageView.Projected(place(held.First.Picture), Shown.Along.Spanned(ImageRegistration.Unit,
-                mirrors && Shown.Along == PhysicalAxis.Horizontal ? 1f - end : start, end - start)).IfNone(Empty);
-            return (held.First.Key, (View)new Layers(slice.Grown().Cons(Captioned([held.First.Picture.Name]))));
-        }), partition).Grown();
-
-    private View Tiled(Seq<(Key Key, View View)> pieces, TrackPartition partition) {
-        Option<Interaction.Choose> choice = Choice || Chosen.Map(chosen => new Interaction.Choose(pieces.Map(static piece => piece.Key).Strict(), chosen));
-        HashSet<Key> offered = choice.Map(static choose => toHashSet(choose.Keys)).IfNone([]);
-        return choice.Match(Some: choose => choose.Drawn(Row), None: () => Row(static (view, _) => view));
+    private View Tiled(Seq<(Key Key, View View)> pieces, TrackPartition partition, Option<(Interaction.Choose Choice, Func<Key, float, View, View> Face)> tiles) {
+        Option<Interaction.Choose> choice = tiles.Map(static tile => tile.Choice) || Chosen.Map(chosen => new Interaction.Choose(pieces.Map(static piece => piece.Key).Strict(), chosen));
+        return choice.Match(Some: choose => choose.Drawn(Row), None: () => Row(static (view, key) => view with { Key = key }));
 
         View Row(Func<View, Key, View> member)
             => new Flex(Shown.Along, pieces.Zip(partition.Widths).Map(held => {
                 (Key key, View view) = held.First;
-                View faced = Face.Map(face => face(key, view)).IfNone(() => choice.IsSome ? new Layers(view.Grown()) { Style = s_piece } : view);
-                return (offered.Contains(key) ? member(faced, key) : faced with { Key = key })
+                View faced = tiles.Map(tile => tile.Face(key, held.Second, view)).IfNone(() => choice.IsSome ? new Layers(view.Grown()) { Style = s_piece } : view);
+                return (choice.ForAll(choose => choose.Members.Value.Contains(key)) ? member(faced, key) : faced with { Key = key })
                     .Resized(Shown.Along, new Sizing.Share(Fraction.Clamped(held.Second))).Stretched(Shown.Along.Cross);
-            })) { Gap = Gutter };
+            })) { Gap = Spacing.IfNone(Shown.Gutter) };
     }
 
     // --- [OVERLAYS]
 
-    private Seq<View> Captioned(Seq<Option<string>> names) {
-        Vector2 ground = Shown.Along.Map(horizontal: Vector2.UnitY, vertical: Vector2.Zero);
-        Seq<Positioned> captions = names.Map((name, index) => name.Map(text => {
-            Vector2 at = names.Count is 1 ? UnitPoint.Bottom.Vector : Shown.Along.With(ground, (float)index / (names.Count - 1));
+    internal static Seq<View> Captioned(PhysicalAxis along, params Seq<Option<string>> names) {
+        Vector2 ground = along.Map(horizontal: Vector2.UnitY, vertical: Vector2.Zero);
+        Seq<Positioned> captions = names.Choose((index, name) => name.Map(text => {
+            Vector2 at = names.Count is 1 ? UnitPoint.Bottom.Vector : along.With(ground, (float)index / (names.Count - 1));
             return new Positioned(at, new Text(text) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.OverlayCaption }) { Align = UnitPoint.Clamped(at) };
-        })).Somes().Strict();
-        return Captions && Face.IsNone && !captions.IsEmpty ? [new Plotted(ImageView.Plane, captions).Grown()] : [];
+        })).Strict();
+        return captions.IsEmpty ? [] : [new Plotted(ImageView.Plane, captions).Grown()];
     }
 
     private static Seq<View> Divided(ComparisonMode.Wipe wipe, TrackPartition partition) {
@@ -224,7 +228,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
         PlotPlane.Track plane = new(along, along.Map(horizontal: ImageView.Plane.X, vertical: ImageView.Plane.Y));
         bool follows = wipe.FollowsPress && wipe.Edges.Count is 1;
         return partition.Edges.Tail.Init.Map((at, index) => {
-            View line = new Mark(new Figure.Path([along.With(Vector2.Zero, at), along.With(Vector2.One, at)])) { Style = StyleRole.Needle };
+            View line = new Mark(Figure.Grid.At(along, at)) { Style = StyleRole.Needle };
             return wipe.Edges.At(index).Map(edge => new Interaction.Drag<Fraction>(edge with { Value = Fraction.Clamped(at) }, Divider(partition.Edges[index], partition.Edges[index + 2])) {
                 Ground = Some(CursorShape.Resizing(along)).Filter(_ => follows),
                 Span = _ => Some(along.Cross.With(Vector2.Zero, 1f)),

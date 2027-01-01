@@ -35,11 +35,14 @@ file sealed class ArchiveJson : JsonConverter<RhinoArchive> {
     public override void Write(Utf8JsonWriter writer, RhinoArchive value, JsonSerializerOptions options) => writer.WriteRawValue(value.ToJson());
 }
 
-file sealed class ObjectJson(int rhinoVersion) : JsonConverter<CommonObject> {
+file sealed class ObjectJson(int rhinoVersion, Action<CommonObject>? acquired = null) : JsonConverter<CommonObject> {
     public override bool CanConvert(Type typeToConvert) => typeToConvert.IsAssignableTo(typeof(CommonObject));
 
-    public override CommonObject Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => RhinoArchive.Deserialized<CommonObject>(JsonElement.ParseValue(ref reader).GetRawText()).IfFail(static error => throw new JsonException(error.Message, error.ToException()));
+    public override CommonObject Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        CommonObject value = RhinoArchive.Deserialized<CommonObject>(JsonElement.ParseValue(ref reader).GetRawText()).IfFail(static error => throw new JsonException(error.Message, error.ToException()));
+        acquired?.Invoke(value);
+        return value;
+    }
 
     public override void Write(Utf8JsonWriter writer, CommonObject value, JsonSerializerOptions options)
         => writer.WriteRawValue(RhinoArchive.Serialized(value, new SerializationOptions { RhinoVersion = rhinoVersion })
@@ -94,6 +97,9 @@ internal static class ComputeJson {
 
     // --- [READING]
 
+    internal static Option<NodaTime.Duration> Elapsed(double milliseconds)
+        => milliseconds is >= 0d and < double.PositiveInfinity ? Try.lift(() => NodaTime.Duration.FromMilliseconds(milliseconds)).Run().ToOption() : None;
+
     internal static Fin<T> Read<T>(GrasshopperItem item) where T : notnull => Decoded(() => JsonElement.Parse(item.Data)).Bind(static json => Read<T>(json));
 
     internal static Fin<T> Read<T>(JsonElement answer) where T : notnull
@@ -101,8 +107,23 @@ internal static class ComputeJson {
             ? Conversions.Required(typeof(T).GetConstructor(typeof(T).GenericTypeArguments), subject: typeof(T)).Bind(tuple => Read<T>(tuple, answer))
             : Decoded(() => answer.Deserialize<T>(Options(ServerVersion)));
 
-    internal static Fin<T> Read<T>(ConstructorInfo made, JsonElement answer) where T : notnull
-        => Decoded(() => (T)made.Invoke([.. answer.EnumerateArray().Zip(made.GetParameters(), static (part, parameter) => part.Deserialize(parameter.ParameterType, Options(ServerVersion)))]));
+    internal static Fin<JsonElement.ArrayEnumerator> Slots(JsonElement answer, int expected, object subject)
+        => answer.ValueKind switch {
+            JsonValueKind.Array when answer.GetArrayLength() is var actual && actual != expected => Fault.Of(RhinoReason.Mismatched, (subject, expected, actual)),
+            JsonValueKind.Array => answer.EnumerateArray(),
+            var kind => Fault.Of(RhinoReason.Mismatched, (subject, expected, kind)),
+        };
+
+    internal static Fin<T> Read<T>(ConstructorInfo made, JsonElement answer) where T : notnull {
+        ParameterInfo[] parameters = made.GetParameters();
+        return Slots(answer, parameters.Length, made).Bind(slots => {
+            Stack<CommonObject> owned = new();
+            JsonSerializerOptions options = new(Options(ServerVersion));
+            options.Converters.Insert(0, new ObjectJson(ServerVersion, owned.Push));
+            return Decoded(() => (T)made.Invoke([.. slots.Zip(parameters, (part, parameter) => part.Deserialize(parameter.ParameterType, options))]))
+                .MapFail(error => Try.lift(() => Calls.Disposed(toSeq(owned))).Run().Match(Succ: _ => error, Fail: failure => error + failure));
+        });
+    }
 
     internal static Fin<T> Decoded<T>(Func<T?> read) where T : notnull
         => Try.lift(read).Run()

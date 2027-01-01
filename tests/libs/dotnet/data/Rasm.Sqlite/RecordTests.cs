@@ -1,5 +1,4 @@
 using Rasm.Storage.Documents;
-using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Storage.Remote;
 using Rasm.Storage.Serialization;
@@ -11,48 +10,33 @@ namespace Rasm.Sqlite.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class RemoteDocumentTests(Fixtures fixtures) : DocumentTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
-}
+public sealed class RemoteDocumentTests(Fixtures fixtures) : DocumentTests(fixtures.RemoteAsync);
 
-public sealed class RemoteRecordTests(Fixtures fixtures) : RecordTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() {
-        RemoteCatalog catalog = RemoteCatalog.Empty.WithType(new StoreCodec<Position>.MsgPack()).WithType(new StoreCodec<Movement>.MsgPack());
-        return await Wire.ServeAsync(fixtures, new SqliteAddress(Schema: Schema), Now, catalog);
-    }
-
+public sealed class RemoteRecordTests(Fixtures fixtures) : RecordTests(async now => await Wire.ServeAsync(fixtures, new SqliteAddress(Schema: Schema), now,
+    RemoteCatalog.Empty.WithType(new StoreCodec<Position>.MsgPack()).Bind(static catalog => catalog.WithType(new StoreCodec<Movement>.MsgPack())).ThrowIfFail())) {
     [Fact]
     public async Task TypedOperationsRequireRegistrationAtBothEndsOfTheWire() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         RemoteAddress endpoint = Assert.IsType<RemoteAddress>(await AddressAsync());
-        RemoteCatalog clientOnly = RemoteCatalog.Empty.WithType(new StoreCodec<Movement>.MsgPack()).WithType(new StoreCodec<string>.MsgPack());
+        RemoteCatalog clientOnly = RemoteCatalog.Empty.WithType(new StoreCodec<Movement>.MsgPack()).Bind(static catalog => catalog.WithType(new StoreCodec<string>.MsgPack())).ThrowIfFail();
         RemoteAddress client = endpoint with { Catalog = clientOnly };
-        await using Store remote = await client.Open(Now).RunAsync(token);
+        await using Store remote = await client.Open(Now).RunTestAsync();
         _ = Expect.FailedReason(remote.Check(Tables.Select<Position>()), StorageReason.Unsupported);
         _ = Expect.FailedReason(remote.Check(Tables.Select<string>()), StorageReason.Unsupported);
     }
 
     [Fact]
     public async Task ARemoteStoreCannotAdvertiseInteractiveTransactionsOrClientSideQueries() {
-        StoreAddress endpoint = await AddressAsync();
-        await using Store remote = await endpoint.Open(Now).RunAsync(TestContext.Current.CancellationToken);
+        await using Store remote = await OpenAsync();
         _ = Expect.FailedReason(remote.Check(Operation.Transaction(static tx => tx.Run(KeyValue.Scan("keys")))), StorageReason.Unsupported);
         _ = Expect.FailedReason(remote.Check(Tables.Query(static _ => System.Array.Empty<int>().AsQueryable())), StorageReason.Unsupported);
     }
 }
 
-public sealed class RemoteValueTests(Fixtures fixtures) : ValueTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
-}
+public sealed class RemoteValueTests(Fixtures fixtures) : ValueTests(fixtures.RemoteAsync);
 
-public sealed class SqliteDocumentTests(Fixtures fixtures) : DocumentTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => new SqliteAddress(FilePath.From(await fixtures.PathAsync("drafts.db")).ThrowIfFail());
-}
+public sealed class SqliteDocumentTests(Fixtures fixtures) : DocumentTests(async _ => new SqliteAddress(await fixtures.DatabaseAsync("drafts.db")));
 
-public sealed class SqliteRecordTests(Fixtures fixtures) : RecordTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => new SqliteAddress(FilePath.From(await fixtures.PathAsync("ledger.db")).ThrowIfFail(), Schema, NodaTime.Duration.FromSeconds(5));
-}
+public sealed class SqliteRecordTests(Fixtures fixtures) : RecordTests(async _ =>
+    new SqliteAddress(await fixtures.DatabaseAsync("ledger.db"), Schema, NodaTime.Duration.FromSeconds(5)));
 
-public sealed class SqliteValueTests : ValueTests {
-    protected override ValueTask<StoreAddress> AddressAsync() => ValueTask.FromResult<StoreAddress>(new SqliteAddress());
-}
+public sealed class SqliteValueTests() : ValueTests(static _ => ValueTask.FromResult<StoreAddress>(new SqliteAddress()));

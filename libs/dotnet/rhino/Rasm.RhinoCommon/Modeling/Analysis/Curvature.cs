@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rasm.RhinoCommon.Units;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
 
@@ -110,11 +109,8 @@ public sealed record Curvature {
     }
 
     [SupportedOSPlatform("macos")]
-    private static unsafe Fin<Seq<Option<SurfaceCurvature>>> Computed(Mesh mesh, bool laplacian)
-        => Native.Geometry<Mesh>((mesh.ObjectType, laplacian), made => {
-            rhino_mesh_edit edit = new() { kind = rhino_mesh_edit_kind.compute_curvature, data = new() { uses_laplacian = laplacian } };
-            return NativeMethods.rhino_mesh_edit_apply((ON_Geometry*)Interop.NativeGeometryConstPointer(mesh), &edit, (ON_Geometry**)made);
-        }, mesh).Bind(static copy => {
+    private static Fin<Seq<Option<SurfaceCurvature>>> Computed(Mesh mesh, bool laplacian)
+        => MeshEdit.Edited((mesh.ObjectType, laplacian), mesh, rhino_mesh_edit_kind.compute_curvature, new() { uses_laplacian = laplacian }).Bind(static copy => {
             using Mesh computed = copy;
             return Principal(computed, negate: true);
         });

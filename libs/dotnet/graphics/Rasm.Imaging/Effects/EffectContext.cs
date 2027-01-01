@@ -107,12 +107,12 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             .Traverse(at => Neighbor(at.Number).Map(found => found.Filter(_ => at.Shot.Key(at.Number) != at.Shot.Key(Number)))).As()
             .Map(static found => found.Somes().Map(static held => (held.State, held.Context.Decoded(held.Input), held.Context)).Strict());
 
-    public Transfer Codes
-        => (DisplayReferred, Signal, Display.Encoding.Transfer) switch {
+    public ColorEncoding Codes
+        => new(Working, (DisplayReferred, Signal, Display.Encoding.Transfer) switch {
             (true, not Transfer.Linear, _) => new Transfer.Linear(),
             (_, _, Transfer.Linear) => Transfer.Gamma.Srgb,
             (_, _, var shown) => shown,
-        };
+        });
 
     // --- [PLACES]
 
@@ -212,7 +212,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal Fin<(Option<Picture> Light, Option<Picture> Depth)> Mirrored(ColorEncoding light) {
         int times = Enumerable.InfiniteSequence(1, 1).Select(static halves => 1 << halves).First(scale => {
             PixelExtent size = Canvas.Reduced(scale);
-            return (long)size.Width * size.Height <= WindowedPicture.DrawnPixels && int.Max(size.Width, size.Height) <= ShadingTypes.shading_grid_longest_side;
+            return size.Count <= WindowedPicture.DrawnPixels && int.Max(size.Width, size.Height) <= ShadingTypes.shading_grid_longest_side;
         });
         return Window.Bind(_ => Gathered(new EffectSweep(times, Guide(PlaneRole.Depth).IsSome ? 2 : 1, new EffectReach(2 * times, times), Reduced))).Match(
             Some: static drawn => Fin.Succ((drawn.Head, drawn.At(1))),
@@ -230,7 +230,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public HashSeed Seeded(int seed, uint draw = 0u) => new(seed, draw, Stream);
 
     public Fin<VaryingNumber> Varied(Picture input, Varying<float> number)
-        => number.Follows.Traverse(coverage => coverage.Plane(input, this)).As().Map(plane => new VaryingNumber(number.Value, number.Least, plane.Flatten()));
+        => number.Follows.IfNone(Coverage.Whole).Plane(input, this).Map(plane => new VaryingNumber(number.Value, number.Least, plane));
 
     internal Fin<VaryingNumber> Varied(Picture input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Canvas)));
 
@@ -314,21 +314,21 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public EffectContext Shown(DisplayDevice display)
         => this with { Display = display, Working = display.Encoding.Gamut, Signal = display.Encoding.Transfer, DisplayReferred = true };
 
-    public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
+    public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Encoding.Encode);
 
     internal Fin<Picture> Transmitted(Picture input, Func<Picture, Fin<Picture>> step) => DisplayReferred ? step(input) : step(Decoded(input)).Map(sent => Encoded(sent));
 
-    internal Picture Decoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Transformed(pass, Signal.Decode);
+    internal Picture Decoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Transformed(pass, Encoding.Decode);
 
-    internal Picture Encoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Transformed(pass, Signal.Encode);
+    internal Picture Encoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Transformed(pass, Encoding.Encode);
 
     public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working);
 
-    public Fin<Picture> Table(Seq<Unicolour> colors) => Picture.Table([.. colors.Map(Working.Linear)]).Map(straight => new Picture.Transformed(straight.Opaque, Signal.Encode).WithAlpha(straight));
+    public Fin<Picture> Table(Seq<Unicolour> colors) => Encoding.Table(colors.Map(Working.Linear).AsSpan());
 
     public Fin<Picture> Associated(ImmutableArray<Vector4> lights)
-        => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(Working)))
-            .Map(Picture (row) => new Picture.Transformed(Picture.Of(row), Signal.Encode));
+        => PixelFrame.From(lights, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(Working)))
+            .Map(row => Encoded(Picture.Of(row)));
 }
 
 public sealed record Shot(

@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
@@ -60,18 +61,9 @@ internal sealed record EffectWindows {
     private long After(int side) => ((long)side * Reduction + Reach.Pixels + Reach.Grid - 1L) / Reach.Grid * Reach.Grid;
 
     internal Fin<Seq<PixelReader>> Streams(Rectangle shown, Seq<PixelContent> contents, Func<Rectangle, Rectangle, IO<Seq<PixelFrame>>> draw) {
-        Atom<Option<(Rectangle Part, Seq<PixelFrame> Frames)>> latest = Atom(Option<(Rectangle Part, Seq<PixelFrame> Frames)>.None);
         int ahead = int.Max(1, (int)long.Min(2L * Reach.Pixels, WindowedPicture.DrawnPixels / shown.Width / int.Max(1, contents.Count)));
-        return contents.Map((content, index) => new PixelReader(_whole, shown, content, region => Read(region).Map(frames => frames[index])).Rebased())
-            .Traverse(identity).As().Map(static streams => streams.Strict());
-
-        IO<Seq<PixelFrame>> Read(Rectangle region)
-            => latest.ValueIO.Bind(drawn => drawn.Filter(row => row.Part.Contains(region)).Match(
-                Some: static row => IO.pure(row.Frames),
-                None: () => {
-                    Rectangle part = region with { Height = int.Clamp(ahead, region.Height, shown.Bottom - region.Y) };
-                    return Joined(part).Bind(made => latest.SwapIO(_ => Some((part, made))).Map(_ => made));
-                }));
+        return PixelReader.Together(_whole, shown, contents, ahead, Joined)
+            .Traverse(static stream => stream.Rebased()).As().Map(static streams => streams.Strict());
 
         IO<Seq<PixelFrame>> Joined(Rectangle part)
             => from size in IO.lift(PixelExtent.Validated(part.Width, part.Height))
@@ -91,13 +83,13 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
     private static readonly PixelContent s_numbers = new PixelContent.Values();
 
     public static bool Fits(PixelExtent extent, IRenderer renderer)
-        => (long)extent.Width * extent.Height <= DrawnPixels && extent.Width <= renderer.Largest.Width && extent.Height <= renderer.Largest.Height;
+        => extent.Count <= DrawnPixels && extent.Width <= renderer.Largest.Width && extent.Height <= renderer.Largest.Height;
 
     public IO<Unit> Accepts(EffectChain chain) => Planned(chain, None).Map(static _ => unit);
 
     public IO<(Seq<PixelReader> Pictures, T Value)> Through<T>(EffectChain chain, Rectangle part, Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose)
         => from accepted in Accepts(chain)
-           from name in IO.lift(static () => MemoryMarshal.Read<UInt128>(Guid.NewGuid().ToByteArray()))
+           from name in IO.lift(static () => Unsafe.BitCast<Guid, UInt128>(Guid.NewGuid()))
            let sweeps = Sweeping(name, Atom(HashMap<UInt128, Seq<PixelFrame>>()))
            from settled in chain.Settled(Renderer, before => !before.Effects.Exists(static effect => effect.Runs) ? Read
                : Through(before, new Rectangle(0, 0, Extent.Width, Extent.Height), static graph => Fin.Succ((Seq((graph.Root, graph.Context.Encoding)), unit))).Map(static through => through.Pictures[0]))
@@ -170,7 +162,7 @@ public static class PixelReaderEffects {
                    let start = new EffectContext(whole.Extent, stated.Gamut, DisplayDevice.Srgb)
                    from size in IO.lift(EffectContext.OverviewOf(whole.Extent))
                    from small in IO.lift(whole.Reduced(size))
-                   from key in IO.lift(static () => MemoryMarshal.Read<UInt128>(Guid.NewGuid().ToByteArray()))
+                   from key in IO.lift(static () => Unsafe.BitCast<Guid, UInt128>(Guid.NewGuid()))
                    let known = start with { Overview = Some((Lit(Picture.Of(small, key), stated, start), start with { Extent = size })) }
                    from drawn in new WindowedPicture(whole.Extent, renderer, EffectFiles.Create(), window => window.Match(
                        Some: area => Opened(whole, stated, known, area),

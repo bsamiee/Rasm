@@ -31,31 +31,33 @@ internal sealed record WidgetPreview(
 
     internal Option<DisplayCache> Cache { get; init; }
     internal HashMap<Guid, Color> Overrides { get; init; }
+    internal HashSet<Guid> Displayed { get; init; }
 
     internal static HostEvent<Unit> Changed(DocumentDisplay display)
         => s_watches.GetValue(display, static shown => MainLoop.Idle.Distinct(static _ => unit, _ => (Guises: shown.Guises ?? Defaults.UserDefault, Rules: shown.CurrentRuleSet,
             shown.Enabled, shown.OnlySelected, Wires: shown.DrawWires, Meshes: shown.DrawMeshes)).Shared());
 
-    internal static WidgetPreview Of(IDocumentObject owner, DocumentDisplay display, DisplayRules rules) {
+    internal static WidgetPreview Of(Component owner, DocumentDisplay display, DisplayRules rules) {
         bool meshes = display.DrawMeshes && owner.DisplayStyle is not (ObjectDisplayStyle.Wireframe or ObjectDisplayStyle.BoundingBox or ObjectDisplayStyle.BoundingBoxCorners);
         return new(display.Guises ?? Defaults.UserDefault, rules, display.DrawWires, meshes,
             (display.DrawWires || meshes) && ViewportPreview.IsDrawn(owner, display),
-            owner.Selected, owner.Selected && !display.OnlySelected, owner.DisplayStyle) {
-            Overrides = owner is Component component ? ColoursOf(component) : [],
-        };
+            owner.Selected, owner.Selected && !display.OnlySelected, owner.DisplayStyle) { Overrides = ColoursOf(owner), Displayed = DisplayedBy(owner) };
     }
 
     // --- [MARKS]
+
+    internal static HashSet<Guid> DisplayedBy(Component component)
+        => toHashSet(component.DisplayParameters.Select(static parameter => parameter.InstanceId));
 
     internal static HashMap<Guid, Color> ColoursOf(Component component)
         => toHashMap(toSeq(component.Parameters).Choose(static parameter =>
             Optional(parameter.ColourOverride).Map(colour => (parameter.InstanceId, colour.ToEto()))));
 
-    internal static Guise StandardOf(Guises guises, Option<Color> parameter)
-        => parameter.Map(colour => guises.WithStandard(guises.StandardUnresolved.WithColour(colour)).Standard).IfNone(guises.Standard);
+    internal static Guise StandardOf(Guises guises, Color parameter)
+        => Guise.ResolveStandardUnsetValues(guises.StandardUnresolved.WithColour(parameter));
 
     internal WidgetMarks Marks(MetaData meta, Option<Color> parameter) {
-        Guise standard = StandardOf(Guises, parameter);
+        Guise standard = parameter.Map(colour => StandardOf(Guises, colour)).IfNone(Guises.Standard);
         Guise selected = Guises.Selected;
         GuisePoint point = standard.Points;
         GuisePoint mark = selected.Points;
@@ -195,8 +197,8 @@ internal sealed record WidgetPreview(
 
     private static Option<CurveKind> EdgeKind(Primitive primitive) => primitive switch {
         Primitive.Geometry { Value: BrepEdge edge } => edge.Valence switch {
-            EdgeAdjacency.Naked => Trimmed(edge) ? CurveKind.NakedTrim : CurveKind.NakedEdge,
-            EdgeAdjacency.Interior => Trimmed(edge) ? CurveKind.InnerTrim : CurveKind.InnerEdge,
+            EdgeAdjacency.Naked => DisplayBag.IsTrimmedEdge(edge) ? CurveKind.NakedTrim : CurveKind.NakedEdge,
+            EdgeAdjacency.Interior => DisplayBag.IsTrimmedEdge(edge) ? CurveKind.InnerTrim : CurveKind.InnerEdge,
             _ => CurveKind.NonManifold,
         },
         Primitive.Shape { IsSolid: true } => CurveKind.InnerEdge,
@@ -205,9 +207,6 @@ internal sealed record WidgetPreview(
         CameraPicture or Primitive.Geometry or Primitive.Built or Primitive.Path or Primitive.Ruler or Primitive.Label
             or Primitive.Field or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip => None,
     };
-
-    private static bool Trimmed(BrepEdge edge)
-        => edge.TrimIndices().Any(index => edge.Brep.Trims[index].IsoStatus is not (IsoStatus.West or IsoStatus.East or IsoStatus.North or IsoStatus.South));
 
     private static Option<Color> Facet(Primitive primitive, HashMap<FaceKind, Color> faces, double tolerance) {
         Option<Color> flat = faces.Find(FaceKind.PlanarNatural);

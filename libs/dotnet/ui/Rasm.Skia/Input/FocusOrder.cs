@@ -14,8 +14,6 @@ internal sealed record Focus(Seq<Key> Node) {
 }
 
 internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, AccessibilityTree> spoken) {
-    private const float AlignWeight = 5f;
-
     private bool Docked { get; } = frames.Exists(static frame => frame.Plane == PanePlane.Docked);
 
     private Lazy<Seq<(SKPoint Origin, bool Docked, Seq<AccessibilityNode> Nodes)>> Stops => field ??= new(() =>
@@ -50,41 +48,45 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
            from entry in Entry(stop.Nodes, sign)
            select entry.Path;
 
-    internal Option<Seq<Key>> Toward(Seq<Key> focused, Bearing toward)
+    internal Option<Seq<Key>> Toward(Seq<Key> focused, Bearing toward, ModifierConvention convention)
         => Positions.Value.Find(focused).Bind(at => {
             (SKPoint origin, _, Seq<AccessibilityNode> stop) = Stops.Value[at.Stop];
             int count = stop.Count;
             int sign = toward.Sign;
             return count switch {
                 1 => Toward(NodePlace.Absolute(stop[0].Frame, origin), Stops.Value.Choose(other => Entry(other.Nodes, sign)
-                    .Filter(node => node.Path != focused).Map(node => (node.Path, NodePlace.Absolute(node.Frame, other.Origin)))), toward),
+                    .Filter(node => node.Path != focused).Map(node => (node.Path, NodePlace.Absolute(node.Frame, other.Origin)))), toward, convention),
                 _ when toward.Granularity == Granularity.Step => Toward(stop[at.Member].Frame, stop.Filter(node => node.Path != focused)
-                    .Map(static node => (node.Path, node.Frame)), toward) || Some(stop[MathNet.Numerics.Euclid.Modulus(at.Member + sign, count)].Path),
+                    .Map(static node => (node.Path, node.Frame)), toward, convention) || Some(stop[MathNet.Numerics.Euclid.Modulus(at.Member + sign, count)].Path),
                 _ => stop.At(int.Clamp(at.Member + sign * (toward.Granularity == Granularity.Page ? count / 2 : count), 0, count - 1))
                     .Filter(node => node.Path != focused).Map(static node => node.Path),
             };
         });
 
-    internal static Option<T> Toward<T>(SKRect origin, Seq<(T Item, SKRect Frame)> candidates, Bearing toward)
-        => candidates.Choose(candidate => Distance(origin, candidate.Frame, toward).Map(distance => (Item: Some(candidate.Item), Distance: distance)))
+    internal static Option<Key> Toward(Key lead, Seq<(Key Key, SKRect Frame)> tiles, Bearing toward, LayoutNode owner)
+        => tiles.Find(tile => tile.Key == lead).Bind(origin => Toward(origin.Frame, tiles.Filter(tile => tile.Key != lead), toward, owner.Cascade.Theme.Host.Modifiers));
+
+    private static Option<T> Toward<T>(SKRect origin, Seq<(T Item, SKRect Frame)> candidates, Bearing toward, ModifierConvention convention)
+        => candidates.Choose(candidate => Distance(origin, candidate.Frame, toward, convention).Map(distance => (Item: Some(candidate.Item), Distance: distance)))
             .DefaultIfEmpty().MinBy(static held => held.Distance).Item;
 
     private static Option<AccessibilityNode> Entry(Seq<AccessibilityNode> stop, int sign)
         => stop.Find(static node => node.Selected) || (sign > 0 ? stop.Head : stop.Last);
 
-    private static Option<float> Distance(SKRect origin, SKRect candidate, Bearing toward) {
+    private static Option<float> Distance(SKRect origin, SKRect candidate, Bearing toward, ModifierConvention convention) {
         SKRect Facing(SKRect rect)
             => new SKRect(toward.Sign * toward.Along.Of(rect.Location), toward.Along.Cross.Of(rect.Location),
                 toward.Sign * toward.Along.End(rect), toward.Along.Cross.End(rect)).Standardized;
         (SKRect exit, SKRect entry) = (Facing(origin), Facing(candidate));
+        (float alignment, float horizontal, float vertical) = convention.NavigationWeights;
         float overlap = float.Min(exit.Right, entry.Right) - float.Max(exit.Left, entry.Left);
         float aligned = float.Min(exit.Bottom, entry.Bottom) - float.Max(exit.Top, entry.Top);
         float gap = float.Max(0f, -aligned);
         float ahead = float.Hypot(float.Max(0f, entry.Left - exit.Right), gap);
         return (entry.Left >= exit.Right || (entry.Left >= exit.Left && entry.Right > exit.Right && aligned > 0f), aligned) switch {
             (false, _) => None,
-            (true, > 0f) => Some(ahead - AlignWeight * float.Min(aligned / exit.Height, 1f) - float.Sqrt(float.Max(0f, overlap) * aligned)),
-            (true, _) => Some(ahead + (gap + exit.Height / 2f) * toward.Along.Map(horizontal: 30f, vertical: 2f)),
+            (true, > 0f) => Some(ahead - alignment * float.Min(aligned / exit.Height, 1f) - float.Sqrt(float.Max(0f, overlap) * aligned)),
+            (true, _) => Some(ahead + (gap + exit.Height / 2f) * toward.Along.Map(horizontal: horizontal, vertical: vertical)),
         };
     }
 }

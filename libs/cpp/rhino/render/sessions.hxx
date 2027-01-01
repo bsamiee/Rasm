@@ -23,7 +23,6 @@
 #include "rhino/pixels.h"
 #include "rhino/registrations.hxx"
 #include "rhino/slot_map.hxx"
-#include "rhino/views.h"
 
 #include "realtime.h"
 
@@ -88,10 +87,6 @@ auto hold_content_changes(std::int32_t expected_changes, bool wait_cursor) -> st
 
 auto open_session(const CRhinoDoc& document, const ON_UUID& engine, const ON_3dmView& camera, ON_2iSize size)
     -> std::expected<boost::scope::unique_resource<ON_UUID, Dispose_session>, values::Rhino_error>;
-
-auto view_of(const rhino_render_view& given) -> std::expected<ON_3dmView, values::Rhino_error>;
-
-auto read_camera(const ON_3dmView& source, ON_Viewport& destination [[clang::lifetimebound]]) -> std::expected<rhino_render_view, values::Rhino_error>;
 
 auto read_channel(IRhRdkRenderWindow& window, const ON_UUID& channel, const rhino_pixels& block) -> std::expected<void, values::Rhino_error>;
 

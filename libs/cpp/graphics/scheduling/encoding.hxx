@@ -86,7 +86,7 @@ struct Workloads {
     std::map<std::shared_ptr<Timing>, Entry> entries{};
     double predicted{};
 
-    auto add(const std::shared_ptr<Timing>& timing, double work) -> void;
+    auto add(const std::shared_ptr<Timing>& timing, double work, double expected) -> void;
     auto learn(double elapsed, bool trial = false) const -> void;
 };
 
@@ -176,8 +176,8 @@ struct Work {
     bool constrained{};
 
     auto cost() const -> scheduling_cost;
-    auto needs_trial(const scheduling_cost& price, bool preparing = true) const -> bool;
-    auto admitted(double timeout, bool recording) const -> std::expected<void, Failure>;
+    auto needs_trial(const scheduling_cost& price) const -> bool;
+    auto admitted(double timeout) const -> std::expected<void, Failure>;
     auto record(Command_slot& slot, simd_ulong3 first, simd_ulong3 part) const -> std::expected<void, Failure>;
 
     auto priced() const -> double;
@@ -192,7 +192,6 @@ auto kernels_of(std::span<const Step> steps) -> std::vector<Kernel>;
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, const Pass& pass) -> std::expected<Work, Failure>;
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, const Step& step) -> std::expected<Work, Failure>;
 
-auto time_of(std::span<const Work> works, bool preparing = false) -> Demand;
 auto demand(std::span<const Work> works) -> Demand;
 
 auto lent(id<NSObject> commands, std::span<const Step> steps) -> std::expected<Lending, Failure>;

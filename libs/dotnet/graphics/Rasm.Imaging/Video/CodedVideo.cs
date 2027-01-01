@@ -5,7 +5,6 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -38,28 +37,32 @@ public closed record StreamFrame(Picture Picture) : PictureGenerator {
     public bool Runs { get; init; } = true;
     public Option<PixelExtent> Passing { get; init; }
 
-    internal static Fin<StreamFrame> Streamed<T>(T state, Picture input, EffectContext context, double rate, Func<T, Picture, EffectContext, Fin<StreamFrame>> draw) where T : class, IEffect<T> {
-        return Keys(context, [], context.Number + 1, Moment).Bind(keys => {
-            return Frame(context.Number, state, input, context);
+    internal static Fin<StreamFrame> Streamed<T>(T state, Picture input, EffectContext context, double rate, Func<T, Picture, EffectContext, Fin<StreamFrame>> draw) where T : class, IEffect<T>
+        => Keyed<StreamFrame>(context, [], context.Number, rate, (at, earlier) =>
+            (at.Current ? draw(state, input, context) : context.Ahead(at.Number, None).Bind(held => draw((T)held.State, held.Input, held.Context)))
+                .Map(frame => frame.Runs ? frame with {
+                    Number = at.Number,
+                    Key = at.Key,
+                    Time = at.Time,
+                    Interval = Some(NodaTime.Duration.FromSeconds(1d / rate)),
+                    Earlier = earlier,
+                } : frame));
 
-            Fin<StreamFrame> Frame(int number, T settings, Picture picture, EffectContext known)
-                => draw(settings, picture, known).Map(frame => frame.Runs ? frame with {
-                    Number = number,
-                    Key = keys[number],
-                    Time = Moment(number),
-                    Interval = Some(Moment(1)),
-                    Earlier = earlier => context.Ahead(earlier, None).Bind(held => Frame(earlier, (T)held.State, held.Input, held.Context)),
-                } : frame);
+    internal static Fin<T> Keyed<T>(EffectContext context, Seq<Clip> clips, int last, double rate,
+        Func<(int Number, NodaTime.Duration Time, UInt128 Key, bool Current), Func<int, Fin<T>>, Fin<T>> draw, int first = 0) {
+        return clips.Traverse(clip => context.Clip(clip).Map(held => (Clip: clip, Held: held))).As().Bind(played => {
+            Seq<UInt128> keys = toSeq(Range(0, last + 1)).Map(Moment).Scan(UInt128.Zero, (before, time) => new XxHash128().Integer(before).Integer(context.Key(context.Numbered(time)))
+                .Rows(played, (digest, row) => digest.Optional(row.Clip.At(context with { Time = Some(time) }, row.Held), (named, shown) => named.Integer(row.Held.Key(shown.Index))))
+                .GetCurrentHashAsUInt128()).Tail.Strict();
+            return Frame(last, current: true);
+
+            Fin<T> Frame(int number, bool current)
+                => number >= 0 && number < keys.Count ? draw((number, Moment(number), keys[number], current), earlier => Frame(earlier, current: false))
+                    : Fault.Of(ImagingReason.Missing, (nameof(StreamFrame), number));
         });
 
-        NodaTime.Duration Moment(int number) => NodaTime.Duration.FromSeconds(number / rate);
+        NodaTime.Duration Moment(int number) => NodaTime.Duration.FromSeconds((first + number) / rate);
     }
-
-    internal static Fin<Seq<UInt128>> Keys(EffectContext context, Seq<Clip> clips, int count, Func<int, NodaTime.Duration> times)
-        => clips.Traverse(clip => context.Clip(clip).Map(held => (Clip: clip, Held: held))).As().Map(played => toSeq(Range(0, count)).Map(times)
-            .Scan(UInt128.Zero, (before, time) => new XxHash128().Integer(before).Integer(context.Key(context.Numbered(time)))
-                .Rows(played, (digest, row) => digest.Optional(row.Clip.At(context with { Time = Some(time) }, row.Held), (named, shown) => named.Integer(row.Held.Key(shown.Index))))
-                .GetCurrentHashAsUInt128()).Tail.Strict());
 }
 
 public sealed record CodedFrame(CodedVideo Settings, Picture Picture) : StreamFrame(Picture) {
@@ -84,7 +87,7 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
     public EffectNeeds Needs => Saves.IsSome ? EffectNeeds.None : new() { Time = true, Shot = true, Clips = Clip.Map(static clip => clip.Source).ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        Transfer encoding = context.Codes;
+        ColorEncoding encoding = context.Codes;
         double column = Saves.IsSome ? 1d : Partition.Smallest;
         return from stated in Coded.Traverse(lines => PixelExtent.Validated(
                    int.CreateSaturating(column * double.Max(1d, double.Round(context.Extent.Width * (double)lines / (context.Extent.Height * column), MidpointRounding.ToEven))), lines)).As()
@@ -92,7 +95,7 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
                from shown in Saves.Match(
                    Some: saves => Sent(light => Saved(new Picture.Transformed(light, encoding.Encode), saves, context.Extent, size).Straight),
                    None: () => context.Number - context.Numbered(Opening) is >= 0 and var number
-                       ? Frame(number, size, context).Bind(frame => Sent(_ => Sized(new Picture.Generated(size, frame), size, context.Extent)))
+                       ? Frame(number, size, context).Bind(frame => Sent(_ => new Picture.Generated(size, frame).Scaled(size, context.Extent)))
                        : Option<Picture>.None)
                select shown.Map(static picture => (EffectResult)picture);
 
@@ -103,39 +106,29 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
     private Picture Saved(Picture signal, int saves, PixelExtent extent, PixelExtent size)
         => saves > 0
             ? new Picture.Quantized(signal, new QuantizationScheme.Jpeg(toSeq(Enumerable.Repeat(new JpegSave(Correction) { Size = size }, saves))))
-            : Sized(Sized(signal, extent, size), size, extent);
-
-    private static Picture Sized(Picture picture, PixelExtent held, PixelExtent wanted) => held == wanted ? picture : new Picture.Filtered(picture, new ImageFilter.Scale(wanted, Resampling.Linear));
+            : signal.Scaled(extent, size).Scaled(size, extent);
 
     private Fin<StreamFrame> Frame(int number, PixelExtent size, EffectContext context) {
         int first = context.Numbered(Opening);
         double rate = context.Rate;
-        return StreamFrame.Keys(context, Clip.ToSeq(), number + 1, Moment).Bind(keys => {
-            return Built(number);
-
-            Fin<StreamFrame> Built(int at)
-                => from now in Signal(at)
-                   from before in at is 0 ? Option<Picture>.None : Signal(at - 1).Map(static held => Some(held.Picture))
-                   from drag in now.State.Clip.Traverse(held => now.Context.Clip(held).Map(sequence => held.Motion(now.Context, sequence))).As()
-                   from older in now.State is { Damage.Stale: > 0f, Older: var back } ? back.Traverse(count => Signal(int.Max(at - int.Max(count, 1), 0)).Map(static held => held.Picture)).As() : Fin.Succ<Seq<Picture>>([])
-                   select (StreamFrame)new CodedFrame(now.State, now.Picture) {
-                       Number = at, Key = keys[at], Earlier = Built,
-                       Time = Moment(at),
-                       Interval = Some(NodaTime.Duration.FromSeconds(1d / rate)),
-                       Motion = before.Map(earlier => (
-                           (Picture)new Picture.Generated(size, new OpticalFlow(now.Picture, earlier, FlowSettings.Default)), ShadingTypes.shading_motion_field_displacement((float)(-1d / rate)))),
-                       Drag = drag.Flatten(),
-                       Older = older.Strict(),
-                       Seed = now.Context.Seeded(now.State.Damage.Seed, (uint)at),
-                   };
-        });
-
-        NodaTime.Duration Moment(int at) => NodaTime.Duration.FromSeconds((first + at) / rate);
+        return StreamFrame.Keyed<StreamFrame>(context, Clip.ToSeq(), number, rate, (at, earlier) =>
+            from now in Signal(at.Number)
+            from before in at.Number is 0 ? Option<Picture>.None : Signal(at.Number - 1).Map(static held => Some(held.Picture))
+            from drag in now.State.Clip.Traverse(held => now.Context.Clip(held).Map(sequence => held.Motion(now.Context, sequence))).As()
+            from older in now.State is { Damage.Stale: > 0f, Older: var back } ? back.Traverse(count => Signal(int.Max(at.Number - int.Max(count, 1), 0)).Map(static held => held.Picture)).As() : Fin.Succ<Seq<Picture>>([])
+            select (StreamFrame)new CodedFrame(now.State, now.Picture) {
+                Number = at.Number, Key = at.Key, Earlier = earlier, Time = at.Time, Interval = Some(NodaTime.Duration.FromSeconds(1d / rate)),
+                Motion = before.Map(previous => (
+                    (Picture)new Picture.Generated(size, new OpticalFlow(now.Picture, previous, FlowSettings.Default)), ShadingTypes.shading_motion_field_displacement((float)(-1d / rate)))),
+                Drag = drag.Flatten(),
+                Older = older.Strict(),
+                Seed = now.Context.Seeded(now.State.Damage.Seed, (uint)at.Number),
+            }, first);
 
         Fin<(CodedVideo State, Picture Picture, EffectContext Context)> Signal(int at)
             => context.Ahead(first + at, Some(size)).Map(held => (
                 (CodedVideo)held.State,
-                Sized(new Picture.Transformed((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, held.Context.Codes.Encode), held.Context.Extent, size),
+                new Picture.Transformed((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, held.Context.Codes.Encode).Scaled(held.Context.Extent, size),
                 held.Context));
     }
 }

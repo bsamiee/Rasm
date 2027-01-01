@@ -31,7 +31,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     };
 
     private static readonly DocumentData<bool> s_holdsArches = new(DictionaryCodec.Json<bool>(nameof(Arches), version: 1), Default: false,
-        static (doc, _) => ArchObjects.Definition.States(doc).Read.Map(static arches => !arches.IsEmpty), static (_, _) => unitIO);
+        static (doc, _) => ArchObjects.Definition.HasObjects(doc), static (_, _) => unitIO);
 
     public static PlugInDefinition Definition { get; } = new() {
         Registered = [Registration.CustomObject<ArchBrepObject>(), Registration.CustomObject<ArchCurveObject>()],
@@ -41,7 +41,8 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Stored = [s_holdsArches],
         Load = [
             ArchSnap.Load,
-            DocumentEvents.Each(static doc => ArchObjects.Definition.Observe(doc) >> RetainLooks(doc) >> WallOpening.Cuts.Follow(doc)),
+            DocumentEvents.Each(static doc => ArchObjects.Definition.Observe(doc) >> unless(doc.IsHeadless, WallOpening.Cuts.Follow(doc)).As(), headless: HeadlessSources.All, coalesce: false),
+            DocumentEvents.Each(RetainLooks),
             IO.lift(static () => ArchWidget.Definition).Bind(static widget => widget.Show(new WidgetSource<ArchState>.Following(
                 ArchState.OwnersOf,
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
@@ -66,16 +67,16 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Atom<HashSet<Guid>> drafted = Drafts(doc);
         Atom<HashSet<Guid>> pinned = ArchState.Pinned(doc);
         return from looks in atomIO(Seq<ObjectLook>())
-               let read = from active in drafted.ValueIO
-                          from held in pinned.ValueIO
-                          from selected in active.IsEmpty && held.IsEmpty ? IO.pure(Seq<Guid>()) : ArchState.SelectedOwners(doc)
-                          let drafting = selected.Exists(active.Contains)
-                          let hidden = selected.Choose(id => Optional(doc.Objects.FindId(id))
-                              .Filter(owner => drafting || (held.Contains(id) && ArchObjects.Definition.State(owner).ToOption().Exists(static arch => arch.Ring.IsSome))))
-                              .Bind(ArchObjects.Definition.ObjectIds).Distinct().Strict()
-                          let next = hidden.IsEmpty ? Seq<ObjectLook>() : Seq(new ObjectLook(new ObjectScope { Objects = hidden }) { Hidden = true })
-                          from changed in looks.SwapMaybeIO(prior => prior == next ? None : Some(next))
-                          select unit
+               let read = (from active in drafted.ValueIO
+                           from held in pinned.ValueIO
+                           from selected in active.IsEmpty && held.IsEmpty ? IO.pure(Seq<Guid>()) : ArchState.SelectedOwners(doc)
+                           let drafting = selected.Exists(active.Contains)
+                           let hidden = selected.Choose(id => Optional(doc.Objects.FindId(id))
+                               .Filter(owner => drafting || (held.Contains(id) && ArchObjects.Definition.State(owner).ToOption().Bind(static arch => arch.StoneBay).IsSome)))
+                               .Bind(ArchObjects.Definition.ObjectIds).Distinct().Strict()
+                           let next = hidden.IsEmpty ? Seq<ObjectLook>() : Seq(new ObjectLook(new ObjectScope { Objects = hidden }) { Hidden = true })
+                           from changed in looks.SwapMaybeIO(prior => prior == next ? None : Some(next))
+                           select unit).OnMainThread
                from watched in (HostEvent.Of(drafted).Signal() + HostEvent.Of(pinned).Signal()
                    + DocumentEvents.ObjectReplaced.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
                    + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal())

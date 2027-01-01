@@ -122,15 +122,15 @@ public closed record Graphic {
             from scene in GraphicScene.Open(shown.Value)
             from subscribed in HostEvent.Of(shown).Within(graphics => scene.Update(graphics) >> redraw.IfNone(unitIO))
             let stages = Enum.GetValues<GraphicStage>()
-            select (Bounds: fun(() => scene.Bounds), Draw: act((DisplayPipeline pipeline) => scene.Draw(pipeline, stages)))).Map(static held => held.Value);
+            select (Bounds: fun(() => scene.Bounds), Draw: act((DisplayPipeline pipeline) => scene.Draw(new FrameMetrics(pipeline), stages)))).Map(static held => held.Value);
 
-    internal Seq<(GraphicStage Stage, Graphic Graphic)> Staged(GraphicStage outer) {
-        GraphicStage stage = Stage.IfNone(outer);
-        return this is Held held
-            ? toSeq(held.Graphics.Bind(graphic => graphic.Staged(stage)).GroupBy(static row => row.Stage))
-                .Map(group => (group.Key, (Graphic)(held with { Graphics = toSeq(group.Select(static row => row.Graphic)).Strict() }))).Strict()
-            : [(stage, this)];
-    }
+    internal static Seq<(GraphicStage Stage, Seq<Graphic> Graphics)> Grouped(Seq<Graphic> graphics, GraphicStage outer)
+        => toSeq(graphics.Bind(graphic => graphic.Staged(outer)).GroupBy(static row => row.Stage, static row => row.Graphic))
+            .Map(static group => (group.Key, toSeq(group).Strict())).Strict();
+
+    private Seq<(GraphicStage Stage, Graphic Graphic)> Staged(GraphicStage outer)
+        => this is Held held ? Grouped(held.Graphics, Stage.IfNone(outer)).Map(row => (row.Stage, (Graphic)(held with { Graphics = row.Graphics })))
+            : [(Stage.IfNone(outer), this)];
 
     internal static BoundingBox Joined(Seq<Graphic> graphics, Transform pose)
         => graphics.Fold(BoundingBox.Empty, (box, graphic) => BoundingBox.Union(box, graphic.In(pose)));

@@ -29,14 +29,12 @@ public sealed class DefinitionFilesTests(Fixtures fixtures) {
     private static IO<double> Difference(Document document, Component original)
         => Definition.Solved<double>((document, document.Objects.FindComponent(original.InstanceId))).Map(static solved => Assert.Single(solved));
 
-    private async Task<FilePath> PathAsync(string name) => FilePath.From(await fixtures.PathAsync(name)).ThrowIfFail();
-
     // --- [SAVING]
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ASaveThatFailsHalfwayKeepsTheLastGoodFileAndTheUnsavedEdit() {
-        FilePath path = await PathAsync("facade.ghz");
+        FilePath path = await fixtures.FileAsync("facade.ghz");
         (Fin<Unit> failed, byte[] good, bool modified) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([11d]))
             from first in graph.Document.Save(path, s_saving)
@@ -55,7 +53,7 @@ public sealed class DefinitionFilesTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ABackupHoldsTheReplacedFileBesideTheNewOne() {
-        FilePath path = await PathAsync("tower.ghz");
+        FilePath path = await fixtures.FileAsync("tower.ghz");
         byte[] replaced = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([8d]))
             from first in graph.Document.SaveCopy(path, s_saving)
@@ -75,8 +73,8 @@ public sealed class DefinitionFilesTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ACopyContainsTheUnsavedEditWithoutMovingTheOriginalOrClosingABorrowedDocument() {
-        FilePath original = await PathAsync("balance.ghz");
-        FilePath copy = await PathAsync("revision.ghz");
+        FilePath original = await fixtures.FileAsync("balance.ghz");
+        FilePath copy = await fixtures.FileAsync("revision.ghz");
         await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([11d]), Garden.TreeFromList([7d]))
             from saved in graph.Document.Save(original, s_saving)
@@ -127,8 +125,8 @@ public sealed class DefinitionFilesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AMissingFileReportsItsPathWithoutReplacingTheCurrentDocument() {
-        FilePath path = await PathAsync("absent.ghz");
-        await RhinoHost.RunAsync((
+        FilePath path = await fixtures.FileAsync("absent.ghz");
+        await RhinoHost.RunOnMainThreadAsync(
             from current in GrasshopperHost.Inert
             let bag = new DocumentBag(current)
             from failed in Document.Open(path, new Opening { Bag = Some(bag) }).Try().Run().As()
@@ -137,7 +135,7 @@ public sealed class DefinitionFilesTests(Fixtures fixtures) {
                 Assert.Same(current, bag.Current);
                 Assert.Single(bag.All);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
     }
 
     [Fact]
@@ -157,7 +155,7 @@ public sealed class DefinitionFilesTests(Fixtures fixtures) {
     [InlineData(true)]
     [InlineData(false)]
     public Task ReturningAChildInvokesOnlyTheRequestedHandlerAndCannotPopItsParentFirst(bool accept)
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from parent in GrasshopperHost.Inert
             let bag = new DocumentBag(parent)
             from child in Document.Open(IO.lift(Document.NewInactiveDocument), new Opening { Bag = Some(bag), Parent = Some(parent) })
@@ -178,14 +176,14 @@ public sealed class DefinitionFilesTests(Fixtures fixtures) {
                 Assert.Same(parent, bag.Current);
                 Assert.Equal(accept, Assert.Single(decisions.Value));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     // --- [MERGING]
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task MergingTheSameDefinitionTwiceKeepsBothCopiesWiredLocallyAndUndoRemovesOnlyTheSecond()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from source in Definition.With<Subtraction>(Garden.TreeFromList([13d]), Garden.TreeFromList([2d]))
             from wired in IO.lift(() => {
                 Relay output = new();
@@ -212,5 +210,5 @@ public sealed class DefinitionFilesTests(Fixtures fixtures) {
                 document.Undo.Redo();
                 Assert.Equal(wires.Order(), document.Objects.AllWires.Order());
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 }

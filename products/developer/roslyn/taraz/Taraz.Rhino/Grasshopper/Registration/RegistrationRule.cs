@@ -9,16 +9,19 @@ namespace Taraz.Rhino.Grasshopper.Registration;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.RejectedDeclaration, Descriptors.UnstoredObject) {
+    private static readonly ImmutableArray<string> s_directions = ["Input", "Output"];
+
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         GrasshopperSymbols sdk = host.Table(static host => new GrasshopperSymbols(host));
         if (sdk.Merit is null && sdk.Setting is null && sdk.Parameter is null && sdk.DocumentObject is null && host.Type("T:Grasshopper2.Framework.Plugin") is null)
             return [];
 
         Registrations registrations = new(host, sdk);
-        IFieldSymbol? noBake = host.Members("F:Grasshopper2.Bake.BakeDataState.None").OfType<IFieldSymbol>().SingleOrDefault();
+        IFieldSymbol? noBake = host.Member("F:Grasshopper2.Bake.BakeDataState.None") as IFieldSymbol;
         return [
             new AnalyzerAction.CompilationEnd(registrations),
-            new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, _) => symbol is IMethodSymbol method && registrations.SignatureFault(method) is { } fault
+            new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, _) => symbol is IMethodSymbol method && FindAttribute(method, sdk.Merit) is { } merit
+                && registrations.SignatureFault(method, merit) is { } fault
                 ? [Registrations.Rejected(method, fault, "never adds it as a conversion")]
                 : []),
             Types(host, sdk),
@@ -37,7 +40,8 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
                     .Any(part => IsSame(TargetSymbol(SkipConversions(part)), noBake))
                     ? (states, "combines `BakeDataState.None` with another state", "excludes objects without a bake key")
                     : null),
-            Rule(sdk.CustomErrors, static (operation, _) => operation is IInvocationOperation call && Argument(call, 2) is { ConstantValue: { HasValue: true, Value: var text } } format
+            Rule(host.Members("O:Grasshopper2.Types.Conversion.ConversionRepository.CustomError"), static (operation, _)
+                => operation is IInvocationOperation call && Argument(call, 2) is { ConstantValue: { HasValue: true, Value: var text } } format
                 ? text switch {
                     null => (format, "receives an invalid format argument", "throws `ArgumentNullException`"),
                     string pattern when IsMalformed(pattern) => (format, "receives an invalid format argument", "throws `FormatException`"),
@@ -45,7 +49,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
                 }
                 : null),
             Settings(host, sdk),
-            Rule(sdk.SandBoxEvents, static (operation, _) => operation is IFieldReferenceOperation field && IsWriteOnly(field)
+            Rule(host.Members("F:Grasshopper2.Settings.SandBoxChanged"), static (operation, _) => operation is IFieldReferenceOperation field && IsWriteOnly(field)
                 ? (field, "is assigned in place of `+=` or `-=`", "drops every other handler")
                 : null),
             Addition(host, sdk),
@@ -85,7 +89,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
 
         return new AnalyzerAction.Symbol([SymbolKind.NamedType], (symbol, _) => symbol switch {
             not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } => [],
-            INamedTypeSymbol type when plugin is not null && !hasAssemblyId && InheritsFrom(type, plugin) && Registrations.IsDiscovered(type)
+            INamedTypeSymbol type when plugin is not null && !hasAssemblyId && InheritsFrom(type, plugin) && RhinoCommonSymbols.IsDiscovered(type)
                 => [Registrations.Rejected(type, "is declared in an assembly without a `Guid` attribute", "refuses to load the plug-in")],
             INamedTypeSymbol type when !type.AllInterfaces.Any(implemented => IsSame(implemented, contract)) => [],
             INamedTypeSymbol type when BaseTypesAndSelf(type).OfType<INamedTypeSymbol>().FirstOrDefault(ancestor => IsSame(ancestor, assistant)) is { TypeArguments: [var assisted] }
@@ -95,7 +99,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
                    where first != (MemberDispatch.Implementation(type, pair.Second) is { IsOverride: true })
                    let half = first ? (Present: pair.First, Missing: pair.Second) : (Present: pair.Second, Missing: pair.First)
                    select Registrations.Rejected(type, $"overrides `{half.Present.Name}` without `{half.Missing.Name}`", pair.Consequence),
-            INamedTypeSymbol type when assistant is not null && Registrations.IsDiscovered(type) => [
+            INamedTypeSymbol type when assistant is not null && RhinoCommonSymbols.IsDiscovered(type) => [
                 Registrations.Rejected(type, "implements `ITypeAssistant` without deriving `TypeAssistant<T>`", "cannot return it from `TypeAssistantServer.FindConstructor<T>`"),
             ],
             _ => [],
@@ -104,13 +108,17 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
 
     private static AnalyzerAction.MemberReference Settings(CompilationStart host, GrasshopperSymbols sdk) {
         ImmutableArray<ISymbol> titles = host.Members("P:Grasshopper2.Settings.Setting.Nomen");
+        ImmutableArray<ISymbol> types = host.Members($"T:{typeof(Guid).FullName}", $"T:{typeof(TimeSpan).FullName}",
+            "T:Eto.Drawing.Color", "T:Eto.Drawing.SizeF", "T:Eto.Drawing.PointF", "T:Eto.Drawing.RectangleF");
         return Rule([.. sdk.Setting?.InstanceConstructors ?? []], (operation, _) => operation switch {
             IObjectCreationOperation creation when Argument(creation, 0) is { ConstantValue: { HasValue: true, Value: var text } } name && string.IsNullOrWhiteSpace(text as string)
                 => (name, "has an empty setting name", "throws `ArgumentNullException` during construction"),
             IObjectCreationOperation creation when Argument(creation, 1) is { } file && IsNullConstant(SkipConversions(file))
                 => (file, "has no settings file", "throws `ArgumentNullException` during construction"),
             IObjectCreationOperation { Type: INamedTypeSymbol { TypeArguments: [var type] } }
-                when type.TypeKind is not (TypeKind.Enum or TypeKind.TypeParameter or TypeKind.Error) && !IsOneOf(type, sdk.SettingTypes) && !sdk.IsStorable(type)
+                when type.TypeKind is not (TypeKind.Enum or TypeKind.TypeParameter or TypeKind.Error)
+                    && type.SpecialType is not (SpecialType.System_String or SpecialType.System_Boolean or SpecialType.System_Int32 or SpecialType.System_Single
+                        or SpecialType.System_Double or SpecialType.System_DateTime) && !IsOneOf(type, types) && !sdk.IsStorable(type)
                 => (operation, $"holds `{type.Name}`, which `Setting<T>` cannot read", "throws `NotSupportedException` during construction"),
             IObjectCreationOperation { Initializer.Initializers: var initializers }
                 when initializers.OfType<ISimpleAssignmentOperation>().Any(assignment => IsOneOf(TargetSymbol(assignment.Target), titles) && !IsNullConstant(SkipConversions(assignment.Value)))
@@ -126,21 +134,25 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
     }
 
     private static AnalyzerAction.MemberReference Addition(CompilationStart host, GrasshopperSymbols sdk) {
-        ImmutableArray<ISymbol> removals = host.Members(
-            "O:Grasshopper2.Components.ComponentParameters.RemoveInput", "O:Grasshopper2.Components.ComponentParameters.RemoveOutput");
-        return Rule(sdk.ParameterAdders, (operation, analysis) => Parameter(operation) switch {
+        ImmutableArray<ISymbol> additions = host.Members([
+            .. from direction in s_directions
+               from id in new[] { $"{direction}Adder.Add", $"Modular{direction}Adder.Add", $"Modular{direction}Adder.AddHidden", $"ComponentParameters.Add{direction}" }
+               select $"O:Grasshopper2.Components.{id}",
+        ]);
+        ImmutableArray<ISymbol> removals = host.Members([.. s_directions.Select(static direction => $"O:Grasshopper2.Components.ComponentParameters.Remove{direction}")]);
+        return Rule(additions, (operation, analysis) => Parameter(operation) switch {
             { } parameter when IsNullConstant(SkipConversions(parameter)) => (parameter, "receives a null parameter", "throws `ArgumentNullException`"),
-            { } parameter when host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+            { } parameter when host.Flow(analysis) is var flow
                 && flow.ReachingDefinitions(parameter) is [not (IPropertyReferenceOperation or IInvocationOperation)]
                 && flow.Before(operation, earlier => earlier.Syntax != operation.Syntax && Parameter(earlier) is { } prior
                     && flow.SameOrigin(parameter, prior, static _ => false)) is ( { IsEmpty: false } nearest, false)
-                && nearest.All(earlier => IsOneOf(TargetSymbol(earlier), sdk.ParameterAdders))
+                && nearest.All(earlier => IsOneOf(TargetSymbol(earlier), additions))
                 => (parameter, "receives a parameter an earlier call already added", "throws `ArgumentException`"),
             _ => null,
         });
 
         IOperation? Parameter(IOperation operation)
-            => operation is IInvocationOperation call && (IsOneOf(call.TargetMethod, sdk.ParameterAdders) || IsOneOf(call.TargetMethod, removals))
+            => operation is IInvocationOperation call && (IsOneOf(call.TargetMethod, additions) || IsOneOf(call.TargetMethod, removals))
                 ? call.Arguments.FirstOrDefault(argument => IsSame(argument.Parameter?.Type, sdk.Parameter))?.Value
                 : null;
     }
@@ -148,12 +160,13 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
     private static AnalyzerAction.MemberReference Naming(CompilationStart host) {
         ImmutableArray<ISymbol> names = host.Members("P:Grasshopper2.Doc.IDocumentObject.UserName", "P:Grasshopper2.Doc.DocumentObject.UserName");
         ImmutableArray<ISymbol> maintenance = host.Members("O:Grasshopper2.Components.Component.VariableParameterMaintenance");
-        ImmutableArray<ISymbol> parameters = host.Members(
-            "O:Grasshopper2.Components.ComponentParameters.Input", "O:Grasshopper2.Components.ComponentParameters.Output",
-            "P:Grasshopper2.Components.ComponentParameters.Inputs", "P:Grasshopper2.Components.ComponentParameters.Outputs");
+        ImmutableArray<ISymbol> parameters = host.Members([
+            .. s_directions.Select(static direction => $"O:Grasshopper2.Components.ComponentParameters.{direction}"),
+            .. s_directions.Select(static direction => $"P:Grasshopper2.Components.ComponentParameters.{direction}s"),
+        ]);
         return Rule(names, (operation, analysis) => operation is IPropertyReferenceOperation { Instance: { } owner, Parent: ISimpleAssignmentOperation { Target: var target, Value: var value } }
             && target == operation && IsGeneratedText(value) && OverriddenMembersAndSelf(analysis.ContainingSymbol).Any(member => IsOneOf(member, maintenance))
-            && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+            && host.Flow(analysis) is var flow
             && flow.ReachingDefinitions(owner, RhinoCommonSymbols.SourceCollection) is { IsEmpty: false } origins
             && origins.All(origin => IsOneOf(TargetSymbol(origin), parameters))
             && !flow.Guarded(operation, (condition, _) => condition.DescendantsAndSelf().OfType<IPropertyReferenceOperation>()
@@ -171,7 +184,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
     private static AnalyzerAction.MemberReference SupersededStart(CompilationStart host, GrasshopperSymbols sdk) {
         ImmutableArray<ISymbol> servers = host.Members("P:Grasshopper2.Doc.Document.Solution");
         return Rule([.. sdk.Starts, .. sdk.Waits], (operation, analysis) => operation is IInvocationOperation { Instance: { } server }
-            && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+            && host.Flow(analysis) is var flow
             && flow.Before(operation, static earlier => earlier is IInvocationOperation or IAwaitOperation) is ( { IsEmpty: false } nearest, false)
             && nearest.All(earlier => earlier is IInvocationOperation { Instance: { } prior } call && IsOneOf(call.TargetMethod, sdk.Starts)
                 && IsResultDiscarded(call) && flow.SameOrigin(server, prior, property => IsOneOf(property, servers)))
@@ -188,7 +201,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
         return Rule([.. undo, .. redo], (operation, analysis) => operation is IInvocationOperation { Instance: { } history } call
             && Argument(call, 0) is { } argument
             && (IsOneOf(call.TargetMethod, undo) ? firstRedo : firstUndo) is var opposite
-            && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+            && host.Flow(analysis) is var flow
             && flow.ReachingDefinitions(argument) is { IsEmpty: false } origins
             && origins.All(origin => origin is IPropertyReferenceOperation { Property: var cursor, Instance: { } owner }
                 && IsOneOf(cursor, opposite) && flow.SameOrigin(history, owner, property => IsOneOf(property, histories)))
@@ -202,7 +215,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
         ImmutableArray<ISymbol> sequenceOwners = host.Members($"T:{typeof(Enumerable).FullName}", $"T:{typeof(Array).FullName}");
         return Rule(host.Members("P:Grasshopper2.Framework.PluginRequirement.Core"), (operation, analysis) => {
             if (operation is not IPropertyReferenceOperation { Instance: { } requirement }) return null;
-            DataFlow flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            DataFlow flow = host.Flow(analysis);
             bool FromRestorable(IOperation items)
                 => flow.ReachingDefinitions(items) is { IsEmpty: false } sources && sources.All(source => IsOneOf(TargetSymbol(source), restorable));
 
@@ -232,7 +245,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
         return Rule(
             host.Members("M:Grasshopper2.Doc.Solution.IsParameterHashValid(Grasshopper2.Parameters.IParameter)", "P:Grasshopper2.Doc.Solution.InvalidParameters"),
             (operation, analysis) => CallGraph.Instance(operation) is { } solution
-                && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(solution, step => step switch {
+                && host.Flow(analysis).ReachingDefinitions(solution, step => step switch {
                     IAwaitOperation { Operation: var awaited } => awaited,
                     _ when IsOneOf(TargetSymbol(step), taskResults) => CallGraph.Instance(step),
                     _ => null,
@@ -258,7 +271,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
             host.Members("O:Grasshopper2.Data.Meta.MetaData.Get", "O:Grasshopper2.Data.Meta.MetaDataExtensions.TryGet"),
             (operation, analysis) => operation is IInvocationOperation { TargetMethod.TypeArguments: [var type] } call && IsSame(type, bigInteger) && Receiver(call) is { } metadata
                 && call.Arguments.Where(argument => IsSame(argument.Parameter?.Type, name)).OrderBy(static argument => argument.Parameter?.Ordinal).FirstOrDefault() is { Value: var key }
-                && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis) is var flow
                 && flow.ReachingDefinitions(metadata) is [IInvocationOperation add] && IsOneOf(add.TargetMethod, integerAdds)
                 && Argument(add, 0) is { } addedKey && flow.SameOrigin(addedKey, key, static _ => true)
                     ? (operation, "requests `BigInteger` from an `int` entry", "throws while unboxing instead of widening the integer")
@@ -267,12 +280,12 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
 
     private static AnalyzerAction.MemberReference Loading(CompilationStart host) {
         ImmutableArray<ISymbol> headlessTests = host.Members("P:Rhino.RhinoApp.IsRunningHeadless", "P:Rhino.RhinoApp.IsRunningBatchMode", "P:Rhino.RhinoApp.IsRunningUnattended");
-        IParameterSymbol? resolvePlugins = host.Members("M:Grasshopper2.Doc.DocumentIO.#ctor(Grasshopper2.Doc.Document,System.Boolean,System.Boolean,System.Boolean,System.Boolean)")
-            .OfType<IMethodSymbol>().SelectMany(static constructor => constructor.Parameters).SingleOrDefault(static parameter => parameter.Name is "resolvePlugins");
+        IMethodSymbol? constructor = host.Member("M:Grasshopper2.Doc.DocumentIO.#ctor(Grasshopper2.Doc.Document,System.Boolean,System.Boolean,System.Boolean,System.Boolean)") as IMethodSymbol;
+        IParameterSymbol? resolvePlugins = constructor?.Parameters.FirstOrDefault(static parameter => parameter.Name is "resolvePlugins");
         return Rule(
             host.Members("M:Grasshopper2.Doc.DocumentIO.Open(System.String,System.Collections.Generic.IEnumerable{Grasshopper2.Doc.Document},System.Action{Grasshopper2.Doc.Document})"),
             (operation, analysis) => operation is IInvocationOperation { Instance: { } source }
-                && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis) is var flow
                 && flow.ReachingDefinitions(source) is [IObjectCreationOperation { Arguments: var arguments }]
                 && arguments.Any(argument => IsSame(argument.Parameter, resolvePlugins) && argument.Value.ConstantValue.Value is true)
                 && flow.Guarded(operation, (condition, outcome) => outcome && IsOneOf(TargetSymbol(SkipConversions(condition)), headlessTests))

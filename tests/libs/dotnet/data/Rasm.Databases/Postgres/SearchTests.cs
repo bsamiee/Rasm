@@ -1,9 +1,8 @@
 using CsCheck;
-using LinqToDB.Mapping;
-using NodaTime;
 using Npgsql;
 using Rasm.Databases.Postgres;
 using Rasm.Storage.Records;
+using Rasm.Storage.Tests.Contracts;
 using Rasm.Testing;
 using Xunit;
 
@@ -17,14 +16,11 @@ public sealed class SearchTests(PostgresCluster cluster) {
     private sealed record Point(int Id, ReadOnlyMemory<float> Embedding);
     private sealed record Passage(int Id, string Body, ReadOnlyMemory<float> Embedding);
 
-    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUtc(2026, 1, 1, 0, 0));
-
     [Fact]
     public async Task CosineSearchRanksEligibleRowsByAngleRegardlessOfQueryMagnitude() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token, Points(VectorIndexKind.Hnsw));
-        await using Store store = await address.Open(s_now).RunAsync(token);
-        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(Points(VectorIndexKind.Hnsw));
+        await using Store store = await address.ReconciledAsync(PostgresCluster.Now);
         Seq<Point> points = toSeq(Enumerable.Range(-8, 17).Select(static i => new Point(i, new float[] { 4, i })));
         _ = await store.Run(Tables.Write(WriteMode.Insert, points)).RunAsync(token);
         Filter<Point> eligible = Filter.Of(static (Point p) => p.Id >= 0);
@@ -49,22 +45,19 @@ public sealed class SearchTests(PostgresCluster cluster) {
     [Theory]
     [MemberData(nameof(Distances))]
     public async Task TheIndexMetricChangesBothRankAndScore(VectorMetric metric, int[] order, double[] scores) {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token, Points(VectorIndexKind.Hnsw, metric));
-        await using Store store = await address.Open(s_now).RunAsync(token);
-        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(Points(VectorIndexKind.Hnsw, metric));
+        await using Store store = await address.ReconciledAsync(PostgresCluster.Now);
         _ = await store.Run(Tables.Write(WriteMode.Insert, Seq(
-            new Point(1, new float[] { 3, 4 }), new Point(2, new float[] { 1, 0 }), new Point(3, new float[] { -1, 0 })))).RunAsync(token);
-        Seq<Hit<Point>> hits = await store.Run(SearchIndex.Query<Point>(new SearchRequest(Nearest: new ReadOnlyMemory<float>([1, 0])), order.Length)).RunAsync(token);
+            new Point(1, new float[] { 3, 4 }), new Point(2, new float[] { 1, 0 }), new Point(3, new float[] { -1, 0 })))).RunTestAsync();
+        Seq<Hit<Point>> hits = await store.Run(SearchIndex.Query<Point>(new SearchRequest(Nearest: new ReadOnlyMemory<float>([1, 0])), order.Length)).RunTestAsync();
         Assert.Equal(order, hits.Select(static hit => hit.Value.Id));
         Assert.All(hits, (hit, i) => Assert.Equal(scores[i], hit.Score, 1e-6));
     }
 
     [Fact]
     public async Task AQueryWithAnExtraDimensionIsRejectedBeforeSearchingAnEmptyIndex() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token, Points(VectorIndexKind.Hnsw));
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(Points(VectorIndexKind.Hnsw));
+        await using Store store = await address.Open(PostgresCluster.Now).RunTestAsync();
         _ = Expect.FailedReason(store.Check(SearchIndex.Query<Point>(new SearchRequest(Nearest: new ReadOnlyMemory<float>([1, 0, 0])), 1)), StorageReason.Invalid);
     }
 
@@ -74,15 +67,13 @@ public sealed class SearchTests(PostgresCluster cluster) {
     [InlineData(HybridFusion.ReciprocalRank)]
     public async Task HybridScoresKeepTheVectorContributionWhenOnlyOnePassageContainsThePhrase(HybridFusion fusion) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        StoreSchema schema = StoreSchema.Empty.Entity(static map => map
-            .HasAttribute(new TableAttribute("passages") { IsColumnAttributeRequired = false }).HasPrimaryKey(static p => p.Id), [
-                new SchemaSpec<Passage>.Bm25("body_words", [(ColumnRef.Of(static (Passage p) => p.Body), 1d)], "english"),
-                new SchemaSpec<Passage>.Vector("meaning", ColumnRef.Of(static (Passage p) => p.Embedding), 2, VectorMetric.Cosine,
-                    VectorIndexKind.Hnsw, VectorQuantization.Float32),
-            ]);
-        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token, schema);
-        await using Store store = await address.Open(s_now).RunAsync(token);
-        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        StoreSchema schema = StoreSchema.Empty.Table("passages", static row => row.Id, [
+            new SchemaSpec<Passage>.Bm25("body_words", [(ColumnRef.Of(static (Passage p) => p.Body), 1d)], "english"),
+            new SchemaSpec<Passage>.Vector("meaning", ColumnRef.Of(static (Passage p) => p.Embedding), 2, VectorMetric.Cosine,
+                VectorIndexKind.Hnsw, VectorQuantization.Float32),
+        ]);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(schema);
+        await using Store store = await address.ReconciledAsync(PostgresCluster.Now);
         _ = await store.Run(Tables.Write(WriteMode.Insert, Seq(
             new Passage(1, "river rock", new float[] { 3, 4 }),
             new Passage(2, "pebble", new float[] { 1, 0 }),
@@ -105,9 +96,8 @@ public sealed class SearchTests(PostgresCluster cluster) {
     [Fact]
     public async Task ARebuildSizesTheIndexFromTheUnanalyzedBulkLoadWithoutTriggeringAnotherRebuild() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, Points(VectorIndexKind.IvfFlat));
-        await using Store store = await address.Open(s_now).RunAsync(token);
-        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(Points(VectorIndexKind.IvfFlat));
+        await using Store store = await address.ReconciledAsync(PostgresCluster.Now);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand load = db.CreateCommand("""
             ALTER TABLE points SET (autovacuum_enabled = false);
@@ -129,17 +119,15 @@ public sealed class SearchTests(PostgresCluster cluster) {
     [Fact]
     public async Task PhrasesUseTheIndexLanguageAndExclusionsApplyAcrossAllFields() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        StoreSchema schema = StoreSchema.Empty.Entity(static map => map
-            .HasAttribute(new TableAttribute("pages") { IsColumnAttributeRequired = false }).HasPrimaryKey(static p => p.Id), [
-                new SchemaSpec<PageText>.Bm25("words", [(ColumnRef.Of(static (PageText p) => p.Title), 2d), (ColumnRef.Of(static (PageText p) => p.Body), 1d)], "english"),
-            ]);
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, schema);
+        StoreSchema schema = StoreSchema.Empty.Table("pages", static row => row.Id, [
+            new SchemaSpec<PageText>.Bm25("words", [(ColumnRef.Of(static (PageText p) => p.Title), 2d), (ColumnRef.Of(static (PageText p) => p.Body), 1d)], "english"),
+        ]);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(schema);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         string? database = new NpgsqlConnectionStringBuilder(direct).Database;
         await using NpgsqlCommand language = db.CreateCommand($"ALTER DATABASE {database} SET default_text_search_config = 'pg_catalog.simple'");
         _ = await language.ExecuteNonQueryAsync(token);
-        await using Store store = await address.Open(s_now).RunAsync(token);
-        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        await using Store store = await address.ReconciledAsync(PostgresCluster.Now);
         _ = await store.Run(Tables.Write(WriteMode.Insert, Seq(
             new PageText(1, "Valley", "rivers carve rock"),
             new PageText(2, "Stones", "rivers carve rock"),
@@ -152,6 +140,6 @@ public sealed class SearchTests(PostgresCluster cluster) {
     }
 
     private static StoreSchema Points(VectorIndexKind index, VectorMetric metric = VectorMetric.Cosine)
-        => StoreSchema.Empty.Entity(static map => map.HasAttribute(new TableAttribute("points") { IsColumnAttributeRequired = false }).HasPrimaryKey(static p => p.Id),
+        => StoreSchema.Empty.Table("points", static row => row.Id,
             [new SchemaSpec<Point>.Vector("directions", ColumnRef.Of(static (Point p) => p.Embedding), 2, metric, index, VectorQuantization.Float32)]);
 }

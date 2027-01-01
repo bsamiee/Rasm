@@ -1,5 +1,4 @@
 using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
 using Taraz.CSharp.ControlFlow;
 using Xunit;
 
@@ -68,7 +67,7 @@ public sealed class CoveredCatchAllTests : CSharpRuleTest<CatchAllArmRule> {
 
     [Fact]
     public Task TheCompilerOwnsUnreachableFallbacksWhenTheInputCanBeUnnamed()
-        => new CSharpCodeFixTest<CatchAllArmRule, CSharpCodeFix> {
+        => VerifyAsync(new() {
             TestCode = """
                     internal enum Mode { First, Second }
 
@@ -83,7 +82,7 @@ public sealed class CoveredCatchAllTests : CSharpRuleTest<CatchAllArmRule> {
                     }
                     """,
             ExpectedDiagnostics = { DiagnosticResult.CompilerError("CS8510").WithLocation(0) },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
 
     [Fact]
     public Task ReportsWithoutAFixAnArmWhoseRemovalChangesTheSwitchType()

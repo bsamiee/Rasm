@@ -42,19 +42,19 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
 
     private Option<MaskOutline> Masked => Mask.Filter(mask => Shows(mask.Line));
     private Seq<ContourStroke> Strokes => (Surfaces.Map(static row => row.Line) + Masked.Map(static mask => mask.Line).ToSeq()).Distinct().Map(line => Drawn(line).Stroke).Strict();
+    private Seq<Coverage> Places => Masked.Map(static mask => mask.Place).ToSeq() + Strokes.Bind(static stroke => Seq(stroke.Width.Follows, stroke.Wobble.Follows, stroke.Breaks.Follows).Somes());
     private bool Measured => !Surfaces.IsEmpty || (Masked.IsSome && Taper.IsSome) || Strokes.Exists(static stroke => stroke.World.IsSome);
 
     public EffectNeeds Needs
-        => Strokes.Fold(Masked.Map(static mask => mask.Place.Needs).IfNone(EffectNeeds.None), static (needs, stroke) => needs + stroke.Needs)
+        => Places.Fold(EffectNeeds.None, static (needs, place) => needs + place.Needs)
             + new EffectNeeds { Guides = ((Measured ? Seq(PlaneRole.Depth) : []) + Surfaces.Map(static row => row.Role)).Distinct() };
 
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads
-           from placed in Masked.Match(Some: mask => mask.Place.Reach(context), None: static () => Some(new EffectReach(0)))
-           from strokes in EffectReach.Widest(Strokes, stroke => stroke.Reach(context))
+           from placed in EffectReach.Widest(Places, place => place.Reach(context))
            from sheet in Lined(new Picture.Frame(), context).ToOption()
-           from drawn in sheet.Match(Some: filter => reads(filter).ToOption(), None: static () => Some(new EffectReach(0)))
-           select (placed | strokes) + drawn;
+           from drawn in EffectReach.Widest(sheet.ToSeq(), filter => reads(filter).ToOption())
+           select placed + drawn;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Lined(input, context).Map(sheet => sheet.Map(filter => (EffectResult)new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, filter)))));
@@ -109,11 +109,6 @@ public sealed record ContourStroke {
     public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(0.018f);
     public int Seed { get; init; }
 
-    internal EffectNeeds Needs => Width.Needs + Wobble.Needs + Breaks.Needs;
-
-    internal Option<EffectReach> Reach(EffectContext context)
-        => EffectReach.Widest(Seq(Width.Follows, Wobble.Follows, Breaks.Follows).Somes(), place => place.Reach(context));
-
     internal Fin<ContourLine> Along(Seq<(ContourMarks Marks, Picture Guide)> sources, Picture input, EffectContext context)
         => from width in context.Varied(input, Width)
            from wobble in context.Varied(input, Wobble)
@@ -133,7 +128,7 @@ public sealed record OutlineTaper([property: Range(0d, double.PositiveInfinity, 
         get {
             float near = (float)Near.Meters;
             Field depth = Field.Of(new field_ramp { past = field_repeat.continued, end = Vector3.UnitZ });
-            Response<float> profile = new(Profile.Knots.Map(static knot => new Knot<float>(knot.X, knot.Y))) { Blend = Profile.Blend };
+            Response<float> profile = Profile.Response.Map(static value => (float)value);
             return ((near / Field.Max(depth, near)).Through(profile), profile.Knots.Map(static knot => knot.Value).Max(0f));
         }
     }
@@ -141,6 +136,6 @@ public sealed record OutlineTaper([property: Range(0d, double.PositiveInfinity, 
 
 [SmartEnum<string>]
 public sealed partial class LineClass {
-    public static readonly LineClass Outer = new("outer");
-    public static readonly LineClass Inner = new("inner");
+    public static readonly LineClass Outer = new(Preset.Key());
+    public static readonly LineClass Inner = new(Preset.Key());
 }

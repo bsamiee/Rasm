@@ -51,26 +51,22 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
         => view.Filter(static entry => entry.Graded)
             .Bind(entry => entry.Stack(looks, Stack).ToOption().Map(stack => new DocumentGrade(stack, entry.Look))).IfNone(this);
 
-    internal static StateSource<DocumentGrade> Worked(RhinoDoc doc) {
-        StateSource<DocumentGrade> document = Of(doc);
-        StateSource<ViewList> queue = ViewList.Of(doc);
-        StateReading<LookLibrary> looks = LookLibrary.Of(doc);
-        StateSource<WorkspaceView> shown = Workspace.ViewOf(doc);
-        IO<(DocumentGrade Grade, LookLibrary Looks, Option<QueuedRender> View)> read =
-            from grade in Read(doc)
-            from library in looks.Read
-            from views in ViewList.Read(doc)
-            from view in shown.Read
-            select (grade, library, view.Head.Bind(static held => held.Entry).Bind(id => views.Entries.Find(entry => entry.Id == id)).Filter(static entry => entry.Graded));
-        return StateSource.Of(read.Map(static held => held.Grade.For(held.View, held.Looks)), Source.merge(document.Changed, queue.Changed, looks.Changed, shown.Changed),
-            commit => read.Bind(held => held.View.Match(
-                Some: view => IO.lift(commit.Change(held.Grade.For(held.View, held.Looks))).Bind(next => queue.Write(new Commit<ViewList>(commit.Name, list => list with {
-                    Entries = list.Entries.Map(entry => entry.Id == view.Id ? entry.Regraded(next, held.Looks, held.Grade.Stack) : entry).Strict(),
-                }))),
-                None: () => document.Write(commit))));
+    internal static IO<(WorkspaceView View, Option<QueuedRender> Chosen, DocumentGrade Grade, LookLibrary Looks, EffectChain Document)> Worked(RhinoDoc doc)
+        => from current in LookLibrary.ReadWithGrade(doc)
+           from view in Workspace.ViewOf(doc).Read.Map(static views => views.Head.IfNone(static () => new WorkspaceView()))
+           from chosen in view.Entry.Traverse(id => ViewList.Find(doc, id)).As().Map(static entry => entry.Flatten())
+           select (view, chosen, current.Grade.For(chosen, current.Looks), current.Looks, current.Grade.Stack);
+
+    internal static IO<Unit> Edit(RhinoDoc doc, string name, Func<DocumentGrade, Fin<DocumentGrade>> change, bool everyView = false) {
+        IO<Unit> document = Of(doc).Write(new Commit<DocumentGrade>(name, change));
+        return everyView ? document : Worked(doc).Bind(held => held.Chosen.Filter(static entry => entry.Graded).Match(
+            Some: view => IO.lift(change(held.Grade)).Bind(next => ViewList.Of(doc).Write(new Commit<ViewList>(name, list => list with {
+                Entries = list.Entries.Map(entry => entry.Id == view.Id ? entry.Regraded(next, held.Looks, held.Document) : entry).Strict(),
+            }))),
+            None: () => document));
     }
 
-    internal static IO<EffectChain> WorkedStack(RhinoDoc doc) => Worked(doc).Read.Map(static held => held.Head.Map(static grade => grade.Stack).IfNone(EffectChain.Empty));
+    internal static IO<EffectChain> WorkedStack(RhinoDoc doc) => Worked(doc).Map(static held => held.Grade.Stack);
 
     internal IO<Unit> Write(RhinoDoc doc) => EffectList.Write<GradeEffect, EffectChain>(doc, Stack, Active.Save<RenderSettings>(ActiveLook));
 
@@ -102,14 +98,8 @@ internal static class EffectStack {
         public Option<Effect> Base<T>() where T : class, IEffect<T>
             => EffectCatalog.Standard.Find<T>().Bind(kind => stack.Effects.Find(effect => effect.Plain && effect.Kind == kind));
 
-        public bool IsBase(Effect effect)
-            => (effect switch {
-                Effect<SceneExposure> => stack.Base<SceneExposure>(),
-                Effect<WhiteBalance> => stack.Base<WhiteBalance>(),
-                Effect<GradingPrimary> => stack.Base<GradingPrimary>(),
-                Effect<ToneZones> => stack.Base<ToneZones>(),
-                _ => Option<Effect>.None,
-            }).Exists(held => held.Id == effect.Id);
+        internal HashSet<Guid> BaseIds => toHashSet(Seq(stack.Base<SceneExposure>(), stack.Base<WhiteBalance>(), stack.Base<GradingPrimary>(), stack.Base<ToneZones>())
+            .Somes().Map(static effect => effect.Id));
     }
 
     extension(EffectGraph graph) {
@@ -128,10 +118,7 @@ internal static class EffectStack {
 [CustomPostEffect(PostEffectType.Early, nameof(Darkroom), PostEffectStyles.ExecuteForProductionRendering | PostEffectStyles.ExecuteForRealtimeRendering
     | PostEffectStyles.DefaultShown | PostEffectStyles.DefaultOn)]
 internal sealed class GradeEffect : DefinedEffect<GradeEffect, EffectChain>, IDefined<EffectDefinition<EffectChain>> {
-    private static readonly Lazy<Fin<MetalRenderer>> s_renderer = new(static () =>
-        use(MetalRenderer.Default).Bind(static renderer => renderer.With(OpenImageDenoise.Open)).Bracket().RunSafe());
-
-    internal static IO<MetalRenderer> Renderer { get; } = IO.lift(static () => s_renderer.Value);
+    internal static IO<MetalRenderer> Renderer { get; } = StackRun.DrawingWith(OpenImageDenoise.Open);
     public static EffectDefinition<EffectChain> Definition { get; } = StackRun.Effect(EffectCatalog.Standard, Run) with { Sections = [EffectRows.Section] };
 
     internal static IO<StackRun> Run(Option<RhinoDoc> document, EffectChain stack)

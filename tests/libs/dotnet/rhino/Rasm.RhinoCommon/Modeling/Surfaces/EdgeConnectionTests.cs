@@ -6,10 +6,15 @@ namespace Rasm.RhinoCommon.Tests.Modeling.Surfaces;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EdgeConnectionTests {
-    private static async Task<Fault<RhinoReason>> RefusedAsync(EdgeConnection connection, RhinoReason reason) {
-        using PlaneSurface panel = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
-        using Brep sheet = panel.ToBrep();
+    private static Brep Sheet(Plane plane, double width = 4, double height = 3, double start = 0) {
+        using PlaneSurface panel = new(plane, new Interval(start, start + width), new Interval(0, height));
+        Brep sheet = panel.ToBrep();
         Assert.NotNull(sheet);
+        return sheet;
+    }
+
+    private static async Task<Fault<RhinoReason>> RefusedAsync(EdgeConnection connection, RhinoReason reason) {
+        using Brep sheet = Sheet(Plane.WorldXY);
         return await Expect.FailReasonAsync(connection.Run(ModelGrid.Model, (sheet.Edges[0], sheet.Edges[2])), reason);
     }
 
@@ -21,9 +26,7 @@ public sealed class EdgeConnectionTests {
     public async Task ABlendSectionRequiresAFaceChoiceOnEitherSharedEdge(bool firstShared) {
         using Brep solid = new Box(new BoundingBox(0, 0, 0, 30, 20, 10)).ToBrep();
         Assert.NotNull(solid);
-        using PlaneSurface surface = new(new Plane(new Point3d(0, 0, 20), Vector3d.ZAxis), new Interval(0, 30), new Interval(0, 20));
-        using Brep sheet = surface.ToBrep();
-        Assert.NotNull(sheet);
+        using Brep sheet = Sheet(new Plane(new Point3d(0, 0, 20), Vector3d.ZAxis), 30, 20);
         BoundaryCurve shared = new(solid.Edges[0]);
         BoundaryCurve naked = new(sheet.Edges[0]);
         (BoundaryCurve first, BoundaryCurve second) = firstShared ? (shared, naked) : (naked, shared);
@@ -36,9 +39,7 @@ public sealed class EdgeConnectionTests {
     [InlineData(false, true)]
     [InlineData(false, false)]
     public async Task ABlendRefusesUnknownContinuityOnEitherEdge(bool sectionOnly, bool firstEdge) {
-        using PlaneSurface panel = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
-        using Brep sheet = panel.ToBrep();
-        Assert.NotNull(sheet);
+        using Brep sheet = Sheet(Plane.WorldXY);
         const BlendContinuity Unknown = (BlendContinuity)int.MaxValue;
         BoundaryCurve first = new(sheet.Edges[0]) { Continuity = firstEdge ? Unknown : BlendContinuity.Position };
         BoundaryCurve second = new(sheet.Edges[2]) { Continuity = firstEdge ? BlendContinuity.Position : Unknown };
@@ -60,12 +61,8 @@ public sealed class EdgeConnectionTests {
     [InlineData(false, true)]
     [InlineData(false, false)]
     public async Task ABlendRefusesAnIntervalThatExtendsBeyondEitherEdge(bool firstEdge, bool belowStart) {
-        using PlaneSurface lower = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
-        using PlaneSurface upper = new(new Plane(new Point3d(0, 0, 5), Vector3d.ZAxis), new Interval(0, 4), new Interval(0, 3));
-        using Brep firstFace = lower.ToBrep();
-        Assert.NotNull(firstFace);
-        using Brep secondFace = upper.ToBrep();
-        Assert.NotNull(secondFace);
+        using Brep firstFace = Sheet(Plane.WorldXY);
+        using Brep secondFace = Sheet(new Plane(new Point3d(0, 0, 5), Vector3d.ZAxis));
         BoundaryCurve first = new(firstFace.Edges[0]);
         BoundaryCurve second = new(secondFace.Edges[0]);
         Interval domain = (firstEdge ? first : second).Curve.Domain;
@@ -80,9 +77,7 @@ public sealed class EdgeConnectionTests {
     [InlineData(true)]
     [InlineData(false)]
     public async Task UnsupportedMatchContinuityIsRefusedAtEitherEnd(bool atTarget) {
-        using PlaneSurface panel = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
-        using Brep sheet = panel.ToBrep();
-        Assert.NotNull(sheet);
+        using Brep sheet = Sheet(Plane.WorldXY);
         EdgeConnection.Match match = new() { OtherEnd = atTarget ? None : Some(BlendContinuity.G3) };
         BoundaryCurve target = new(sheet.Edges[2]) { Continuity = atTarget ? BlendContinuity.G3 : BlendContinuity.Position };
         _ = await Expect.FailReasonAsync(match.Run(ModelGrid.Model, (sheet.Edges[0], target)), RhinoReason.Unsupported);
@@ -109,27 +104,19 @@ public sealed class EdgeConnectionTests {
     [InlineData(1.0000000000000002d)]
     [InlineData(double.NaN)]
     public async Task ASharedEdgeMergeRefusesRoundnessOutsideTheUnitInterval(double roundness) {
-        using PlaneSurface left = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
-        using PlaneSurface right = new(Plane.WorldXY, new Interval(4, 8), new Interval(0, 3));
-        using Brep first = left.ToBrep();
-        Assert.NotNull(first);
-        using Brep second = right.ToBrep();
-        Assert.NotNull(second);
-        BrepEdge seam0 = Assert.Single(first.Edges, static edge => edge.PointAtStart.X is 4d && edge.PointAtEnd.X is 4d);
-        BrepEdge seam1 = Assert.Single(second.Edges, static edge => edge.PointAtStart.X is 4d && edge.PointAtEnd.X is 4d);
-        _ = await Expect.FailReasonAsync(new EdgeConnection.Merge { Roundness = roundness }.Run(ModelGrid.Model, (seam0, seam1)), RhinoReason.OutOfRange);
+        using Brep first = Sheet(Plane.WorldXY);
+        using Brep second = Sheet(Plane.WorldXY, start: 4);
+        _ = await Expect.FailReasonAsync(new EdgeConnection.Merge { Roundness = roundness }.Run(ModelGrid.Model, (Seam(first), Seam(second))), RhinoReason.OutOfRange);
+
+        static BrepEdge Seam(Brep sheet) => Assert.Single(sheet.Edges, static edge => edge.PointAtStart.X is 4d && edge.PointAtEnd.X is 4d);
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AConnectionRefusesAnInvalidPickOnEitherFace(bool firstInvalid) {
-        using PlaneSurface floor = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
-        using PlaneSurface wall = new(new Plane(new Point3d(6, 0, 2), Vector3d.YAxis, Vector3d.ZAxis), new Interval(0, 3), new Interval(0, 3));
-        using Brep first = floor.ToBrep();
-        Assert.NotNull(first);
-        using Brep second = wall.ToBrep();
-        Assert.NotNull(second);
+        using Brep first = Sheet(Plane.WorldXY);
+        using Brep second = Sheet(new Plane(new Point3d(6, 0, 2), Vector3d.YAxis, Vector3d.ZAxis), width: 3);
         Point3d onFloor = new(4, 1.5d, 0);
         Point3d onWall = new(6, 1.5d, 2);
         EdgeConnection.Connect connect = new() { Picks = Some(firstInvalid ? (Point3d.Unset, onWall) : (onFloor, Point3d.Unset)) };

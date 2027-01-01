@@ -8,41 +8,25 @@ namespace Taraz.Tests.CSharp.Projections;
 public sealed class DerivativeElementTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task DirectCoefficientReadsKeepBothHessianIndicesInOrder()
-        => VerifyCodeFixAsync(
-            """
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
         using System.Numerics;
         using HyperJet;
 
         internal static class Derivatives {
             internal static T First<T>(DScalar7<T> jet) where T : IFloatingPointIeee754<T>
-                => {|TNET0209:jet.GetGradient()[DScalar7<T>.Size - 1]|};
+                => {{edit("{|TNET0209:jet.GetGradient()[DScalar7<T>.Size - 1]|}", "jet.G(DScalar7<T>.Size - 1)")}};
 
-            internal static double FirstFromSecond(DDScalar3<double> jet) => {|TNET0209:jet.GetGradient()[0]|};
+            internal static double FirstFromSecond(DDScalar3<double> jet) => {{edit("{|TNET0209:jet.GetGradient()[0]|}", "jet.G(0)")}};
 
-            internal static float Mixed(DDScalar3<float> jet) => {|TNET0209:(jet.GetHessian())[2, 0]|};
+            internal static float Mixed(DDScalar3<float> jet) => {{edit("{|TNET0209:(jet.GetHessian())[2, 0]|}", "jet.H(2, 0)")}};
 
-            internal static double ComputedArgument(DDScalar3<double> jet, double adjustment) => Read({|TNET0209:jet.GetGradient()[0]|} + adjustment);
+            internal static double ComputedArgument(DDScalar3<double> jet, double adjustment) => Read({{edit("{|TNET0209:jet.GetGradient()[0]|}", "jet.G(0)")}} + adjustment);
 
             private static double Read(in double value) => value;
         }
         """,
-            """
-        using System.Numerics;
-        using HyperJet;
-
-        internal static class Derivatives {
-            internal static T First<T>(DScalar7<T> jet) where T : IFloatingPointIeee754<T>
-                => jet.G(DScalar7<T>.Size - 1);
-
-            internal static double FirstFromSecond(DDScalar3<double> jet) => jet.G(0);
-
-            internal static float Mixed(DDScalar3<float> jet) => jet.H(2, 0);
-
-            internal static double ComputedArgument(DDScalar3<double> jet, double adjustment) => Read(jet.G(0) + adjustment);
-
-            private static double Read(in double value) => value;
-        }
-        """);
+        });
 
     [Fact]
     public Task KeepsBoundsFailuresAndIndependentDerivativeBuffers()

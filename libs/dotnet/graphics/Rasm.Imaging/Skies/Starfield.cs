@@ -242,23 +242,22 @@ public sealed record Starfield : IEffect<Starfield> {
     public bool UsesNebulaNoise => Glowing || (Dust > 0f && DustNoise.IsNone);
     private bool Glowing => NebulaExposure.IsSome && NebulaDensity > 0f;
     private bool Dark => Stars.IsEmpty && !Glowing && SkyExposure is 0f;
-    private Option<Coverage> EmissionMask => Glowing ? NebulaCoverage : default;
-    private Option<Coverage> AbsorptionMask => Dust > 0f && (Glowing || !Stars.IsEmpty) ? DustCoverage : default;
+    private Coverage EmissionMask => NebulaCoverage.Filter(_ => Glowing).IfNone(Coverage.Whole);
+    private Coverage AbsorptionMask => DustCoverage.Filter(_ => Dust > 0f && (Glowing || !Stars.IsEmpty)).IfNone(Coverage.Whole);
 
     public EffectNeeds Needs
         => Dark ? EffectNeeds.None
-            : (EmissionMask.ToSeq() + AbsorptionMask.ToSeq()).Fold(
-                Stars.Timed(Clock) + Clusters.Map(held => held.Places.Timed(Clock)).IfNone(EffectNeeds.None)
-                    + ((!Stars.IsEmpty && (Twinkle * TwinkleRate is not 0f || Speed is not 0f || Flight is not 0f))
-                        || (Glowing && Nebula.Animated) || (Dust > 0f && DustNoise.IfNone(Nebula).Animated) ? Clock.Needs : EffectNeeds.None),
-                static (needs, mask) => needs + mask.Needs);
+            : Stars.Timed(Clock) + Clusters.Map(held => held.Places.Timed(Clock)).IfNone(EffectNeeds.None)
+                + ((!Stars.IsEmpty && (Twinkle * TwinkleRate is not 0f || Speed is not 0f || Flight is not 0f))
+                    || (Glowing && Nebula.Animated) || (Dust > 0f && DustNoise.IfNone(Nebula).Animated) ? Clock.Needs : EffectNeeds.None)
+                + EmissionMask.Needs + AbsorptionMask.Needs;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Dark ? Option<EffectResult>.None
             : from shared in Fault.Unless(Halo + Spikes <= 1f, ImagingReason.Range, (Halo, Spikes))
               from colors in StarColors.Match(Some: context.Ramp, None: () => Spectrum.Glow(context.Working, Warm))
-              from nebulaMask in EmissionMask.Traverse(coverage => coverage.Plane(input, context)).As()
-              from dustMask in AbsorptionMask.Traverse(coverage => coverage.Plane(input, context)).As()
+              from nebulaMask in EmissionMask.Plane(input, context)
+              from dustMask in AbsorptionMask.Plane(input, context)
               from clouds in context.Ramp(NebulaColors)
               from opening in Instrument.Traverse(static held => held.Valid).As()
               let time = Clock.At(context).Held
@@ -267,8 +266,7 @@ public sealed record Starfield : IEffect<Starfield> {
               let stars = placed with {
                   Elements = placed.Elements with { Travel = placed.Elements.Travel + Velocity * elapsed, Parallax = Parallax, Zoom = Flight is 0f ? Option<float>.None : Flight * elapsed },
               }
-              let field = new StarfieldLayer(
-                  this, stars, colors, clouds, nebulaMask.Flatten(), dustMask.Flatten())
+              let field = new StarfieldLayer(this, stars, colors, clouds, nebulaMask, dustMask)
               select Some<EffectResult>(new EffectResult.Layer(context.Generated(field).Converted(ColorEncoding.Linear(context.Working), context.Encoding)) {
                   AddsLight = true, Backdrop = SkyExposure is 0f ? None : Some(input.Exposed(SkyExposure)),
               });

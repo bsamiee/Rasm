@@ -45,7 +45,7 @@ public sealed class DroppedOutcomeRule() : CompilationStartAnalyzer(Descriptors.
                         || method.ReturnType.AllInterfaces.Any(contract => IsSame(contract, generated.ValidationError)))
                     && call.Arguments.Any(static argument => argument.Parameter?.RefKind is RefKind.Out)
                     && !OverridesOrImplements(method, member => IsOneOf(member, filled))
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis, call) is var flow
                     && call.Arguments.Where(static argument => argument.Parameter?.RefKind is RefKind.Out
                         && argument.Value is IDeclarationExpressionOperation { Expression: ILocalReferenceOperation } or ILocalReferenceOperation)
                         .SelectMany(argument => flow.Reads(argument)).Any(read => !IsTested(read, tests, flow))

@@ -42,14 +42,14 @@ public abstract record RenderProgram {
 
     internal static string Partition(string name, int version) => string.Create(CultureInfo.InvariantCulture, $"{name} {version}/{Format}");
 
-    internal abstract Func<QueuedJob, (IO<JobPlan> Plan, IO<Unit> Finish)> On(RhinoDoc doc, IO<Option<EncodedBytes>> kept,
+    internal abstract (IO<JobPlan> Plan, Func<Seq<QueuedJob>, IO<Unit>> Finish) On(RhinoDoc doc, QueuedJob job, IO<Option<EncodedBytes>> kept,
         Func<Func<Option<EncodedBytes>, Fin<EncodedBytes>>, IO<Unit>> keep);
 }
 
 public sealed record RenderProgram<TWork, TKept>(string Name, int Version, Func<RhinoDoc, RenderTurn<TWork, TKept>, IO<JobPlan>> Open) : RenderProgram(Name, Version) {
     public StoreCodec<TWork> Work { get => field ?? RhinoJson.Info<TWork>(); init; }
     public StoreCodec<TKept> Kept { get => field ?? RhinoJson.Info<TKept>(); init; }
-    public Func<RhinoDoc, RenderTurn<TWork, TKept>, IO<Unit>> Finish { get; init; } = static (_, _) => unitIO;
+    public Func<RhinoDoc, RenderTurn<TWork, TKept>, Seq<QueuedJob>, IO<Unit>> Finish { get; init; } = static (_, _, _) => unitIO;
 
     public Fin<QueuedJob> Job(string title, int frames, TWork work) => Work.Encode(work).Map(encoded => new QueuedJob(Name, Version, title, frames, encoded));
 
@@ -61,14 +61,13 @@ public sealed record RenderProgram<TWork, TKept>(string Name, int Version, Func<
            from kept in job.Kept.Traverse(Kept.Decode).As()
            select (work, kept);
 
-    internal override Func<QueuedJob, (IO<JobPlan> Plan, IO<Unit> Finish)> On(RhinoDoc doc, IO<Option<EncodedBytes>> kept,
-        Func<Func<Option<EncodedBytes>, Fin<EncodedBytes>>, IO<Unit>> keep)
-        => job => {
-            IO<RenderTurn<TWork, TKept>> turn = IO.lift(Read(job).Map(read => new RenderTurn<TWork, TKept>(job, read.Work,
-                kept.Bind(state => IO.lift(state.Traverse(Kept.Decode).As())),
-                change => keep(state => state.Traverse(Kept.Decode).As().Bind(prior => Kept.Encode(change(prior)))))));
-            return (turn.Bind(held => Open(doc, held)), turn.Bind(held => Finish(doc, held)));
-        };
+    internal override (IO<JobPlan> Plan, Func<Seq<QueuedJob>, IO<Unit>> Finish) On(RhinoDoc doc, QueuedJob job, IO<Option<EncodedBytes>> kept,
+        Func<Func<Option<EncodedBytes>, Fin<EncodedBytes>>, IO<Unit>> keep) {
+        IO<RenderTurn<TWork, TKept>> turn = IO.lift(Read(job).Map(read => new RenderTurn<TWork, TKept>(job, read.Work,
+            kept.Bind(state => IO.lift(state.Traverse(Kept.Decode).As())),
+            change => keep(state => state.Traverse(Kept.Decode).As().Bind(prior => Kept.Encode(change(prior)))))));
+        return (turn.Bind(held => Open(doc, held)), jobs => turn.Bind(held => Finish(doc, held, jobs)));
+    }
 }
 
 public sealed record RenderTurn<TWork, TKept>(QueuedJob Job, TWork Work, IO<Option<TKept>> Kept, Func<Func<Option<TKept>, TKept>, IO<Unit>> Keep);

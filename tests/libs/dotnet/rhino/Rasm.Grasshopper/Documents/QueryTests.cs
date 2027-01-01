@@ -10,7 +10,6 @@ using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
-using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
@@ -20,7 +19,7 @@ namespace Rasm.Grasshopper.Tests.Documents;
 public sealed class QueryTests {
     [Fact]
     public Task TraversalFromAPortStopsAtTheRequestedDepthAndCannotCrossAFilteredRelayOrReturnToItsOwner()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in Definition.With<Subtraction>()
             let outlet = graph.Component.Parameters.Output(0)
             let gate = new Relay { UserName = "gate" }
@@ -40,11 +39,11 @@ public sealed class QueryTests {
                 Assert.Equal(["bypass"], found(start.Related(Relationship.Outputs, through: item => item != gate)));
                 Assert.Equal(["behind"], found(start.Related(Relationship.Inputs, depth: 1)));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task WhatFeedsAPanelIncludesAShoutThatNoWireLeadsTo()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from document in GrasshopperHost.Inert
             let origin = new Relay { UserName = "origin" }
             let shout = new Shout { UserName = "height" }
@@ -58,7 +57,7 @@ public sealed class QueryTests {
                 Assert.Equal<IDocumentObject>([listen, shout, origin], new ObjectQuery(sink).Related(Relationship.Inputs).Find(document));
                 Assert.Equal<IDocumentObject>([shout, listen, sink], new ObjectQuery(origin).Related(Relationship.Outputs).Find(document));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Theory]
     [InlineData(SelectionMode.Promote, 3, new[] { 1, 2, 5 })]
@@ -66,7 +65,7 @@ public sealed class QueryTests {
     [InlineData(SelectionMode.Exclude, 1, new[] { 0 })]
     [InlineData(SelectionMode.Inverse, 3, new[] { 0, 2, 5 })]
     public Task SelectionCountsOnlyChangedObjectsEvenWhenBothQueriesFindTheSameMember(SelectionMode mode, int changes, int[] selected)
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in RelayGraph.Of(Seq("bay-10", "bay-1", "end", "bay-3", "bay-4", "bay-2").Map(static name => new Relay { UserName = name }).Strict())
             from prior in IO.lift(() => Assert.All([0, 1], at => graph[at].Selection = ObjectSelection.Selected))
             let matching = ObjectQuery.Matching("BAY-?") & ObjectQuery.Everything.Where(item => item != graph[4])
@@ -76,12 +75,12 @@ public sealed class QueryTests {
                 Assert.Equal(changes, changed);
                 Assert.Equal(selected, Enumerable.Range(0, graph.Relays.Count).Where(at => graph[at].Selected));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ReversingAWindowIncludesThePartlyCoveredObjectButNotItsNeighbour()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from document in GrasshopperHost.Inert
             let relay = new Relay()
             let other = new Relay()
@@ -98,5 +97,5 @@ public sealed class QueryTests {
                 Assert.Empty(ObjectQuery.Within(new WindowSelection(start).Adapt(end)).Find(document));
                 Assert.Same(relay, Assert.Single(ObjectQuery.Within(new WindowSelection(end).Adapt(start)).Find(document)));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 }

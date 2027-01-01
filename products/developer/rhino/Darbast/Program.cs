@@ -3,6 +3,7 @@ using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
+using Darbast.Sdk;
 
 namespace Darbast;
 
@@ -51,7 +52,8 @@ internal static class Program {
     private static (string Code, string Message)[] Generate(string plugIn, string rui, string references, bool collectible) {
         try {
             string[] paths = File.ReadAllLines(references);
-            if (FindWriter(paths) is not { } writer) return [];
+            if (paths.Where(static path => path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Select(ReadWriter).FirstOrDefault(static entry => entry is not null) is not { } writer) return [];
             PlugInContext context = new(paths, collectible);
             try {
                 using AssemblyLoadContext.ContextualReflectionScope scope = context.EnterContextualReflection();
@@ -69,38 +71,11 @@ internal static class Program {
         }
     }
 
-    private static (string AssemblyPath, string TypeName)? FindWriter(string[] references)
-        => references
-            .Where(static path => path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(static path => (Path: path, TypeName: ReadWriterType(path)))
-            .FirstOrDefault(static entry => entry.TypeName is not null) switch {
-                (var path, { } typeName) => (path, typeName),
-                _ => null,
-            };
-
-    private static string? ReadWriterType(string path) {
+    private static (string AssemblyPath, string TypeName)? ReadWriter(string path) {
         try {
-            using FileStream stream = File.OpenRead(path);
-            using PEReader image = new(stream);
-            if (!image.HasMetadata) return null;
-            MetadataReader metadata = image.GetMetadataReader();
-            foreach (CustomAttributeHandle handle in metadata.GetAssemblyDefinition().GetCustomAttributes()) {
-                CustomAttribute attribute = metadata.GetCustomAttribute(handle);
-                if (attribute.Constructor.Kind is not HandleKind.MemberReference) continue;
-                EntityHandle parent = metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent;
-                string? name = parent.Kind switch {
-                    HandleKind.TypeReference => metadata.GetString(metadata.GetTypeReference((TypeReferenceHandle)parent).Name),
-                    HandleKind.TypeDefinition => metadata.GetString(metadata.GetTypeDefinition((TypeDefinitionHandle)parent).Name),
-                    _ => null,
-                };
-                if (!string.Equals(name, nameof(AssemblyMetadataAttribute), StringComparison.Ordinal)) continue;
-                BlobReader reader = metadata.GetBlobReader(attribute.Value);
-                if (reader.ReadUInt16() is 1 && string.Equals(reader.ReadSerializedString(), WriterKey, StringComparison.Ordinal))
-                    return reader.ReadSerializedString();
-            }
-
-            return null;
+            using PEReader image = new(File.OpenRead(path));
+            return image.HasMetadata && image.GetMetadataReader() is { IsAssembly: true } metadata && metadata.AssemblyValues(WriterKey).FirstOrDefault() is { } name
+                ? (path, name) : null;
         } catch (Exception error) when (error is BadImageFormatException or IOException or UnauthorizedAccessException) {
             return null;
         }

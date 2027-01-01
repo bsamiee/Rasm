@@ -1,10 +1,9 @@
-#include <utility>
-
 #include <catch2/catch_test_macros.hpp>
 
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/session.h"
+#include "rhino/sessions.hxx"
 #include "rhino/widgets/hosts/scenes.h"
 #include "rhino_host/headless_document.hxx"
 #include "rhino_host/library_session.hxx"
@@ -13,34 +12,27 @@
 
 TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publishes no host and leaves its display list live", test::Headless_document::tags) {
     REQUIRE(ready());
-    const auto register_list = [](const test::Library_session& library) static {
-        REQUIRE(library.opened == rhino_status_done);
-        auto added = test::Display_list_registration::add(library);
-        CAPTURE(added.error_or(rhino_status_done));
-        REQUIRE(added.has_value());
-        return *std::move(added);
-    };
-    const test::Library_session library;
-    const auto list = register_list(library);
-    auto* const session = library.ownership.get();
-    const auto expect_refusal = [session](rhino_handle shown, const rhino_host_data& data, rhino_host_kind kind, rhino_status reason) {
+    const auto product = test::new_uuid();
+    const auto session = test::session(product);
+    const auto list = test::register_list(session);
+    const auto expect_refusal = [&session](rhino_handle shown, const rhino_host_data& data, rhino_host_kind kind, rhino_status reason) {
         const rhino_host attachment{.data = data, .lists = &shown, .list_count = 1U, .kind = kind};
         auto host = test::populated_handle;
-        CHECK(rhino_host_add(session, &attachment, &host) == reason);
+        CHECK(rhino_host_add(session.get(), &attachment, &host) == reason);
         CHECK(host == rhino_handle{});
     };
-    const rhino_host_data overlay{.user_interface_object = {.owner = library.product, .document = serial()}};
+    const rhino_host_data overlay{.user_interface_object = {.owner = product, .document = serial()}};
     SECTION("A headless document refuses an overlay") { expect_refusal(list.handle(), overlay, rhino_host_kind_user_interface_object, rhino_status_unsupported); }
     SECTION("A foreign list takes precedence over the unsupported overlay") {
-        const test::Library_session other;
-        const auto foreign = register_list(other);
+        const auto other = test::session();
+        const auto foreign = test::register_list(other);
         expect_refusal(foreign.handle(), overlay, rhino_host_kind_user_interface_object, rhino_status_mismatched);
-        CHECK(rhino_session_release(other.ownership.get(), foreign.handle()) == rhino_status_done);
+        CHECK(rhino_session_release(other.get(), foreign.handle()) == rhino_status_done);
     }
     SECTION("A positive widget association count requires rows") {
         expect_refusal(list.handle(), {.widget = {.associated_count = 1U, .document = serial()}}, rhino_host_kind_widget, rhino_status_invalid);
     }
     CHECK(list.releases() == 0U);
-    REQUIRE(rhino_session_release(session, list.handle()) == rhino_status_done);
+    REQUIRE(rhino_session_release(session.get(), list.handle()) == rhino_status_done);
     CHECK(list.await_release() == 1U);
 }

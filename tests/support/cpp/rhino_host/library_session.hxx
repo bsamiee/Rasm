@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +12,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <thread>
@@ -22,6 +25,8 @@
 #include <dispatch/dispatch.h>
 #include <opennurbs.h>
 
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
@@ -29,9 +34,6 @@
 #include "rhino/widgets/lists/display_lists.h"
 
 namespace test {
-
-inline auto new_uuid() -> rhino_uuid;
-auto await_main_loop(std::predicate auto complete) -> bool;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -42,17 +44,41 @@ inline constexpr std::array<std::uint16_t, 3> nul_split_units{u'a', 0U, u'b'};
 
 inline constexpr rhino_handle populated_handle{.index = 1U, .generation = 2U, .pool = 3U};
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [SESSIONS] ------------------------------------------------------------------------
 
-struct Library_session {
-    rhino_uuid product = new_uuid();
-    std::unique_ptr<rhino_session, std::constant_wrapper<rhino_session_close>> ownership{};
-    rhino_status opened = rhino_session_open(product, std::out_ptr(ownership));
-};
+inline auto new_uuid() -> rhino_uuid { return std::bit_cast<rhino_uuid>(ON_CreateId()); }
+
+inline auto open_session(rhino_uuid product = new_uuid()) {
+    std::unique_ptr<rhino_session, std::constant_wrapper<rhino_session_close>> session;
+    const auto status = rhino_session_open(product, std::out_ptr(session));
+    return data::outcomes::require(status == rhino_status_done, status).transform([&session] { return std::move(session); });
+}
+
+auto await_main_loop(std::invocable auto now, std::predicate auto complete) -> bool {
+    const auto start = now();
+    const auto deadline = start + std::chrono::seconds{5};
+    data::outcomes::walk(start, [&](auto current) -> std::optional<decltype(current)> {
+        const auto remaining = std::chrono::duration<double>{deadline - current}.count();
+        return !complete() && remaining > 0.0 && CFRunLoopRunInMode(kCFRunLoopDefaultMode, remaining, Boolean{1U}) != kCFRunLoopRunFinished ? std::optional{now()} : std::nullopt;
+    });
+    return complete();
+}
+
+inline auto drain_main_queue() -> bool {
+    __block bool reached = false;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        reached = true;
+    });
+    return await_main_loop(std::chrono::steady_clock::now, ^{
+        return reached;
+    });
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Display_list_registration {
 public:
-    static auto add(const Library_session& library, const rhino_display_list& list = {.scale = 1.0}) -> std::expected<Display_list_registration, rhino_status> {
+    static auto add(const decltype(open_session())::value_type& session, const rhino_display_list& list = {.scale = 1.0}) -> std::expected<Display_list_registration, rhino_status> {
         auto receipt = std::make_shared<Receipt>();
         receipt->native_owner = receipt;
         const rhino_display_callbacks callbacks{
@@ -66,12 +92,11 @@ public:
             .context = receipt.get()
         };
         rhino_handle handle{};
-        const auto status = rhino_display_list_add(library.ownership.get(), &list, callbacks, &handle, nullptr);
-        const auto refused = [&] {
+        const auto status = rhino_display_list_add(session.get(), &list, callbacks, &handle, nullptr);
+        return data::outcomes::require(status == rhino_status_done, [&] {
             receipt->native_owner.reset();
             return std::unexpected{status};
-        };
-        return status == rhino_status_done ? std::expected<Display_list_registration, rhino_status>{Display_list_registration{handle, std::move(receipt)}} : refused();
+        }).transform([&] { return Display_list_registration{handle, std::move(receipt)}; });
     }
 
     auto handle() const noexcept -> rhino_handle { return handle_; }
@@ -79,8 +104,7 @@ public:
     auto releases() const noexcept -> unsigned { return receipt_->releases.load(std::memory_order::relaxed); }
 
     auto await_release() const noexcept -> unsigned {
-        const auto released = [this] noexcept { return releases() != 0U; };
-        return released() || await_main_loop(released) ? releases() : 0U;
+        return await_main_loop(std::chrono::steady_clock::now, [this] noexcept { return releases() != 0U; }) ? releases() : 0U;
     }
 
 private:
@@ -98,38 +122,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto new_uuid() -> rhino_uuid { return std::bit_cast<rhino_uuid>(ON_CreateId()); }
-
-auto await_main_loop(std::predicate auto complete) -> bool {
-    auto* const loop = CFRunLoopGetMain();
-    const auto release = [](CFRunLoopObserverRef observer) static noexcept {
-        CFRunLoopObserverInvalidate(observer);
-        CFRelease(observer);
-    };
-    const std::unique_ptr<std::remove_pointer_t<CFRunLoopObserverRef>, decltype(release)> observer{CFRunLoopObserverCreateWithHandler(
-        kCFAllocatorDefault, kCFRunLoopBeforeSources | kCFRunLoopBeforeWaiting, Boolean{1U}, 0, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
-            const auto finish = complete() ? CFRunLoopStop : +[](CFRunLoopRef) static {};
-            finish(loop);
-        })};
-    const auto run = [&] {
-        CFRunLoopAddObserver(loop, observer.get(), kCFRunLoopDefaultMode);
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
-        return true;
-    };
-    return observer && run();
-}
-
-inline auto drain_main_queue() -> bool {
-    const auto settled = dispatch_block_create(DISPATCH_BLOCK_INHERIT_QOS_CLASS, ^{
-        CFRunLoopStop(CFRunLoopGetMain());
-    });
-    dispatch_async(dispatch_get_main_queue(), settled);
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
-    const auto completed = dispatch_block_wait(settled, DISPATCH_TIME_NOW);
-    dispatch_block_cancel(settled);
-    return completed == 0;
-}
-
 constexpr auto counting_rows(unsigned& deliveries [[clang::lifetimebound]]) noexcept -> rhino_rows {
     return {.context = &deliveries, .receive = [](void* context, const void*, std::size_t, ON_Geometry**) static noexcept {
                 ++*static_cast<unsigned*>(context);
@@ -143,6 +135,19 @@ constexpr auto collecting_rows(std::vector<Value>& output [[clang::lifetimebound
     return {.context = &output, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry**) static {
                 const auto batch = std::views::counted(static_cast<const Row*>(rows), static_cast<std::ptrdiff_t>(count));
                 static_cast<std::vector<Value>*>(context)->append_range(batch | std::views::transform(Project));
+                return rhino_status_done;
+            }};
+}
+
+template <typename Row, std::invocable<const Row&, std::unique_ptr<ON_Geometry>> Receiver>
+auto taking_geometry(Receiver& output [[clang::lifetimebound]]) noexcept -> rhino_rows {
+    return {.context = &output, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
+                const auto length = static_cast<std::ptrdiff_t>(count);
+                const auto pieces = std::views::zip(std::views::counted(static_cast<const Row*>(rows), length), std::views::counted(geometry, length));
+                std::ranges::for_each(pieces, [context](auto&& piece) {
+                    auto& [row, slot] = piece;
+                    std::invoke(*static_cast<Receiver*>(context), row, std::unique_ptr<ON_Geometry>{std::exchange(slot, nullptr)});
+                });
                 return rhino_status_done;
             }};
 }

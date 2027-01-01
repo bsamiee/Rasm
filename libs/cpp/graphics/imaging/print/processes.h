@@ -594,7 +594,7 @@ static inline auto separated(const float3 color, const shading_texture_table fil
     return tetrahedral(at - float3(low), [&](const uint3 step) { return films.read(uint2(low.x + step.x + side * (low.y + step.y), side * group + low.z + step.z)); });
 }
 
-static inline auto halftone_applied(const float4 color, const float2 point, const device imaging_halftone& halftone) -> float4 {
+inline auto halftone_applied(const float4 color, const float2 point, const device imaging_halftone& halftone) -> float4 {
     const device imaging_print_process& process = halftone.process;
     const device imaging_print_plate* const plates = print_plates(process);
     const float texel = process.texel_size;

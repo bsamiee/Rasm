@@ -74,10 +74,9 @@ public sealed record DrawState {
 
     private unsafe Fin<nint> PushFrame(DisplayPipeline pipeline) {
         nint[] replacement = Lights.Map(Pointers).IfNone([]);
-        Guid[] path = [.. StandsFor];
         return Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(ClipTesting, clipping => Native.Sent(Side.Map(static held => held.Line.Value.Beside(held.Opposite)), side => Native.Value<nint>(this, prior => {
             fixed (nint* lights = replacement)
-            fixed (Guid* standing = path) {
+            fixed (Guid* standing = StandsFor.AsSpan()) {
                 rhino_frame_projection change = new() {
                     projection = (ON_Viewport*)Projection.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
                     lights = (ON_Light**)lights,
@@ -85,7 +84,7 @@ public sealed record DrawState {
                     clipping = clipping,
                     side = side,
                     stands_for_outermost_first = standing,
-                    stands_for_count = (nuint)path.Length,
+                    stands_for_count = (nuint)StandsFor.Count,
                     flags = Flags,
                 };
                 return NativeMethods.rhino_frame_push((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);

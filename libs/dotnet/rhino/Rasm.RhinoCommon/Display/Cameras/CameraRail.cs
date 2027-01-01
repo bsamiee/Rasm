@@ -1,6 +1,7 @@
 using MathNet.Numerics.Interpolation;
+using Rasm.RhinoCommon.Modeling.Intersections;
 using Rhino;
-using Rhino.Geometry.Intersect;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Display.Cameras;
 
@@ -26,12 +27,12 @@ public sealed class CameraRail {
         => curve switch {
             ArcCurve { Arc: var arc } => Fault.Unless(arc.IsValid, RhinoReason.Invalid, arc).Map(_ =>
                 new CameraRail(arc.Length, arc.IsCircle, share => arc.PointAt(arc.AngleDomain.ParameterAt(share)))),
-            _ when curve.TryGetPolyline(out Polyline? line) => Linear(Distinct(toSeq(line)), timed: false),
+            _ when curve.TryGetPolyline(out Polyline? line) => Linear(toSeq(line.DistinctUntilChanged()), timed: false),
             _ => Measured(curve, curve.GetLength()),
         };
 
     public static Fin<CameraRail> Through(Seq<Point3d> points, bool smooth = false, bool closed = false) {
-        Seq<Point3d> vertices = Distinct(closed ? points + points.Head.ToSeq() : points);
+        Seq<Point3d> vertices = toSeq((closed ? points + points.Head.ToSeq() : points).DistinctUntilChanged());
         return smooth && vertices.Distinct().Skip(2).Any()
             ? from valid in Fault.Unless(vertices.ForAll(static point => point.IsValid), RhinoReason.Invalid, vertices)
               from curve in Optional(Curve.CreateInterpolatedCurve(vertices, 3, vertices[0] == vertices[^1] ? CurveKnotStyle.ChordPeriodic : CurveKnotStyle.Chord))
@@ -63,9 +64,6 @@ public sealed class CameraRail {
 
     internal static bool Whole(double sweep) => double.Abs(double.Ieee754Remainder(sweep, double.Tau)) <= RhinoMath.ZeroTolerance;
 
-    private static Seq<Point3d> Distinct(Seq<Point3d> points)
-        => points.Head.ToSeq() + points.Zip(points.Skip(1)).Filter(static pair => pair.First != pair.Second).Map(static pair => pair.Second);
-
     private static Fin<CameraRail> Interpolated(Curve curve, int points) {
         using Curve owned = curve;
         double length = owned.GetLength();
@@ -89,18 +87,10 @@ public sealed class CameraRail {
            let distances = points.Zip(points.Skip(1)).Scan(0d, static (total, pair) => total + pair.First.DistanceTo(pair.Second)).ToArray()
            let length = distances[^1]
            from measured in Fault.Unless(double.IsFinite(length), RhinoReason.OutOfRange, length)
-           let steps = int.Max(1, line.SegmentCount)
-           let marks = timed || length is 0d ? toSeq(Enumerable.Range(0, line.Count)).Map(index => (double)index / steps) : toSeq(distances).Map(distance => distance / length)
-           select new CameraRail(length, line.Count > 1 && line[0] == line[^1], timed || line.SegmentCount <= 1
-               ? share => line.PointAt(share * line.SegmentCount)
-               : share => line.PointAt(Parameter(distances, share * length)), marks.Strict());
-
-    private static double Parameter(double[] distances, double reached)
-        => System.Array.BinarySearch(distances, reached) switch {
-            >= 0 and var index => index,
-            var next when ~next == distances.Length => distances.Length - 1,
-            var next => ~next - 1 + (reached - distances[~next - 1]) / (distances[~next] - distances[~next - 1]),
-        };
+           let marks = timed || length is 0d ? points.Map((_, index) => (double)index / int.Max(1, line.SegmentCount)) : toSeq(distances).Map(distance => distance / length)
+           let spline = timed || line.SegmentCount <= 1 ? null : LinearSpline.InterpolateSorted(distances, MathNet.Numerics.Generate.LinearSpaced(line.Count, 0d, line.SegmentCount))
+           select new CameraRail(length, line.Count > 1 && line[0] == line[^1],
+               share => line.PointAt(spline?.Interpolate(share * length) ?? share * line.SegmentCount), marks.Strict());
 
     private static Option<Func<double, Fin<Point3d>>> Circled(Point3d[] points, double tolerance)
         => points switch {
@@ -154,12 +144,12 @@ public sealed class CameraRail {
     public Fin<CameraRail> Above(Seq<GeometryBase> ground, double height, double stride, double tolerance, Option<Vector3d> up = default) {
         const int Samples = 4;
         Vector3d rise = up.IfNone(Vector3d.ZAxis);
-        return from valid in Fault.Unless(rise.Unitize() && double.IsFinite(height) && stride is > 0d and < double.PositiveInfinity && !ground.IsEmpty,
-                   RhinoReason.OutOfRange, (height, stride, ground.Count))
+        return from valid in Fault.Unless(rise.Unitize() && double.IsFinite(height) && stride is > 0d and < double.PositiveInfinity
+                   && tolerance is > 0d and < double.PositiveInfinity && !ground.IsEmpty, RhinoReason.OutOfRange, (height, stride, tolerance, ground.Count))
                let count = (int)double.Clamp(double.Ceiling(Samples * Length / stride), Samples, ushort.MaxValue)
                let shares = MathNet.Numerics.Generate.LinearSpaced(count + 1, 0d, 1d)
                from path in toSeq(shares).Traverse(_at).As()
-               from struck in Struck(ground, [.. path], rise, stride, tolerance)
+               from struck in Struck(ground, path, rise, stride, tolerance)
                let followed = Followed(struck, shares, Level(path[0]))
                from found in Fault.Unless(followed.Count > 2, RhinoReason.Missing, (ground.Count, path[0]))
                let level = CubicSpline.InterpolatePchipSorted([.. followed.Map(static step => step.Share)], Averaged([.. followed.Map(static step => step.Level)]))
@@ -176,25 +166,23 @@ public sealed class CameraRail {
         }
     }
 
-    private static Fin<ILookup<int, double>> Struck(Seq<GeometryBase> ground, Point3d[] path, Vector3d up, double clearance, double tolerance) {
-        Plane level = new(Point3d.Origin, up);
-        double lowest = ground.Map(geometry => geometry.GetBoundingBox(level).Min.Z).Fold(double.PositiveInfinity, double.Min) - clearance;
-        Point3d[] starts = System.Array.ConvertAll(path, point => point + (lowest - new Vector3d(point) * up) * up);
-        Seq<Mesh> meshes = ground.Choose(static geometry => Optional(geometry as Mesh)).Strict();
-        Seq<(GeometryBase Source, Option<Brep> Solid)> solids = ground.Filter(static geometry => geometry is not Mesh)
-            .Map(static geometry => (geometry, Optional(Brep.TryConvertBrep(geometry)))).Strict();
-        Fin<ILookup<int, double>> struck = Fault.Unless(solids.ForAll(static row => row.Solid.IsSome), RhinoReason.Unsupported, ground.Map(static geometry => geometry.ObjectType)).Map(_ =>
-            ((meshes.IsEmpty ? [] : OnMeshes()) + (solids.IsEmpty ? [] : OnSolids())).ToLookup(static hit => hit.Index, static hit => hit.Level));
-        _ = Calls.Disposed(solids.Filter(static row => !row.Solid.Exists(solid => ReferenceEquals(solid, row.Source))).Bind(static row => row.Solid.ToSeq()));
-        return struck;
+    private static Fin<ILookup<int, double>> Struck(Seq<GeometryBase> ground, Seq<Point3d> path, Vector3d up, double clearance, double tolerance) {
+        Seq<Fin<GeometryBase>> targets = ground.Map(Target).Strict();
+        Fin<ILookup<int, double>> projected = targets.Traverse(identity).As().Bind(Project);
+        Fin<Unit> released = Try.lift(() => Calls.Disposed(ground.Zip(targets).Choose(static pair => pair.Second.ToOption().Filter(shape => !ReferenceEquals(shape, pair.First))))).Run();
+        return (projected, released).Apply(static (hits, _) => hits).As();
 
-        Seq<(int Index, double Level)> OnMeshes() => Hits(Intersection.ProjectPointsToMeshesEx(meshes, starts, up, tolerance, out int[] indices), indices);
+        static Fin<GeometryBase> Target(GeometryBase shape, int index)
+            => shape is Mesh or Brep ? shape
+                : Try.lift(() => Optional<GeometryBase>(Brep.TryConvertBrep(shape)).ToFin(Fault.Of(RhinoReason.Unsupported, shape.ObjectType, index))).Run();
 
-        Seq<(int Index, double Level)> OnSolids()
-            => Hits(Intersection.ProjectPointsToBrepsEx(solids.Bind(static row => row.Solid.ToSeq()), starts, up, tolerance, out int[] indices), indices);
-
-        Seq<(int Index, double Level)> Hits(Point3d[]? points, int[] indices)
-            => points is null ? [] : toSeq(points.Zip(indices, (point, index) => (index, new Vector3d(point) * up))).Strict();
+        Fin<ILookup<int, double>> Project(Seq<GeometryBase> shapes)
+            => Try.lift(() => {
+                Plane level = new(Point3d.Origin, up);
+                double lowest = shapes.Min(shape => shape.GetBoundingBox(level).Min.Z) - clearance;
+                Seq<Point3d> starts = path.Map(point => point + (lowest - new Vector3d(point) * up) * up).Strict();
+                return CurveProjection.Thrown(tolerance, starts, shapes, up).Map(hits => hits.ToLookup(static hit => hit.Source, hit => new Vector3d(hit.Point) * up));
+            }).Run();
     }
 
     private static Seq<(double Share, double Level)> Followed(ILookup<int, double> struck, double[] shares, double start)

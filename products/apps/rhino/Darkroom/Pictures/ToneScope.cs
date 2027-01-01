@@ -74,7 +74,7 @@ internal sealed partial class ScopeKind {
     private static int Count(AxisRange range) => int.CreateChecked(range.Span * BinsPerStop);
 }
 
-internal sealed record WaveformCell(int Index, ScopeKind Scope, Fraction Left, Fraction Right, Option<Fraction> Lower, Option<Fraction> Upper, float Count, Seq<UnitRect> Footprints) {
+internal sealed record WaveformCell(int Index, ScopeKind Scope, Fraction Left, Fraction Right, Option<Fraction> Lower, Option<Fraction> Upper, float Count, (int First, int End) Columns) {
     public bool FromPicture { get; init; }
 
     public Key Key => new Key.Ordinal((uint)Index).Under(new Key.Named(Scope.Caption));
@@ -288,7 +288,7 @@ internal static class ToneScope {
             Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, rgb ? "Levels.RgbHint" : "Levels.HistogramHint")) },
         }
             : levels.Scope.Filter(held => scope.Plot == Some(held.Plot)).Bind(held => held.Fields.At(scope.Plane.IfNone(0))
-                .Map<View>(field => FieldChart(workspace, levels, held.Plot, field, held.Cells, exposure.Format)))
+                .Map<View>(field => FieldChart(workspace, held.Plot, field, held.Cells, exposure.Format)))
                 .IfNone(() => Status(workspace.Picture, culture));
         Seq<View> info = [new View.Text(scope.Title(culture)) {
             Role = TypeRole.Note, MaxLines = 1,
@@ -302,39 +302,28 @@ internal static class ToneScope {
         };
     }
 
-    private static Chart FieldChart(Workspace workspace, LevelsReading levels, VideoScope scope, Figure.Field plot, ScopeCells cells, QuantityFormat format) {
-        Notation signed = new Notation.Number { Signed = true };
-        Notation chroma = new Notation.Number(2);
+    private static Chart FieldChart(Workspace workspace, VideoScope scope, Figure.Field plot, ScopeCells cells, QuantityFormat format) {
         ScopeKind kind = workspace.View.Scope;
-        (PlotPlane.Cartesian Plane, string X, string Y) read = scope switch {
-            VideoScope.Waveform => (new PlotPlane.Cartesian(new Axis.Continuous(AxisRange.Unit, Scale.Percent.Notation),
-                new Axis.Continuous(AxisRange.Unit, Scale.Percent.Notation)), "Levels.Position", kind.Caption),
-            VideoScope.Vectorscope vector => (
-                new PlotPlane.Cartesian(new Axis.Continuous(Symmetric(vector.Reach), signed), new Axis.Continuous(Symmetric(vector.Reach), signed)),
-                "Levels.Cb", "Levels.Cr"),
-            VideoScope.Chromaticity xy => (
-                new PlotPlane.Cartesian(new Axis.Continuous(AxisRange.Unit, chroma), new Axis.Continuous(AxisRange.Unit, chroma)),
-                "Levels.CieX", "Levels.CieY"),
+        (Axis axis, string x, string y, Seq<Positioned> reference) = scope switch {
+            VideoScope.Waveform => (new Axis.Continuous(AxisRange.Unit, Scale.Percent.Notation), "Levels.Position", kind.Caption, []),
+            VideoScope.Vectorscope vector => (new Axis.Continuous(AxisRange.Validated(-vector.Reach, vector.Reach).ThrowIfFail(),
+                new Notation.Number { Signed = true }), "Levels.Cb", "Levels.Cr", Targets(vector)),
+            VideoScope.Chromaticity xy => (new Axis.Continuous(AxisRange.Unit, new Notation.Number(2)), "Levels.CieX", "Levels.CieY", Primaries(xy.Signal.Gamut).Map(Reference)),
         };
         string Words(string key) => Wording.Write(format.Culture, key);
-        PlotPlane.Cartesian axes = scope is VideoScope.Waveform ? read.Plane : read.Plane with { FrameAspect = Factor.Unit };
-        Seq<Positioned> reference = scope switch {
-            VideoScope.Vectorscope vector => Targets(vector),
-            VideoScope.Chromaticity xy => Primaries(xy.Signal.Gamut).Map(Reference),
-            VideoScope.Waveform => [],
-        };
         ColorValue ink = kind.Color.IfNone(() => PanelInterface.Inked(Fraction.Create(0.74f)));
         PlotChannel channel = new(new Key.Named(kind.Caption).Under(s_field), PhysicalAxis.Horizontal);
         Option<LinkedCursor> linked = from selected in workspace.View.Held<PictureTool.Stops>().Bind(static stops => stops.Cell).Filter(static cell => cell.FromPicture)
                                       where selected.Scope == kind
-                                      from cell in WaveformAt(levels, kind, (held, plane) => held.At(workspace.View.Spot, plane))
+                                      from signal in kind.Plane
+                                      from cell in Waveform(kind, plot, cells, cells.At(workspace.View.Spot, signal))
                                       let place = new Vector2((cell.Index % plot.Columns + 0.5f) / plot.Columns, (cell.Index / plot.Columns + 0.5f) / plot.Rows)
                                       select new LinkedCursor { At = place, Channel = channel, Point = Some((s_field, new DataPoint(cell.Index, place), Some(cell.Key))) };
-        return new Chart(new Series(Words(read.X) + " / " + Words(read.Y), plot) { Key = s_field, Role = s_signal, Color = ink }) {
-            Plane = axes,
+        return new Chart(new Series(Words(x) + " / " + Words(y), plot) { Key = s_field, Role = s_signal, Color = ink }) {
+            Plane = new PlotPlane.Cartesian(axis, axis) { FrameAspect = scope is VideoScope.Waveform ? None : Some(Factor.Unit) },
             Channel = scope is VideoScope.Waveform ? channel : None,
             Cursor = linked.Map(cursor => Bound.ReadOnly(channel.Id, Words("Levels.Waveform"), Some(cursor))),
-            Guides = Some(Seq(Guided(PhysicalAxis.Horizontal, read.X), Guided(PhysicalAxis.Vertical, read.Y))),
+            Guides = Some(Seq(Guided(PhysicalAxis.Horizontal, x), Guided(PhysicalAxis.Vertical, y))),
             Backgrounds = reference,
             PlotStyle = new(s_plot) { Rules = s_styles },
             Legend = None,
@@ -371,27 +360,26 @@ internal static class ToneScope {
     }
 
     private static float Peak(DataExtent extent) => extent.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
-    private static AxisRange Symmetric(float span) => AxisRange.Validated(-span, span).ThrowIfFail();
 
     // --- [WAVEFORMS]
 
-    internal static Option<WaveformCell> WaveformAt(LevelsReading levels, ScopeKind kind, Func<ScopeCells, int, int> at)
+    internal static Option<(WaveformCell Cell, ScopeCells Cells, int Plane)> WaveformAt(LevelsReading levels, ScopeKind kind, Func<ScopeCells, int, int> at)
         => from scope in levels.Scope.Filter(static held => held.Plot is VideoScope.Waveform)
            from plane in kind.Plane
            from plot in scope.Fields.At(plane)
            from cell in Waveform(kind, plot, scope.Cells, at(scope.Cells, plane))
-           select cell;
+           select (cell, scope.Cells, plane);
 
     private static Option<WaveformCell> Waveform(ScopeKind kind, Figure.Field plot, ScopeCells cells, int index) {
         int width = cells.Cells.Width;
-        return from plane in kind.Plane
-               from count in plot.Cell(index)
+        return from count in plot.Cell(index)
+               where kind.Plane.IsSome
                let column = index % plot.Columns
                let row = index / plot.Columns
                let first = Pixel(column)
                let last = Pixel(column + 1)
                select new WaveformCell(index, kind, Share(first, width), Share(last, width), row is 0 ? None : Some(Share(row, plot.Rows)),
-                   row == plot.Rows - 1 ? None : Some(Share(row + 1, plot.Rows)), count, cells.Parts(index, plane, (first, last)));
+                   row == plot.Rows - 1 ? None : Some(Share(row + 1, plot.Rows)), count, (first, last));
 
         int Pixel(int column) => (int)(((long)column * width + plot.Columns - 1) / plot.Columns);
 

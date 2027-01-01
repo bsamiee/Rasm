@@ -24,10 +24,11 @@ public readonly record struct RoughnessLobe(float Roughness, float Anisotropy, O
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MaterialTexels {
-    private static readonly FrozenDictionary<MaterialProperty, TexelChannel> s_channels = MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Property);
-
     private static readonly Seq<TexelChannel> s_stored
         = toSeq(MaterialListing.Current.Channels).Filter(static channel => !channel.Derived && !MaterialListing.Current.Channels.Any(wider => wider.Covers(channel))).Strict();
+
+    private static readonly FrozenDictionary<MaterialProperty, (TexelChannel Channel, TexelChannel Widest)> s_channels =
+        MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Property, static channel => (channel, s_stored.Find(wider => wider.Covers(channel)).IfNone(channel)));
 
     private static readonly Seq<MaterialProperty> s_properties = s_stored.Map(static channel => channel.Property).Strict();
     private static readonly material_texel s_unformed = s_stored.Fold(default(material_texel), static (texel, channel) => texel.With(channel.Property, channel.Unformed.AsSpan()));
@@ -39,6 +40,8 @@ public static class MaterialTexels {
     }
 
     extension(TexelChannel channel) {
+        internal TexelChannel Widest => s_channels[channel.Property].Widest;
+
         internal Seq<(MaterialProperty Property, Func<material_texel, Vector4, Vector4> Value)> Inverse => channel switch {
             { Color: true } => [
                 (MaterialProperty.Base, static (texel, color) => new Vector4(color.AsVector3() / Vector3.Max(texel.surface.Returned, new Vector3(1e-3f)), 1f)),
@@ -52,11 +55,13 @@ public static class MaterialTexels {
     }
 
     extension(MaterialProperty property) {
-        internal TexelChannel Channel => s_channels[property];
+        internal TexelChannel Channel => s_channels[property].Channel;
         public string Title => property.Channel.Title;
         public string Exchange => property.Channel.Exchange;
         public int Lanes => property.Channel.Lanes;
         public bool IsColor => property.Channel.Color;
+        public bool IsIdentity => property.Channel.Identity;
+        public bool IsStated => property.Channel.Stated;
 
         public Scale Scale => MaterialEditor.Scaled(property.Channel.Unit, property.Channel.Code, whole: false, usual: None)
             .Within(property.Channel.Least is float.MinValue ? double.NegativeInfinity : property.Channel.Least, property.Channel.Most is float.MaxValue ? double.PositiveInfinity : property.Channel.Most);
@@ -117,13 +122,14 @@ public static class MaterialTexels {
 
         internal material_texel With(MaterialProperty property, Vector4 values) => texel.With(property, MemoryMarshal.CreateReadOnlySpan(in values.X, 4)[..property.Channel.Lanes]);
 
-        public Fin<material_texel> Validated() {
-            float[] lanes = Floats(ref texel).ToArray();
-            return s_stored.Filter(channel => !channel.Property.Floats.All(lane => lanes[lane] >= channel.Least && lanes[lane] <= channel.Most)).Strict() switch {
+        public Fin<material_texel> Validated()
+            => s_stored.Choose(channel => {
+                ReadOnlySpan<float> values = MemoryMarshal.Cast<material_texel, float>(MemoryMarshal.CreateReadOnlySpan(in texel, 1)).Slice((int)channel.Property, channel.Lanes);
+                return values.ContainsAnyExceptInRange(channel.Least, channel.Most) ? Some((channel.Title, string.Join(", ", values.ToArray()))) : None;
+            }).Strict() switch {
                 [] => texel,
-                var outside => Fault.Of(ImagingReason.Range, outside.Map(channel => (channel.Title, string.Join(", ", channel.Property.Floats.Select(lane => lanes[lane]))))),
+                var outside => Fault.Of(ImagingReason.Range, outside),
             };
-        }
     }
 
     internal static Span<float> Floats(ref material_texel texel) => MemoryMarshal.Cast<material_texel, float>(new Span<material_texel>(ref texel));

@@ -24,9 +24,8 @@ public sealed class FrameNoticeTests(Fixtures fixtures) {
     }
 
     [Fact(Timeout = 30_000)]
-    public async Task MaximizingADockedViewPublishesItsFinalFrameOnce() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Native(
+    public Task MaximizingADockedViewPublishesItsFinalFrameOnce()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
             from view in IO.lift(() => doc.Views.GetViewList(ViewTypeFilter.Model).First(static view => !view.Floating))
             from held in use(IO.lift(() => view.Maximized), original => IO.lift(() => { view.Maximized = original; }).OnMainThread)
             from docked in IO.lift(() => { view.Maximized = false; })
@@ -39,6 +38,5 @@ public sealed class FrameNoticeTests(Fixtures fixtures) {
                 Assert.NotEqual(initial, view.ScreenRectangle);
                 Assert.Equal(view.ScreenRectangle, Assert.Single(frames));
             }).OnMainThread
-            select unit)).WaitAsync(TestContext.Current.CancellationToken);
-    }
+            select unit, RhinoProcess.Native).WaitAsync(TestContext.Current.CancellationToken);
 }

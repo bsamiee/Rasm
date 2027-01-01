@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -10,6 +11,7 @@ using Grasshopper2.Types.Conversion;
 using Grasshopper2.Types.Shapes;
 using Grasshopper2.UI;
 using GrasshopperIO;
+using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon;
 using Rhino.DocObjects;
@@ -20,8 +22,6 @@ namespace Rasm.Grasshopper.Components;
 
 public abstract record PortCodec {
     internal const string KeyName = "Port.Key";
-
-    private protected static readonly Guid s_genericIoId = ObjectProxies.StandardParameterIoId(typeof(object));
 
     internal Seq<Guid> Pins { get; init; }
     internal Option<PortCodec> Carrier { get; init; }
@@ -47,61 +47,51 @@ public abstract record PortCodec {
 
     // --- [CARRIERS]
 
-    internal abstract Fin<object?> Unpacked(object? data);
+    internal abstract Fin<object?> Unpacked(object? data, Option<Solving> context = default);
     internal abstract Fin<ITree> Packed(Access access, object? value, CancellationToken cancellationToken);
 
     // --- [ACCESS]
 
-    internal abstract Fin<object?> Read(Solving at, int index, Port port, Access? access = null);
     internal abstract Fin<Unit> Write(Solving at, int index, Port port, object? value);
 
     // --- [STANDARDS]
 
     public static Option<PortCodec<T>> For<T>(Side side) where T : notnull
-        => TypeDefinition.Declared<T>().IsSome || IsStandard(typeof(T)) ? Some(new PortCodec<T>())
-            : HostValues.For(side, typeof(T)).Bind(static held => Optional(held as PortCodec<T>));
+        => TypeDefinition.Declared<T>().IsSome || typeof(T) == typeof(object) || TypeAssistantServer.FindByType(typeof(T)) is not null
+            || StandardId(typeof(T)) != typeof(GenericParameter).GetIoId()
+                ? Some(new PortCodec<T>()) : HostValues.For(side, typeof(T)).Bind(static held => Optional(held as PortCodec<T>));
 
     public static PortCodec<int> Choices(params Seq<(string Name, string Info)> options)
         => new() { Indexed = true, Presets = options.Map(static (choice, index) => new Preset<int>(choice.Name, choice.Info, index)).Strict() };
 
-    internal static Guid StandardIoId(Type type)
-        => type switch {
-            _ when type == typeof(Cage) => typeof(CageParameter).GetIoId(),
-            _ when type == typeof(ViewportInfo) => typeof(ViewParameter).GetIoId(),
-            _ when type == typeof(Brep) || type == typeof(SubD) || type.IsAssignableTo(typeof(Surface)) => typeof(SurfaceParameter).GetIoId(),
-            _ when type.IsAssignableTo(typeof(Curve)) => typeof(CurveParameter).GetIoId(),
-            _ => ObjectProxies.StandardParameterIoId(type),
-        };
-
-    internal static bool IsStandard(Type type)
-        => type == typeof(object)
-            || TypeAssistantServer.FindByType(type) is not null
-            || StandardIoId(type) != s_genericIoId;
+    internal static Guid StandardId(Type type)
+        => type == typeof(Cage) ? typeof(CageParameter).GetIoId()
+            : type == typeof(ViewportInfo) ? typeof(ViewParameter).GetIoId()
+            : type == typeof(Brep) || type == typeof(SubD) || type.IsAssignableTo(typeof(Surface)) ? typeof(SurfaceParameter).GetIoId()
+            : type.IsAssignableTo(typeof(Curve)) ? typeof(CurveParameter).GetIoId()
+            : ObjectProxies.StandardParameterIoId(type);
 
     // --- [KEYS]
 
     internal static Name Keyed(IDocumentObject parameter)
         => Conversions.Present(parameter.CustomValues.Get(KeyName, "")).Map(static value => (Name)value).IfNone(Name.Empty);
-
-    internal static bool Repeats(Name candidate, Name key) => candidate.IsIndexed && string.Equals(candidate.Label, key.Label, StringComparison.Ordinal);
 }
 
 public sealed record PortCodec<T> : PortCodec where T : notnull {
+    private static readonly Guid s_standardId = StandardId(typeof(T));
+
     internal bool Indexed { get; init; }
     public Option<Func<Port, Parameter<T>>> Source { get; init; }
     public Seq<Preset<T>> Presets { get; init; }
     public Option<Action<AbstractParameter>> Configure { get; init; }
 
-    private Func<Option<Solving>, object, Fin<T>> Decode { get; init; } = static (context, held) => held is T direct
+    private Func<Option<Solving>, object, Fin<T>> Decode { get; init; } = static (_, held) => held is T direct
         ? direct
         : typeof(T) switch {
-            var type when type == typeof(Curve) => Brokered(CurveBroker.ToRhinoCurve(held), held),
-            var type when type == typeof(NurbsCurve) => Brokered(CurveBroker.ToRhinoCurve(held)?.ToNurbsCurve(), held),
-            var type when type == typeof(Brep) => Brokered(SurfaceBroker.ToBrep(held), held),
-            var type when type == typeof(Surface) => SurfaceBroker.ToSurface(held, out string failure) is T surface ? surface : Refused(held, failure),
-            var type when type == typeof(NurbsSurface) => SurfaceBroker.ToNurbsSurface(held, out _, out string error) is T nurbs ? nurbs : Refused(held, error),
-            var type when type == typeof(SubD) => SurfaceBroker.ToSubD(held, out string failure) is T subD ? subD : Refused(held, failure),
-            _ => Garden.IPear(held).Converted<T>(held, Merit.Fair).Map(static pear => pear.Item),
+            var type when type == typeof(Curve) => CurveBroker.ToRhinoCurve(held) is T curve ? curve : Converted(held),
+            var type when type == typeof(NurbsCurve) => Nurbs(held) is T curve ? curve : Converted(held),
+            var type when type == typeof(Brep) || type == typeof(Surface) || type == typeof(NurbsSurface) || type == typeof(SubD) => SurfaceValue(held),
+            _ => Converted(held),
         };
 
     private Func<Option<Solving>, T, Fin<object>> Encode { get; init; } = static (_, value) => value;
@@ -153,8 +143,8 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
         => Carrier.Match(
             Some: carrier => carrier.Fits(parameter),
             None: () => parameter is IParameter<T> || (parameter is Parameter && (typeof(T) == typeof(object)
-                || (parameter.GetType().TryGetIoId(out Guid id) && id == StandardIoId(typeof(T))
-                    && (id != s_genericIoId || TypeDefinition.Declared<T>().IsNone)))));
+                || (parameter.GetType().TryGetIoId(out Guid id) && id == s_standardId
+                    && (id != typeof(GenericParameter).GetIoId() || TypeDefinition.Declared<T>().IsNone)))));
 
     internal override Fin<Option<ITree>> Initial(Port port)
         => port is not Port<T> typed ? Fault.Of(RhinoReason.Mismatched, (port.Key, port.GetType(), typeof(T)))
@@ -165,7 +155,7 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
         => (Source.Map(source => Try.lift<AbstractParameter>(() => source(port)).Run())
             || Carrier.Map(carrier => carrier.Create(port))
             || TypeDefinition.Assistant<T>().Map(assistant => assistant.Parameter(port.Nomen, port.Access)))
-            .IfNone(() => Try.lift(() => ObjectProxies.TryEmit<AbstractParameter>(StandardIoId(typeof(T)))).Run()
+            .IfNone(() => Try.lift(() => ObjectProxies.TryEmit<AbstractParameter>(s_standardId)).Run()
                 .Bind(held => Conversions.Required(held, subject: typeof(T))))
             .Bind(parameter => Try.lift(() => {
                 _ = Conversions.Present(Carrier.IsNone || Source.IsSome, parameter).Iter(held => ParameterLayout.Describe(port, held, created: true));
@@ -173,12 +163,8 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
                     _ = Optional(held as IParameter<T>).Iter(typed => Presets.Iter(preset => typed.Presets.Add(preset)));
                     _ = Optional(port as Port<T>).Bind(static typed => typed.Hint).Iter(hint => ignore(held switch {
                         NumberParameter number => ignore(number.Hint = hint),
-                        IntegerParameter integer => fun(() => {
-                            int lower = int.CreateSaturating(decimal.Floor(hint.Lower));
-                            int upper = int.Max(lower, int.CreateSaturating(decimal.Ceiling(hint.Upper)));
-                            int current = int.Clamp(int.CreateSaturating(decimal.Round(hint.Value, MidpointRounding.ToEven)), lower, upper);
-                            integer.Hint = new UiInteger(current, lower, upper);
-                        })(),
+                        IntegerParameter integer => ignore(integer.Hint = new UiInteger(int.CreateSaturating(decimal.Round(hint.Value, MidpointRounding.ToEven)),
+                            int.CreateSaturating(decimal.Floor(hint.Lower)), int.CreateSaturating(decimal.Ceiling(hint.Upper)))),
                         _ => unit,
                     }));
                 });
@@ -193,19 +179,29 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
             (_, Tree<T> tree) => Some(tree),
             (Access.Item, Pear<T> pear) => Some(Garden.TreeFromPears([pear])),
             (Access.Item, Option<T> option) => option.Map(static item => Garden.TreeFromList([item])),
-            (Access.Twig, Twig<T> twig) => Some(Garden.TreeFromTwigs([twig])),
-            (Access.Twig, IEnumerable<T> items) => Some(Garden.TreeFromList(items)),
-            (Access.Twig, IEnumerable<Option<T>> items) => Some(Garden.TreeFromPears(items.Select(static item => item.Map(Pear<T>.Create).ValueUnsafe()))),
-            (Access.Tree, IEnumerable<Seq<T>> branches) => Some(Garden.TreeFromTwigs(branches.Select(static branch => Garden.TwigFromList(branch)))),
+            (Access.Twig, _) => Branch(value).Map(static twig => Garden.TreeFromTwigs([twig])),
+            (Access.Tree, Seq<Option<object>> rows) => rows.Traverse(static row => row.Match(
+                Some: Branch, None: static () => Some(Garden.TwigEmpty<T>()))).As().Map(static twigs => Garden.TreeFromTwigs(twigs)),
+            (Access.Tree, IEnumerable branches) => toSeq(branches.Cast<object>()).Traverse(static branch => Branch(branch)).As().Map(static twigs => Garden.TreeFromTwigs(twigs)),
             _ => None,
         };
 
-    internal override Fin<object?> Unpacked(object? data)
+    internal static Option<Twig<T>> Branch(object? value)
+        => value switch {
+            Twig<T> twig => Some(twig),
+            IEnumerable<Option<T>> items => Some(Garden.TwigFromPears(items.Select(static item => item.Map(Pear<T>.Create).ValueUnsafe()))),
+            IEnumerable<T> items => Some(Garden.TwigFromList(items)),
+            IEnumerable items when StateShape.Of(items.GetType()) is StateShape.Sequence { Element: StateShape.Maybe maybe } && maybe.Inner.Type == typeof(T)
+                => Some(Garden.TwigFromPears(items.Cast<object?>().Select(item => maybe.Present(item).Map(static value => Garden.Pear((T)value)).ValueUnsafe()))),
+            _ => None,
+        };
+
+    internal override Fin<object?> Unpacked(object? data, Option<Solving> context = default)
         => data switch {
             null => Fin.Succ<object?>(value: null),
-            IPear pear => Decoded(None, pear).Map(static object? (item) => item),
-            ITwig twig => Decoded(None, twig).Map(static object? (items) => items),
-            ITree tree => Decoded(tree).Map(static object? (items) => items),
+            IPear pear => Decoded(context, pear).Map(static object? (item) => item),
+            ITwig twig => Decoded(context, twig).Map(static object? (items) => items),
+            ITree tree => Decoded(tree, context, context.Map(static at => at.Token).IfNone(default(CancellationToken))).Map(static object? (items) => items),
             _ => Fault.Of(RhinoReason.Mismatched, (Item, data.GetType())),
         };
 
@@ -218,27 +214,6 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
 
     // --- [ACCESS]
 
-    internal override Fin<object?> Read(Solving at, int index, Port port, Access? access = null)
-        => (at.Access.AccessIn(index), access ?? port.Access) switch {
-            (Access.Item or Access.Twig, Access.Tree) when port.Shared => Fault.Of(RhinoReason.Mismatched, (port.Key, port.Access)),
-            (Access.Item, var target) when at.Access.GetIPear(index, out IPear pear) && pear is not null =>
-                Decoded(at, pear).Map(object? (value) => target switch {
-                    Access.Item => value,
-                    Access.Twig => Garden.TwigFromOneValue(pear: value),
-                    Access.Tree => Garden.TreeFromPears([value]),
-                }),
-            (Access.Item, Access.Item) when port.HasDefault || port.Requirement is Requirement.MayBeNull or Requirement.MayBeMissing => Fin.Succ<object?>(value: null),
-            (Access.Item, Access.Item) => Fault.Of(RhinoReason.Missing, at.Access.NameIn(index)),
-            (Access.Twig, (Access.Twig or Access.Tree) and var target) when at.Access.GetITwig(index, out ITwig twig) && twig is not null =>
-                Decoded(at, twig)
-                .Map(object? (value) => target is Access.Twig ? value : Garden.TreeFromTwigs<T>([value])),
-            (Access.Item or Access.Twig, Access.Twig) => Garden.TwigEmpty<T>(),
-            (Access.Tree, Access.Tree) when at.Access.GetITree(index, out ITree tree) && tree is not null =>
-                Decoded(tree, at, at.Token).Map(static object? (items) => items),
-            (Access.Item or Access.Twig or Access.Tree, Access.Tree) => Garden.TreeEmpty<T>(),
-            (var actual, var declared) => Fault.Of(RhinoReason.Mismatched, (at.Access.NameIn(index), actual, declared)),
-        };
-
     private Fin<Pear<T>> Decoded(Option<Solving> context, IPear pear)
         => pear is Pear<T> typed && Carrier.IsNone ? typed : Try.lift(() => Decode(context, pear.Item)).Run().Map(item => Garden.Pear(item, pear.Meta));
 
@@ -247,17 +222,57 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
             ? native
             : twig.MapPears((_, pear) => Decoded(context, pear), context.Map(static at => at.Token).IfNone(default(CancellationToken)));
 
-    private static Fin<T> Brokered(object? converted, object held)
-        => converted is T value ? value : Garden.IPear(held).Converted<T>(held, Merit.Fair).Map(static pear => pear.Item);
+    private static NurbsCurve? Nurbs(object held) {
+        Curve? curve = CurveBroker.ToRhinoCurve(held);
+        using Curve? temporary = CurveBroker.IsCurve(held) is CurveType.None or CurveType.Curve ? null : curve;
+        return curve?.ToNurbsCurve();
+    }
 
-    private static Fin<T> Refused(object held, string? reason)
-        => Fault.Of(RhinoReason.Mismatched, (held.GetType(), typeof(T)),
-            inner: Conversions.Present(reason).Map(static message => Error.New(message)));
+    private static Fin<T> SurfaceValue(object held) {
+        GeometryBase? temporary = null;
+        string? failure = null;
+        try {
+            temporary = SourceOf(held);
+            GeometryBase? source = temporary;
+            if (held is not (Guid or BoundingBox or Sphere or Tube or Box or Plane)) temporary = null;
+            GeometryBase? result = source is null ? null : typeof(T) switch {
+                var type when type == typeof(Brep) => SurfaceBroker.ToBrep(source),
+                var type when type == typeof(Surface) => SurfaceBroker.ToSurface(source, out failure),
+                var type when type == typeof(NurbsSurface) => SurfaceBroker.ToNurbsSurface(source, out _, out failure),
+                _ => SurfaceBroker.ToSubD(source, out failure),
+            };
+            if (ReferenceEquals(source, result) || (source is Brep && result is Surface)) temporary = null;
+            return result is T value ? value : held switch {
+                Guid or BoundingBox => Converted(held, failure),
+                Brep or Surface or SubD => typeof(T) == typeof(Brep) ? Converted(held, failure) : Refused(),
+                _ when typeof(T) == typeof(Brep) => Refused(),
+                _ when source is Brep || typeof(T) == typeof(SubD) => Converted(held, failure),
+                _ when typeof(T) == typeof(NurbsSurface) && (source is Surface || ConversionServer.FindConversion(held.GetType(), typeof(Surface)) is not { Derived: true })
+                    => Converted(held, failure),
+                _ => Refused(),
+            };
+        } finally {
+            temporary?.Dispose();
+        }
 
-    internal override Fin<Unit> Write(Solving at, int index, Port port, object? value) {
-        Fin<Unit> Branch(Twig<T> twig) => (Carrier.IsNone ? twig : twig.MapPears((_, pear) => Encoded(at, pear), at.Token))
-            .Map(encoded => at.Write(() => at.Access.SetTwig(index, encoded)));
-        return (port.Access, value) switch {
+        Fin<T> Refused() => Fault.Of(RhinoReason.Mismatched, (held.GetType(), typeof(T)), inner: Optional(failure).Map(static reason => Error.New(reason)));
+
+        static GeometryBase? SourceOf(object data)
+            => SurfaceBroker.CastOrConvert(data, out Surface surface, out Brep brep, out SubD subD) switch {
+                SurfaceLikeType.Surf => surface,
+                SurfaceLikeType.Brep => brep,
+                SurfaceLikeType.SubD => subD,
+                _ => null,
+            };
+    }
+
+    private static Fin<T> Converted(object held, string? failure = null)
+        => ConversionServer.Convert(held, out T result, out Merit merit, out string explanation) && result is not null && merit <= Merit.Fair
+            ? result : Fault.Of(RhinoReason.Mismatched, (held, held.GetType(), Target: typeof(T), merit),
+                inner: Optional(failure ?? explanation).Map(static reason => Error.New(reason)));
+
+    internal override Fin<Unit> Write(Solving at, int index, Port port, object? value)
+        => (port.Access, value) switch {
             (_, null) => unit,
             (var access, _) when at.Access.AccessOut(index) != access => Fault.Of(RhinoReason.Mismatched, (port.Key, access, at.Access.AccessOut(index))),
             (Access.Item, Pear<T> pear) => Carrier.IsNone
@@ -266,13 +281,12 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
             (Access.Item, T item) => Carrier.IsNone
                 ? at.Write(() => at.Access.SetItem(index, item))
                 : Encode(at, item).Map(encoded => at.Write(() => at.Access.SetItem(index, encoded))),
-            (Access.Twig, Twig<T> twig) => Branch(twig),
-            (Access.Twig, IEnumerable<Option<T>> items) => Branch(Garden.TwigFromPears(items.Select(static item => item.Map(Pear<T>.Create).ValueUnsafe()))),
-            (Access.Twig, IEnumerable<T> items) => Branch(Garden.TwigFromList(items)),
+            (Access.Twig, _) => Branch(value).ToFin(Fault.Of(RhinoReason.Mismatched, (port.Key, value.GetType(), typeof(T))))
+                .Bind(twig => Carrier.IsNone ? twig : twig.MapPears((_, pear) => Encoded(at, pear), at.Token))
+                .Map(encoded => at.Write(() => at.Access.SetTwig(index, encoded))),
             (Access.Tree, Tree<T> tree) => Encoded(tree, at, at.Token).Map(items => at.Written(index, items)),
             (_, var other) => Fault.Of(RhinoReason.Mismatched, (port.Key, other.GetType(), typeof(T))),
         };
-    }
 
     private Fin<IPear> Encoded(Option<Solving> context, IPear pear)
         => Try.lift(() => Encode(context, (T)pear.Item)).Run().Map(value => Garden.IPear(value, pear.Meta));

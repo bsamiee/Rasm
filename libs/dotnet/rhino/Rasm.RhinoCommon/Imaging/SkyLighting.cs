@@ -15,6 +15,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Events;
+using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Lighting;
@@ -155,11 +156,10 @@ public static class SkyLighting {
                          from saved in unless(IO.lift(() => File.Exists(path.To())), new PictureFile.Raster(around, ImageFormat.Radiance, OutputDepth.Float16).Save(path.To(), FileMetadata.Empty)).As()
                          select path).OffMainThread
            from swept in when(white.IsNone, MaterialTexture.Trim(file.Folder, [ImageFormat.Radiance.Extension], [file])).As()
-           select (file, Strength(gain * shine.Lamps.Head.Map(static lamp => Luminous(Falling(lamp))).IfNone(0f), moment.Sun, gamma), shown);
+           select (file, Strength(gain * shine.Lamps.Head.Map(static lamp => Luminous(lamp.Irradiance)).IfNone(0f), moment.Sun, gamma), shown);
 
     private static double Strength(float falling, Color color, float gamma) {
-        Color4f light = Color4f.ApplyGamma(new Color4f(color), gamma);
-        float whole = Facing * Luminous(new Vector3(light.R, light.G, light.B));
+        float whole = Facing * Luminous(MaterialSampling.Linear(new Color4f(color), gamma));
         return whole > 0f ? falling / whole : 0d;
     }
 
@@ -173,14 +173,12 @@ public static class SkyLighting {
                from picture in IO.lift(seen.Panorama(context))
                from around in renderer.Rendered(picture)
                from lamps in seen.Lamps(renderer, context)
-               let level = lamps.Tail.Fold(Level(around), static (sum, lamp) => sum + float.Max(Vector3.Normalize(lamp.Direction).Z, 0f) * Luminous(Falling(lamp)))
-               let shine = new Shine(around, lamps, float.Max(level, lamps.Head.Map(static lamp => Luminous(Falling(lamp))).IfNone(0f)))
+               let level = lamps.Tail.Fold(Level(around), static (sum, lamp) => sum + float.Max(Vector3.Normalize(lamp.Direction).Z, 0f) * Luminous(lamp.Irradiance))
+               let shine = new Shine(around, lamps, float.Max(level, lamps.Head.Map(static lamp => Luminous(lamp.Irradiance)).IfNone(0f)))
                from kept in IO.lift(() => s_drawn.AddOrUpdate((sky, drift, height), shine))
                select shine).Bracket().OffMainThread;
 
     private static float Luminous(Vector3 color) => Vector3.Dot(Gamut.StandardRgb.Luminance, color);
-
-    private static Vector3 Falling(EffectLamp.Distant lamp) => float.Pi * float.Pow(float.Sin((float)lamp.Radius.Radians), 2f) * lamp.Radiance;
 
     private static float Level(PixelFrame around) {
         (int across, int down) = (around.Size.Width, around.Size.Height);
@@ -199,7 +197,7 @@ public static class SkyLighting {
         float sense = float.CopySign(1f, float.Ieee754Remainder(Share(Vector3d.YAxis) - start, 1f));
         Seq<(Vector3 Toward, Vector3 Light, float Radius)> discs = shine.Lamps.Tail.Filter(static lamp => lamp.Radiance != Vector3.Zero).Map(lamp => {
             float radius = float.Max((float)lamp.Radius.Radians, 1.5f * pixel);
-            return (Vector3.Normalize(lamp.Direction), Falling(lamp) / (float.Pi * float.Pow(float.Sin(radius), 2f)), radius);
+            return (Vector3.Normalize(lamp.Direction), lamp.Irradiance / (float.Pi * float.Pow(float.Sin(radius), 2f)), radius);
         }).Strict();
         return around.Sampled(new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.LinearSrgb), at => {
             (int row, int column) = int.DivRem(at, across);

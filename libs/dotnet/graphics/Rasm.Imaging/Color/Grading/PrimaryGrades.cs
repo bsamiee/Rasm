@@ -20,7 +20,7 @@ public sealed record GradingRgbm(float Red, float Green, float Blue, float Maste
 
     internal Vector3 Sum => new Vector3(Red, Green, Blue) + new Vector3(Master);
 
-    internal Vector3 Product(float lowerBound = float.NegativeInfinity) => Vector3.Max(new(Red, Green, Blue), new(lowerBound)) * float.Max(Master, lowerBound);
+    public Vector3 Product(float lowerBound = float.NegativeInfinity) => Vector3.Max(new(Red, Green, Blue), new(lowerBound)) * float.Max(Master, lowerBound);
 
     internal static Seq<DomainRule<T>> Within<T>(Scale scale, params Seq<Expression<Func<T, GradingRgbm>>> members) where T : notnull
         => members.Bind(member => DomainRule.Each(

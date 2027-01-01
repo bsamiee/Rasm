@@ -13,6 +13,8 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
     Seq<EffectUniform> uniforms, HashMap<string, Paint> paints, HashMap<string, SKRuntimeEffectChild> native) where T : SKObject {
     internal delegate SKRuntimeEffect? Compile(string sksl, out string errors);
 
+    private static readonly Func<(Compile Compile, string Source), Fin<SKRuntimeEffect>> s_programs = memo(static Fin<SKRuntimeEffect> ((Compile Compile, string Source) shader)
+        => shader.Compile(shader.Source, out string errors) is SKRuntimeEffect compiled ? compiled : Fault.Of(SkiaReason.Refused, errors));
     private static readonly PaintTarget s_probe = new(SKRect.Create(1f, 1f), static _ => new SKColorF(), static _ => 0f, static _ => None);
     private static readonly SKPoint s_away = new(float.PositiveInfinity, float.PositiveInfinity);
 
@@ -31,15 +33,13 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
     internal static Fin<RuntimeEffect<T>> Validated(Compile compile, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, SKMatrix, T?> build,
         string sksl, HashMap<string, ColorValue> colors, HashMap<string, LengthProperty> lengths, HashMap<string, Paint> children,
         HashMap<string, Func<SKRuntimeEffectUniform>> uniforms, HashMap<string, SKRuntimeEffectChild> nativeChildren)
-        => compile(sksl, out string errors) is SKRuntimeEffect program
-            ? new RuntimeEffect<T>(program, build, [
+        => s_programs((compile, sksl)).Bind(program => new RuntimeEffect<T>(program, build, [
                 .. s_platform.Filter(uniform => program.Uniforms.Contains(uniform.Name, StringComparer.Ordinal)),
-                .. colors.AsIterable().Map(static pair => new EffectUniform(pair.Key, target => target.Resolve(pair.Value) is { IsSome: true } color
-                    ? color.IfNone(default(SKColorF)) : SKRuntimeEffectUniform.Empty)),
+                .. colors.AsIterable().Map(static pair => new EffectUniform(pair.Key, target => target.Resolve(pair.Value).ToNullable() is SKColorF color
+                    ? color : SKRuntimeEffectUniform.Empty)),
                 .. lengths.AsIterable().Map(static pair => new EffectUniform(pair.Key, target => target.Length(pair.Value))),
                 .. uniforms.AsIterable().Map(static pair => new EffectUniform(pair.Key, _ => pair.Value(), new() { Timed = true })),
-            ], children, nativeChildren).Checked()
-            : Fault.Of(SkiaReason.Refused, errors);
+            ], children, nativeChildren).Checked());
 
     internal Option<T> Bound(Option<PaintTarget> target, SKMatrix local) {
         if (!native.Values.All(static child => child.Value is { Handle: not 0 }) || !local.TryInvert(out SKMatrix inverse))
@@ -58,8 +58,10 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
 
         bool Written(EffectUniform uniform) {
             SKRuntimeEffectUniform read = uniform.Read(shown);
+            if (read.IsEmpty)
+                return false;
             values[uniform.Name] = read;
-            return !read.IsEmpty;
+            return true;
         }
 
         bool Attached(string name, SKShader shader)
@@ -78,12 +80,11 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
             .Bind(_ => Try.lift(() => Bound(None, SKMatrix.Identity).Exists(static sample => sample.Using(static _ => true))).Run()
                 .MapFail(error => Fault.Of(SkiaReason.Refused, values + children, inner: error))
                 .Bind(bound => Fault.Unless(bound, SkiaReason.Refused, children)))
-            .Map(_ => this)
-            .MapFail(refused => program.Using(_ => refused));
+            .Map(_ => this);
     }
 
     private static Fin<Unit> Bindings(IReadOnlyList<string> expected, Seq<string> supplied) {
-        Seq<string> absent = toSeq(expected.Except(supplied, StringComparer.Ordinal).Concat(supplied.Except(expected, StringComparer.Ordinal))).Strict();
+        Seq<string> absent = toHashSet(expected).SymmetricExcept(toHashSet(supplied)).ToSeq();
         Seq<string> repeated = toSeq(supplied.CountBy(static name => name, StringComparer.Ordinal)
             .Where(static count => count.Value > 1).Select(static count => count.Key)).Strict();
         return (Fault.Unless(absent.IsEmpty, SkiaReason.Missing, absent), Fault.Unless(repeated.IsEmpty, SkiaReason.Refused, repeated))

@@ -20,8 +20,6 @@
 #include "rhino_host/library_session.hxx"
 #include "testing/string_makers.hxx"
 
-#include "geometry.hxx"
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A creased SubD box preserves its face identities through patch conversion and editing", "[modeling][subd]") {
@@ -30,27 +28,22 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
     ON_SubD subd;
     REQUIRE(ON_SubD::CreateSubDBox(corners.data(), ON_SubDEdgeTag::Crease, 1U, 1U, 1U, &subd) != nullptr);
     SECTION("Every planar side has a NURBS patch with a matching face address") {
-        struct Patches {
-            std::vector<unsigned> faces{};
-            std::vector<std::unique_ptr<ON_Geometry>> surfaces{};
-
-            auto take(const rhino_subd_patch_region& region, std::unique_ptr<ON_Geometry> surface) -> void {
-                faces.push_back(region.face.component);
-                surfaces.push_back(std::move(surface));
-            }
+        std::vector<unsigned> addresses;
+        std::vector<std::unique_ptr<ON_Geometry>> surfaces;
+        auto take = [&](const rhino_subd_patch_region& region, std::unique_ptr<ON_Geometry> surface) {
+            addresses.push_back(region.face.component);
+            surfaces.push_back(std::move(surface));
         };
-
-        Patches patches;
-        const auto receiver = test::taking_geometry<rhino_subd_patch_region>(patches);
+        const auto receiver = test::taking_geometry<rhino_subd_patch_region>(take);
         REQUIRE(rhino_subd_patches_read(&subd, static_cast<std::uint8_t>(ON_SubD::NurbsSurfaceType::Large), receiver) == rhino_status_done);
-        CHECK(patches.surfaces.size() == patches.faces.size());
-        const auto faces = patches.faces | std::ranges::to<std::set>();
+        CHECK(surfaces.size() == addresses.size());
+        const auto faces = addresses | std::ranges::to<std::set>();
         CHECK(faces.size() == subd.FaceCount());
         std::ranges::for_each(faces, [&subd](unsigned id) {
             CAPTURE(id);
             CHECK(subd.FaceFromId(id) != nullptr);
         });
-        std::ranges::for_each(patches.surfaces, [](const std::unique_ptr<ON_Geometry>& surface) static {
+        std::ranges::for_each(surfaces, [](const std::unique_ptr<ON_Geometry>& surface) static {
             const auto* const nurbs = ON_NurbsSurface::Cast(surface.get());
             REQUIRE(nurbs != nullptr);
             CHECK(nurbs->IsValid());

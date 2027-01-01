@@ -10,6 +10,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
+using SuperLinq;
 
 namespace Rasm.Metal;
 
@@ -50,53 +51,54 @@ internal sealed record DrawnLines(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ModelDrawing {
-    private const int Sights = 3;
-
     extension(Model model) {
         public IO<VectorDrawing> Drawn(MetalRenderer renderer, Camera camera, ModelLines lines)
             => (from sectioned in IO.lift(Models.Sectioned(model.Section))
                 from rows in use(IO.lift(() => ModelRows.Of(renderer, model)))
                 from topology in IO.lift(rows.Topology)
                 from levels in IO.lift(() => Levels(model, camera, lines))
-                let view = model.Seen(camera)
+                let pens = Indexed(lines.Pens)
                 from found in topology.Total is (0u, 0u, _) ? IO.pure(new DrawnLines(default, default, default, default))
-                    : Found(renderer, room => Run(view, rows, topology.Rows, Settings(model, camera, lines, topology.Total, room), lines, levels, room), LineRoom.Of(topology.Total.Edges))
-                select (VectorDrawing)Shown(found, lines, camera)).Bracket();
+                    : Found(renderer, model.Seen(camera), rows, topology.Rows, new viewport_lines {
+                        section = Models.Cut(model, camera), bodies = (uint)model.Bodies.Count, edges = topology.Total.Edges, triangles = topology.Total.Triangles, vertices = topology.Total.Vertices,
+                        pens = (uint)pens.Rows.Length, levels = (uint)levels.Count, crease = (float)lines.Crease.Radians, spacing = lines.Spacing, bias = lines.Bias, steadied = (uint)lines.Steadied,
+                        margin = 2f + (float)pens.Inks.Map(static ink => (ink.Stroke.Width / VectorDrawing.UserUnit).ToDouble()).Max(0d),
+                    }, pens.Rows, [.. levels])
+                select (VectorDrawing)Shown(found, pens.Inks, camera)).Bracket();
     }
 
     // --- [FINDING]
 
-    private static IO<DrawnLines> Found(MetalRenderer renderer, Func<LineRoom, KernelRun> run, LineRoom room)
-        => renderer.Measured(Read(run(room))).Bind(read => room.Wider(read.Counts).Match(
-            Some: wider => wider == room ? IO.fail<DrawnLines>(Fault.Of(MetalReason.OutOfMemory, room)) : Found(renderer, run, wider), None: () => IO.pure(read)));
-
-    private static Reading<DrawnLines> Read(KernelRun run)
-        => (run.Rows(0).Read<viewport_line_counts>(), run.Rows(1).Read<vector_ribbon>(), run.Rows(2).Read<vector_ribbon_path>(), run.Rows(3).Read<vector_joint>())
-            .Apply(static (counts, ribbons, paths, joints) => new DrawnLines(counts.Span[0], ribbons, paths, joints)).As();
-
-    private static unsafe KernelRun Run(
-        ViewSurface view, ModelRows rows, viewport_topology[] topology, viewport_lines settings, ModelLines lines, Seq<viewport_level> levels, LineRoom room)
-        => (PlannedOperation.Of(nameof(Planners.viewport_drawing_plan), pins => new viewport_drawing {
-            lines = settings with { levels = (uint)levels.Count }, pens = pins.Of<viewport_pen>(lines.Pens.Map(Pen).ToArray()), levels = pins.Of<viewport_level>(levels.ToArray()),
-        }, Seq(viewport_drawing_role.counts, viewport_drawing_role.ribbons, viewport_drawing_role.paths, viewport_drawing_role.joints), [
-            .. Surfaces.Seen<viewport_drawing_role>(view with { Normals = None }), (viewport_drawing_role.bodies, new PlannedSource(KernelRows.Of(rows.Bodies))),
+    private static unsafe IO<DrawnLines> Found(
+        MetalRenderer renderer, ViewSurface view, ModelRows rows, viewport_topology[] topology, viewport_lines settings, viewport_pen[] pens, viewport_level[] levels) {
+        Seq<(viewport_drawing_role Role, PlannedSource Source)> sources = [
+            .. Surfaces.Seen<viewport_drawing_role>(view with { Normals = None }), (viewport_drawing_role.bodies, rows.Source),
             (viewport_drawing_role.topologies, new PlannedSource(KernelRows.Of(topology))),
-        ]) with { Reached = rows.Reached }).Run(view.Camera.Lens.Extent, None, KernelOutput.Rows.Of<viewport_line_counts>(1), KernelOutput.Rows.Of<vector_ribbon>(room.Ribbons),
-            KernelOutput.Rows.Of<vector_ribbon_path>(room.Segments), KernelOutput.Rows.Of<vector_joint>(room.Joints));
+        ];
+        return Draw(LineRoom.Of(settings.edges));
 
-    private static viewport_lines Settings(Model model, Camera camera, ModelLines lines, (uint Edges, uint Triangles, uint Vertices) total, LineRoom room)
-        => new() {
-            section = Models.Cut(model, camera), bodies = (uint)model.Bodies.Count, edges = total.Edges, triangles = total.Triangles, vertices = total.Vertices, pens = (uint)lines.Pens.Count,
-            segments = (uint)room.Segments, samples = (uint)room.Samples, joints = (uint)room.Joints, ribbons = (uint)room.Ribbons, crease = (float)lines.Crease.Radians, spacing = lines.Spacing,
-            margin = 2f + (float)lines.Pens.Bind(static pen => Seq(pen.Visible, pen.Hidden, pen.Within).Somes()).Map(static stroke => (stroke.Width / VectorDrawing.UserUnit).ToDouble()).Max(0d),
-            bias = lines.Bias, steadied = (uint)lines.Steadied,
-        };
+        IO<DrawnLines> Draw(LineRoom room) {
+            KernelRun run = (PlannedOperation.Of(nameof(Planners.viewport_drawing_plan), pins => new viewport_drawing {
+                lines = settings with { segments = (uint)room.Segments, samples = (uint)room.Samples, joints = (uint)room.Joints, ribbons = (uint)room.Ribbons },
+                pens = pins.Of<viewport_pen>(pens), levels = pins.Of<viewport_level>(levels),
+            }, Seq(viewport_drawing_role.counts, viewport_drawing_role.ribbons, viewport_drawing_role.paths, viewport_drawing_role.joints), sources) with { Reached = rows.Reached })
+                .Run(view.Camera.Lens.Extent, None, KernelOutput.Rows.Of<viewport_line_counts>(1), KernelOutput.Rows.Of<vector_ribbon>(room.Ribbons),
+                    KernelOutput.Rows.Of<vector_ribbon_path>(room.Segments), KernelOutput.Rows.Of<vector_joint>(room.Joints));
+            Reading<DrawnLines> reading = (run.Rows(0).Read<viewport_line_counts>(), run.Rows(1).Read<vector_ribbon>(), run.Rows(2).Read<vector_ribbon_path>(), run.Rows(3).Read<vector_joint>())
+                .Apply(static (counts, ribbons, paths, joints) => new DrawnLines(counts.Span[0], ribbons, paths, joints)).As();
+            return renderer.Measured(reading).Bind(read => room.Wider(read.Counts).Match(
+                Some: wider => wider == room ? IO.fail<DrawnLines>(Fault.Of(MetalReason.OutOfMemory, room)) : Draw(wider), None: () => IO.pure(read)));
+        }
+    }
 
-    private static viewport_pen Pen(ModelPen pen, int place) {
-        return new() { kinds = (viewport_line_flags)pen.Kinds, visible = Row(pen.Visible, 0), hidden = Row(pen.Hidden, 1), within = Row(pen.Within, 2) };
+    private static (viewport_pen[] Rows, Seq<(uint Row, VectorStroke Stroke)> Inks) Indexed(Seq<ModelPen> pens) {
+        Seq<Option<VectorStroke>> strokes = (pens.Map(static pen => pen.Visible) + pens.Map(static pen => pen.Within) + pens.Map(static pen => pen.Hidden)).Strict();
+        return (pens.Map((pen, index) => new viewport_pen {
+            kinds = (viewport_line_flags)pen.Kinds, visible = Row(index), within = Row(pens.Count + index), hidden = Row(2 * pens.Count + index),
+        }).ToArray(), strokes.Map(static (stroke, index) => stroke.Map(ink => ((uint)index, ink))).Somes().Rev().Strict());
 
-        viewport_pen_stroke Row(Option<VectorStroke> stroke, int sight)
-            => new() { stroke = stroke.Map(_ => (uint)(Sights * place + sight)).IfNone(NativeMethods.viewport_none), beneath = NativeMethods.viewport_none, beneath_paint = NativeMethods.viewport_none };
+        viewport_pen_stroke Row(int index)
+            => new() { stroke = strokes[index].IsSome ? (uint)index : NativeMethods.viewport_none, beneath = NativeMethods.viewport_none, beneath_paint = NativeMethods.viewport_none };
     }
 
     // --- [LEVELS]
@@ -108,9 +110,7 @@ public static class ModelDrawing {
             ? toSeq(Range(1, model.Section.Map(static section => section.Planes.Count).IfNone(0))).Map(plane => single with { field = viewport_field.distance, kind = viewport_line_flags.cut, cut = (uint)plane }) : [];
         Seq<viewport_level> contours = kinds.HasFlag(ModelLineKinds.Contour) ? [single with { field = viewport_field.facing, kind = viewport_line_flags.contour }] : [];
         return lines.Levels.Traverse(level => level switch {
-            ModelLevel.Height height => Repeated(
-                single with { field = viewport_field.distance, kind = viewport_line_flags.level, plane = Surfaces.Placed(height.Plane, model.Place), material = height.Material.IfNone(single.material) },
-                Span(model, Surfaces.Placed(height.Plane, model.Place)), height.Interval.Map(static rise => (double)rise.Meters), alone: 0f),
+            ModelLevel.Height height => Heights(height, Surfaces.Placed(height.Plane, model.Place)),
             ModelLevel.Value value => Repeated(single with { field = viewport_field.attribute, kind = viewport_line_flags.level }, value.Range, value.Interval.Map(static step => (double)step), value.Range.Low),
             ModelLevel.Shade shade => shade.Lamp.From(camera).ToFin(Fault.Of(ImagingReason.Missing, shade.Lamp)).Map(lamp => Seq(single with {
                 field = viewport_field.light,
@@ -118,6 +118,15 @@ public static class ModelDrawing {
                 light = lamp.W > 0f ? lamp : new Vector4(Vector3.Normalize(lamp.AsVector3()), 0f),
             })),
         }).As().Map(stated => (cuts + contours + stated.Flatten()).Strict());
+
+        Seq<viewport_level> Heights(ModelLevel.Height height, viewport_plane plane)
+            => Repeated(single with { field = viewport_field.distance, kind = viewport_line_flags.level, plane = plane, material = height.Material.IfNone(single.material) },
+                model.Bounds.Map(bounds => {
+                    Vector3 normal = Vector3.Cross(plane.across, plane.up);
+                    float middle = Vector3.Dot(Vector3.Lerp(bounds.Least, bounds.Most, 0.5f) - plane.origin, normal);
+                    float half = Vector3.Dot(0.5f * (bounds.Most - bounds.Least), Vector3.Abs(normal));
+                    return new LevelRange(middle - half, middle + half);
+                }).IfNone(static () => new LevelRange(0f, 0f)), height.Interval.Map(static rise => (double)rise.Meters), alone: 0f);
     }
 
     private static Seq<viewport_level> Repeated(viewport_level level, LevelRange range, Option<double> interval, float alone)
@@ -134,31 +143,20 @@ public static class ModelDrawing {
             },
             None: () => [level with { first = alone }]);
 
-    private static LevelRange Span(Model model, viewport_plane plane)
-        => model.Bounds.Map(bounds => {
-            Vector3 normal = Vector3.Cross(plane.across, plane.up);
-            float middle = Vector3.Dot(Vector3.Lerp(bounds.Least, bounds.Most, 0.5f) - plane.origin, normal);
-            float half = Vector3.Dot(0.5f * (bounds.Most - bounds.Least), Vector3.Abs(normal));
-            return new LevelRange(middle - half, middle + half);
-        }).IfNone(static () => new LevelRange(0f, 0f));
-
     // --- [DRAWING]
 
-    private static VectorDrawing.Group Shown(DrawnLines found, ModelLines lines, Camera camera) {
+    private static VectorDrawing.Group Shown(DrawnLines found, Seq<(uint Row, VectorStroke Stroke)> inks, Camera camera) {
         (Func<Vector3, Complex> at, UnitsNet.Length unit) = Sheet(camera);
         ILookup<uint, vector_ribbon> strokes = MemoryMarshal.ToEnumerable(found.Ribbons).Take((int)found.Counts.drawn).ToLookup(static ribbon => ribbon.stroke);
-        Seq<(Func<ModelPen, Option<VectorStroke>> Stroke, int Row)> sights = [(static pen => pen.Hidden, 1), (static pen => pen.Within, 2), (static pen => pen.Visible, 0)];
-        Seq<VectorDrawing> shapes = (from sight in sights
-                                     from pen in lines.Pens.Map(static (pen, place) => (Pen: pen, Place: place)).Rev()
-                                     from stroke in sight.Stroke(pen.Pen).ToSeq()
-                                     from part in toSeq(strokes[(uint)(Sights * pen.Place + sight.Row)].GroupBy(static ribbon => ribbon.identity))
-                                     select (VectorDrawing)new VectorDrawing.Shape(new VectorPath(toSeq(part).Choose(ribbon => Path(found.Line(ribbon))).Strict()), new VectorInk(stroke)) {
+        Seq<VectorDrawing> shapes = (from ink in inks
+                                     from part in toSeq(strokes[ink.Row].GroupBy(static ribbon => ribbon.identity))
+                                     select (VectorDrawing)new VectorDrawing.Shape(new VectorPath(toSeq(part).Choose(ribbon => Path(found.Line(ribbon))).Strict()), new VectorInk(ink.Stroke)) {
                                          Number = Some(part.Key),
                                      }).Strict();
         return new VectorDrawing.Group(shapes) { Unit = Some(unit) };
 
         Option<VectorSubpath> Path((Seq<Vector3> Places, bool Closed) line) {
-            Seq<Complex> places = line.Places.Map(at).Fold(Seq<Complex>(), static (held, place) => held.Last == Some(place) ? held : held.Add(place));
+            Seq<Complex> places = toSeq(line.Places.Map(at).DistinctUntilChanged()).Strict();
             return places.Count > 1 ? Some(new VectorSubpath(places[0], places.Tail.Map(static place => (VectorSegment)new VectorSegment.Line(place)).Strict(), line.Closed)) : None;
         }
     }

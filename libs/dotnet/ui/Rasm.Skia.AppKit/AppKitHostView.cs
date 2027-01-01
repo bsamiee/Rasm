@@ -19,6 +19,7 @@ internal sealed class AppKitHostView : NSView {
     private readonly Option<AppKitPaneHost> _host;
     private readonly NSView _content = new();
     private readonly NSGlassEffectContainerView _merged = new() { AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable };
+    private Seq<AppKitPaneView> _front;
     private Option<CADisplayLink> _link;
     private Option<IDisposable> _watched;
 
@@ -40,10 +41,11 @@ internal sealed class AppKitHostView : NSView {
 
     public override bool IsFlipped => true;
 
-    internal Unit Stack(Seq<AppKitPaneView> panes) {
+    internal void Stack(Seq<AppKitPaneView> panes) {
         Seq<NSView> views = panes.Bind(static pane => pane.Glass.Add(pane)).Strict();
         if (!_content.Subviews.SequenceEqual(views)) _content.Subviews = [.. views];
-        return ignore(_merged.Spacing = panes.Map(static pane => pane.Spacing).Max(0f));
+        _front = panes.Rev().Strict();
+        _merged.Spacing = panes.Map(static pane => pane.Spacing).Max(0f);
     }
 
     // --- [PACING]
@@ -53,24 +55,24 @@ internal sealed class AppKitHostView : NSView {
     internal void Scheduled(bool running) => _link.Iter(link => link.Paused = !running || Phase == StagePhase.Hidden);
 
     [Export(nameof(Ticked) + ":")]
-    public void Ticked(CADisplayLink link) => _host.Iter(host => host.Ticked(this, link.TargetTimestamp));
+    public void Ticked(CADisplayLink link) => _host.Filter(_ => _link == Some(link)).Iter(host => host.Ticked(this, link.TargetTimestamp));
 
     public override void ViewDidMoveToWindow() {
         base.ViewDidMoveToWindow();
         Detached();
-        Option<NSWindow> windowed = Optional(Window);
-        _watched = windowed.Map(window => Seq<(Action Update, Seq<NSString> Notifications)>(
+        _watched = Optional(Window).Map(window => Seq<(Action Update, Seq<NSString> Notifications)>(
                 (Appeared, [NSWindow.DidChangeScreenNotification, NSWindow.DidChangeScreenProfileNotification, NSWindow.DidChangeBackingPropertiesNotification]),
                 (Moved, [NSWindow.DidBecomeKeyNotification, NSWindow.DidResignKeyNotification,
                     NSWindow.DidMiniaturizeNotification, NSWindow.DidDeminiaturizeNotification, NSWindow.DidEndLiveResizeNotification, s_occluded]))
-            .Bind(row => row.Notifications.Map(name => AppKitAppearance.Observing(name, _ => row.Update(), window)))
-            .Traverse(static watching => watching).As().Retained.Run());
-        _link = windowed.Map(_ => {
-            CADisplayLink link = GetDisplayLink(this, new Selector(nameof(Ticked) + ":"));
-            link.Paused = true;
-            link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
-            return link;
-        });
+            .Bind(row => row.Notifications.Map(name => (Name: name, row.Update)))
+            .Traverse(row => AppKitAppearance.Observing(row.Name, _ => row.Update(), window)).As()
+            .Bind(_ => use(() => GetDisplayLink(this, new Selector(nameof(Ticked) + ":")), static link => {
+                using (link) link.Invalidate();
+            })).Map(link => {
+                link.Paused = true;
+                link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
+                return _link = link;
+            }).Retained.Run());
         Appeared();
     }
 
@@ -123,7 +125,7 @@ internal sealed class AppKitHostView : NSView {
         Touches needed = NSApplication.SharedApplication.CurrentEvent?.Needed ?? Touches.None;
         CGPoint local = _content.ConvertPointFromView(aPoint, Superview);
         return _content.Bounds.Contains(local)
-            ? _content.Subviews.Reverse().OfType<AppKitPaneView>().Select(pane => pane.Hit(_content, local, needed)).FirstOrDefault(static found => found is not null)
+            ? _front.Choose(pane => Optional(pane.Hit(_content, local, needed))).Head.ValueUnsafe()
             : null;
     }
 
@@ -132,17 +134,18 @@ internal sealed class AppKitHostView : NSView {
     // --- [CLEANUP]
 
     private void Detached() {
-        _watched.Iter(static held => held.Dispose());
-        _link.Iter(static held => {
-            held.Paused = true;
-            held.Invalidate();
-            held.Dispose();
-        });
+        Option<IDisposable> watched = _watched;
         (_watched, _link) = (None, None);
+        watched.Iter(static held => held.Dispose());
     }
 
     protected override void Dispose(bool disposing) {
-        if (disposing) Detached();
-        base.Dispose(disposing);
+        try {
+            if (!disposing) return;
+            _front = [];
+            _ = Seq(IO.lift(Detached), IO.lift(() => { _merged.ContentView = null; }), IO.lift(_content.Dispose), IO.lift(_merged.Dispose)).RunEvery().Run();
+        } finally {
+            base.Dispose(disposing);
+        }
     }
 }

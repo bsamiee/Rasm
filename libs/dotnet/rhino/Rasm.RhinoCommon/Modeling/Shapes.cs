@@ -39,7 +39,17 @@ public abstract record Shapes : IDisposable {
             from result in steps.FoldM(initial, (prior, step) => Scopes.Replace(current, Scopes.Captured(apply(prior, step).Scoped(Some(scope)), replaced)))
             select result).BracketFail();
 
-    private protected Option<Seq<IDisposable>> Claim(bool disposing = true)
+    internal static Unit Released<T>(IEnumerable<IDisposable> owned, Fin<T> result) where T : IDisposable
+        => Calls.Disposed(toSeq(owned.Except<IDisposable>(result.Match(
+            Succ: static made => made is Shapes shapes ? shapes.Owned : [made], Fail: static _ => []), ReferenceEqualityComparer.Instance)));
+
+    internal Fin<T> Transferred<T>(string operation, Func<Fin<T>> next) where T : IDisposable
+        => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, operation)).Bind(owned => {
+            Fin<T> result = Try.lift(next).Run();
+            return Released(owned.AsEnumerable(), result).Return(result);
+        });
+
+    private Option<Seq<IDisposable>> Claim(bool disposing = true)
         => disposing && Interlocked.Exchange(ref _released.Value, 1) is 0 ? Some(toSeq(Owned)) : None;
 
     public void Dispose() {
@@ -56,19 +66,12 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
     public bool HasSources => Sources.Count == Values.Count;
     public override Seq<GeometryBase> Geometry => [.. Values];
 
-    public IO<T> Only => IO.lift(() => Claim().Match<Fin<T>>(
-        Some: owned => (Complete, Values) switch {
-            (Fin<Unit>.Fail { Error: var error }, _) => Calls.Disposed(owned).Return(error),
-            (_, [T only]) => Calls.Disposed(owned.Filter(piece => !ReferenceEquals(piece, only))).Return(only),
-            _ => Calls.Disposed(owned).Return(Fault.Of(RhinoReason.Mismatched, Values.Count)),
-        },
-        None: static () => Fault.Of(RhinoReason.Unavailable, nameof(Only))));
+    public IO<T> Only => IO.lift(() => Transferred(nameof(Only), () => Complete.Bind<T>(_ =>
+        Values is [T only] ? only : Fault.Of(RhinoReason.Mismatched, Values.Count))));
 
     public IO<Shapes<TPiece>> Cast<TPiece>() where TPiece : GeometryBase
-        => IO.lift(() => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Cast))).Bind(owned => Shapes<TPiece>.Typed([.. Values])
-            .Map(pieces => Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(pieces.AsEnumerable(), ReferenceEqualityComparer.Instance)))
-                .Return(new Shapes<TPiece>(pieces) { Sources = Sources, Findings = Findings, Refused = Refused }))
-            .MapFail(error => Calls.Disposed(owned).Return(error))));
+        => IO.lift(() => Transferred(nameof(Cast), () => Shapes<TPiece>.Typed([.. Values])
+            .Map(pieces => new Shapes<TPiece>(pieces) { Sources = Sources, Findings = Findings, Refused = Refused })));
 
     internal Seq<Finding> Unused(int inputs)
         => !HasSources ? [] : toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten())).Strict() switch {
@@ -76,8 +79,8 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
             var unused => [new Finding.Unused(unused)],
         };
 
-    internal static TShapes Sourced<TShapes>(Seq<Seq<T>> pieces, Func<Seq<T>, TShapes> shaped) where TShapes : Shapes<T>
-        => shaped(pieces.Flatten().Strict()) with { Sources = pieces.Map(static (made, subject) => made.Map(_ => Seq(subject))).Flatten().Strict() };
+    internal static Shapes<T> Sourced(Seq<Seq<T>> pieces)
+        => new(pieces.Flatten().Strict()) { Sources = pieces.Map(static (made, subject) => made.Map(_ => Seq(subject))).Flatten().Strict() };
 
     internal static Shapes<T> Corresponding(Seq<T> pieces) => new(pieces) { Sources = pieces.Map(static (_, index) => Seq(index)).Strict() };
 
@@ -136,6 +139,7 @@ public sealed record Batch<TShapes> : Shapes where TShapes : Shapes {
 public closed record Finding {
     public sealed record Deviation(double Distance) : Finding {
         public Option<Line> Between { get; init; }
+        public Option<(double Source, double Fitted)> Parameters { get; init; }
     }
 
     public sealed record Smoothness(Brep.VariationalPatchResult Result) : Finding;

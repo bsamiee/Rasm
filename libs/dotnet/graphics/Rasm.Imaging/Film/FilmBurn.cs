@@ -36,19 +36,16 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
         => from bound in PixelExtent.Validated(HeatSize, HeatSize)
            let size = context.Canvas.Fitted(bound)
            from found in context.Shot.Filter(_ => context.Time.IsSome).Traverse(_ => context.Ahead(standing, Some(size))).As()
-           select found.Filter(static held => held.Context.Window.IsNone).Map(Picture (held) => {
-               Picture light = held.Context.Decoded(held.Input);
-               return new Picture.Filtered(held.Context.Extent == size ? light : new Picture.Filtered(light, new ImageFilter.Scale(size, Resampling.Linear)),
-                   film(new FilmRun(size, run.Time) { Reel = run.Reel }));
-           });
+           select found.Filter(static held => held.Context.Window.IsNone).Map(Picture (held) => new Picture.Filtered(
+               held.Context.Decoded(held.Input).Scaled(held.Context.Extent, size), film(new FilmRun(size, run.Time) { Reel = run.Reel })));
 
     internal Fin<Picture> Laid(Picture passed, EffectContext context)
-        => Behind.Traverse(clip => context.Clip(clip).Map(held => clip.At(context, held).Map(shown => held.Covering(shown.Index, context.Extent)))).As().Map(behind => behind.Flatten().Match(
+        => Behind.Traverse(clip => context.Clip(clip).Map(held => clip.At(context, held).Map(shown => held.Picture(shown.Index).Covering(held.Extent, context.Extent)))).As().Map(behind => behind.Flatten().Match(
             Some: shown => BlendingMode.Normal.Composite(new Picture.Transformed(shown.Opaque, new ColorTransform.Affine(Matrix4x4.CreateTranslation(-Vector3.One))), passed, 1f, []),
             None: () => passed));
 
     private Fin<FilmBurnFilter> Film(EffectContext context)
-        => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), [], None)
+        => from run in FilmRun.Of(context, Seen(context), Seed)
            from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new FilmBurnFilter(this, small) { Heats = true })
            select new FilmBurnFilter(this, run) { Heat = heat };
 

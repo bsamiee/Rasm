@@ -11,11 +11,9 @@ using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Storage.Digests;
-using Rhino;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Custom;
-using Rhino.Render;
+using Rhino.FileIO;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Editing;
@@ -39,29 +37,7 @@ internal static unsafe class ComponentContent {
                 && (property.Name is nameof(ModelComponent.Name) || !type.IsSubclassOf(typeof(ModelComponent)) || typeof(ModelComponent).GetProperty(property.Name) is null))
             .OrderBy(static property => property.Name, StringComparer.Ordinal)).Strict());
 
-    private static Seq<object?> Stated(object owner) => Settings(owner.GetType()).Map(setting => setting.GetValue(owner)).Strict();
-
-    private static Seq<object?> Content(ObjectAttributes row) {
-        using Linetype? line = row.GetCustomLinetype();
-        using SectionStyle? section = row.GetCustomSectionStyle();
-        using MeshingParameters? meshing = row.CustomMeshingParameters;
-        return [
-            .. Stated(row), row.MarkupId, row.ObjectFrame(),
-            line is null ? null : Hash(line), section is null ? null : Hash(section), meshing is null ? null : Stated(meshing),
-            (Seq(Guid.Empty) + OpenViewportIds()).Filter(row.HasDisplayModeOverride).Map(viewport => (viewport, row.GetDisplayModeOverride(viewport))).Strict(),
-            toSeq(row.GetGroupList()).Strict(), toSeq((row.GetHideInDetailOverrides() ?? []).Order()).Strict(),
-            row.GetActiveInViewportOverrides(out Guid[]? viewports, out bool active) ? (active, toSeq((viewports ?? []).Order()).Strict()) : null,
-            toSeq(row.Decals).Map(static decal => {
-                using Decal read = decal;
-                return read.CRC;
-            }).Strict(),
-            toSeq(row.MaterialRefs.OrderBy(static entry => entry.Key)).Map(static entry => {
-                using MaterialRef read = entry.Value;
-                return (read.PlugInId, read.FrontFaceMaterialId, read.BackFaceMaterialId, read.MaterialSource, read.FrontFaceMaterialIndex, read.BackFaceMaterialIndex);
-            }).Strict(),
-            UserStrings(row.UserStringCount, row.GetUserStrings), UserData(row),
-        ];
-    }
+    private static string Content(ObjectAttributes row) => RhinoArchive.Serialized(row, new SerializationOptions { WriteUserData = true }).ThrowIfFail();
 
     internal static Seq<(Guid TypeId, int DictCount, uint DictSerial, Transform Xform)> UserData(CommonObject owner)
         => !owner.HasUserData
@@ -72,23 +48,12 @@ internal static unsafe class ComponentContent {
                     : (TypeId: entry.GetType().GUID, DictCount: -1, DictSerial: 0u, Xform: entry.Transform))
                 .OrderBy(static row => row.TypeId)).Strict();
 
-    internal static Seq<Guid> OpenViewportIds()
-        => !RhinoApp.IsOnMainThread
-            ? []
-            : toSeq(Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: true))
-                .Bind(static doc => Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.All)))
-                .Bind(static view => view is RhinoPageView page
-                    ? Seq(view.MainViewport.Id) + Conversions.Rows(page.GetDetailViews()).Map(static detail => detail.Viewport.Id)
-                    : Seq(view.MainViewport.Id))
-                .Distinct()
-                .Order()).Strict();
-
     // --- [COMPARISON]
 
     internal static bool Same<T>(T live, T staged) where T : CommonObject
         => ReferenceEquals(live, staged) || (live, staged) switch {
             (ObjectAttributes left, ObjectAttributes right) => Digest(left).Bind(held => Digest(right).Map(other => held == other))
-                .IfNone(() => string.Equals(left.ToJSON(options: null), right.ToJSON(options: null), StringComparison.Ordinal)),
+                .IfNone(() => string.Equals(Content(left), Content(right), StringComparison.Ordinal)),
             (GeometryBase left, GeometryBase right) => left.GetType() == right.GetType()
                 && GeometryBase.GeometryEquals(left, right)
                 && ((left, right) is not (ClippingPlaneSurface clip, ClippingPlaneSurface other) || (ClipParticipation.Of(clip) == ClipParticipation.Of(other)

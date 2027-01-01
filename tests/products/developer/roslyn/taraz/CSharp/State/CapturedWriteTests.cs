@@ -1,4 +1,3 @@
-using Taraz.CSharp;
 using Taraz.CSharp.State;
 using Xunit;
 
@@ -33,8 +32,9 @@ public sealed class CapturedWriteTests : CSharpRuleTest<CapturedWriteRule> {
 
     [Fact]
     public Task ReportsAWriteInAGeneratedSwitchCallbackReadAfterIt()
-        => new CSharpCodeFixTest<CapturedWriteRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
             using Thinktecture;
 
             [SmartEnum<string>]
@@ -50,9 +50,7 @@ public sealed class CapturedWriteTests : CSharpRuleTest<CapturedWriteRule> {
                     return count;
                 }
             }
-            """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 
     [Fact]
     public Task AReadAfterTheCallbackMakesTheCapturedWriteAnOutput()
@@ -256,7 +254,7 @@ public sealed class CapturedWriteTests : CSharpRuleTest<CapturedWriteRule> {
 
     [Fact]
     public Task StateNeededByAnotherMemberOrTheConfiguredReleaseOutlivesTheCallback()
-        => new CSharpCodeFixTest<CapturedWriteRule, CSharpCodeFix> {
+        => VerifyAsync(new() {
             TestCode = """
             using System;
             using System.Collections.Generic;
@@ -292,16 +290,12 @@ public sealed class CapturedWriteTests : CSharpRuleTest<CapturedWriteRule> {
                         _ => IO.lift(() => ignore(_layers.Value)));
             }
             """,
-            TestState = {
-                AdditionalFiles = {
-                    ("/MemberRoles.Fixture.txt", """
-                        M:Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}});Cleanup
-                        T:Registry;NotARole
-                        T:Registry
-                        """),
-                },
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            MemberRoles = """
+                M:Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}});Cleanup
+                T:Registry;NotARole
+                T:Registry
+                """,
+        });
 
     [Fact]
     public Task WorkHandedToACallThatReturnsNoValueCanOnlyCarryItsResultToReadsInsideIt()

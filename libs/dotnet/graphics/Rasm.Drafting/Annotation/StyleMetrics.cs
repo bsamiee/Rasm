@@ -25,8 +25,8 @@ public sealed partial class LetteringForm {
 
 public sealed record Lettering {
     public static readonly Lettering As1100 = new(
-        new(UnitsNet.Length.FromMillimeters(2.5m), (UnitsNet.Length.FromMillimeters(594), UnitsNet.Length.FromMillimeters(3.5m))),
-        new(UnitsNet.Length.FromMillimeters(5), (UnitsNet.Length.FromMillimeters(594), UnitsNet.Length.FromMillimeters(7))),
+        new(UnitsNet.Length.FromMillimeters(2.5m), (SheetSize.A1.Sides.Short, UnitsNet.Length.FromMillimeters(3.5m))),
+        new(UnitsNet.Length.FromMillimeters(5), (SheetSize.A1.Sides.Short, UnitsNet.Length.FromMillimeters(7))),
         LetteringForm.TypeB) { Source = Publication.As1100Part101.At("Table 4.1") };
 
     public static readonly Lettering AsmeY14 = new(
@@ -49,12 +49,13 @@ public sealed record Lettering {
 
     [MethodShape]
     public static Fin<Lettering> Validated(SizeTable<UnitsNet.Length> height, SizeTable<UnitsNet.Length> titleHeight, LetteringForm form)
-        => Seq(height, titleHeight).Bind(static table => table.Value.Cons(table.Larger.Map(static row => row.Value)))
-            .Map(static (size, index) => Fault.Unless(SheetBounds.Positive(size), DraftingReason.Range, size, index)).Traverse(static held => held).As()
+        => SheetBounds.Dimensions(height.Values + titleHeight.Values, SheetBounds.Positive)
             .Map(_ => new Lettering(height, titleHeight, form));
 }
 
 public sealed record StyleMetrics {
+    private readonly Map<UnitsNet.Length, StrokeStyle> _depth;
+
     public SheetSize Size { get; }
     public DrawingScale Scale { get; }
     public DraftingConvention Convention { get; }
@@ -71,6 +72,8 @@ public sealed record StyleMetrics {
     private StyleMetrics(SheetSize size, DrawingScale scale, DraftingConvention convention, Option<UnitsNet.Length> height, Option<LetteringForm> form,
         Option<DimensionMetrics> dimensions) {
         (Size, Scale, Convention, Lines) = (size, scale, convention, convention.Lines.At(size));
+        _depth = toMapUpdate(convention.Depth.Filter(static step => !QuantityValue.IsNaN(step.Beyond.Value))
+            .Map(step => (step.Beyond, new StrokeStyle(LineType.Continuous, Lines.Width(step.Weight)) { Screening = step.Screening })));
         (Height, Form) = (height.IfNone(convention.Lettering.Height.At(size)), form.IfNone(convention.Lettering.Form));
         LineThickness = Height * Form.StrokeRatio;
         BaselineSpacing = Height * LetteringForm.LineSpacingRatio;
@@ -96,9 +99,7 @@ public sealed record StyleMetrics {
     public StrokeStyle Outline(UnitsNet.Length behindCut)
         => behindCut < UnitsNet.Length.Zero
             ? Lines.Stroke(LineRole.InFront)
-            : toSeq(Convention.Depth.Filter(step => step.Beyond <= behindCut).OrderBy(static step => step.Beyond)).Last.Match(
-                Some: step => new StrokeStyle(LineType.Continuous, Lines.Width(step.Weight)) { Screening = step.Screening },
-                None: () => Lines.Stroke(LineRole.Outline));
+            : _depth.FindExactOrPredecessor(behindCut).Map(static step => step.Value).IfNone(() => Lines.Stroke(LineRole.Outline));
 
     // --- [PRECISION]
 
@@ -114,17 +115,20 @@ public sealed record StyleMetrics {
 
     public DrawingMarks Legend(Seq<(string Name, DrawingMarks Sample)> key)
         => toSeq(key.DistinctBy(static entry => entry.Name, StringComparer.Ordinal)).Map((entry, index) => (entry.Name, entry.Sample, Bottom: BaselineSpacing * 3 * -index - Swatch.Height))
-            .Fold(new DrawingMarks(), (rows, row) => rows + row.Sample.Moved(UnitsNet.Length.Zero, row.Bottom) with { Key = [] }
+            .FoldMap(row => row.Sample.Moved(UnitsNet.Length.Zero, row.Bottom) with { Key = [] }
                 + new DrawingMarks(Labels: [new(row.Name, (Swatch.Right + Height, row.Bottom + Swatch.Center.Y), Height, LabelAnchor.Left)]));
 
     public Fin<DrawingMarks> ScaleBar(UnitsNet.Length paperLength, LengthUnit unit, int divisions = 5, Option<UnitsNet.Length> division = default)
         => (Fault.Unless(SheetBounds.Positive(paperLength) && division.ForAll(SheetBounds.Positive), DraftingReason.Range, (paperLength, division)),
             Fault.Unless(divisions >= 1, DraftingReason.Range, divisions))
             .Apply((_, _) => {
-                QuantityValue widest = Scale.ToModel(paperLength).As(unit) / divisions;
-                int power = (int)double.Floor(double.Log10(widest.ToDouble()));
-                UnitsNet.Length each = division.IfNone(() => UnitsNet.Length.From(Seq(5, 2, 1).Map(step => QuantityValue.FromPowerOfTen(step, power)).Find(step => step <= widest)
-                    .IfNone(QuantityValue.FromPowerOfTen(1, power)), unit));
+                UnitsNet.Length each = division.IfNone(() => {
+                    QuantityValue widest = Scale.ToModel(paperLength).As(unit) / divisions;
+                    (BigInteger numerator, BigInteger denominator) = widest;
+                    int power = (int)double.Floor(BigInteger.Log10(numerator) - BigInteger.Log10(denominator));
+                    return UnitsNet.Length.From(Seq(10, 5, 2, 1).Map(step => QuantityValue.FromPowerOfTen(step, power)).Find(step => step <= widest)
+                        .IfNone(() => QuantityValue.FromPowerOfTen(5, power - 1)), unit);
+                });
                 (UnitsNet.Length step, UnitsNet.Length height) = (Scale.ToPaper(each), Height / 2);
                 return new DrawingMarks(
                     [(Lines.Stroke(LineRole.Dimension), new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, step * divisions, height).Outline)],
@@ -135,12 +139,14 @@ public sealed record StyleMetrics {
                         HatchFill.Tinted.Solid, [new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline])));
             }).As();
 
-    internal DrawingLabel Written(string text, SheetBounds area, UnitsNet.Length y, UnitsNet.Length height, Option<LabelAnchor> anchor = default)
-        => anchor.IfNone(() => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft ? LabelAnchor.Right : LabelAnchor.Left) switch {
-            LabelAnchor.Center => new(text, (area.Center.X, y), height, LabelAnchor.Center),
-            LabelAnchor.Right => new(text, (area.Right - LineThickness * 4, y), height, LabelAnchor.Right),
-            LabelAnchor.Left => new(text, (area.Left + LineThickness * 4, y), height, LabelAnchor.Left),
-        };
+    internal DrawingLabel Written(string text, SheetBounds area, UnitsNet.Length y, UnitsNet.Length height, Option<LabelAnchor> anchor = default) {
+        LabelAnchor alignment = anchor.IfNone(() => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft ? LabelAnchor.Right : LabelAnchor.Left);
+        return new(text, (alignment switch {
+            LabelAnchor.Center => area.Center.X,
+            LabelAnchor.Right => area.Right - LineThickness * 4,
+            LabelAnchor.Left => area.Left + LineThickness * 4,
+        }, y), height, alignment);
+    }
 
     public DrawingMarks Dimension(
         (UnitsNet.Length X, UnitsNet.Length Y) from, (UnitsNet.Length X, UnitsNet.Length Y) to, UnitsNet.Length offset, string text)
@@ -150,10 +156,11 @@ public sealed record StyleMetrics {
             (bool outside, _, _, _, UnitsNet.Length tail) = PlaceDimension(
                 Scale.ToModel(UnitsNet.Length.FromMillimeters(Complex.Abs(end - start))), (UnitsNet.Length.Zero, Height), Angle.FromRadians(along.Phase), ReadingDirection.Unidirectional);
             (Complex first, Complex last, Complex beyond) = (start + away * distance, end + away * distance, along * tail.Millimeters.ToDouble());
+            Complex inward = outside ? -along : along;
             return new DrawingMarks(Seq((At: start, Line: first), (At: end, Line: last)).Map(row => Stroked(
                     row.At + away * double.Min(distance, Dimensions.ExtensionOffset.Millimeters.ToDouble()), row.Line + away * Dimensions.ExtensionOverrun.Millimeters.ToDouble())))
                 + Lined(first - beyond, last + beyond, away, text)
-                + Ended(Dimensions.Start, first, outside ? -along : along) + Ended(Dimensions.End, last, outside ? along : -along);
+                + Ended(Dimensions.Start, first, inward) + Ended(Dimensions.End, last, -inward);
         });
 
     public DrawingMarks Radius((UnitsNet.Length X, UnitsNet.Length Y) center, (UnitsNet.Length X, UnitsNet.Length Y) to, string text)
@@ -161,15 +168,16 @@ public sealed record StyleMetrics {
 
     private static DrawingMarks Between(
         (UnitsNet.Length X, UnitsNet.Length Y) from, (UnitsNet.Length X, UnitsNet.Length Y) to, Func<Complex, Complex, Complex, DrawingMarks> drawn) {
-        (Complex start, Complex end) = (HatchFill.Millimeters(from), HatchFill.Millimeters(to));
-        return Complex.Abs(end - start) is > 0d and var span ? drawn(start, end, (end - start) / span) : new();
+        (Complex start, Complex end) = (SheetBounds.Millimeters(from), SheetBounds.Millimeters(to));
+        Complex delta = end - start;
+        return Complex.Abs(delta) is > 0d and var span ? drawn(start, end, delta / span) : DrawingMarks.Empty;
     }
 
     private DrawingMarks Lined(Complex from, Complex to, Complex away, string text) {
         double gap = Dimensions.TextGap.Millimeters.ToDouble();
         bool lies = double.Abs(away.Imaginary) >= double.Abs(away.Real);
         Complex at = (from + to) / 2d + (lies ? away * double.Sign(away.Imaginary) * (Height.Millimeters.ToDouble() / 2d + gap) : away * 2d * gap);
-        return new([Stroked(from, to)], [new(text, OnPaper(at), Height, lies ? LabelAnchor.Center : away.Real < 0d ? LabelAnchor.Right : LabelAnchor.Left)]);
+        return new([Stroked(from, to)], [new(text, SheetBounds.OnPaper(at), Height, lies ? LabelAnchor.Center : away.Real < 0d ? LabelAnchor.Right : LabelAnchor.Left)]);
     }
 
     private DrawingMarks Ended(Terminator end, Complex at, Complex inward) {
@@ -178,12 +186,11 @@ public sealed record StyleMetrics {
             TerminatorShape.Circle circle => (toSeq(Range(0, 25)).Map(step => at + size * Complex.FromPolarCoordinates(circle.Radius, double.Tau * step / 24d)), circle.Filled),
             TerminatorShape.Path path => (path.Vertices.Map(vertex => at + size * new Complex(vertex.Along, vertex.Across)), path.Filled),
         };
-        Seq<(UnitsNet.Length X, UnitsNet.Length Y)> drawn = outline.Map(OnPaper).Strict();
+        Seq<(UnitsNet.Length X, UnitsNet.Length Y)> drawn = outline.Map(SheetBounds.OnPaper).Strict();
         return filled ? new(Fills: [(HatchFill.Tinted.Solid, [drawn[0] == drawn[^1] ? drawn : drawn.Add(drawn[0])])]) : new([(Lines.Stroke(LineRole.Dimension), drawn)]);
     }
 
-    private (StrokeStyle, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>) Stroked(Complex from, Complex to) => (Lines.Stroke(LineRole.Dimension), [OnPaper(from), OnPaper(to)]);
-    private static (UnitsNet.Length X, UnitsNet.Length Y) OnPaper(Complex millimeters) => (UnitsNet.Length.FromMillimeters(millimeters.Real), UnitsNet.Length.FromMillimeters(millimeters.Imaginary));
+    private (StrokeStyle, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>) Stroked(Complex from, Complex to) => (Lines.Stroke(LineRole.Dimension), [SheetBounds.OnPaper(from), SheetBounds.OnPaper(to)]);
 
     // --- [PLACEMENT]
 
@@ -205,12 +212,8 @@ public sealed record StyleMetrics {
         };
         UnitsNet.Length gap = Dimensions.TextGap * 2;
         UnitsNet.Length arrows = Dimensions.ArrowLength * (Dimensions.Start.Shape.InwardReach + Dimensions.End.Shape.InwardReach);
-        (bool arrowsOutside, bool textOutside) = (span >= arrows + label + gap, span >= label + gap, span >= arrows + gap) switch {
-            (true, _, _) => (false, false),
-            (false, true, _) => (true, false),
-            (false, false, true) => (false, true),
-            (false, false, false) => (true, true),
-        };
+        bool textOutside = span < label + gap;
+        bool arrowsOutside = span < arrows + gap + (textOutside ? UnitsNet.Length.Zero : label);
         return (arrowsOutside, textOutside, textAngle, offset, arrowsOutside
             ? Dimensions.ArrowLength + Dimensions.ExtensionOverrun
             : Dimensions.Start.HasLineExtension || Dimensions.End.HasLineExtension ? Dimensions.ExtensionOverrun : UnitsNet.Length.Zero);

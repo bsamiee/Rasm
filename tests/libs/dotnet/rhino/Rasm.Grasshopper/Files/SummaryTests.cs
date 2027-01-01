@@ -22,7 +22,7 @@ public sealed class SummaryTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task AFolderListsPluginsAndMissingImagesInsideClustersAndReportsADamagedFileOnItsOwnRow() {
-        FilePath complete = FilePath.From(await fixtures.PathAsync("a.ghz")).ThrowIfFail();
+        FilePath complete = await fixtures.FileAsync("a.ghz");
         FilePath damaged = complete.Folder[NamePart.Create("b"), FileExtension.Create(DocumentIO.G2ZipExtension)];
         FilePath present = complete.Folder[NamePart.Create("brick"), FileExtension.Create(".png")];
         FilePath absent = complete.Folder[NamePart.Create("slate"), FileExtension.Create(".png")];
@@ -35,7 +35,7 @@ public sealed class SummaryTests(Fixtures fixtures) {
         await File.WriteAllBytesAsync(damaged.To(), bytes, TestContext.Current.CancellationToken);
         PluginRequirement ghost = new(Guid.NewGuid(), "Weaver", new Version(3, 2), core: false, [Guid.NewGuid()]);
 
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunOnMainThreadAsync(
             from inner in GrasshopperHost.Inert
             from outer in GrasshopperHost.Inert
             let image = new ImageSamplerObject { ImageUri = absent.To() }
@@ -62,6 +62,6 @@ public sealed class SummaryTests(Fixtures fixtures) {
                 Assert.Equal(
                     [new ReferencedFile(image.InstanceId, absent.To(), None), new ReferencedFile(text.InstanceId, present.To(), Some(present))], summary.Files);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
     }
 }

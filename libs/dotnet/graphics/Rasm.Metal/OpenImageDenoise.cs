@@ -4,6 +4,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
 
 namespace Rasm.Metal;
@@ -11,19 +12,17 @@ namespace Rasm.Metal;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class OpenImageDenoise : IDenoiser {
-    private static readonly Lazy<nint> s_interface = new(static () =>
-        DenoisingNative.denoising_interface_verify(DenoisingNative.InterfaceDigest) is scheduling_status.done
-            ? (nint)DenoisingNative.denoising_interface_read()
-            : throw new InvalidOperationException($"{nameof(denoising_interface)} rejected headers 0x{DenoisingNative.InterfaceDigest:X16}"));
+    private static readonly SchedulingInterface s_interface = new(nameof(OpenImageDenoise), static () => DenoisingNative.denoising_interface_verify(DenoisingNative.InterfaceDigest));
+    private static readonly Lazy<nint> s_functions = new(static () => (nint)DenoisingNative.denoising_interface_read());
 
     private readonly NativeResource _filter;
 
     private OpenImageDenoise(nint filter) => _filter = new(filter, static held => Functions->filter_destroy((denoising_filter*)held));
 
-    private static denoising_interface* Functions => (denoising_interface*)s_interface.Value;
+    private static denoising_interface* Functions => (denoising_interface*)s_functions.Value;
 
     public static Fin<IDenoiser> Open(IMTLDevice device)
-        => Try.lift(() => {
+        => s_interface.Run(() => {
             using IMTLCommandQueue? queue = device.CreateCommandQueue();
             denoising_filter* made = null;
             void* error = null;
@@ -32,8 +31,7 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
                 : Functions->filter_create((void*)(nint)queue.Handle, &made, &error).Answered(error, device.Name);
             nint filter = (nint)made;
             return opened.Map(IDenoiser (_) => new OpenImageDenoise(filter));
-        }).Run().MapFail(static error => error.HasException<DllNotFoundException>() || error.HasException<EntryPointNotFoundException>()
-            ? Fault.Of(MetalReason.Missing, nameof(OpenImageDenoise), inner: Some(error)) : error);
+        });
 
     public IO<Unit> Denoise(IMTLTexture picture, DenoiseFilter<IMTLTexture> filter, Option<IMTLTexture> output = default)
         => IO.liftAsync(environment => Task.Run(() => _filter.Retained(address => NativeCall.Watched(progress: null, (cancelled, share) => {
@@ -46,6 +44,7 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
             void* error = null;
             scheduling_status status = Functions->filter_execute((denoising_filter*)address, &request, &error);
             GC.KeepAlive(picture);
+            GC.KeepAlive(filter);
             GC.KeepAlive(output);
             return status.Answered(error, filter.Kind);
         }, environment.Token)), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
@@ -61,23 +60,9 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
 
     private static denoising_request Described(DenoiseFilter<IMTLTexture> filter)
         => new() {
-            kind = filter.Kind switch {
-                DenoiseKind.Beauty => denoising_kind.beauty,
-                DenoiseKind.Lightmap => denoising_kind.lightmap,
-                DenoiseKind.DirectionalLightmap => denoising_kind.directional_lightmap,
-                DenoiseKind.Albedo => denoising_kind.albedo,
-                DenoiseKind.Normal => denoising_kind.normal,
-            },
-            quality = filter.Quality switch {
-                DenoiseQuality.Fast => denoising_quality.fast,
-                DenoiseQuality.Balanced => denoising_quality.balanced,
-                DenoiseQuality.High => denoising_quality.high,
-            },
-            encoding = filter.Encoding switch {
-                DenoiseColorEncoding.HdrLinear => denoising_encoding.hdr,
-                DenoiseColorEncoding.LdrLinear => denoising_encoding.linear,
-                DenoiseColorEncoding.LdrSrgb => denoising_encoding.srgb,
-            },
+            kind = filter.Kind.Code(),
+            quality = filter.Quality.Code(),
+            encoding = filter.Encoding.Code(),
             albedo = (void*)filter.Guides.Map(static held => (nint)held.Albedo.Handle).IfNone(0),
             normal = (void*)filter.Guides.Bind(static held => held.Normal).Map(static normal => (nint)normal.Handle).IfNone(0),
             guides = Taken(filter.Prefilter),

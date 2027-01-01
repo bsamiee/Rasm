@@ -2,8 +2,6 @@ using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
-using System.Runtime.CompilerServices;
-using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using MathNet.Numerics.Statistics;
 using Rasm.Editing.Properties;
@@ -65,44 +63,39 @@ public sealed record NoiseMask(int Frames = 1, NoiseMaskDomain Domain = NoiseMas
 
 [SmartEnum<string>]
 public sealed partial class Dither {
-    public static readonly Dither Off = Named(new DitherPattern.Ordered(1, static (_, _) => 0d));
-    public static readonly Dither WhiteNoise = Named(new DitherPattern.Noise());
-    public static readonly Dither BlueNoise = Named(DitherPattern.BlueNoise);
-    public static readonly Dither Bayer2 = Named(DitherPattern.Bayer(2).ThrowIfFail());
-    public static readonly Dither Ordered3 = Named(DitherPattern.Bayer(3).ThrowIfFail());
-    public static readonly Dither Bayer4 = Named(DitherPattern.Bayer(4).ThrowIfFail());
-    public static readonly Dither Bayer8 = Named(DitherPattern.Bayer(8).ThrowIfFail());
-    public static readonly Dither Bayer16 = Named(DitherPattern.Bayer(16).ThrowIfFail());
-    public static readonly Dither ClusteredDot4 = Named(DitherPattern.ClusteredDot(4).ThrowIfFail());
-    public static readonly Dither ClusteredDot8 = Named(DitherPattern.ClusteredDot(8).ThrowIfFail());
-    public static readonly Dither Lines4 = Named(DitherPattern.Lines(4).ThrowIfFail());
-    public static readonly Dither DiagonalLines4 = Named(DitherPattern.DiagonalLines(4).ThrowIfFail());
-    public static readonly Dither FloydSteinberg = Named(new DitherPattern.Diffusion(ErrorDiffusion.FloydSteinberg));
-    public static readonly Dither Atkinson = Named(new DitherPattern.Diffusion(ErrorDiffusion.Atkinson));
-    public static readonly Dither Burkes = Named(new DitherPattern.Diffusion(ErrorDiffusion.Burkes));
-    public static readonly Dither JarvisJudiceNinke = Named(new DitherPattern.Diffusion(ErrorDiffusion.JarvisJudiceNinke));
-    public static readonly Dither Sierra2 = Named(new DitherPattern.Diffusion(ErrorDiffusion.Sierra2));
-    public static readonly Dither Sierra3 = Named(new DitherPattern.Diffusion(ErrorDiffusion.Sierra3));
-    public static readonly Dither SierraLite = Named(new DitherPattern.Diffusion(ErrorDiffusion.SierraLite));
-    public static readonly Dither StevensonArce = Named(new DitherPattern.Diffusion(ErrorDiffusion.StevensonArce));
-    public static readonly Dither Stucki = Named(new DitherPattern.Diffusion(ErrorDiffusion.Stucki));
-    public static readonly Dither Droplets = Named(new DitherPattern.Diffusion(ErrorDiffusion.Droplets));
-    public static readonly Dither Stencil = Named(new DitherPattern.Diffusion(ErrorDiffusion.Stencil));
-    public static readonly Dither SingleDots = Named(new DitherPattern.Diffusion(ErrorDiffusion.SingleDots));
+    public static readonly Dither Off = new(Preset.Key(), new DitherPattern.Ordered(1, static (_, _) => 0d));
+    public static readonly Dither WhiteNoise = new(Preset.Key(), new DitherPattern.Noise());
+    public static readonly Dither BlueNoise = new(Preset.Key(), DitherPattern.BlueNoise);
+    public static readonly Dither Bayer2 = new(Preset.Key(), DitherPattern.Bayer(2).ThrowIfFail());
+    public static readonly Dither Ordered3 = new(Preset.Key(), DitherPattern.Bayer(3).ThrowIfFail());
+    public static readonly Dither Bayer4 = new(Preset.Key(), DitherPattern.Bayer(4).ThrowIfFail());
+    public static readonly Dither Bayer8 = new(Preset.Key(), DitherPattern.Bayer(8).ThrowIfFail());
+    public static readonly Dither Bayer16 = new(Preset.Key(), DitherPattern.Bayer(16).ThrowIfFail());
+    public static readonly Dither ClusteredDot4 = new(Preset.Key(), DitherPattern.ClusteredDot(4).ThrowIfFail());
+    public static readonly Dither ClusteredDot8 = new(Preset.Key(), DitherPattern.ClusteredDot(8).ThrowIfFail());
+    public static readonly Dither Lines4 = new(Preset.Key(), DitherPattern.Lines(4).ThrowIfFail());
+    public static readonly Dither DiagonalLines4 = new(Preset.Key(), DitherPattern.DiagonalLines(4).ThrowIfFail());
+    public static readonly Dither FloydSteinberg = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.FloydSteinberg));
+    public static readonly Dither Atkinson = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.Atkinson));
+    public static readonly Dither Burkes = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.Burkes));
+    public static readonly Dither JarvisJudiceNinke = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.JarvisJudiceNinke));
+    public static readonly Dither Sierra2 = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.Sierra2));
+    public static readonly Dither Sierra3 = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.Sierra3));
+    public static readonly Dither SierraLite = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.SierraLite));
+    public static readonly Dither StevensonArce = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.StevensonArce));
+    public static readonly Dither Stucki = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.Stucki));
+    public static readonly Dither Droplets = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.Droplets));
+    public static readonly Dither Stencil = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.Stencil));
+    public static readonly Dither SingleDots = new(Preset.Key(), new DitherPattern.Diffusion(ErrorDiffusion.SingleDots));
 
     public DitherPattern Pattern { get; }
 
     public static implicit operator DitherPattern(Dither method) => method.Pattern;
-
-    private static Dither Named(DitherPattern pattern, [CallerMemberName] string name = "") {
-        int digit = name.AsSpan().IndexOfAnyInRange('0', '9');
-        return new(JsonNamingPolicy.KebabCaseLower.ConvertName(digit < 0 ? name : name.Insert(digit, "-")), pattern);
-    }
 }
 
 public closed record QuantizationScheme {
     public sealed record Uniform(Quantizer Levels, DitherPattern Pattern, float Amount, uint Period = 0u) : QuantizationScheme {
-        public Transfer Encoding { get; init; } = new Transfer.Linear();
+        public ColorEncoding Encoding { get; init; } = ColorEncoding.LinearSrgb;
         public float Evenness { get; init; }
         public float PreserveHue { get; init; }
         public float Cell { get; init; } = 1f;
@@ -139,7 +132,7 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)][prope
         => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new Picture.Quantized(input, Rounded(levels, context)));
 
     private QuantizationScheme.Uniform Rounded(Quantizer levels, EffectContext context)
-        => new(levels, Method, Amount, Refreshed ? Clock.At(context).Period : 0u) { Encoding = context.Signal, Evenness = Evenness, First = context.Origin };
+        => new(levels, Method, Amount, Refreshed ? Clock.At(context).Period : 0u) { Encoding = context.Encoding, Evenness = Evenness, First = context.Origin };
 }
 
 public sealed record Posterize(
@@ -155,6 +148,6 @@ public sealed record Posterize(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Quantizer.Validated(Levels).Map(levels => Some<EffectResult>(new Picture.Quantized(input, new QuantizationScheme.Uniform(levels, Dither.Bayer8, DitherStrength) {
-            Encoding = context.Signal, PreserveHue = RetainHue, Cell = DitherCell.Map(cell => (float)cell.Pixels(context.Canvas)).IfNone(1f), First = context.Origin,
+            Encoding = context.Encoding, PreserveHue = RetainHue, Cell = DitherCell.Map(cell => (float)cell.Pixels(context.Canvas)).IfNone(1f), First = context.Origin,
         })));
 }

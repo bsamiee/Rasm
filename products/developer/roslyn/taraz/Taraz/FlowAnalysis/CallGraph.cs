@@ -167,7 +167,7 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
     private static IEnumerable<(IMethodSymbol Method, ImmutableArray<ISymbol> Bodies, bool CallsBase)> DelegateTargets(
         CompilationStart host, IOperation value, OperationAnalysisContext analysis) {
         IOperation direct = SkipConversions(value);
-        return from origin in DelegateMethod(direct) is not null ? [direct] : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value)
+        return from origin in DelegateMethod(direct) is not null ? [direct] : host.Flow(analysis, value).ReachingDefinitions(value)
                let target = origin is IDelegateCreationOperation creation ? creation.Target : origin
                let method = DelegateMethod(target)
                where method is not null

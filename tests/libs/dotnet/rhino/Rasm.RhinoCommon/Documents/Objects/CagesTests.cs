@@ -3,7 +3,6 @@ using System.Runtime.Versioning;
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -23,9 +22,8 @@ public sealed class CagesTests(Fixtures fixtures) {
         });
 
     [Fact]
-    public async Task ARefusedCaptureRemovesTheControlAndLeavesBothTargetsAndTheirUndoIntact() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Native(
+    public Task ARefusedCaptureRemovesTheControlAndLeavesBothTargetsAndTheirUndoIntact()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
             from solid in use(static () => Brep.CreateFromBox(new BoundingBox(-1, -1, -1, 1, 1, 1)))
             from prior in Commits.Record(doc, "Place capture targets", IO.lift(() =>
                 (Solid: doc.Objects.AddBrep(solid), Dot: doc.Objects.AddTextDot("Reference", Point3d.Origin))), new Redraw.Silent())
@@ -44,7 +42,6 @@ public sealed class CagesTests(Fixtures fixtures) {
             from record in IO.lift(() => Assert.Equal(Assert.IsType<Recording.Own>(prior.Recording).SerialNumber, Assert.Single(doc.GetUndoRecords()).SerialNumber))
             from undone in Calls.Accepted(doc.Undo)
             from empty in IO.lift(() => Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject)))
-            select unit));
-    }
+            select unit, RhinoProcess.Native);
 }
 #endif

@@ -1,6 +1,3 @@
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Execution;
 using Xunit;
 
@@ -8,7 +5,7 @@ namespace Taraz.Tests.Rhino.Execution;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class BackgroundControlTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class BackgroundControlTests : RhinoRuleTest<CallReachabilityRule> {
     [Fact]
     public Task DispatchProtectsOnlyWorkThatStaysOnTheUiThread()
         => VerifyAnalyzerAsync("""
@@ -48,7 +45,7 @@ public sealed class BackgroundControlTests : CodeFixVerifier<CallReachabilityRul
 
     [Fact]
     public Task ACallbackPassedToAReferencedProjectLeavesTheOtherCallsChecked()
-        => new CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix> {
+        => VerifyAsync(new() {
             TestCode = """
         using System.Threading.Tasks;
         using Eto.Forms;
@@ -60,11 +57,7 @@ public sealed class BackgroundControlTests : CodeFixVerifier<CallReachabilityRul
             internal static Task Load(Label label) => Task.Run(() => {|TRH0502:label.Text|} = "done");
         }
         """,
-            TestState = {
-                AdditionalProjects = {
-                    ["Dependency"] = {
-                        DocumentationMode = DocumentationMode.Parse,
-                        Sources = { """
+            Dependency = """
         using System;
         using Eto.Forms;
 
@@ -73,12 +66,8 @@ public sealed class BackgroundControlTests : CodeFixVerifier<CallReachabilityRul
         public static class Dispatch {
             public static void Post(Action work) => Application.Instance.AsyncInvoke(work);
         }
-        """ },
-                    },
-                },
-                AdditionalProjectReferences = { "Dependency" },
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """,
+        });
 
     [Fact]
     public Task AWatcherMustDispatchTheDocumentWriteEvenWhenTheUiUpdateIsDispatched()

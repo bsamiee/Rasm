@@ -37,7 +37,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     public bool IsLaid { get; init; }
 
     private Option<Fin<(PhysicalMaterial Surface, uint Hash)>> Physical { get; init; }
-    private Guid Id { get; init; } = Guid.NewGuid();
+    private Guid Id { get; init; }
     private Option<Lazy<Fin<MaterialDesign>>> Read { get; init; }
 
     private Option<SavedDesign> Earlier => Kept.Bind(static preset => preset.Value.ToOption());
@@ -52,7 +52,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     internal static MaterialTile Of(MaterialEntry entry)
         => new(entry.Key, entry.Name, "In this model", entry.Finish.Match<object>(Some: static finish => finish.Design, None: () => (entry.Id, entry.Hash))) {
-            Terms = [entry.Kind, entry.Tags], Entry = Some(entry), Read = entry.Finish.Map(static finish => new Lazy<Fin<MaterialDesign>>(() => finish.Design)),
+            Id = entry.Id, Terms = [entry.Kind, entry.Tags], Entry = Some(entry), Read = entry.Finish.Map(static finish => new Lazy<Fin<MaterialDesign>>(finish.Design)),
         };
 
     internal static IO<MaterialTile> Of(RhinoDoc doc, PresetEntry<SavedDesign> preset)
@@ -67,7 +67,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private static MaterialTile Of(ListedMaterial material) {
         Key key = KeyOf(material);
         return new(key, material.Title, $"Library: {material.Kind.IfNone("Several Layers")}", key) {
-            Terms = material.Kind.ToSeq() + material.Terms + material.Source.ToSeq(), Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
+            Id = Guid.NewGuid(), Terms = material.Kind.ToSeq() + material.Terms + material.Source.ToSeq(), Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
         };
     }
 
@@ -75,7 +75,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     internal static MaterialTile Laid(Key body, string title, string source, object content, Seq<string> layers, Func<Fin<MaterialDesign>> made)
         => new(layers.Fold(body, static (key, layer) => new Key.Named(layer).Under(key)), string.Join(", ", title.Cons(layers)), source, content) {
-            Terms = layers, IsLaid = true, Read = Some(new Lazy<Fin<MaterialDesign>>(made)),
+            Id = Guid.NewGuid(), Terms = layers, IsLaid = true, Read = Some(new Lazy<Fin<MaterialDesign>>(made)),
         };
 
     // --- [READS]
@@ -83,19 +83,16 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     internal Fin<MaterialDesign> Design => Read.ToFin(Fault.Of(RhinoReason.Unsupported, Name)).Bind(static read => read.Value);
     internal bool Keeps => Read.IsSome || Physical.IsSome || Entry.Exists(static entry => entry.Editable);
 
-    internal Fin<Subject> Offered
-        => Entry.Match(
-            Some: static entry => new Subject.Stored(entry.Id),
-            None: () => Physical.Match(
-                Some: physical => physical.Map<Subject>(held => new Subject.Draft(Id, held.Surface, Some(Name)) { Hash = Some(held.Hash) }),
-                None: () => Design.Map<Subject>(design => new Subject.Draft(Id, new MaterialFinish(design), Some(Name)))));
+    private Fin<Subject.Draft> Draft => Physical.Match(
+        Some: physical => physical.Map(held => new Subject.Draft(Id, held.Surface, Some(Name)) { Hash = Some(held.Hash) }),
+        None: () => Design.Map(design => new Subject.Draft(Id, new MaterialFinish(design), Some(Name))));
+
+    internal Fin<Subject> Offered => Entry.Match(Some: static entry => new Subject.Stored(entry.Id), None: () => Draft.Map<Subject>(static draft => draft));
 
     internal IO<MaterialAppearance> Appearance(RhinoDoc doc)
         => Entry.Filter(_ => Read.IsNone).Match(
             Some: entry => entry.Content(doc).Bind(MaterialAppearance.Read).OnMainThread,
-            None: () => IO.lift(() => Physical.Match(
-                Some: static held => held.Map<MaterialAppearance>(static read => read.Surface),
-                None: () => Design.Map<MaterialAppearance>(static design => new MaterialFinish(design)))));
+            None: () => IO.lift(() => Draft.Map(static draft => draft.Appearance)));
 
     internal bool IsAmong(Option<HashSet<Guid>> worn) => worn.ForAll(ids => Entry.ForAll(entry => ids.Contains(entry.Id)));
 

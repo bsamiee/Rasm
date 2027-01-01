@@ -1,8 +1,8 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using MathNet.Numerics.RootFinding;
+using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 
 namespace Rasm.Masonry;
@@ -58,47 +58,24 @@ public sealed record ArchProfile(
 }
 
 public closed class ProfileLine {
-    private sealed class ArcLength {
-        private readonly Func<double, (Complex Point, Complex Tangent)> _at;
-        private readonly Func<double, double, double> _between;
-        private readonly Lazy<(double[] Positions, double[] Lengths, CubicSpline Station)> _sample;
+    private sealed class ArcLength(Func<double, (Complex Point, Complex Tangent)> at, Func<double, double>? reached = null) {
+        private readonly Lazy<Func<double, double>> _distance = new(() => {
+            double Speed(double along) => Complex.Abs(at(along).Tangent);
+            return reached ?? Integrated(0d, 1d, along => Speed(along),
+                (from, to) => Integrate.GaussKronrod(Speed, from, to, 1e-13), 1e-12)(static length => length.Real).Interpolate;
+        });
 
-        public double Total { get; }
-
-        public ArcLength(Func<double, (Complex Point, Complex Tangent)> at, Func<double, double, double>? between = null) {
-            (_at, _between) = (at, between ?? ((first, last) => Integrate.GaussKronrod(along => Complex.Abs(at(along).Tangent), first, last)));
-            _sample = new(() => {
-                double[] positions = Generate.LinearSpaced(33, 0d, 1d);
-                Seq<double> points = toSeq(positions);
-                double[] lengths = [.. points.Zip(points.Tail).Scan(0d, (length, pair) => length + _between(pair.First, pair.Second))];
-                return (positions, lengths, CubicSpline.InterpolatePchipSorted(lengths, positions));
-            });
-            Total = between?.Invoke(0d, 1d) ?? _sample.Value.Lengths[^1];
-        }
+        public double Total => _distance.Value(1d);
+        public (Func<double, double> Parameter, Func<double, Complex> Velocity) Motion => (Parameter, along => at(along).Tangent);
 
         public (Complex Point, Complex Tangent, Option<int> Arc) At(double share) {
-            (Complex point, Complex tangent) = _at(share switch {
-                <= 0d => 0d,
-                >= 1d => 1d,
-                _ => Located(share * Total),
-            });
+            (Complex point, Complex tangent) = at(Parameter(share));
             return (point, tangent / Complex.Abs(tangent), None);
         }
 
-        private double Located(double target) {
-            (double[] positions, double[] lengths, CubicSpline station) = _sample.Value;
-            int index = System.Array.BinarySearch(lengths, target);
-            return index >= 0 ? positions[index] : ~index == positions.Length ? 1d : Inverted(~index);
-
-            double Inverted(int high) {
-                (double first, double last, double length) = (positions[high - 1], positions[high], target - lengths[high - 1]);
-                double Difference(double guess) => _between(first, guess) - length;
-                double Corrected(double guess) => double.Clamp(guess - Difference(guess) / Complex.Abs(_at(guess).Tangent), first, last);
-                double estimate = Corrected(Corrected(station.Interpolate(target)));
-                return double.Abs(Difference(estimate)) <= 1e-13 * Total
-                    ? estimate
-                    : Brent.FindRoot(guess => Difference(guess) / Total, first, last, accuracy: 1e-13);
-            }
+        private double Parameter(double share) {
+            double target = share * Total;
+            return share <= 0d ? 0d : share >= 1d ? 1d : Brent.FindRoot(along => _distance.Value(along) - target, 0d, 1d, accuracy: 1e-13);
         }
     }
 
@@ -108,6 +85,12 @@ public closed class ProfileLine {
         public ArcChain Half { get; } = half;
 
         public Option<ArcChain> Whole => _whole.Value;
+        public override Fin<ParametricCurve> Curve()
+            => Whole.Match(
+                Some: static chain => ParametricCurve.Spline.Arcs(chain).Map<ParametricCurve>(static spline => spline),
+                None: () => ParametricCurve.Spline.Arcs(Half).Bind(static curve => curve.Symmetric(default, new(1d, 0d, 0d), ArchProfile.Tolerance))
+                    .Map<ParametricCurve>(static joined => joined));
+
         public override double Length => Half.Length;
         public override Seq<CircularArc> Arcs => Half.Arcs;
         public override Seq<double> Stations => Half.Stations.Filter(static station => station < 1d);
@@ -122,6 +105,14 @@ public closed class ProfileLine {
         private readonly double _turn = 2d * double.Atan(2d * rise);
 
         public double Rise { get; } = rise;
+
+        public override Fin<ParametricCurve> Curve() {
+            double rho = (1d - 4d * Rise * Rise) / 2d;
+            return (Rise is 0d ? ParametricCurve.Spline.Polyline([ArchProfile.Foot.Raised, (-ArchProfile.Foot).Raised])
+                : rho > 0d ? ParametricCurve.Spline.Conic(ArchProfile.Foot.Raised, new(0d, Rise / rho, 0d), (-ArchProfile.Foot).Raised, rho)
+                : ArcChain.Validated([CircularArc.Between(ArchProfile.Foot, -ArchProfile.Foot, -2d * Rise)], ArchProfile.Tolerance).Bind(ParametricCurve.Spline.Arcs))
+                .Map<ParametricCurve>(static spline => spline);
+        }
 
         public override double Length => Rise is 0d ? -ArchProfile.Foot.Real : (0.25d + Rise * Rise) / (2d * Rise) * _turn;
 
@@ -139,6 +130,12 @@ public closed class ProfileLine {
         private readonly double _hung = Tension(rise);
 
         public double Rise { get; } = rise;
+
+        public override Fin<ParametricCurve> Curve()
+            => ParameterSpan.Validated(ArchProfile.Foot.Real, -ArchProfile.Foot.Real).Map<ParametricCurve>(domain => new ParametricCurve.Function(x => {
+                DDScalar1<double> sine = DDScalar1<double>.Sinh(x / (2d * _hung));
+                return new(x, Rise - 2d * _hung * sine * sine, DDScalar1<double>.Zero);
+            }, domain));
 
         public override double Length => double.Hypot(Rise, double.Sqrt(Rise) * double.Sqrt(2d * _hung));
 
@@ -171,11 +168,16 @@ public closed class ProfileLine {
                 double x = 1d - along;
                 return (new(-x / 2d, rise * (1d - x) * (1d + x)), new(0.5d, 2d * rise * x));
             },
-            (first, last) => Reach(rise, 1d - first) - Reach(rise, 1d - last));
+            along => Reach(rise, 1d) - Reach(rise, 1d - along));
 
         public double Rise { get; } = rise;
 
+        public override Fin<ParametricCurve> Curve()
+            => ParametricCurve.Spline.Conic(ArchProfile.Foot.Raised, new(0d, 2d * Rise, 0d), (-ArchProfile.Foot).Raised, 0.5d)
+                .Map<ParametricCurve>(static spline => spline);
+
         public override double Length => _measure.Total;
+        private protected override (Func<double, double> Parameter, Func<double, Complex> Velocity) Motion => _measure.Motion;
 
         private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => _measure.At(share);
 
@@ -203,46 +205,90 @@ public closed class ProfileLine {
                     (double sine, double cosine) = double.SinCos(along * Turn);
                     return (new(Center - HalfWidth * cosine, HalfHeight * sine), new Complex(HalfWidth * sine, HalfHeight * cosine) * Turn);
                 },
-                (rise, center) is (0.5, 0d) ? static (first, last) => (last - first) * (double.Pi / 4d) : null);
+                (rise, center) is (0.5, 0d) ? static along => along * (double.Pi / 4d) : null);
         }
 
+        public override Fin<ParametricCurve> Curve()
+            => from angle in ParameterSpan.Validated(0d, Center is 0d ? double.Pi : Turn)
+               from arc in ParametricCurve.Spline.Ellipse(new(Center, 0d, 0d), new(-HalfWidth, 0d, 0d), new(0d, HalfHeight, 0d), angle)
+               from whole in Center is 0d ? arc
+                   : arc.Symmetric(default, new(1d, 0d, 0d), ArchProfile.Tolerance).Map<ParametricCurve>(static joined => joined)
+               select whole;
+
         public override double Length => _measure.Total;
+        private protected override (Func<double, double> Parameter, Func<double, Complex> Velocity) Motion => _measure.Motion;
 
         private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => _measure.At(share);
     }
 
     public sealed class Ramp : ProfileLine {
-        private readonly Lazy<(Func<double, double> Left, Func<double, double> Right)> _lengths;
+        private readonly Lazy<Seq<(double Start, double End, CubicSpline Left, CubicSpline Right)>> _panels;
 
         internal Ramp(ProfileLine level, double slope) {
             (Level, Slope) = (level, slope);
-            _lengths = new(() => (Measure(slope), Measure(-slope)));
+            _panels = new(() => {
+                Seq<double> cuts = Broken(0d, 1d, Stations);
+                return cuts.Zip(cuts.Tail, Panel).Strict();
+            });
         }
+
+        public override Fin<ParametricCurve> Curve()
+            => from level in Level.Curve()
+               from shear in AffineMap.Validated(new(1d, Slope, 0d), new(0d, 1d, 0d), new(0d, 0d, 1d), default)
+               select (ParametricCurve)new ParametricCurve.Transformed(level, shear);
 
         public override ProfileLine Level { get; }
         public override double Slope { get; }
-
         public override Seq<double> Stations => Level.Stations;
-        public override double Length => _lengths.Value.Left(1d);
-        public override double TotalLength => Length + _lengths.Value.Right(1d);
+        public override double Length => Measured(1d, left: true);
+        public override double TotalLength => Length + Measured(1d, left: false);
 
-        internal override double Measured(double share, bool left) => (left ? _lengths.Value.Left : _lengths.Value.Right)(share);
-        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => Level.HalfAt(share);
+        internal override double Measured(double share, bool left)
+            => _panels.Value.Sum(part => share <= part.Start ? 0d : (left ? part.Left : part.Right).Interpolate(double.Min(share, part.End)));
 
-        private Func<double, double> Measure(double slope) {
-            Seq<double> cuts = Broken(0d, 1d, Stations);
-            Seq<(double Start, double End, CubicSpline Speed)> parts = cuts.Zip(cuts.Tail).Map(pair => {
-                double[] at = Generate.LinearSpacedMap(257, 0d, double.Pi, angle => double.Lerp(pair.First, pair.Second, (1d - double.Cos(angle)) / 2d));
-                double Speed(double t) => Level.Length * Complex.Abs(Inclined(Level.HalfAt(t).Tangent, slope));
-                double[] speed = [.. at.Select(t => Speed(double.Clamp(t, double.BitIncrement(pair.First), double.BitDecrement(pair.Second))))];
-                return (pair.First, pair.Second, CubicSpline.InterpolateNaturalSorted(at, speed));
-            }).Strict();
-            return share => parts.Sum(part => share <= part.Start ? 0d : part.Speed.Integrate(double.Min(share, part.End)));
+        private (double Start, double End, CubicSpline Left, CubicSpline Right) Panel(double start, double end) {
+            (Func<double, double> parameter, Func<double, Complex> velocity) = Level.Motion;
+            Func<Func<Complex, double>, CubicSpline> lengths = Integrated(start, end, share => Level.Length * Speeds(Level.HalfAt(share).Tangent),
+                (from, to) => ContourIntegrate.GaussKronrod(at => Speeds(velocity(at)), parameter(from), parameter(to), ArchProfile.Tolerance),
+                ArchProfile.Tolerance);
+            return (start, end, lengths(static pair => pair.Real), lengths(static pair => pair.Imaginary));
+
+            Complex Speeds(Complex tangent) => new(Complex.Abs(Inclined(tangent, Slope)), Complex.Abs(Inclined(tangent, -Slope)));
         }
+
+        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => Level.HalfAt(share);
     }
 
-    private static readonly ConditionalWeakTable<ProfileLine, Lazy<Seq<Complex>>> s_outlines = [];
+    private static Func<Func<Complex, double>, CubicSpline> Integrated(double start, double end,
+        Func<double, Complex> speed, Func<double, double, Complex> between, double tolerance) {
+        Complex total = between(start, end);
+        double left = tolerance * double.Max(1d, total.Real);
+        double right = tolerance * double.Max(1d, total.Imaginary);
+        Complex initial = speed(double.BitIncrement(start));
+        Seq<(double At, Complex Length, Complex Speed)> knots = (At: start, Length: Complex.Zero, Speed: initial).Cons(
+            Refined((start, Complex.Zero, initial), (end, total, speed(double.BitDecrement(end))))).Strict();
+        double[] stations = [.. knots.Map(static knot => knot.At)];
+        return side => CubicSpline.InterpolateHermiteSorted(stations, [.. knots.Map(knot => side(knot.Length))], [.. knots.Map(knot => side(knot.Speed))]);
 
+        Seq<(double At, Complex Length, Complex Speed)> Refined((double At, Complex Length, Complex Speed) first, (double At, Complex Length, Complex Speed) last) {
+            double width = last.At - first.At;
+            double middle = double.Lerp(first.At, last.At, 0.5d);
+            Complex reached = first.Length + between(first.At, middle);
+            Complex rate = speed(middle);
+            Complex offset = (first.Length + last.Length) / 2d + width * (first.Speed - last.Speed) / 8d - reached;
+            Complex change = 1.5d * (last.Length - first.Length) - width * (rate + (first.Speed + last.Speed) / 4d);
+            return width > tolerance && (Outside(offset) || Outside(change))
+                ? Refined(first, (middle, reached, rate)) + Refined((middle, reached, rate), last) : [last];
+        }
+
+        bool Outside(Complex error) => double.Abs(error.Real) > left || double.Abs(error.Imaginary) > right;
+    }
+
+    private readonly Lazy<Seq<Complex>> _outline;
+
+    private ProfileLine() => _outline = new(() => Sampling(0d, 2d, this).Map(At).Strict());
+
+    public abstract Fin<ParametricCurve> Curve();
     public virtual ProfileLine Level => this;
     public virtual double Slope => 0d;
     public abstract double Length { get; }
@@ -266,32 +312,40 @@ public closed class ProfileLine {
     internal Complex Normal(double share, bool left) => Side(share, left).Outward;
     internal static Complex Inclined(Complex point, double slope) => new(point.Real, point.Imaginary + slope * point.Real);
     internal virtual double Measured(double share, bool left) => share * Length;
+    private protected virtual (Func<double, double> Parameter, Func<double, Complex> Velocity) Motion => (identity, share => Length * HalfAt(share).Tangent);
     private protected abstract (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share);
 
     // --- [OUTLINES]
 
-    public Seq<Complex> Sampled(double from = 0d, double to = 2d)
-        => (from, to) is (0d, 2d)
-            ? s_outlines.GetValue(this, static line => new(() => Sampling(0d, 2d, line).Map(line.At).Strict())).Value
-            : Sampling(from, to, this).Map(At).Strict();
+    public Seq<Complex> Sampled(double from = 0d, double to = 2d, double tolerance = RingSection.Drawn)
+        => (from, to, tolerance) is (0d, 2d, RingSection.Drawn) ? _outline.Value : Sampling(from, to, tolerance, this).Map(At).Strict();
 
-    public static Seq<double> Sampling(double from, double to, params Seq<ProfileLine> profiles) {
-        int count = int.Max(2, (int)double.Ceiling(double.Abs(to - from) * 72d)) + 1;
-        double direction = double.CopySign(1d, to - from);
-        double step = (to - from) / (count - 1);
-        Seq<double> stations = profiles.Bind(static profile => {
-            Seq<double> cuts = profile.Stations.Add(1d);
-            return cuts + 0d.Cons(cuts).Zip(cuts, static (start, end) => (start + end) / 2d);
-        });
-        return toSeq(Generate.LinearSpaced(count, from, to)
-            .Concat(stations.Add(1d).Concat(stations.Map(static station => 2d - station))
-                .Where(station => direction * from < direction * station && direction * station < direction * to
-                    && double.Abs(double.Ieee754Remainder(station - from, step)) > ArchProfile.Tolerance))
-            .Distinct().OrderBy(station => direction * station)).Strict();
+    public static Seq<double> Sampling(double from, double to, params Seq<ProfileLine> profiles)
+        => Sampling(from, to, RingSection.Drawn, profiles);
+
+    public static Seq<double> Sampling(double from, double to, double tolerance, params Seq<ProfileLine> profiles) {
+        double limit = double.MaxNumber(tolerance, ArchProfile.Tolerance);
+        Seq<double> stops = Broken(from, to, profiles.Bind(static profile => profile.Breaks).Distinct());
+        return from.Cons(stops.Zip(stops.Tail).Bind(pair => toSeq(profiles.Bind(profile =>
+            Refined(profile, pair.First, profile.At(pair.First), pair.Second, profile.At(pair.Second))).Add(double.Lerp(pair.First, pair.Second, 0.5d))
+            .Distinct().OrderBy(at => from < to ? at : -at)).Add(pair.Second))).Distinct().Strict();
+
+        Seq<double> Refined(ProfileLine line, double first, Complex start, double last, Complex end) {
+            double middle = double.Lerp(first, last, 0.5d);
+            Complex point = line.At(middle);
+            Complex chord = end - start;
+            double length = Complex.Abs(chord);
+            Complex direction = length > 0d ? chord / length : Complex.Zero;
+            double along = (point - start).Dot(direction);
+            double error = along <= 0d ? Complex.Abs(point - start) : along >= length ? Complex.Abs(point - end) : double.Abs((point - start).Cross(direction));
+            return double.Abs(last - first) > ArchProfile.Tolerance && error > limit
+                ? Refined(line, first, start, middle, point).Add(middle) + Refined(line, middle, point, last, end) : [];
+        }
     }
 
-    public Seq<ArcVertex> Traced(double from, double to, double tolerance)
-        => ArcPolygon.Traced(At, Broken(from, to, Stations.Add(1d) + Stations.Map(static station => 2d - station)), tolerance);
+    internal Seq<double> Breaks => Stations.Add(1d) + Stations.Map(static station => 2d - station);
+
+    public Seq<ArcVertex> Traced(double from, double to, double tolerance) => ArcPolygon.Traced(At, Broken(from, to, Breaks), tolerance);
 
     public ArcPolygon Opening(double tolerance, double floor = 0d) {
         double sill = Floor(floor);

@@ -26,7 +26,8 @@ namespace Rasm.RhinoCommon.Panels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class ViewportArea : IDisposable {
+internal sealed class ViewportArea(RhinoDoc document, OverlayHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> readTargets,
+    IO<Seq<BoundingBox>> readSubjects, Ref<HashMap<uint, CameraSample>> pictures) : IDisposable {
     private sealed record ViewState(RhinoView View) {
         internal Key Key { get; } = new Key.Ordinal(View.RuntimeSerialNumber);
         internal Option<nint> Handle { get; } = OperatingSystem.IsMacOS() ? Viewports.Content(View) : Some(View.Handle);
@@ -35,44 +36,25 @@ internal sealed class ViewportArea : IDisposable {
             => pictures.Find(View.RuntimeSerialNumber).Filter(sample => sample.Viewport == View.ActiveViewportID);
     }
 
-    private sealed record Held {
-        internal HashMap<Key, ViewState> Views { get; init; }
-        internal Seq<BoundingBox> Subjects { get; init; }
-        internal Seq<BoundingBox> MovingSelection { get; init; }
-        internal bool Moving { get; init; }
-        internal bool Holding { get; init; }
-    }
+    private sealed record Held(HashMap<Key, ViewState> Views = default, Seq<BoundingBox> Subjects = default, Seq<BoundingBox> MovingSelection = default,
+        bool Moving = false, bool Holding = false);
 
-    private sealed record Placement {
-        internal HashMap<Key, StageRegion> Regions { get; init; }
-        internal HashMap<Key, (Point3d World, SKPoint Screen)> Targets { get; init; }
-        internal Option<Key> Active { get; init; }
-    }
+    private sealed record Placement(HashMap<Key, StageRegion> Regions, HashMap<Key, (Point3d World, SKPoint Screen)> Targets, Option<Key> Active);
 
-    private readonly RhinoDoc _doc;
-    private readonly OverlayHost _host;
-    private readonly Func<RhinoView, bool> _viewports;
-    private readonly IO<HashMap<Key, Point3d>> _targets;
-    private readonly IO<Seq<BoundingBox>> _subjects;
-    private readonly Ref<HashMap<uint, CameraSample>> _pictures;
     private readonly EnvIO _watched = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<Held> _held = Atom(new Held());
 
     private readonly Ref<HashMap<Key, (LuminanceRange Shades, Option<CameraSample> Camera)>> _underlays =
         Ref(HashMap<Key, (LuminanceRange, Option<CameraSample>)>());
 
-    private readonly Atom<Placement> _placed = Atom(new Placement());
+    private readonly Atom<Placement> _placed = Atom(new Placement([], [], None));
+    private readonly Option<HostSession> _owner = Session.Current.ToOption();
 
     private bool _composing;
+    private FramedPanes? _frames;
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
 
-    internal FramedPanes Frames { get; }
-
-    private ViewportArea(RhinoDoc doc, OverlayHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, IO<Seq<BoundingBox>> subjects,
-        Ref<HashMap<uint, CameraSample>> pictures) {
-        (_doc, _host, _viewports, _targets, _subjects, _pictures) = (doc, host, viewports, targets, subjects, pictures);
-        Frames = new FramedPanes(doc, viewports, signal => _answer(signal), () => _placed.Value.Targets);
-    }
+    internal FramedPanes Frames => _frames ??= new FramedPanes(document, viewports, signal => _answer(signal), () => _placed.Value.Targets, _owner);
 
     internal Option<Key> Active => _placed.Value.Active;
 
@@ -84,14 +66,18 @@ internal sealed class ViewportArea : IDisposable {
             static area => (area.Watches >> area.Covered >> area.Aimed).Scoped(Some(area._watched)).Map(_ => area));
 
     private IO<Unit> Watches
-        => from viewed in (Viewports.Topology.In(_doc).Signal() + DocumentEvents.ViewsReady.In(_doc).Signal()
-                   + Viewports.Framed(_doc).Distinct(static view => view.RuntimeSerialNumber, static view => view.Floating).Signal())
+        => from keys in OperatingSystem.IsWindows() && host is EtoPaneHost eto
+               ? CoveredWindows.Keys(window => WidgetShortcuts.Accepts(document) && document.Views.ActiveView is { } view
+                   && view.Handle == window && Of(view).IsSome, eto.Keyed)
+               : unitIO
+           from viewed in (Viewports.Topology.In(document).Signal() + DocumentEvents.ViewsReady.In(document).Signal()
+                   + Viewports.Framed(document).Distinct(static view => view.RuntimeSerialNumber, static view => view.Floating).Signal())
                .Signal(perTurn: true).Within(_ => Covered)
-           from selected in (DocumentEvents.SelectionChanged.In(_doc).Signal() + DocumentEvents.ObjectsTransformed.In(_doc).Signal()).Signal(perTurn: true).Within(_ => Aimed)
-           from faced in (Viewports.Activated.In(_doc).Signal() + Viewports.DetailChanged.In(_doc).Signal() + DocumentEvents.Activated.In(_doc).Signal()
-                   + Viewports.ProjectionChanged.In(_doc).Choose(args => Optional(args.Viewport?.ParentView).Filter(view => !view.InDynamicViewChange).Bind(Of)).Signal())
+           from selected in (DocumentEvents.SelectionChanged.In(document).Signal() + DocumentEvents.ObjectsTransformed.In(document).Signal()).Signal(perTurn: true).Within(_ => Aimed)
+           from faced in (Viewports.Activated.In(document).Signal() + Viewports.DetailChanged.In(document).Signal() + DocumentEvents.Activated.In(document).Signal()
+                   + Viewports.ProjectionChanged.In(document).Choose(args => Optional(args.Viewport?.ParentView).Filter(view => !view.InDynamicViewChange).Bind(Of)).Signal())
                .Signal(perTurn: true).Within(_ => Restaged)
-           from pictured in (HostEvent.Of(_pictures).Signal() + RhinoAppearance.Changed + Viewports.ModeSwitched.In(_doc).Signal() + DisplayModes.Changed.Signal())
+           from pictured in (HostEvent.Of(pictures).Signal() + RhinoAppearance.Changed + Viewports.ModeSwitched.In(document).Signal() + DisplayModes.Changed.Signal())
                .Signal(perTurn: true).Within(_ => Underlaid)
            let drawing = HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
                .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of))
@@ -102,44 +88,44 @@ internal sealed class ViewportArea : IDisposable {
            from moving in drawing
                .Choose(_ => Some(_held.Value.Views.Exists(static (_, state) => state.View.InDynamicViewChange)).Filter(moves => moves != _held.Value.Moving))
                .Within(moves => _held.SwapIO(prior => prior with { Moving = moves }).Bind(_ => Restaged))
-           from holding in ShownWidget.Holding(_doc).Within(holds => _held.SwapIO(prior => prior with { Holding = holds }).Bind(_ => Restaged))
+           from holding in ShownWidget.Holding(document).Within(holds => _held.SwapIO(prior => prior with { Holding = holds }).Bind(_ => Restaged))
            select unit;
 
     // --- [SIGNALS]
 
     internal IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => ignore(_answer = answer));
 
-    private IO<Unit> Restaged => _host.Stage.Bind(Staged).Bind(stage => _answer(stage)).Map(unit);
+    private IO<Unit> Restaged => host.Stage.Bind(Staged).Bind(stage => _answer(stage)).Map(unit);
 
     internal IO<Unit> Aimed
-        => from stated in _subjects
+        => from stated in readSubjects
            let subjects = stated.IsEmpty ? Selected(moving: false) : stated
            from _ in _held.SwapIO(prior => prior with { Subjects = subjects })
            from staged in Restaged
            select unit;
 
     private Seq<BoundingBox> Selected(bool moving)
-        => Conversions.Rows(_doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Choose(item =>
+        => Conversions.Rows(document.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Choose(item =>
             item.HasDynamicTransform && item.GetDynamicTransform(out Transform moved) ? Conversions.Present(item.Geometry.GetBoundingBox(moved))
                 : moving ? None : Conversions.Present(item.Geometry.GetBoundingBox(accurate: false))).Strict();
 
     // --- [COVERS]
 
     private IO<Unit> Covered
-        => from views in IO.lift(() => toSeq(_doc.Views.GetViewList(ViewTypeFilter.All)).Filter(_viewports).Map(static view => new ViewState(view)).Strict())
+        => from views in IO.lift(() => toSeq(document.Views.GetViewList(ViewTypeFilter.All)).Filter(viewports).Map(static view => new ViewState(view)).Strict())
            from _ in _held.SwapIO(prior => prior with {
                Views = toHashMap(views.Map(static state => (state.Key, state))),
                Moving = views.Exists(static state => state.View.InDynamicViewChange),
            })
-           from covered in _host.Cover(toSeq(views.OrderBy(static state => state.View.Floating))
+           from covered in host.Cover(toSeq(views.OrderBy(static state => state.View.Floating))
                .Choose(static state => state.Handle.Map(handle => new CoveredView(state.Key, handle))).Strict())
            from underlaid in Underlaid
            select unit;
 
     private IO<Unit> Underlaid
         => from held in _held.ValueIO
-           from pictures in _pictures.ValueIO
-           let next = held.Views.Map(state => (Shades: Shaded(state.View), Camera: state.Camera(pictures)))
+           from current in pictures.ValueIO
+           let next = held.Views.Map(state => (Shades: Shaded(state.View), Camera: state.Camera(current)))
            from prior in _underlays.Exchange(_ => next)
            from laid in toSeq(held.Views.Values).IterM(state => next.Find(state.Key).Filter(under => prior.Find(state.Key) != Some(under))
                .Traverse(under => Laid(state, under.Shades, under.Camera)).As().Map(unit))
@@ -149,7 +135,7 @@ internal sealed class ViewportArea : IDisposable {
         => IO.lift(() => new Underlay(
                 Some(camera.Bind(static sample => sample.Tones).Match<ToneField>(Some: grid => grid with { Outside = Some(shades) }, None: () => new ToneField.Uniform(shades))),
                 OperatingSystem.IsMacOS() ? Pictured(state, camera) : None))
-            .Transferring(underlay => _host.Beneath(state.Key, underlay), static underlay => IO.lift(underlay.Dispose));
+            .Transferring(underlay => host.Beneath(state.Key, underlay), static underlay => IO.lift(underlay.Dispose));
 
     [SupportedOSPlatform("macos")]
     private static Option<(ImageSource Source, SKRect Frame)> Pictured(ViewState state, Option<CameraSample> camera)
@@ -182,8 +168,8 @@ internal sealed class ViewportArea : IDisposable {
 
     internal IO<Stage> Staged(Stage measured)
         => from held in _held.ValueIO
-           from active in IO.lift(() => Optional(_doc.Views.ActiveView).Bind(Of))
-           from targets in _targets
+           from active in IO.lift(() => Optional(document.Views.ActiveView).Bind(Of))
+           from targets in readTargets
            let axes = Appearance.WorldAxesIconSize.ToOption()
            let regions = measured.Regions.Map(region => held.Views.Find(region.Key).Map(state => region with {
                Occupied = region.Occupied + Occupied(state, region, axes),
@@ -193,23 +179,30 @@ internal sealed class ViewportArea : IDisposable {
            }).IfNone(region)).Strict()
            let indexed = toHashMap(regions.Map(static region => (region.Key, region)))
            let projected = (from key in active
+                            where !targets.IsEmpty
                             from state in held.Views.Find(key)
                             from region in indexed.Find(key)
-                            select targets.Map(target => (World: target, Screen: At(state.View, region, state.View.ActiveViewport.WorldToClient(target))))).IfNone([])
-           from placed in _placed.SwapIO(_ => new Placement { Regions = indexed, Targets = projected, Active = active })
+                            let client = state.View.ClientRectangle
+                            from screen in Viewports.ScreenTransform(state.View.ActiveViewport)
+                            select toHashMap(toSeq(targets.AsIterable()).Choose(row => Viewports.ClientPoint(screen, row.Value)
+                                .Map(point => (row.Key, (World: row.Value, Screen: At(client, region, point))))))).IfNone([])
+           from placed in _placed.SwapIO(_ => new Placement(indexed, projected, active))
            select measured with { Regions = regions, ActiveRegion = active, Moving = held.Moving, Holding = held.Holding, Targets = projected.Map(static target => target.Screen) };
 
-    private static Seq<SKRect> Placed(Seq<BoundingBox> subjects, RhinoView view, StageRegion region)
-        => subjects.Filter(view.ActiveViewport.IsVisible).Map(box => SKRect.Intersect(region.Frame, Placed(view, region, box)))
-            .Filter(static frame => frame.Width > 0f || frame.Height > 0f).Strict();
-
-    private static SKRect Placed(RhinoView view, StageRegion region, BoundingBox box) {
+    private static Seq<SKRect> Placed(Seq<BoundingBox> subjects, RhinoView view, StageRegion region) {
+        if (subjects.IsEmpty) return [];
         RhinoViewport viewport = view.ActiveViewport;
-        Seq<Point3d> corners = toSeq(box.GetCorners()).Strict();
-        Seq<SKPoint> client = corners.Map(corner => At(view, region, viewport.WorldToClient(corner))).Strict();
-        return viewport.IsPerspectiveProjection && corners.Exists(corner => (corner - viewport.CameraLocation) * viewport.CameraDirection <= 0d)
-            ? region.Frame
-            : new SKRect(client.Min(static at => at.X), client.Min(static at => at.Y), client.Max(static at => at.X), client.Max(static at => at.Y));
+        System.Drawing.Rectangle client = view.ClientRectangle;
+        return Viewports.ScreenTransform(viewport).Match(Some: Project, None: () => Seq(region.Frame));
+
+        Seq<SKRect> Project(Transform screen) {
+            Option<Plane> camera = viewport.IsPerspectiveProjection ? Some(new Plane(viewport.CameraLocation, viewport.CameraDirection)) : None;
+            return subjects.Filter(viewport.IsVisible).Map(box => camera.Exists(plane => plane.DistanceTo(box, out double near, out _) && near <= 0d)
+                || !box.Transform(screen)
+                ? region.Frame
+                : SKRect.Intersect(region.Frame, At(client, region, new Point2d(box.Min), new Point2d(box.Max))))
+                .Filter(static frame => frame.Width > 0f || frame.Height > 0f).Strict();
+        }
     }
 
     private static Seq<SKRect> Occupied(ViewState state, StageRegion region, Option<float> axes)
@@ -233,14 +226,20 @@ internal sealed class ViewportArea : IDisposable {
     internal Option<SKRect> Window(Option<Key> region) => region.Bind(_placed.Value.Regions.Find).Bind(static held => held.Window);
     private Option<Key> Of(RhinoView view) => Some<Key>(new Key.Ordinal(view.RuntimeSerialNumber)).Filter(_held.Value.Views.ContainsKey);
 
-    private static SKRect At(RhinoView view, StageRegion region, System.Drawing.RectangleF bounds) {
-        SKPoint start = At(view, region, new Point2d(bounds.Left, bounds.Top));
-        SKPoint end = At(view, region, new Point2d(bounds.Right, bounds.Bottom));
+    private static SKRect At(RhinoView view, StageRegion region, System.Drawing.RectangleF bounds)
+        => At(view.ClientRectangle, region, new Point2d(bounds.Left, bounds.Top), new Point2d(bounds.Right, bounds.Bottom));
+
+    private static SKRect At(System.Drawing.Rectangle client, StageRegion region, Point2d from, Point2d to) {
+        SKPoint start = At(client, region, from);
+        SKPoint end = At(client, region, to);
         return new SKRect(start.X, start.Y, end.X, end.Y);
     }
 
     internal static SKPoint At(RhinoView view, StageRegion region, Point2d client)
-        => view.ClientRectangle switch {
+        => At(view.ClientRectangle, region, client);
+
+    private static SKPoint At(System.Drawing.Rectangle bounds, StageRegion region, Point2d client)
+        => bounds switch {
             { Width: > 0, Height: > 0 } size => new SKPoint(region.Frame.Left + (float)client.X * region.Frame.Width / size.Width,
                 region.Frame.Top + (float)client.Y * region.Frame.Height / size.Height),
             _ => region.Frame.Location,
@@ -258,14 +257,14 @@ internal sealed class ViewportArea : IDisposable {
     }
 
     internal IO<Unit> Captured(IO<Presentation> presented)
-        => new ViewConduit(_doc) {
-            Graphics = Atom(Seq<Graphic>(new Graphic.Custom(static () => BoundingBox.Empty, display => Session.Run(Captured(presented, display))) { Stage = GraphicStage.Foreground })),
+        => new ViewConduit(document) {
+            Graphics = Atom(Seq<Graphic>(new Graphic.Custom(static () => BoundingBox.Empty, display => Session.Run(Captured(presented, display), owner: _owner)) { Stage = GraphicStage.Foreground })),
             Views = [new ViewportSet.Every(ViewTypeFilter.All, Details: false)],
         }.Enable(new Redraw.Silent());
 
     private IO<Unit> Captured(IO<Presentation> presented, DisplayPipeline display)
         => !_composing && (display.IsInViewCapture || display.IsPrinting)
-            ? Optional(display.Viewport?.ParentView).Filter(_viewports).Bind(Region)
+            ? Optional(display.Viewport?.ParentView).Filter(viewports).Bind(Region)
                 .Filter(static region => region.Frame.Width > 0f)
                 .Traverse(region => presented.Bind(shown =>
                     Drawn(display, region, shown.Panes.Filter(static pane => pane.Captured && pane.Visible && !pane.Frame.IsEmpty).Strict()))).As().Map(unit)
@@ -299,12 +298,9 @@ internal sealed class ViewportArea : IDisposable {
             .Bracket();
 
     [SupportedOSPlatform("macos")]
-    private IO<bool> Printed(DisplayPipeline display) => MetalFrame.Read(display, _doc.ModelAbsoluteTolerance).Map(static frame => frame.Printing);
+    private IO<bool> Printed(DisplayPipeline display) => MetalFrame.Read(display, document.ModelAbsoluteTolerance).Map(static frame => frame.Printing);
 
     // --- [CLEANUP]
 
-    public void Dispose() {
-        _watched.Dispose();
-        Frames.Dispose();
-    }
+    public void Dispose() => Calls.Disposed<IDisposable?>([_watched, _frames]);
 }

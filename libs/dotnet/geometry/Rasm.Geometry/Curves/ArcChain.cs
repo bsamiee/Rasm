@@ -1,6 +1,5 @@
 using System.Numerics;
 using MathNet.Numerics;
-using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 
 namespace Rasm.Geometry.Curves;
@@ -109,15 +108,12 @@ public sealed partial class ArcChain {
     public double Length => Reached[^1];
     public bool IsClosed => Complex.Abs(End - Start) <= Tolerance && Length > Tolerance;
 
-    public Option<double> SignedArea
-        => IsClosed
-            ? Some(Arcs.Sum(static arc => arc.AreaFromOrigin))
-            : None;
+    public Option<double> SignedArea => IsClosed ? Some(Arcs.Sum(arc => arc.AreaFrom(Start))) : None;
 
     public Seq<double> Stations => toSeq(Reached).Tail.Map(reached => reached / Length);
 
     public Seq<ArcVertex> Vertices
-        => (Arcs.Bind(static arc => arc.Pieces).Map(static arc => new ArcVertex(arc.Start, arc.Bulge)) + (IsClosed ? [] : Seq(new ArcVertex(End)))).Strict();
+        => (Arcs.Bind(static arc => arc.Pieces(double.Pi)).Map(static arc => new ArcVertex(arc.Start, arc.Bulge)) + (IsClosed ? [] : Seq(new ArcVertex(End)))).Strict();
 
     [MethodShape]
     public static Fin<ArcChain> Validated(Seq<CircularArc> arcs, double tolerance)
@@ -190,8 +186,7 @@ public sealed partial class ArcChain {
         double secondAllowance = tolerance / other.Length;
         return (
             from first in Arcs.Index()
-            let query = EnvelopeOf(first.Item, tolerance)
-            from second in toSeq(other.Index.Query(query))
+            from second in toSeq(other.Index.Query(first.Item.Envelope(tolerance)))
             from hit in first.Item.Crossings(second.Arc, tolerance)
             select (First: Seam(Station(first.Index, hit.First)), Second: other.Seam(other.Station(second.Index, hit.Second)), hit.Point))
             .OrderBy(static row => row.First).ThenBy(static row => row.Second)
@@ -213,14 +208,9 @@ public sealed partial class ArcChain {
 
     private static STRtree<(CircularArc Arc, int Index)> Indexed(Seq<CircularArc> arcs) {
         STRtree<(CircularArc Arc, int Index)> tree = new();
-        arcs.Map(static (arc, index) => (Item: arc, Index: index)).Iter(row => tree.Insert(EnvelopeOf(row.Item), (row.Item, row.Index)));
+        arcs.Map(static (arc, index) => (Arc: arc, Index: index)).Iter(row => tree.Insert(row.Arc.Envelope(), row));
         tree.Build();
         return tree;
-    }
-
-    private static Envelope EnvelopeOf(CircularArc arc, double padding = 0d) {
-        Bounds box = arc.Bounds;
-        return new(box.Min.X - padding, box.Max.X + padding, box.Min.Y - padding, box.Max.Y + padding);
     }
 
     // --- [TRANSFORMS]
@@ -229,20 +219,19 @@ public sealed partial class ArcChain {
     public Fin<ArcChain> Joined(ArcChain next) => Validated(Arcs + next.Arcs, double.Max(Tolerance, next.Tolerance));
     public Fin<ArcChain> Symmetric(Complex through, Complex direction) => Mirrored(through, direction).Bind(mirror => Joined(mirror.Reversed()));
 
-    public Fin<ArcChain> SubChain(double from, double to)
-        => (from, to) switch {
+    public Fin<ArcChain> SubChain(double from, double to) {
+        return (from, to) switch {
             (not (>= 0d and <= 1d), _) or (_, not (>= 0d and <= 1d)) => Fault.Of(GeometryReason.OutOfRange, (from, to)),
             _ when from == to => Fault.Of(GeometryReason.Degenerate, (from, to)),
             _ when from > to => SubChain(to, from).Map(static chain => chain.Reversed()),
             _ => Slice(Found(from), Found(to)),
         };
 
-    private Fin<ArcChain> Slice((int Index, double Local) start, (int Index, double Local) end)
-        => Arcs.Skip(start.Index).Take(end.Index - start.Index + 1)
-            .Map((arc, offset) => (Arc: arc, From: offset is 0 ? start.Local : 0d, To: start.Index + offset == end.Index ? end.Local : 1d))
-            .Filter(part => part.From < part.To)
-            .Map(part => part is { From: 0d, To: 1d } ? part.Arc : part.Arc.SubArc(part.From, part.To))
-            .Traverse(identity).As().Bind(arcs => Validated(arcs, Tolerance));
+        Fin<ArcChain> Slice((int Index, double Local) start, (int Index, double Local) end)
+            => Validated(Arcs.Skip(start.Index).Take(end.Index - start.Index + 1)
+                .Map((arc, offset) => (Arc: arc, From: offset is 0 ? start.Local : 0d, To: start.Index + offset == end.Index ? end.Local : 1d))
+                .Filter(static part => part.From < part.To).Map(static part => part.Arc.Part(part.From, part.To)), Tolerance);
+    }
 
     public Fin<ArcChain> Placed(Complex origin, Complex scaleRotation) {
         double scale = Complex.Abs(scaleRotation);

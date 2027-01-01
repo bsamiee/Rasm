@@ -101,12 +101,12 @@ internal sealed record GridCell<T>(int Line, int Track, T Item) where T : notnul
                 })).Cells;
 }
 
-internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, Option<float> Line, Seq<Sizing> Tracks, Seq<GridCell<LayoutNode>> Cells) {
+internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, Option<Ruler> Lines, Seq<Sizing> Tracks, Seq<GridCell<LayoutNode>> Cells) {
     private static readonly Tracks s_singleTrack = new(Sizing.Fill);
 
     internal UnitPoint Align { get; init; }
 
-    internal Option<Ruler> Definite => Tracks.Traverse(size => size.Definite(Layout.Cascade.Theme)).As().Map(extents => Ruler.Of(extents, Layout.Gap));
+    private Option<Ruler> Definite => Tracks.Traverse(size => size.Definite(Layout.Cascade.Theme)).As().Map(extents => Ruler.Of(extents, Layout.Gap));
 
     // --- [GRIDS]
 
@@ -121,40 +121,39 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
                 Span = track == row.Count - 1 && row.Count < count ? new(count - track, 1) : TrackSpan.Single,
             })).Flatten().Strict()
             : GridCell<LayoutNode>.Packed(rows, count, static (cell, _) => cell.View.BoxSizing.Span);
-        return new(layout, PhysicalAxis.Vertical, cells.Map(static cell => cell.End).Max(0), None, columns, cells) { Align = grid.Align };
+        return new(layout, PhysicalAxis.Vertical, None, columns, cells) { Align = grid.Align };
     }
 
     internal static HashMap<Key, HashMap<int, float>> Columns(LayoutNode root)
-        => !root.HasSharedColumns ? [] : toHashMap(toSeq(SuperEnumerable.TraverseDepthFirst(root, static node => node.Children.Filter(static child => child.HasSharedColumns)))
-            .Bind(static layout => layout.View.Case<View.Grid>().ToSeq()
-            .Bind(grid => grid.Columns.Shared.ToSeq().Map(key => (Key: key, Lattice: Of(layout, grid))))
-            .Bind(held => toSeq(Widest(held.Lattice.Spans(PhysicalAxis.Horizontal), PhysicalAxis.Horizontal)
-                .Filter((track, _) => held.Lattice.Tracks.At(track).Exists(static size => size is Sizing.Fit))
-                .Map((track, extent) => (Grid: held.Key, Track: track, Extent: extent))
-                .Values)))
-            .AggregateBy(static entry => (entry.Grid, entry.Track), 0f, static (most, entry) => float.Max(most, entry.Extent))
-            .GroupBy(static entry => entry.Key.Grid)
-            .Select(static group => (group.Key, toHashMap(group.Select(static entry => (entry.Key.Track, entry.Value))))));
+        => !root.HasSharedColumns ? [] : toSeq(SuperEnumerable.TraverseDepthFirst(root, static node => node.Children.Filter(static child => child.HasSharedColumns)))
+            .Choose(static layout => from grid in layout.View.Case<View.Grid>()
+                                     from key in grid.Columns.Shared
+                                     let lattice = Of(layout, grid)
+                                     let widths = Widest(lattice.Spans(PhysicalAxis.Horizontal), PhysicalAxis.Horizontal)
+                                         .Filter((track, _) => lattice.Tracks.At(track).Exists(static size => size is Sizing.Fit))
+                                     where !widths.IsEmpty
+                                     select (Key: key, Widths: widths))
+            .Fold(HashMap<Key, HashMap<int, float>>(), static (groups, grid) => groups.AddOrUpdate(grid.Key,
+                held => held.Union(grid.Widths, static (_, left, right) => float.Max(left, right)), grid.Widths));
 
     // --- [TRACKS]
 
-    internal static Seq<Sizing> Sizes(Tracks tracks, int count)
-        => tracks switch {
-            { AutoFill: true, Sizes.IsEmpty: false } => toSeq(Range(0, count)).Map(index => tracks.Sizes[index % tracks.Sizes.Count]).Strict(),
-            _ => [.. tracks.Sizes.Take(count), .. Enumerable.Repeat(Sizing.Content, int.Max(0, count - tracks.Sizes.Count))],
-        };
+    private static Seq<Sizing> Sizes(Tracks tracks, int count)
+        => tracks.Sizes.Count == count ? tracks.Sizes
+            : tracks.Sizes.IsEmpty ? toSeq(Enumerable.Repeat(Sizing.Content, count)).Strict()
+            : toSeq(Range(0, count)).Map(index => tracks.Sizes[index % tracks.Sizes.Count]).Strict();
 
-    internal static int PerLine(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most) => tracks.AutoFill ? Repeats(layout, tracks, across, most) : int.Max(1, tracks.Sizes.Count);
+    private static int PerLine(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most) => tracks.AutoFill ? Repeats(layout, tracks, across, most) : int.Max(1, tracks.Sizes.Count);
 
     internal float Extent(PhysicalAxis along) {
-        Seq<(int Index, int Span, LayoutNode Layout)> spans = Spans(along).Strict();
+        Seq<(int Index, int Span, LayoutNode Layout)> spans = Spans(along);
         Ruler ruler = Ruled(along, spans, float.PositiveInfinity);
         return along == Axis ? ruler.Total : spans.Filter(static span => span.Span > 1)
             .Map(span => ruler.At(span.Index).Start + span.Layout.Basis(along, float.PositiveInfinity)).Max(ruler.Total);
     }
 
     internal Seq<LayoutNode> Arranged(AvailableSpace available) {
-        Seq<(int Index, int Span, LayoutNode Layout)> spans = Spans(available.Along).Strict();
+        Seq<(int Index, int Span, LayoutNode Layout)> spans = Spans(available.Along);
         Ruler ruler = Ruled(available.Along, spans, available.Space);
         bool exact = available.Along == Axis && Layout.View is View.List { ExactExtent.IsSome: true };
         Seq<LayoutNode> placed = spans.Map(span => {
@@ -177,15 +176,14 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
     private Ruler Ruled(PhysicalAxis along, Seq<(int Index, int Span, LayoutNode Layout)> spans, float space) {
         bool lines = along == Axis;
         float gap = Layout.Gap;
-        return (lines ? Layout.Virtual.Map(static held => new Ruler(held.LineCount, held.Total, held.LineSpan))
-            || Line.Map(extent => Ruler.Uniform(Count, extent, gap)) : None).IfNone(Solved);
+        return lines ? Lines.IfNone(Solved) : Solved();
 
         Ruler Solved() {
             HashMap<int, float> widest = Widest(spans, along);
             float room = lines ? float.PositiveInfinity : Extents.WithoutGaps(space, gap, Tracks.Count);
             SolvedTheme theme = Layout.Cascade.Theme;
             Seq<TrackSize> tracks = lines
-                ? toSeq(Range(0, Count)).Map(index => new TrackSize(widest.Find(index).IfNone(0f))).Strict()
+                ? toSeq(Range(0, Cells.Map(static cell => cell.End).Max(0))).Map(index => new TrackSize(widest.Find(index).IfNone(0f))).Strict()
                 : Tracks.Map((sizing, index) => sizing.Track(
                     float.Max(widest.Find(index).IfNone(0f), sizing is Sizing.Fit ? Layout.Columns.Find(index).IfNone(0f) : 0f), room, theme)).Strict();
             HashMap<int, float> expanded = spans.Filter(static span => span.Span > 1).Fold(HashMap<int, float>(), (held, span) => {
@@ -211,16 +209,11 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
             ? layout.Members.Map(member => member.Basis(across, float.PositiveInfinity)).Max(0f)
             : 0f;
         int bound = int.Clamp((most - 1) / period + 1, 1, int.MaxValue / period);
-        return period * Fitting(1, bound);
-
-        int Fitting(int least, int last) {
-            int count = least + (last - least + 1) / 2;
+        return period * Sequences.LowerBound(1, bound, fitted => {
+            int count = fitted + 1;
             float room = Extents.WithoutGaps(space, gap, count * period);
-            return least == last ? least
-                : room >= 0f && count * sizes.Sum(size => (double)size.Based(widest, room, layout.Cascade.Theme)) <= MathF.BitIncrement(room)
-                    ? Fitting(count, last)
-                    : Fitting(least, count - 1);
-        }
+            return room < 0f || count * sizes.Sum(size => (double)size.Based(widest, room, layout.Cascade.Theme)) > MathF.BitIncrement(room);
+        });
     }
 
     private static HashMap<int, float> Widest(Seq<(int Index, int Span, LayoutNode Layout)> spans, PhysicalAxis along)
@@ -233,11 +226,12 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
     internal static Lattice Of(LayoutNode layout, View.List list, Seq<(Key Key, float Extent)> measured = default) {
         Tracks across = list.Across.IfNone(s_singleTrack);
         int perLine = PerLine(layout, across, list.Axis.Cross, list.Keys.Count);
+        int count = list.Keys.IsEmpty ? 0 : 1 + (list.Keys.Count - 1) / perLine;
         float extent = list.Extent.Map(layout.Cascade.Theme.Points).IfNone(() => layout.Within(list.Rows)[LengthProperty.Extent]);
         Option<VirtualExtentIndex> index = list.UsesVariableExtent
-            ? Some(VirtualExtentIndex.Of(list, perLine, list.Axis.Cross.Of(layout.ContentBox.Size), extent, layout.Gap, layout.Virtual).Measured(measured)) : None;
-        return new(index == layout.Virtual ? layout : layout with { Virtual = index }, list.Axis,
-            list.Keys.IsEmpty ? 0 : 1 + (list.Keys.Count - 1) / perLine, index.IsSome ? None : Some(extent),
+            ? Some(VirtualExtentIndex.Of(list, perLine, list.Axis.Cross.Of(layout.ContentBox.Size), extent, layout.Gap, layout.Virtual, measured)) : None;
+        Ruler lines = index.Map(static held => held.Lines).IfNone(() => Ruler.Uniform(count, extent, layout.Gap));
+        return new(index == layout.Virtual ? layout : layout with { Virtual = index }, list.Axis, lines,
             Sizes(across, perLine),
             layout.Members.Zip(layout.Ordinals.Map(ordinal => int.DivRem(ordinal, perLine)),
                 static (member, at) => new GridCell<LayoutNode>(at.Quotient, at.Remainder, member))) { Align = list.Align };
@@ -247,52 +241,44 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         => layout.Virtual.Map(static held => held.PerLine).IfNone(() =>
             PerLine(layout, list.Across.IfNone(s_singleTrack), list.Axis.Cross, list.Keys.Count));
 
-    internal Seq<(Key Key, int Index)> Visible(LayoutPass pass, View.List list) {
+    internal Seq<int> Visible(LayoutPass pass, View.List list) {
         SKRect shown = Layout.Flowed(pass.Shown.Find(Layout.Path).IfNone(() =>
             SKRect.Create(pass.Width, float.IsFinite(pass.Height) ? pass.Height : pass.Width)), pass.Mirrors);
         Vector2 offset = shown.Location - Layout.ContentBox.Location;
         Vector2 viewport = shown.Size.ToPoint();
-        Vector2 low = offset - viewport;
-        Vector2 high = offset + 2f * viewport;
-        (int first, int last) = Layout.Virtual.Map(held => held.VisibleLines(list.Axis.Of(low), list.Axis.Of(high)))
-            .IfNone(() => Line.Map(extent => ((double)extent + Layout.Gap) switch {
-                > 0d and var step => (First: FixedLine(list.Axis.Of(low), step), Last: FixedLine(list.Axis.Of(high), step)),
-                _ => (First: 0, Last: Count - 1),
-            }).IfNone((First: 0, Last: -1)));
-        return Count is 0 || last < first ? [] : Window();
+        Vector2 low = list.Overscan is 0 ? offset : offset - list.Overscan * viewport;
+        Vector2 high = offset + (1f + list.Overscan) * viewport;
+        return Lines.Filter(static lines => lines.Count > 0).Map(Window).IfNone([]);
 
-        int FixedLine(float at, double step) => int.Clamp(int.CreateSaturating(double.Floor(at / step)), 0, int.Max(0, Count - 1));
-
-        Seq<(Key Key, int Index)> Window() {
-            Option<Ruler> definite = Definite;
-            Seq<int> tracks = toSeq(Range(0, Tracks.Count)).Filter(track => definite.Map(ruler => ruler.At(track))
-                .ForAll(held => held.Start + held.Extent >= list.Axis.Cross.Of(low) && held.Start <= list.Axis.Cross.Of(high))).Strict();
-            return toSeq(from line in toSeq(Range(first, last - first + 1))
-                         from track in tracks
-                         let index = (long)line * Tracks.Count + track
-                         where index < list.Keys.Count
-                         select (Key: list.Keys[(int)index], Index: (int)index)).Strict();
+        Seq<int> Window(Ruler lines) {
+            int first = lines.LineAt(list.Axis.Of(low));
+            int last = lines.LineAt(list.Axis.Of(high), lines.Count - 1);
+            int start = first * Tracks.Count;
+            int end = (int)long.Min(list.Keys.Count, (long)(last + 1) * Tracks.Count);
+            return Definite.Map(ruler => toSeq(Range(0, Tracks.Count)).Filter(track => ruler.At(track) is var held
+                    && held.Start + held.Extent >= list.Axis.Cross.Of(low) && held.Start <= list.Axis.Cross.Of(high)).Strict())
+                .Filter(tracks => tracks.Count < Tracks.Count)
+                .Map(tracks => tracks.IsEmpty ? Seq<int>() : toSeq(Range(first, last - first + 1))
+                    .Bind(line => tracks.Map(track => (long)line * Tracks.Count + track))
+                    .TakeWhile(index => index < end).Map(static index => (int)index))
+                .IfNone(() => toSeq(Range(start, end - start))).Strict();
         }
     }
 
     internal static bool Covers(LayoutPass pass, LayoutNode layout)
-        => layout.Bearing(NodeTrait.Listing).ForAll(node => pass.Prior.Find(node.Path).ForAll(held => held.View.Case<View.List>().ForAll(list
-            => Of(held, list).Visible(pass with { Mirrors = held.Mirrors }, list).Map(static row => row.Key) == held.Members.Choose(static member => member.Path.Last))));
+        => layout.Bearing(NodeTrait.Listing).ForAll(node => node.View.Case<View.List>().ForAll(list =>
+            Of(node, list).Visible(pass with { Mirrors = node.Mirrors }, list) == node.Ordinals));
 
     internal static Option<SKRect> Reserved(LayoutNode layout, View.List list, Key key) {
         Lattice lattice = Of(layout, list);
         SKRect box = layout.ContentBox;
-        Option<(int Track, float Start, float Extent)> slot = lattice.Layout.Virtual.Match(
-            Some: index => index.SlotOf(key),
-            None: () => from index in list.Keys.Position(key)
-                        from extent in lattice.Line
-                        let at = int.DivRem(index, lattice.Tracks.Count)
-                        select (Track: at.Remainder, Start: (float)(at.Quotient * ((double)extent + layout.Gap)), Extent: extent));
-        return slot.Map(held => {
-            SKRect span = list.Axis.Spanned(box, list.Axis.Of(box.Location) + held.Start, held.Extent);
-            return layout.Flowed(lattice.Definite.Map(ruler => ruler.At(held.Track))
-                .Map(track => list.Axis.Cross.Spanned(span, list.Axis.Cross.Of(box.Location) + track.Start, track.Extent)).IfNone(span), layout.Mirrors);
-        });
+        return from index in lattice.Layout.Virtual.Match(Some: held => held.Position(key), None: () => list.Keys.Position(key))
+               from lines in lattice.Lines
+               let slot = int.DivRem(index, lattice.Tracks.Count)
+               let line = lines.At(slot.Quotient)
+               let span = list.Axis.Spanned(box, list.Axis.Of(box.Location) + line.Start, line.Extent)
+               select layout.Flowed(lattice.Definite.Map(ruler => ruler.At(slot.Remainder))
+                   .Map(track => list.Axis.Cross.Spanned(span, list.Axis.Cross.Of(box.Location) + track.Start, track.Extent)).IfNone(span), layout.Mirrors);
     }
 
     internal static LayoutNode Arranged(AvailableSpace available, View.List list) {

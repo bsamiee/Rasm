@@ -67,7 +67,10 @@ internal sealed record RenderCrop(RhinoView View, Size Viewport, Rectangle Area,
 internal sealed record RenderSource(RhinoDoc Document, Option<CameraView> Camera, Option<RenderCrop> Crop) {
     internal Option<CameraView> Previous { get; init; }
 
-    internal IO<T> WithCamera<T>(Func<CameraView, IO<T>> body) => Camera.Match(Some: IO.pure, None: () => RenderView.Rendering(Document)).Bind(body);
+    internal IO<(CameraView Camera, Guid Viewport)> Opening
+        => Crop.Match(
+            Some: crop => IO.lift(() => Camera.ToFin(Fault.Of(RhinoReason.Missing, crop)).Map(camera => (camera, crop.View.ActiveViewportID))),
+            None: () => RenderView.Rendering(Document, view => Camera.Match(Some: Fin.Succ, None: () => CameraView.Of(view, Document)).Map(camera => (camera, view.Viewport.Id))));
 }
 
 public sealed record MaterialOverride(Func<RhinoDoc, IO<RenderMaterial>> Made) {
@@ -275,9 +278,8 @@ public sealed unsafe record RenderJob {
            from divisible in Fault.Unless(parts.Count <= 1 || view.Source is not RenderSettings.RenderingSources.SnapShot, RhinoReason.Unsupported, (view, Tiles))
            select parts;
 
-    private IO<Placement> Placing(RhinoDoc doc, RenderSettings settings)
-        => from view in IO.lift(Selected(settings))
-           from opening in Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => view.Camera(doc))
+    private IO<Placement> Placing(RhinoDoc doc, RenderView view, RenderSettings settings)
+        => from opening in Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => view.Camera(doc))
            from crop in Region.Traverse(region => RenderCrop.Of(doc, view.Target, region, Output, settings)).As()
            from size in crop.Match(Some: static held => IO.pure(held.Extent), None: () => view.Extent(doc, settings))
            let placed = fun((CameraView camera) => crop.Match(Some: held => held.Placed(camera), None: () => camera.Sized(size)).Bind(sized => sized.Overscanned(Overscan)))
@@ -295,21 +297,24 @@ public sealed unsafe record RenderJob {
            };
 
     public IO<T> Inspect<T>(RhinoDoc doc, Func<Size, RenderSettings, IO<T>> read)
+        => Inspect(doc, camera: false, (_, settings, size, _) => read(size, settings));
+
+    public IO<(CameraView Camera, ViewportTarget Viewport)> Opening(RhinoDoc doc)
+        => Inspect(doc, camera: true, static (view, _, _, opening) => IO.lift(
+            opening.Map(camera => (Camera: camera, Viewport: view.Target)).ToFin(Fault.Of(RhinoReason.Missing, view))));
+
+    private IO<T> Inspect<T>(RhinoDoc doc, bool camera, Func<RenderView, RenderSettings, Size, Option<CameraView>, IO<T>> read)
         => (from valid in IO.lift(Framing)
             from settings in use(RenderSettingsSource.Snapshot(doc))
             from edited in EditStage.InPlace<RenderSettings>().Apply(settings, Steps)
             from view in IO.lift(Selected(edited))
-            from size in Region.Match(
+            from opening in camera || Overscan > 0d ? Placing(doc, view, edited).Map(static placement => placement.Camera) : IO.pure(Option<CameraView>.None)
+            from extent in opening.Match(Some: static lens => IO.pure(lens.Pixels), None: () => Region.Match(
                 Some: region => RenderCrop.Of(doc, view.Target, region, Output, edited).Map(static crop => crop.Extent),
-                None: () => view.Extent(doc, edited))
-            from extent in Overscan > 0d ? Placing(doc, edited).Map(placement => placement.Pixels.IfNone(size)) : IO.pure(size)
+                None: () => view.Extent(doc, edited)))
             from divisible in IO.lift(Cut(view, extent))
-            from result in read(extent, edited)
+            from result in read(view, edited, extent, opening)
             select result).Bracket().OnMainThread;
-
-    public IO<(CameraView Camera, ViewportTarget Viewport)> Opening(RhinoDoc doc)
-        => Inspect(doc, (_, settings) => Placing(doc, settings).Bind(placement => IO.lift(
-            placement.Camera.Map(camera => (Camera: camera, Viewport: placement.View.Target)).ToFin(Fault.Of(RhinoReason.Missing, placement.View)))));
 
     // --- [RUNS]
 
@@ -362,7 +367,7 @@ public sealed unsafe record RenderJob {
 
     private IO<Placement> Placed(RhinoDoc doc)
         => RenderSettingsSource.Read(doc, settings => IO.lift(Selected(settings)).Bind(view =>
-            Moves(view) || Region.IsSome || Tiles.IsSome ? Placing(doc, settings) : IO.pure(new Placement(view, Fin.Succ))));
+            Moves(view) || Region.IsSome || Tiles.IsSome ? Placing(doc, view, settings) : IO.pure(new Placement(view, Fin.Succ))));
 
     private IO<T> Joined<T>(RhinoDoc doc, Invocation invocation, Placement whole, CameraView camera, Seq<PictureTile> tiles, Option<FolderPath> kept, Func<RenderedView, IO<T>> work) {
         return (from gamma in Lights.PreProcessGamma(doc)

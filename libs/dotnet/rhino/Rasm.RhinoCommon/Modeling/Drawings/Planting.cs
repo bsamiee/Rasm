@@ -16,11 +16,11 @@ namespace Rasm.RhinoCommon.Modeling.Drawings;
 
 public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3d At, Plant Plant)> Specimens) {
     public Seq<(Plant Plant, int Count)> Schedule
-        => toSeq(Specimens.GroupBy(static row => row.Plant).Select(static group => (group.Key, group.Count()))).Strict();
+        => toSeq(Specimens.CountBy(static row => row.Plant).Select(static row => (row.Key, row.Value))).Strict();
 
     public Fin<DrawingMarks> Plan(StyleMetrics style, bool merge = true)
         => Marks(style, Ground, static (plant, pen) => plant.Plan(pen)).Map(rows => {
-            DrawingMarks all = rows.Fold(new DrawingMarks(), static (held, next) => held + next);
+            DrawingMarks all = rows.Fold();
             return merge ? all with {
                 Key = toSeq(all.Key.DistinctBy(static entry => entry.Name, StringComparer.Ordinal)).Strict(),
                 Strokes = Joined(rows.Choose(static row => row.Strokes.Head)) + rows.Bind(static row => row.Strokes.Tail),
@@ -28,7 +28,7 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
         });
 
     public Fin<DrawingMarks> Elevation(StyleMetrics style, Plane frame)
-        => Marks(style, frame, static (plant, pen) => plant.Elevation(pen)).Map(static rows => rows.Fold(new DrawingMarks(), static (held, next) => held + next));
+        => Marks(style, frame, static (plant, pen) => plant.Elevation(pen)).Map(static rows => rows.Fold());
 
     private Fin<Seq<DrawingMarks>> Marks(StyleMetrics style, Plane frame, Func<Plant, StyleMetrics, Fin<DrawingMarks>> draw)
         => Calls.Each(Specimens, Fin<DrawingMarks> (row, index) => frame.ClosestParameter(row.At, out double x, out double y)

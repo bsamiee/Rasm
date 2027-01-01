@@ -97,25 +97,27 @@ public sealed class BakeTests(Fixtures fixtures) {
 
     [Fact]
     public Task AFailureAtTheSecondFileReplacementLeavesTheWholePreviousBakeIntact()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from target in use(static () => new File3dm())
             from refusal in use(static () => new ClippingPlaneSurface(Plane.WorldXY))
+            let proposed = Points(13, 17)
+            from first in use(() => new Point(proposed.NonNullItems.First()))
             let process = Guid.NewGuid()
             from originals in new Bake("span", process, Points(3, 7, 11)).Into(target)
-            from refused in new Bake("span", process, Points(13, 17)).Of<Point3d>((_, pear) => pear.Item.X > 13d
-                ? [new ModelPart(refusal)] : [new ModelPart(new Point(pear.Item))]).Into(target).Try().Run().As()
+            from refused in new Bake("span", process, proposed).Of<Point3d>((site, _) =>
+                site.Item is 0 ? [new ModelPart(first)] : [new ModelPart(refusal)]).Into(target).Try().Run().As()
             from reopened in use(() => Assert.IsType<File3dm>(File3dm.FromByteArray(target.ToByteArray())))
             from observed in IO.lift(() => {
                 Assert.True(refused.RequireFailure().HasException<NotSupportedException>());
                 Assert.Equal(3, reopened.Objects.Count);
                 Assert.Equal([3d, 7d, 11d], originals.Objects.Map(id => X(Found(reopened, id).Geometry)));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public async Task UpdatingAReopenedRaggedTreeReplacesMatchingSlotsAndPrunesOnlyThatProcess() {
         string path = await fixtures.PathAsync("parts.3dm");
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunOnMainThreadAsync(
             from file in use(static () => new File3dm())
             from fallback in use(static () => new ObjectAttributes { Name = "template" })
             let process = Guid.NewGuid()
@@ -139,7 +141,7 @@ public sealed class BakeTests(Fixtures fixtures) {
                 Assert.All(first.Objects, id => Assert.Null(read.Objects.FindId(id)));
                 Assert.Equal((process, 0, 0, 0, 19d), Slot(read, Assert.Single(next.Objects)));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
     }
 
     private static (Guid Process, int Twig, int Item, int Part, double X) Slot(File3dm file, Guid id) {
@@ -150,7 +152,7 @@ public sealed class BakeTests(Fixtures fixtures) {
 
     [Fact]
     public Task AddingAnotherCopyLeavesTheOriginalAndUpdatingConsolidatesDuplicateSlots()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from file in use(static () => new File3dm())
             let process = Guid.NewGuid()
             from first in new Bake("stock", process, Points(3, 5)).Into(file)
@@ -165,5 +167,5 @@ public sealed class BakeTests(Fixtures fixtures) {
                 File3dmObject only = Assert.Single(reopened.Objects);
                 Assert.Equal((Assert.Single(updated.Objects), 11d), (only.Attributes.ObjectId, X(only.Geometry)));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 }

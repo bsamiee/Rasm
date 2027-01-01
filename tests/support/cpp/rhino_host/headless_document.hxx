@@ -1,7 +1,10 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSString.h>
 #include <boost/scope/unique_resource.hpp>
 #include <opennurbs.h>
 #include <pthread.h>
@@ -47,5 +50,7 @@ public:
 
     auto ready() const -> bool { return document().transform(&CRhinoDoc::IsHeadless).value_or(false); }
 };
+
+auto open_viewed_document(NSDictionary<NSString*, NSString*>* environment) -> std::shared_ptr<CRhinoDoc>;
 
 }

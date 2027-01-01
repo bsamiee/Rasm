@@ -2,7 +2,6 @@ using System.CodeDom.Compiler;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Thinktecture;
 
@@ -17,9 +16,9 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
     private readonly INamedTypeSymbol? _keylessEnum = host.Type("T:Thinktecture.SmartEnumAttribute");
     private readonly INamedTypeSymbol? _regularUnion = host.Type("T:Thinktecture.RegularUnionAttribute");
     private readonly INamedTypeSymbol? _union = host.Type("T:Thinktecture.UnionAttribute");
-    private readonly ISymbol? _factoryName = host.Members("P:Thinktecture.ValueObjectAttributeBase.CreateFactoryMethodName").FirstOrDefault();
-    private readonly ISymbol? _unionValueName = host.Members("P:Thinktecture.UnionAttributeBase.ValueMemberName").FirstOrDefault();
-    private readonly ISymbol? _defaultComparer = host.Members($"P:{typeof(EqualityComparer<>).FullName}.{nameof(EqualityComparer<>.Default)}").FirstOrDefault();
+    private readonly ISymbol? _factoryName = host.Member("P:Thinktecture.ValueObjectAttributeBase.CreateFactoryMethodName");
+    private readonly ISymbol? _unionValueName = host.Member("P:Thinktecture.UnionAttributeBase.ValueMemberName");
+    private readonly ISymbol? _defaultComparer = host.Member($"P:{typeof(EqualityComparer<>).FullName}.{nameof(EqualityComparer<>.Default)}");
 
     private readonly ImmutableArray<(ISymbol? Property, INamedTypeSymbol? Accessor, StringComparison Comparison)> _stringComparers = [
         .. from comparison in Enum.GetValues(typeof(StringComparison)).Cast<StringComparison>()

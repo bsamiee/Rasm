@@ -51,7 +51,7 @@ public sealed record AnimationFrame {
 
     internal AnimationFrame(AnimationTimeline timeline, int index) => (Timeline, Index) = (timeline, index);
 
-    public double Progress => Index / (Timeline.FrameCount - 1d);
+    public double Progress => PoseFrame.At(Index, Timeline.FrameCount);
     public NodaTime.Duration Time => NodaTime.Duration.FromSeconds(Index / Timeline.FrameRate);
 }
 
@@ -59,43 +59,34 @@ public sealed record AnimationKey(Guid ObjectId, int Index, IObjectState State);
 internal sealed record NativePlayback(AnimationFrame Frame, Option<uint> Model);
 
 public sealed class AnimationEvaluation {
-    private sealed record Track(IAnimatableObject Animatable, IObjectState Original, ImmutableArray<int> Indices, ImmutableArray<IObjectState> States) {
-        internal static Fin<Track> Open(Document graph, AnimationTimeline timeline, AnimationBinding binding, IEnumerable<AnimationKey> keys) {
-            Seq<(int Index, IObjectState State)> explicitKeys = toSeq(keys.OrderBy(static key => key.Index).Select(static key => (key.Index, key.State))).Strict();
-            return from target in Conversions.Required(binding.Resolve(graph), subject: binding.ObjectId)
-                   from limits in Fault.Unless(explicitKeys.ForAll(key => key.Index >= 0 && key.Index < timeline.FrameCount && key.State is not null),
-                       RhinoReason.OutOfRange, binding.ObjectId)
-                   from distinct in Conversions.Unique(explicitKeys, static key => key.Index)
-                   from track in Resolved(target, binding, timeline.FrameCount - 1, distinct)
-                   from compatible in Fault.Unless(target is not IDeclaredHost || track.States.All(state => WidgetPose.Held(state).IsSome),
-                       RhinoReason.Mismatched, binding.ObjectId)
-                   select track;
-        }
+    private sealed record Track(IAnimatableObject Animatable, IObjectState Original, Map<int, IObjectState> States) {
+        internal static Fin<Track> Open(Document graph, AnimationTimeline timeline, AnimationBinding binding, Seq<AnimationKey> keys)
+            => from target in Conversions.Required(binding.Resolve(graph), subject: binding.ObjectId)
+               from limits in Fault.Unless(keys.ForAll(key => key.Index >= 0 && key.Index < timeline.FrameCount && key.State is not null),
+                   RhinoReason.OutOfRange, binding.ObjectId)
+               from distinct in Conversions.Unique(keys, static key => key.Index)
+               let states = toMap(distinct.Map(static key => (key.Index, key.State)))
+               let last = timeline.FrameCount - 1
+               from original in Current(target, binding)
+               from start in Conversions.Required(states.Find(0) || original.Start, subject: binding.ObjectId)
+               from end in Conversions.Required(states.Find(last) || original.End, subject: binding.ObjectId)
+               let held = states.TryAdd(0, start).TryAdd(last, end).Map(static state => GrasshopperIO.IO.Duplicate(state))
+               from compatible in Fault.Unless(target is not IDeclaredHost || held.Values.All(static state => WidgetPose.Held(state).IsSome),
+                   RhinoReason.Mismatched, binding.ObjectId)
+               select new Track(target, GrasshopperIO.IO.Duplicate(original.State), held);
 
-        private static Fin<Track> Resolved(IAnimatableObject target, AnimationBinding binding, int last,
-            Seq<(int Index, IObjectState State)> explicitKeys) {
-            IObjectState? rawOriginal = target.GetCurrentState(out IObjectState? low, out IObjectState? high);
-            return from original in Conversions.Required(rawOriginal, subject: binding.ObjectId)
-                   from leading in explicitKeys.Head.Exists(static key => key.Index is 0)
-                       ? explicitKeys
-                       : Conversions.Required(binding.Start ?? low, subject: binding.ObjectId).Map(start => (Index: 0, State: start).Cons(explicitKeys))
-                   from ordered in leading.Last.Exists(key => key.Index == last)
-                       ? leading
-                       : Conversions.Required(binding.End ?? high, subject: binding.ObjectId).Map(end => leading.Add((last, end)))
-                   select new Track(target, GrasshopperIO.IO.Duplicate(original),
-                       [.. ordered.Map(static key => key.Index)],
-                       [.. ordered.Map(static key => GrasshopperIO.IO.Duplicate(key.State))]);
-        }
+        private static Fin<(IObjectState State, Option<IObjectState> Start, Option<IObjectState> End)> Current(IAnimatableObject target, AnimationBinding binding)
+            => Conversions.Required(target.GetCurrentState(out IObjectState? low, out IObjectState? high), subject: binding.ObjectId)
+                .Map(state => (state, Optional(binding.Start ?? low), Optional(binding.End ?? high)));
 
         internal void Apply(AnimationFrame frame) {
-            int found = Indices.BinarySearch(frame.Index);
-            int right = found >= 0 ? int.Clamp(found + 1, 1, Indices.Length - 1) : ~found;
-            int left = right - 1;
-            long index = frame.Index - Indices[left];
-            long count = Indices[right] - Indices[left] + 1L;
+            (int last, IObjectState end) = (States.FindSuccessor(frame.Index) || States.Max).ValueUnsafe();
+            (int first, IObjectState start) = States.FindPredecessor(last).ValueUnsafe();
+            long index = frame.Index - first;
+            long count = last - first + 1L;
             _ = Animatable is IDeclaredHost declared
-                ? declared.Host.Posed(States[left], States[right], index, count, frame)
-                : Animatable.Animate(States[left], States[right], index, count);
+                ? declared.Host.Posed(start, end, index, count, frame)
+                : Animatable.Animate(start, end, index, count);
             _ = Optional(Animatable as IDocumentObject).Iter(static member => member.Expire());
         }
 
@@ -128,7 +119,7 @@ public sealed class AnimationEvaluation {
         return from unique in Conversions.Unique(bindings, static binding => binding.ObjectId)
                let enabled = toHashSet(unique.Map(static binding => binding.ObjectId))
                from matched in Fault.Unless(keyed.All(track => enabled.Contains(track.Key)), RhinoReason.Missing, animation.Id)
-               from tracks in unique.Traverse(binding => Track.Open(graph, timeline, binding, keyed[binding.ObjectId])).As()
+               from tracks in unique.Traverse(binding => Track.Open(graph, timeline, binding, toSeq(keyed[binding.ObjectId]))).As()
                select new AnimationEvaluation(graph, timeline, model, mode, tracks.Strict(), serialize);
     }
 
@@ -151,41 +142,33 @@ public sealed class AnimationEvaluation {
     // --- [PLAYBACK]
 
     public IO<Unit> Scrub(ChannelReader<int> requests, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> present)
-        => Monad.recur(unit, state =>
-            from ready in IO.liftVAsync(environment => requests.WaitToReadAsync(environment.Token))
-            from index in IO.lift(() => ready
-                ? toSeq(LanguageExt.List.unfold(requests.CanCount ? requests.Count : 1,
-                    remaining => remaining > 0 && requests.TryRead(out int item) ? Some((item, remaining - 1)) : None)).Last
-                : Option<int>.None)
-            from next in index.Match(
-                Some: target => Sample(target, (frame, graph, report) => Latest(requests, frame,
-                        IO.lift(report.Valid()).Map(unit) >> IO.lift(() => present(frame, graph, report)).Flatten()))
-                    .Map(static _ => Next.Loop<Unit, Unit>(unit)),
-                None: () => IO.pure(ready ? Next.Loop<Unit, Unit>(state) : Next.Done<Unit, Unit>(state)))
-            select next).As();
+        => cancelToken.Bind(token => requests.ReadAllAsync(token).FoldWhileM(unit, (_, index) => {
+            int target = toSeq(LanguageExt.List.unfold(requests.CanCount ? requests.Count : 0,
+                remaining => remaining > 0 && requests.TryRead(out int item) ? Some((item, remaining - 1)) : None)).Last.IfNone(index);
+            return Sample(target, (frame, graph, report) => Latest(requests, frame,
+                IO.lift(report.Valid()).Bind(valid => present(frame, graph, valid)))).Map(Next.Loop<Unit, Unit>);
+        }, static done => done));
 
     private IO<Unit> Latest(ChannelReader<int> requests, AnimationFrame frame, IO<Unit> present)
         => IO.liftVAsync(async scope => {
             using CancellationTokenSource waiting = new();
-            using CancellationTokenSource painting = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
+            using EnvIO drawing = scope.LocalCancel;
 
             async Task<bool> ReplacedAsync() {
                 try {
                     bool queued = await requests.WaitToReadAsync(waiting.Token).ConfigureAwait(false);
-                    await (queued ? painting.CancelAsync() : Task.CompletedTask).ConfigureAwait(false);
+                    await (queued ? drawing.Source.CancelAsync() : Task.CompletedTask).ConfigureAwait(false);
                     return queued;
                 } catch (OperationCanceledException) when (waiting.IsCancellationRequested) {
                     return false;
                 }
             }
 
-            using EnvIO drawing = EnvIO.New(scope.Resources, painting.Token, painting, scope.SyncContext);
             Task<bool> next = ReplacedAsync();
             Fin<Unit> drawn;
             bool replaced;
             try {
-                drawn = painting.IsCancellationRequested ? Fin.Succ(unit)
-                    : await present.RunSafeAsync(drawing).ConfigureAwait(false);
+                drawn = drawing.Token.IsCancellationRequested ? Fin.Succ(unit) : await present.RunSafeAsync(drawing).ConfigureAwait(false);
             } finally {
                 await waiting.CancelAsync().ConfigureAwait(false);
                 replaced = await next.ConfigureAwait(false);
@@ -208,7 +191,7 @@ public sealed class AnimationEvaluation {
                from initial in IO.lift(Timeline.At(start))
                from began in IO.lift(clock.GetTimestamp)
                from played in Monad.recur(0L, issued =>
-                   Seek(Image(issued), (frame, graph, report) => IO.lift(report.Valid()).Map(static _ => unit) >> present(frame, graph, report))
+                   Seek(Image(issued), (frame, graph, report) => IO.lift(report.Valid()).Bind(valid => present(frame, graph, valid)))
                    .Bind(_ => Timeline.Cyclic || issued < last
                        ? NextFrame(clock, began, rate, issued + 1L)
                            .Map(elapsed => Next.Loop<long, Unit>(Timeline.Cyclic ? elapsed : long.Min(last, elapsed)))
@@ -229,8 +212,10 @@ public sealed class AnimationEvaluation {
     // --- [CLEANUP]
 
     internal IO<Unit> Restore
-        => IO.lift(() => _state.Value.Applied)
-            .Bind(applied => when(applied, Calls.Each(_tracks.Map(static track => IO.lift(track.Restore).OnMainThread)).Map(unit)).As());
+        => when(IO.lift(() => _state.Value.Applied), _tracks.Map(static track => IO.lift(track.Restore).OnMainThread).RunEvery()
+            .Ensuring(when(IO.lift(() => _mode is SolutionMode.Regular && SolutionServer.EnableSolutions
+                && _graph.State is not (DocumentState.Closed or DocumentState.Closing) && !_graph.Animations.IsRunning).OnMainThread,
+                DocumentSolutions.Solve(_graph, _mode, _model, frame: null, refresh: true).Map(unit)))).As();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -66,9 +66,8 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
     internal bool WholeBricks { get; init; }
 
     private float Reach => Felt + (float)Course.IfNone(0d);
-
-    private Option<double> Course
-        => Conversions.Present(WholeBricks, Design.Controls<material_units>().Choose(units => units.Read(Design)).Map(static units => (double)units.size[1]).Filter(static height => height > 0d).Head).Flatten();
+    private Option<double> Course => WholeBricks ? Design.Controls<material_units>().Choose(units => units.Read(Design))
+        .Map(static units => (double)units.size[1]).Find(static height => height > 0d) : None;
 
     internal string Named(string part) => $"{Name} {part}";
 
@@ -140,21 +139,21 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
 internal sealed record RepairLook(Option<RepairKind> Kind, Option<string> Coat, Option<float> Reach, Option<float> Thickness);
 
 internal sealed record RepairEvent(string Strokes, string Name, Option<(string Since, double Date)> Dated) {
-    internal static Seq<RepairEvent> Of(MaterialDesign design)
-        => design.Fields.Filter(static field => field.Record<field_stroke>().IsSome).Bind(field => field.Name.ToSeq().Map(name => new RepairEvent(
+    internal static Func<MaterialDesign, Seq<RepairEvent>> Of { get; } = memo<MaterialDesign, Seq<RepairEvent>>(static design =>
+        design.Fields.Filter(static field => field.Record<field_stroke>().IsSome).Choose(field => field.Name.Map(name => new RepairEvent(
             name, name.EndsWith($" {RepairPlan.Strokes}", StringComparison.Ordinal) ? name[..^(RepairPlan.Strokes.Length + 1)] : name,
             field.Reads.Filter(static read => string.Equals(read.Path, nameof(field_stroke.width), StringComparison.Ordinal))
                 .Choose(read => from source in design.Step(read.Field)
                                 from since in source.Name
                                 from record in source.Record<field_combination>()
-                                select (since, (double)record.other.X)).Head))).Strict();
+                                select (since, (double)record.other.X)).Head))).Strict());
 
-    internal static Fin<(MaterialDesign Design, string Strokes)> In(MaterialDesign design, RepairKind kind, RepairPlan plan)
-        => Standing(design, plan.Look(kind), plan.Date).Match(
-            Some: held => (design, held.Strokes),
+    internal static Fin<(MaterialDesign Design, string Strokes)> In(RepairKind kind, RepairPlan plan)
+        => Standing(plan.Design, plan.Look(kind), plan.Date).Match(
+            Some: held => (plan.Design, held.Strokes),
             None: () => {
-                RepairPlan fresh = plan with { Design = design, Name = Unused(design, plan.Name) };
-                return from laid in design.Edit(fresh.Dated + kind.Lay(fresh))
+                RepairPlan fresh = plan with { Name = Unused(plan.Design, plan.Name) };
+                return from laid in plan.Design.Edit(fresh.Dated + kind.Lay(fresh))
                        from ordered in Ordered(laid, fresh.Name, plan.Date)
                        select (ordered, fresh.Named(RepairPlan.Strokes));
             });

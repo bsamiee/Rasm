@@ -56,19 +56,31 @@ public closed record InputEvent {
     public sealed record Released(KeyEquivalent Key) : InputEvent;
 
     public closed record TextInput : InputEvent {
-        public Option<(int Start, int End)> Replaced { get; init; }
+        public sealed record Move(CaretDirection Direction, TextGranularity By, bool Extend) : TextInput;
+        public sealed record Delete(CaretDirection Direction, TextGranularity By) : TextInput;
+        public sealed record Undo : TextInput;
+        public sealed record Redo : TextInput;
+        public sealed record CancelComposition : TextInput;
+        public sealed record Paste(string Text) : TextInput;
+        public sealed record Assign(string Text) : TextInput;
+
+        public sealed record Select(TextSelection Wanted) : TextInput {
+            internal bool Fits(string text) => string.Equals(Wanted.Text, text, StringComparison.Ordinal);
+            internal TextSelection Within(TextSelection text, Option<TextLayout> layout) => text.WithGraphemeRange(Wanted.Anchor, Wanted.Focus, Wanted.Affinity, layout);
+        }
+
         public Option<Key> Field { get; init; }
         public Option<int> Revision { get; init; }
     }
 
     public sealed record Composed(TextSelection Marked) : TextInput {
-        public Seq<ImeClause> Clauses { get; init; }
-        public Option<CaretAffinity> Affinity { get; init; }
+        public Option<(int Start, int End)> Replaced { get; init; }
 
         public Composed(string marked, int caret) : this(new TextSelection(marked).WithCaret(caret)) { }
     }
 
     public sealed record Inserted(string Text) : TextInput {
+        public Option<(int Start, int End)> Replaced { get; init; }
         public bool Unmark { get; init; }
     }
 

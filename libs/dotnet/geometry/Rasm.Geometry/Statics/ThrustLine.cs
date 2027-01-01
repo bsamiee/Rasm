@@ -69,17 +69,9 @@ public sealed record ThrustLine {
 
     public double RequiredFriction => Joints.Max(static joint => joint.RequiredFriction);
 
-    public double Eccentricity => Joints.Bind(static joint => joint.Contacts).Max(static joint => joint.Normal switch {
-        > 0d => double.Abs(joint.Eccentricity),
-        _ => double.PositiveInfinity,
-    });
-
-    public double SafetyFactor => Factor(Eccentricity);
-
-    internal static double Factor(double band) => band switch {
-        > 0d => 1d / band,
-        _ => double.PositiveInfinity,
-    };
+    public double Eccentricity => Joints.Bind(static joint => joint.Contacts)
+        .Max(static contact => contact.Normal > 0d ? double.Abs(contact.Eccentricity) : double.PositiveInfinity);
+    public double SafetyFactor => 1d / Eccentricity;
 
     public bool Contains(JointThrust joint, ThrustBand band)
         => joint.Contacts.ForAll(contact => contact.Normal > 0d && (double.Abs(contact.Eccentricity) - (double)band) * contact.HalfSpan <= _tolerance);

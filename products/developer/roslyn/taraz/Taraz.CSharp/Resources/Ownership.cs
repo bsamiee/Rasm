@@ -110,14 +110,14 @@ internal sealed class Ownership(CompilationStart host) {
             IDiscardOperation => true,
             ILocalReferenceOperation { Local: var local } => Transfers(call, local, output.Value, analysis.CancellationToken) is var transfers
                 && transfers.All(read => ContainingBody(read) == ContainingBody(call))
-                && host.Flow(output, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                && host.Flow(analysis, output)
                     .Exits(call, transfers.Contains, rejected: (condition, outcome) => IsSame(TypePatterns.NonNullSymbol(condition, !outcome), local)),
             _ => false,
         };
 
     internal IOperation? RejectedResource(IArgumentOperation argument, OperationAnalysisContext analysis)
         => argument is { Value: var value, Parent: IInvocationOperation { TargetMethod: var method } call } && IsOneOf(method, _conditionalOwners)
-        && host.Flow(argument, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+        && host.Flow(analysis, argument) is var flow
         && flow.ReachingDefinitions(value) is [var resource] && IsNewInstance(resource, analysis.CancellationToken)
         && (resource is not IObjectCreationOperation || IsInside<IAnonymousFunctionOperation>(resource))
         && SkipConversions(value) is var source && (source is not ILocalReferenceOperation { Local: { IsUsing: var isUsing } local }
@@ -136,7 +136,7 @@ internal sealed class Ownership(CompilationStart host) {
         && SkipConversions(success) is var result
         && IsSame(Variable(result is IInvocationOperation some && IsOneOf(some.TargetMethod, _package.Somes)
             && Argument(some, 0) is { } value ? SkipConversions(value) : result), accepted)
-        && host.Flow(choice, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+        && host.Flow(analysis, choice) is var flow
         && flow.ReachingDefinitions(tested) is [IOperation { Type: { IsReferenceType: true } source } resource]
         && !host.Compilation.ClassifyConversion(source, matched).IsImplicit && host.Compilation.ClassifyConversion(matched, source) is { IsReference: true, IsImplicit: true }
         && IsNewInstance(resource, analysis.CancellationToken)
@@ -216,7 +216,7 @@ public sealed class DisposablePropertyRule() : CompilationStartAnalyzer(Descript
                     && (runtime.IsDisposable(property.Type)
                         || property.Type is { IsValueType: false, IsSealed: false, SpecialType: not SpecialType.System_String, TypeKind: not TypeKind.Delegate })
                     && !IsInside<IAnonymousFunctionOperation>(value) && !IsInside<ILocalFunctionOperation>(value)
-                    && host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis, value) is var flow
                         ? from resource in flow.ReachingDefinitions(value)
                           where ownership.IsNewInstance(resource, analysis.CancellationToken) && IsReturnedOwner(resource)
                               && !flow.Copies(resource).Any(copy => ownership.IsStored(copy, analysis.CancellationToken))
@@ -292,7 +292,7 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
         IEnumerable<Diagnostic> Releases(IOperation release, IEnumerable<IOperation> resources, bool isWrapped, OperationAnalysisContext analysis)
             => release.SemanticModel is not { } model ? [] :
                from resource in resources
-               let flow = host.Flow(resource, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+               let flow = host.Flow(analysis, resource)
                let origins = TraverseBreadthFirst(
                        flow.ReachingDefinitions(resource).Select(value => (Value: value, IsWrapped: isWrapped)),
                        row => Sources(row.Value, row.IsWrapped).SelectMany(source => flow.ReachingDefinitions(source)).Select(static value => (Value: value, IsWrapped: true)))

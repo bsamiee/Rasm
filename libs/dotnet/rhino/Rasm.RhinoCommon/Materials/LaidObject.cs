@@ -17,7 +17,7 @@ using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Units;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
@@ -92,12 +92,14 @@ internal sealed record LaidObject {
            let overrides = wall.Bind(identity).Map(row => held.Overrides.Within(row.Overrides, measured.Mesh.GetBoundingBox(measured.Placement))).IfNone(held.Overrides)
            from worn in IO.lift(() => overrides.In(material, finish.Design))
            from design in DesignMaterial.Resolve(worn, doc)
-           from placement in (from laid in TexturePlacement.Of(standing, finish.MappingChannel) from digest in laid.Traverse(static found => found.Digest).As() select digest.IfNone(default(UInt128))).Bracket()
            let corners = measured.Mesh.TriangleCorners
-           from shares in finish.Repeats(doc, standing, corners)
+           from placement in (from laid in finish.Placement(standing)
+                              from digest in laid.Digest
+                              from shares in finish.Repeats(doc, laid, corners)
+                              select (Digest: digest, Shares: shares)).Bracket()
            let repeat = finish.Formed.Meters.ToDouble()
-           select new LaidObject(measured, finish with { Design = design }, overrides, setting, placement, (float)reach.Meters, Quantities.From(1d, units.Length).Meters.ToDouble(), corners,
-               [.. shares.Map(share => new Vector2((float)(share.X * repeat), (float)((1d - share.Y) * repeat)))]);
+           select new LaidObject(measured, finish with { Design = design }, overrides, setting, placement.Digest, (float)reach.Meters, Quantities.From(1d, units.Length).Meters.ToDouble(), corners,
+               [.. placement.Shares.Map(share => new Vector2((float)(share.X * repeat), (float)((1d - share.Y) * repeat)))]);
 
     // --- [CHARTS]
 
@@ -421,31 +423,17 @@ internal sealed record LaidSheet {
 
     private LaidSheet(Seq<(LaidObject Object, Rectangle Place)> rows, PixelExtent extent) {
         (Rows, _extent) = (rows, extent);
-        Number = rows is [var only] ? only.Object.Sheet : ContentKeys.Of("LaidSheet", hash => hash.Rows(rows, static (held, row)
+        Number = rows is [var only] ? only.Object.Sheet : ContentKeys.Of("LaidSheet", hash => hash.Integer(extent.Width).Integer(extent.Height).Rows(rows, static (held, row)
             => held.Id(row.Object.Measured.Identity).Integer(row.Object.Sheet).Integer(row.Place.X).Integer(row.Place.Y)));
     }
 
     // --- [LAYING]
 
-    internal static Fin<LaidSheet> Of(Seq<LaidObject> objects) {
-        Seq<(LaidObject Object, PixelExtent Extent)> sized = objects.Map(static laid => (Object: laid, laid.Measured.Surface.Coverage.Extent)).Strict();
-        return sized switch {
-            [] => Fault.Of(RhinoReason.Missing, nameof(LaidObject)),
-            [var only] => new LaidSheet([(only.Object, new Rectangle(0, 0, only.Extent.Width, only.Extent.Height))], only.Extent),
-            _ => Stacked(),
-        };
-
-        Fin<LaidSheet> Stacked() {
-            int width = int.Max(sized.Map(static row => row.Extent.Width).Max(1), (int)double.Ceiling(double.Sqrt(sized.Sum(static row => (double)row.Extent.Width * row.Extent.Height))));
-            (System.Drawing.Point next, int shelf, Seq<(int Index, LaidObject Object, Rectangle Place)> laid) = toSeq(sized.Map(static (row, index) => (Index: index, row.Object, row.Extent)).OrderByDescending(static row => row.Extent.Height))
-                .Fold((Next: System.Drawing.Point.Empty, Shelf: 0, Laid: Seq<(int Index, LaidObject Object, Rectangle Place)>()), (held, row) => {
-                    bool fits = held.Next.X + row.Extent.Width <= width;
-                    System.Drawing.Point at = fits ? held.Next : new System.Drawing.Point(0, held.Next.Y + held.Shelf);
-                    return (new System.Drawing.Point(at.X + row.Extent.Width, at.Y), int.Max(fits ? held.Shelf : 0, row.Extent.Height), held.Laid.Add((row.Index, row.Object, new Rectangle(at.X, at.Y, row.Extent.Width, row.Extent.Height))));
-                });
-            return PixelExtent.Validated(width, next.Y + shelf).Map(extent => new LaidSheet(toSeq(laid.OrderBy(static row => row.Index)).Map(static row => (row.Object, row.Place)).Strict(), extent));
-        }
-    }
+    internal static Fin<LaidSheet> Of(Seq<LaidObject> objects)
+        => from sheet in SurfaceAtlas.Packed([.. objects.Map(static laid => laid.Measured.Surface.Coverage.Extent)
+               .Map(static size => new Size(size.Width, size.Height))])
+           from extent in PixelExtent.Validated(sheet.Width, sheet.Height)
+           select new LaidSheet(objects.Map((laid, index) => (laid, sheet.Places[index])).Strict(), extent);
 
     internal Point2d At(Rectangle place, Point2d at)
         => new((place.X + at.X * place.Width) / _extent.Width, 1d - (place.Y + (1d - at.Y) * place.Height) / _extent.Height);

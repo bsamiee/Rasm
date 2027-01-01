@@ -1,12 +1,10 @@
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Styling;
 using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;
@@ -22,7 +20,7 @@ internal sealed record MarkKey(Figure Figure, PlotFrame Frame, Pen Pen) {
         return Figure switch {
             Figure.Label label => (this with { Figure = label.Along }).Geometry(),
             Figure.Field => this with { Pen = Pen.Hit },
-            Figure.Points => this with { Pen = Pen.Hit with { Icon = Pen.Icon, Device = SKMatrix.CreateScale(density, density) } },
+            Figure.Points => this with { Pen = Pen with { Spacing = 0f, Device = SKMatrix.CreateScale(density, density) } },
             Figure.Grid => this with { Pen = Pen with { Icon = 0f } },
             Figure.Path { Closed: false, Vertices.Count: 2 } path when path.Interpolation == Interpolation.Linear && Frame.Plane.Separable
                 => this with { Pen = Pen with { Icon = 0f, Spacing = 0f } },
@@ -39,7 +37,7 @@ internal sealed record MarkKey(Figure Figure, PlotFrame Frame, Pen Pen) {
 }
 
 internal sealed record MarkPicture(LayoutNode Layout, MarkKey Mark) {
-    internal HashMap<StyleState, float> Tones { get; init; }
+    internal Option<FillKey> Stroke { get; init; }
     internal Option<SKColorF> Lead { get; init; }
     internal Option<Marker> Marker { get; init; }
     internal double Sample { get; init; }
@@ -56,16 +54,16 @@ internal static class Marks {
     private static readonly Vector2[] s_corners = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
     private static readonly float[] s_luma = [ColorBoundary.Srgb.Luma.X, ColorBoundary.Srgb.Luma.Y, ColorBoundary.Srgb.Luma.Z];
 
-    private static readonly SKRuntimeEffect s_lookup = SKRuntimeEffect.CreateShader("""
+    private static readonly SKRuntimeShaderBuilder s_lookup = SKRuntimeEffect.BuildShader("""
         uniform shader values;
         uniform shader ramp;
         half4 main(float2 p) {
             float v = float(values.eval(p).a);
             return v >= 0.0 && v < 1e38 ? ramp.eval(float2(min(v, 1.0), 0.0)) : half4(0.0);
         }
-        """, out _);
+        """);
 
-    private static readonly SKRuntimeEffect s_valued = SKRuntimeEffect.CreateShader("""
+    private static readonly SKRuntimeShaderBuilder s_valued = SKRuntimeEffect.BuildShader("""
         uniform shader values;
         uniform shader ramp;
         uniform float3 luma;
@@ -75,7 +73,7 @@ internal static class Marks {
             float v = dot(float3(toLinearSrgb(c.rgb / c.a)), luma);
             return v > -1e38 && v < 1e38 ? ramp.eval(float2(clamp(v, 0.0, 1.0), 0.0)) * c.a : half4(0.0);
         }
-        """, out _);
+        """);
 
     private static SKRect Reach(Seq<SKPoint> points, float radius)
         => points.Head.Map(first => SKRect.Inflate(points.Tail.Fold(SKRect.Create(first, SKSize.Empty),
@@ -96,11 +94,11 @@ internal static class Marks {
         Option<SKColorF> lead = context.Lead(layout);
         return figure switch {
             Figure.Points points => (points.UsesSprites
-                    ? lead.Bind(color => Sprites(pass, layout, geometry, color, points.Marker, Placed(points, key.Frame, key.Pen)))
-                    : Dots(pass, layout, context, key, geometry, points))
+                    ? lead.Bind(color => Sprites(pass, layout, geometry, color, points.Marker, () => Placed(points, geometry.Frame, geometry.Pen)))
+                    : Dots(pass, layout, context, geometry, points))
                 .Iter(picture => canvas.DrawPicture(picture)),
             Figure.Field field => pass.Cache.Marks.GetOrAdd(pass.Resources,
-                new(layout, geometry) { Lead = lead, Tones = context.Tones, Extended = pass.Cache.Boundary.PreservesExtendedRange }, () => {
+                new(layout, geometry) { Lead = lead, Extended = pass.Cache.Boundary.PreservesExtendedRange }, () => {
                     Option<ColorRamp> scale = layout.Style.Cascaded.Scale;
                     if (geometry.Frame.Plane.Separable)
                         return scale.Match(Some: ramp => Ramp(ramp, pass.Cache.Boundary), None: () => lead.Bind(color => Optional(SKShader.CreateLinearGradient(
@@ -120,37 +118,33 @@ internal static class Marks {
     internal static Unit Label(SKCanvas canvas, PaintPass pass, LayoutNode.Text layout, PaintContext context, Figure.Label label, SKColorF color)
         => context.Plot.Iter(frame => {
             MarkKey geometry = MarkKey.Of(label.Along, frame, context.Pen(layout.Style)).Geometry();
-            Outline along = geometry.Traced(pass);
-            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => layout.Typeset.Along(along.Path, label.Offset))
+            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => layout.Typeset.Along(geometry.Traced(pass).Path, label.Offset))
                 .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(pass.Resources, color)));
         });
 
-    private static Option<SKPicture> Dots(PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, MarkKey geometry, Figure.Points points) {
-        float clock = layout.Style.Strokes.Exists(static stroke => stroke.Inputs.Timed) ? (float)pass.Time(layout).TotalSeconds : 0f;
-        return pass.Cache.Marks.GetOrAdd(pass.Resources, new(layout, geometry) { Tones = context.Tones, Sample = clock }, () => {
-            SKPoint[] at = key.Frame.Placed(points.At);
-            SKRect reach = Reach(toSeq(at), 2f * layout.Style.HalfStroke);
-            return Some(PaintCache.Recorded(reach, recording => layout.Style.Strokes.Map((stroke, index) => Fills.Painted(
-                    new FillContext(pass, layout, context, reach, index), stroke.Paint, stroke.Line(layout.Style.Weight(stroke), 0u, clock)))
-                .Iter(paint => paint.Iter(held => recording.DrawPoints(SKPointMode.Points, at, held)))));
+    private static Option<SKPicture> Dots(PaintPass pass, LayoutNode layout, PaintContext context, MarkKey geometry, Figure.Points points) {
+        FillContext fill = new(pass, layout, context, SKRect.Empty);
+        return pass.Cache.Marks.GetOrAdd(pass.Resources, new(layout, geometry) { Stroke = fill.Key(layout.Style.Inputs) }, () => {
+            SKPoint[] at = geometry.Frame.Placed(points.At);
+            FillContext ink = fill with { Frame = Reach(toSeq(at), 2f * layout.Style.HalfStroke) };
+            return Some(PaintCache.Recorded(ink.Frame, recording => layout.Style.Strokes.Iter(stroke =>
+                Fills.Painted(ink, stroke.Paint, stroke.Line(layout.Style.Weight(stroke), 0u, ink.Clock))
+                    .Iter(paint => recording.DrawPoints(SKPointMode.Points, at, paint)))));
         });
     }
 
     private static Unit Traced(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, MarkKey geometry, Option<SKColorF> lead) {
         layout.Style.Fills.Head.Map(_ => geometry.Traced(pass, interior: true)).Iter(interior => {
-            using CanvasScope covered = new(canvas);
             SKRect frame = interior.Path.Bounds;
-            layout.Style.Fills.Map((source, index) => (Source: source, Paint: Fills.Painted(new FillContext(pass, layout, context, frame, index), source)))
-                .Iter(fill => fill.Paint.Iter(paint => Fills.Draw(canvas, interior, frame, fill.Source, paint)));
+            Fills.Layers(new(pass, layout, context, frame)).Iter(fill => Fills.Draw(canvas, interior, frame, fill.Source, fill.Paint));
         });
         Outline edge = geometry.Traced(pass);
         float weight = key.Figure.Weight(key.Frame, key.Pen);
         uint ordinal = layout.View.Style.Series.Map(static held => held.Ordinal).IfNone(0u);
-        SKRect inked = SKRect.Inflate(edge.Path.Bounds, layout.Style.HalfStroke, layout.Style.HalfStroke);
-        layout.Style.Strokes.Map((stroke, index) => (Stroke: stroke, Index: index)).Iter(held =>
-            Fills.Stroke(canvas, new FillContext(pass, layout, context, inked, held.Index), held.Stroke, edge, layout.Style.Weight(held.Stroke), ordinal, weight));
+        FillContext ink = new(pass, layout, context, SKRect.Inflate(edge.Path.Bounds, layout.Style.HalfStroke, layout.Style.HalfStroke));
+        layout.Style.Strokes.Iter(stroke => Fills.Stroke(canvas, ink, stroke, edge, layout.Style.Weight(stroke), ordinal, weight));
         return lead.Iter(color => toSeq(key.Figure.Markers(edge.Path).GroupBy(static placed => placed.Marker)).Iter(group =>
-            Sprites(pass, layout, geometry, color, Some(group.Key), toSeq(group).Map(static placed => new Sprite(placed.At, placed.Degrees, placed.Marker.Size, Value: None, Opacity: 1f)))
+            Sprites(pass, layout, geometry, color, Some(group.Key), () => toSeq(group).Map(static placed => new Sprite(placed.At, placed.Degrees, placed.Marker.Size, Value: None, Opacity: 1f)))
                 .Iter(picture => canvas.DrawPicture(picture))));
     }
 
@@ -158,17 +152,17 @@ internal static class Marks {
 
     private static Seq<Sprite> Placed(Figure.Points points, PlotFrame frame, Pen pen) {
         Seq<float> colors = toSeq(points.Fractions());
-        return points.At.Map((at, index) => new Sprite(frame.Point(at), Degrees: 0f, points.Diameter(index, pen.Stroke, pen.Icon), colors.At(index), points.OpacityAt(index)));
+        return frame.Points(points.At).Map((at, index) => new Sprite(at, Degrees: 0f, points.Diameter(index, pen.Stroke, pen.Icon), colors.At(index), points.OpacityAt(index)));
     }
 
-    private static Option<SKPicture> Sprites(PaintPass pass, LayoutNode layout, MarkKey geometry, SKColorF color, Option<Marker> marker, Seq<Sprite> placed) {
+    private static Option<SKPicture> Sprites(PaintPass pass, LayoutNode layout, MarkKey geometry, SKColorF color, Option<Marker> marker, Func<Seq<Sprite>> placed) {
         double at = (from held in marker
                      from icon in held.Icon is Icon.Art art ? Some(art) : None
                      from art in pass.Art(layout, icon)
                      from sample in art.Media.Sample(pass.Time(layout))
                      select sample).IfNone(0d);
         return pass.Cache.Marks.GetOrAdd(pass.Resources, new(layout, geometry) { Marker = marker, Lead = color, Sample = at },
-            () => Stamped(pass, layout, PaintCache.Tier(geometry.Pen.Density), color, marker, placed, at));
+            () => Stamped(pass, layout, PaintCache.Tier(geometry.Pen.Density), color, marker, placed(), at));
     }
 
     private static Option<SKPicture> Stamped(PaintPass pass, LayoutNode layout, float density, SKColorF color, Option<Marker> marker, Seq<Sprite> placed, double at) {
@@ -235,17 +229,21 @@ internal static class Marks {
 
     // --- [SCALAR_FIELDS]
 
-    internal static Option<SKPaint> Valued(FillContext fill, ColorRamp scale, SKImage source, SKRect crop, SKSamplingOptions sampling)
-        => Ramp(scale, fill.Pass.Cache.Boundary).Bind(ramp =>
-            ramp.Using(colors => Looked(source, colors, sampling, ImageFit.Mapping(crop, fill.Frame), raw: source.IsAlphaOnly)));
+    internal static Option<SKPaint> Valued(PaintPass pass, ColorRamp scale, SKImage source, SKRect crop, SKRect target, SKSamplingOptions sampling)
+        => pass.Cache.Valued.GetOrAdd(pass.Resources, (scale, source.UniqueId, crop, target, sampling, pass.Cache.Boundary.PreservesExtendedRange),
+            () => Ramp(scale, pass.Cache.Boundary).Bind(ramp => ramp.Using(colors => Looked(source, colors, sampling, ImageFit.Mapping(crop, target)))));
+
+    extension(Figure.Field values) {
+        internal SKImageInfo CellFormat => new(values.Columns, values.Rows, SKColorType.AlphaF16, SKAlphaType.Premul);
+    }
 
     private static Option<SKPicture> Gridded(SKShader ramp, Figure.Field field, PlotFrame frame, Outline interior) {
-        float[] fractions = field.Fractions();
-        using SpanOwner<Half> cells = SpanOwner<Half>.Allocate(fractions.Length);
-        TensorPrimitives.ConvertToHalf(fractions, cells.Span);
-        using SKImage? values = SKImage.FromPixelCopy(new SKImageInfo(field.Columns, field.Rows, SKColorType.AlphaF16, SKAlphaType.Premul), MemoryMarshal.AsBytes(cells.Span));
+        SKImageInfo info = field.CellFormat;
+        using SKData cells = SKData.Create(info.BytesSize64);
+        TensorPrimitives.ConvertToHalf(field.Fractions(), MemoryMarshal.Cast<byte, Half>(cells.Span));
+        using SKImage? values = SKImage.FromPixels(info, cells);
         SKMatrix matrix = frame.Matrix.PreConcat(SKMatrix.CreateScale(1f / field.Columns, 1f / field.Rows));
-        return Looked(values, ramp, SKSamplingOptions.Default, matrix, raw: true)
+        return Looked(values, ramp, SKSamplingOptions.Default, matrix)
             .Map(paint => paint.Using(owned => PaintCache.Recorded(interior.Path.Bounds, recording => recording.DrawPath(interior.Path, owned))));
     }
 
@@ -254,17 +252,16 @@ internal static class Marks {
             levels.Tail.Fold(first.Cells.Path.Bounds, static (held, level) => SKRect.Union(held, level.Cells.Path.Bounds)),
             recording => levels.Iter(level => stops[level.Step].Iter(color => recording.DrawPath(level.Cells.Path, pass.Cache.Solid(pass.Resources, color))))));
 
-    private static Option<SKPaint> Looked(SKImage? image, SKShader colors, SKSamplingOptions sampling, SKMatrix mapping, bool raw) {
+    private static Option<SKPaint> Looked(SKImage? image, SKShader colors, SKSamplingOptions sampling, SKMatrix mapping) {
         if (image is null)
             return None;
 
-        using SKShader? values = raw
-            ? image.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling.UseCubic ? new SKSamplingOptions(SKFilterMode.Linear) : sampling, mapping)
-            : image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, mapping);
+        bool raw = image.IsAlphaOnly;
+        using SKShader? values = Paint.Image.Sampled(image, mapping, sampling, raw);
         if (values is null)
             return None;
 
-        SKRuntimeEffect effect = raw ? s_lookup : s_valued;
+        SKRuntimeEffect effect = raw ? s_lookup.Effect : s_valued.Effect;
         using SKRuntimeEffectUniforms uniforms = new(effect);
         if (!raw)
             uniforms["luma"] = s_luma;
@@ -283,6 +280,10 @@ internal static class Marks {
                                     let origin = new Vector2(cell % field.Columns, cell / field.Columns)
                                     from corner in s_corners
                                     select (origin + corner) / grid
-                     select (level.Key, Outline.Of(path => toSeq(frame.Projected([.. vertices]).Chunk(s_corners.Length)).Iter(corners => path.AddPoly(corners))))).Strict();
+                     let projected = frame.Projected([.. vertices])
+                     select (level.Key, Outline.Of(path => {
+                         for (int at = 0; at < projected.Length; at += s_corners.Length)
+                             path.AddPoly(projected.AsSpan(at, s_corners.Length), close: true);
+                     }))).Strict();
     }
 }

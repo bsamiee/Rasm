@@ -80,8 +80,8 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
     private sealed class Carried(Slot slot, Type carrier) : IShapeReader<Inlet> {
         public Inlet Read<T>() where T : notnull
             => PortCodec.For<T>(Side.Input).Map(codec => carrier switch {
-                var type when type == typeof(Option<T>) => Single<T>(slot, codec, Access.Item, Requirement.MayBeMissing,
-                    static Fin<object?> (held) => Optional(held as Pear<T>).Map(static pear => pear.Item)),
+                var type when StateShape.Of(type) is StateShape.Maybe maybe => Single<T>(slot, codec, Access.Item, Requirement.MayBeMissing,
+                    Fin<object?> (held) => held is Pear<T> pear ? maybe.Lifted(pear.Item).ValueUnsafe() : maybe.Empty()),
                 var type when type.GetGenericTypeDefinition() == typeof(Tagged<,>) => StateShape.Of(type.GenericTypeArguments[1]).Read(new Tagging<T>(slot, codec)),
                 _ => Single<T>(slot, codec, Slot.AccessOf<T>(carrier), carrier == typeof(Pear<T>) ? Requirement.MustExist : Requirement.MayBeMissing, static Fin<object?> (value) => value),
             }).IfNone(() => Failed(slot.Missing(typeof(T))));
@@ -93,28 +93,36 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                 .Bind(static pear => Tagged.Of<TItem, T>(pear)).Map(static object? (tagged) => tagged));
     }
 
-    private sealed class Collection<TCollection>(Slot slot, bool optional = false) : IShapeReader<Inlet> where TCollection : notnull {
+    private sealed class Collection<TCollection>(Slot slot, Func<Seq<TCollection>, object>? branches = null) : IShapeReader<Inlet> where TCollection : notnull {
+        private sealed class OptionalItems<TItem>(Collection<TCollection> collection, StateShape.Maybe maybe) : IShapeReader<Inlet> where TItem : notnull {
+            public Inlet Read<T>() where T : notnull
+                => PortCodec.For<T>(Side.Input).Map(codec => collection.Items<T, TItem>(codec, twig => toSeq(twig.Pears)
+                    .Map(pear => (TItem)(pear is null ? maybe.Empty() : maybe.Lifted(pear.Item).ValueUnsafe())!).Strict()))
+                    .IfNone(() => Failed(collection.Missing));
+        }
+
+        private Error Missing => slot.Missing(typeof(TCollection));
+
         public Inlet Read<T>() where T : notnull
             => PortCodec.For<T>(Side.Input).Match(
-                Some: codec => optional
-                    ? Items<T, Option<T>>(codec, static twig => toSeq(twig.Pears).Map(static pear => Optional(pear).Map(static item => item.Item)).Strict())
-                    : Items<T, T>(codec, static twig => toSeq(twig.NonNullItems).Strict()),
-                None: () => (optional, StateShape.Of<T>()) switch {
-                    (false, StateShape.Sequence { Element: var inner }) => inner.Read(new Branches(slot, typeof(TCollection), column: false)),
-                    (false, StateShape.Maybe { Inner: var inner }) when Slot.Argument(typeof(T), typeof(Option<>)).IsSome => inner.Read(new Collection<TCollection>(slot, optional: true)),
-                    (false, StateShape.Record record) when typeof(TCollection) == typeof(Seq<T>) => Rows<T>(slot, record.Stored),
-                    (_, StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe)
-                        => Failed(slot.Missing(typeof(TCollection))),
+                Some: codec => Items<T, T>(codec, static twig => toSeq(twig.NonNullItems).Strict()),
+                None: () => StateShape.Of<T>() switch {
+                    StateShape.Maybe maybe => maybe.Inner.Read(new OptionalItems<T>(this, maybe)),
+                    StateShape.Sequence sequence when branches is null => Builder<T>().Map(make =>
+                        sequence.Element.Read(new Collection<T>(slot, rows => make(rows)))).IfNone(() => Failed(Missing)),
+                    StateShape.Record record when branches is null && typeof(TCollection) == typeof(Seq<T>) => Rows<T>(slot, record.Stored),
+                    StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping => Failed(Missing),
                 });
 
+        private static Option<Func<Seq<TItem>, TCollection>> Builder<TItem>() where TItem : notnull
+            => typeof(TCollection) == typeof(Seq<TItem>) ? Some<Func<Seq<TItem>, TCollection>>(static values => (TCollection)(object)values)
+                : StateShape.Collection<TCollection, TItem>().Bind(static form => form.Made);
+
         private Inlet Items<T, TItem>(PortCodec codec, Func<Twig<T>, Seq<TItem>> items) where T : notnull where TItem : notnull
-            => (typeof(TCollection) == typeof(Seq<TItem>)
-                    ? Some<Func<Seq<TItem>, object>>(static values => values)
-                    : StateShape.Collection<TCollection, TItem>().Bind(static form => form.Made)
-                        .Map(static make => new Func<Seq<TItem>, object>(values => make(values))))
-                .Map(make => Single<T>(slot, codec, Access.Twig, Requirement.MayBeMissing, held => Conversions.Cast<Twig<T>>(held, slot.Key)
-                    .Map(object? (twig) => make(items(twig)))))
-                .IfNone(() => Failed(slot.Missing(typeof(TCollection))));
+            => Builder<TItem>().Map(make => branches is null
+                ? Single<T>(slot, codec, Access.Twig, Requirement.MayBeMissing, held => Conversions.Cast<Twig<T>>(held, slot.Key).Map(object? (twig) => make(items(twig))))
+                : Single<T>(slot, codec, Access.Tree, Requirement.MayBeMissing, held => Conversions.Cast<Tree<T>>(held, slot.Key)
+                    .Map(object? (tree) => branches(toSeq(tree.AllTwigs).Map(twig => make(items(twig))).Strict())))).IfNone(() => Failed(Missing));
     }
 
     private sealed class Column(Slot slot) : IShapeReader<Inlet> {
@@ -123,16 +131,7 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                 Some: codec => Single<T>(slot, codec, Access.Twig, Requirement.MayBeMissing, static held => Conversions.Cast<Twig<T>>(held, typeof(T))
                     .Map(static object? (twig) => toSeq(twig.Pears).Map(static object? (pear) => pear is null ? null : pear.Item).Strict())),
                 None: () => StateShape.Of<T>() is StateShape.Sequence sequence
-                    ? sequence.Element.Read(new Branches(slot, typeof(T), column: true)) : Failed(slot.Missing(typeof(T))));
-    }
-
-    private sealed class Branches(Slot slot, Type carrier, bool column) : IShapeReader<Inlet> {
-        public Inlet Read<T>() where T : notnull
-            => PortCodec.For<T>(Side.Input).Filter(_ => carrier == (column ? typeof(Seq<T>) : typeof(Seq<Seq<T>>)))
-                .Map(codec => Single<T>(slot, codec, Access.Tree, Requirement.MayBeMissing, held => Conversions.Cast<Tree<T>>(held, typeof(T))
-                    .Map(static tree => toSeq(tree.AllTwigs).Map(static twig => toSeq(twig.NonNullItems).Strict()).Strict())
-                    .Map(object? (rows) => column ? rows.Map(static object? (row) => row).Strict() : rows)))
-                .IfNone(() => Failed(slot.Missing(carrier)));
+                    ? sequence.Element.Read(new Collection<T>(slot, static rows => rows.Map(static object? (row) => row).Strict())) : Failed(slot.Missing(typeof(T))));
     }
 
     private sealed class Members(Slot slot, Seq<StateMember> members) : IShapeReader<Inlet> {
@@ -188,8 +187,8 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
         (typeof(AnimationFrame), new([], static at => at.Animation.ToFin(Fault.Of(RhinoReason.Missing, typeof(AnimationFrame)))
             .Map(static object? (frame) => frame)) { Timed = true }),
         (typeof(Option<AnimationFrame>), new([], static at => at.Animation) { Timed = true }),
-        (typeof(IProgress<double>), new([], static at => Fin.Succ<object?>(at.Progress))),
-        (typeof(Option<IProgress<double>>), new([], static at => Some(at.Progress)))));
+        (typeof(IProgress<double>), new([], static at => at)),
+        (typeof(Option<IProgress<double>>), new([], static at => Some<IProgress<double>>(at)))));
 
     internal Seq<Guid> Pins { get; init; }
     internal Option<Type> Iteration { get; private init; }
@@ -350,47 +349,12 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
     }
 }
 
-internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
+file sealed class OptionPorts(Slot slot) : TypeShapeVisitor, IShapeReader<Inlet> {
     private delegate void Apply<TBuffer>(ref TBuffer buffer);
 
     private sealed record OptionPort<TBuffer>(Inlet Inlet, Func<object, Fin<Apply<TBuffer>>> Assign);
 
-    private sealed class OptionsConstructor<T>(Slot slot, IObjectTypeShape<T> shape) : TypeShapeVisitor where T : notnull {
-        public override object? VisitConstructor<TDeclaringType, TArgumentState>(IConstructorShape<TDeclaringType, TArgumentState> constructorShape, object? state = null)
-            => constructorShape switch {
-                IConstructorShape<T, TArgumentState> { Parameters.Count: 0 } simple => Listed(simple.GetDefaultConstructor(), static (ref value) => value),
-                IConstructorShape<T, TArgumentState> initialized when initialized.Parameters.All(static parameter =>
-                    parameter.Kind is ParameterKind.MemberInitializer || !parameter.IsRequired || parameter.HasDefaultValue)
-                    => Listed(initialized.GetArgumentStateConstructor(), initialized.GetParameterizedConstructor().Invoke, initialized.Parameters, static buffer => buffer.Return()),
-                _ => null,
-            };
-
-        private Inlet Listed<TBuffer>(Func<TBuffer> start, Getter<TBuffer, T> finish, IReadOnlyList<IParameterShape>? arguments = null, Action<TBuffer>? release = null) {
-            T Make(Seq<Apply<TBuffer>> initialize) {
-                TBuffer buffer = start();
-                try {
-                    foreach (Apply<TBuffer> apply in initialize)
-                        apply(ref buffer);
-                    return finish(ref buffer);
-                } finally {
-                    release?.Invoke(buffer);
-                }
-            }
-
-            OptionProperty<T, TBuffer> read = new(slot, Make([]), arguments);
-            Seq<OptionPort<TBuffer>> offered = toSeq(shape.Properties).Choose(property => Optional(property.Accept(read) as OptionPort<TBuffer>)).Strict();
-            return new Inlet(Slot.Placed(offered.Bind(static option => option.Inlet.Ports), new Placement.Optional(slot.Category(typeof(T)))),
-                at => offered.Traverse(option => option.Inlet.Read(at).Bind(value => Optional(value).Traverse(option.Assign).As())).As()
-                    .Map(object? (options) => {
-                        Seq<Apply<TBuffer>> initialize = options.Somes().Strict();
-                        return new Func<T>(() => Make(initialize));
-                    })) {
-                Errors = offered.Bind(static option => option.Inlet.Errors).Strict(),
-            };
-        }
-    }
-
-    private sealed class OptionProperty<T, TBuffer>(Slot slot, T sample, IReadOnlyList<IParameterShape>? arguments) : TypeShapeVisitor where T : notnull {
+    private sealed class OptionProperty<T, TBuffer>(Slot slot, T sample, IReadOnlyList<IParameterShape>? arguments) : TypeShapeVisitor {
         public override object? VisitProperty<TDeclaringType, TPropertyType>(IPropertyShape<TDeclaringType, TPropertyType> propertyShape, object? state = null)
             => propertyShape is { IsField: false, HasGetter: true, IsGetterPublic: true } && sample is TDeclaringType example
                 ? (arguments is null
@@ -417,7 +381,39 @@ internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
 
     public Inlet Read<T>() where T : notnull
         => !slot.Holds(typeof(T)) && StateShape.Of<T>().Source is IObjectTypeShape<T> { Constructor.IsPublic: true } shape
-            && shape.Constructor.Accept(new OptionsConstructor<T>(slot.Within(typeof(T)), shape)) is Inlet inlet
+            && shape.Constructor.Accept(this) is Inlet inlet
             ? inlet
             : Inlet.Failed(slot.Missing(typeof(T)));
+
+    public override object? VisitConstructor<T, TArgumentState>(IConstructorShape<T, TArgumentState> constructorShape, object? state = null)
+        => constructorShape.Parameters switch {
+            [] => Listed(constructorShape.DeclaringType, constructorShape.GetDefaultConstructor(), static (ref value) => value),
+            var parameters when parameters.All(static parameter => parameter.Kind is ParameterKind.MemberInitializer || !parameter.IsRequired || parameter.HasDefaultValue)
+                => Listed(constructorShape.DeclaringType, constructorShape.GetArgumentStateConstructor(), constructorShape.GetParameterizedConstructor().Invoke, parameters, static buffer => buffer.Return()),
+            _ => null,
+        };
+
+    private Inlet Listed<T, TBuffer>(IObjectTypeShape<T> shape, Func<TBuffer> start, Getter<TBuffer, T> finish, IReadOnlyList<IParameterShape>? arguments = null, Action<TBuffer>? release = null) {
+        T Make(Seq<Apply<TBuffer>> initialize) {
+            TBuffer buffer = start();
+            try {
+                foreach (Apply<TBuffer> apply in initialize)
+                    apply(ref buffer);
+                return finish(ref buffer);
+            } finally {
+                release?.Invoke(buffer);
+            }
+        }
+
+        OptionProperty<T, TBuffer> read = new(slot.Within(typeof(T)), Make([]), arguments);
+        Seq<OptionPort<TBuffer>> offered = toSeq(shape.Properties).Choose(property => Optional(property.Accept(read) as OptionPort<TBuffer>)).Strict();
+        return new Inlet(Slot.Placed(offered.Bind(static option => option.Inlet.Ports), new Placement.Optional(slot.Category(typeof(T)))),
+            at => offered.Traverse(option => option.Inlet.Read(at).Bind(value => Optional(value).Traverse(option.Assign).As())).As()
+                .Map(object? (options) => {
+                    Seq<Apply<TBuffer>> initialize = options.Somes().Strict();
+                    return new Func<T>(() => Make(initialize));
+                })) {
+            Errors = offered.Bind(static option => option.Inlet.Errors).Strict(),
+        };
+    }
 }

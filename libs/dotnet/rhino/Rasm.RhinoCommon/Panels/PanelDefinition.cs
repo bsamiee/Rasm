@@ -27,7 +27,13 @@ namespace Rasm.RhinoCommon.Panels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
+public sealed record PanelDefinition<TState> where TState : notnull {
+    private readonly Lazy<Interface<TState>> _interface;
+
+    public PanelDefinition(Func<Interface<TState>> compose, Func<RhinoDoc, StateSource<TState>> state) => (_interface, State) = (new(compose), state);
+
+    public Interface<TState> Interface => _interface.Value;
+    public Func<RhinoDoc, StateSource<TState>> State { get; init; }
     public Type Identity { get; init; } = typeof(TState);
     public PanelType Kind { get; init; } = PanelType.PerDoc;
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
@@ -53,7 +59,7 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
             Placement = Placement,
             Presentation = Titled,
             Children = [scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static shown => new Mounted(shown.Control) { Fills = true })],
-            Closing = (doc, documentClosing) => unless(documentClosing, Shown.Read(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Closed).As().Map(unit))).As(),
+            Closing = (doc, documentClosing) => unless(documentClosing, Shown.Read(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Selected(shown: false)).As().Map(unit))).As(),
         };
 
     public CommandDefinition Open
@@ -156,40 +162,31 @@ internal sealed class DockedPane(
     internal StateSource<SessionLayout> Layout
         => Preference.Of(
             stored.Read.Map(layout => layout with { Panel = presence.Value.Current }),
-            next => stored.Swap(next).Bind(restore => Preference.Exchange(Apply(next.Panel), restore)).Map(unit),
+            next => stored.Swap(next).Bind(restore => Scopes.Restoring(Apply(next.Panel), restore)),
             Some(stored.Signal + HostEvent.Of(presence).Choose(static state => state.Prior).Signal())).State;
 
-    internal IO<Unit> Closed => Transition(static current => Conversions.Present(current == PanelState.Docked, PanelState.Closed)).Map(unit);
+    internal IO<Unit> Selected(bool shown) => Transition(current => Conversions.Present(current == PanelState.Docked != shown, Shown(current, shown))).Map(unit);
+
+    private static PanelState Shown(PanelState state, bool shown) => shown ? PanelState.Docked : state == PanelState.Docked ? PanelState.Closed : state;
 
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
         => from saved in stored.Read
            from visible in panel.Traverse(host => host.Visible(doc)).As()
-           let initial = visible.Match(
-               Some: shown => (shown, saved.Panel) switch {
-                   (true, _) => PanelState.Docked,
-                   (false, var state) when state == PanelState.Docked => PanelState.Closed,
-                   (false, var state) => state,
-               },
-               None: () => saved.Panel)
+           let initial = visible.Fold(saved.Panel, Shown)
            from presence in atomIO((Current: initial, Prior: Option<PanelState>.None))
            let dock = new DockedPane(doc, panel, stored, presence)
-           let opened = dock.Transition(static current => Conversions.Present(current != PanelState.Docked, PanelState.Docked)).Map(unit)
-           from watched in panel.Traverse(host => host.Shown(doc).Within(selected => selected ? opened : dock.Closed)).As()
+           from watched in panel.Traverse(host => host.Shown(doc).Within(dock.Selected)).As()
            select dock;
 
     internal IO<Unit> Change(Func<SessionLayout, SessionLayout> change) => Layout.Write(new Commit<SessionLayout>(nameof(SessionLayout), layout => change(layout)));
 
     internal IO<Unit> Apply(PanelState next)
-        => Transition(current => Conversions.Present(current != next, next)).Bind(changed => changed.Match(
-            Some: prior => Preference.Exchange(
-                panel.Match(Some: host => (prior == PanelState.Docked, next == PanelState.Docked) switch {
-                    (false, true) => host.Present(Rhino.UI.Panels.FloatPanelMode.Show, Some(doc)),
-                    (true, false) => host.Close(doc),
-                    _ => unitIO,
-                }, None: static () => unitIO),
-                Transition(current => Conversions.Present(current == next, prior)).Map(unit)).Map(unit),
-            None: static () => unitIO))
-            .OnMainThread;
+        => Transition(current => Conversions.Present(current != next, next)).Bind(changed => (
+            from prior in changed
+            from host in panel
+            where prior == PanelState.Docked != (next == PanelState.Docked)
+            select Scopes.Restoring(next == PanelState.Docked ? host.Present(Rhino.UI.Panels.FloatPanelMode.Show, Some(doc)) : host.Close(doc),
+                Transition(current => Conversions.Present(current == next, prior)).Map(unit))).IfNone(unitIO)).OnMainThread;
 
     private IO<Option<PanelState>> Transition(Func<PanelState, Option<PanelState>> change)
         => presence.SwapIO(held => change(held.Current).Match(

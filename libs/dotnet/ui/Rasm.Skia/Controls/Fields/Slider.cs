@@ -56,6 +56,7 @@ public sealed record SliderStyle : Monoid<SliderStyle> {
 }
 
 internal interface ISlider {
+    public bool Refused { get; }
     public bool ShowsName(BuildContext context);
     public View Placed(Option<View> label = default, Seq<View> behind = default, Option<Key> columns = default);
 }
@@ -74,6 +75,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
     public Option<double> Neutral { get; init; }
     public Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> Ladder { get; init; }
     private Option<Key> SharedColumns { get; init; }
+    bool ISlider.Refused => Value.Refused.IsSome;
 
     public bool ShowsName(BuildContext context)
         => Kind == ControlKind.Scrub || ((Kind == ControlKind.Bar || Kind == ControlKind.Dial)
@@ -124,6 +126,15 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
 
     // --- [CAPTIONS]
 
+    private Key CaptionKey => Label.Bind(static label => label.Key).IfNone(() => Value.Key.Caption());
+    private AccessibilityProperties Named => new() { LabelledBy = CaptionKey, ErrorMessage = Value.Refused.Map(_ => Slots.Refusal.Under(Value.Key)) };
+    private View Caption {
+        get {
+            View name = Label.IfNone(() => new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1 }) with { Key = CaptionKey };
+            return Value.Refused.Map<View>(error => new Flex(PhysicalAxis.Vertical, name, Form.Refusal(Value.Key, error)) { Gap = Gap.Inner }).IfNone(name);
+        }
+    }
+
     private View Captioned(Measurement<T> measured, SliderStyle style, ValueTrack track, BuildContext context) {
         CaptionPlace place = style.Caption.IfNone(CaptionPlace.Within);
         bool within = place == CaptionPlace.Within;
@@ -136,11 +147,8 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         View sized = within || boxed || track is ValueTrack.Arc ? box : box.Resized(track.Along.Cross, Thickness());
         return place.Beside.Match(
             Some: beside => {
-                Option<View> refusal = Value.Refused.Map<View>(error => Form.Refusal(Value.Key, error));
-                View name = (refusal || Label).IfNone(() => new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1 });
-                Key caption = name.Key.IfNone(Value.Key.Caption());
                 View text = place.ShowsName
-                    ? new Flex(PhysicalAxis.Horizontal, name.Stretched(PhysicalAxis.Horizontal) with { Key = caption }, measured.Entry) {
+                    ? new Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal), measured.Entry) {
                         Align = UnitPoint.Leading,
                         Gap = Gap.Inner,
                     }.Stretched(PhysicalAxis.Horizontal)
@@ -149,9 +157,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                     Align = UnitPoint.Leading,
                     Gap = Gap.Inner,
                     Width = Sizing.Fill,
-                    Accessibility = !place.ShowsName ? AccessibilityProperties.Empty
-                        : refusal.IsSome ? new AccessibilityProperties { ErrorMessage = caption }
-                        : new AccessibilityProperties { LabelledBy = caption },
+                    Accessibility = place.ShowsName ? Named : AccessibilityProperties.Empty,
                 };
             },
             None: () => sized);
@@ -222,15 +228,13 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                 .Map(step => PhysicalAxis.Horizontal.With(Vector2.Zero, (float)scale.Share(step.Value.At) - (float)scale.Share(start))).IfFail(Vector2.Zero));
         Interaction.Drag<T> drag = measured.Drag(number => track.At((float)scale.Share(number), (float)Fraction.Half),
             (at, size) => travel.IsSome && size != StepSize.Coarse ? scale.AtShare(track.Share(at)) : measured.At(track.Share(at), size), index);
-        return FieldGrips.Scrubbed(
-            drag with { Grips = drag.Grips.Grasped(), Travel = travel },
-            measured.Entry,
+        return (drag with { Grips = drag.Grips.Grasped(), Travel = travel }).Scrubbed(Caption, measured.Entry,
             ladder.Map(View (steps) => new Flex(PhysicalAxis.Vertical,
                 steps.Steps.Rev().Map(View (step) => new Text(measured.Format.Write(scale.Notation, (float)step)) {
                     Role = TypeRole.Value,
                     Height = new Sizing.Fixed(new StyleLength((float)steps.Spacing)),
                 })) { Style = StyleRole.Hud }),
-            SharedColumns);
+            SharedColumns) with { Accessibility = Named };
     }
 
     // --- [ARROWS]

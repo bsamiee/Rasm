@@ -56,7 +56,7 @@ public closed record LutInput {
 public sealed partial class GradingLog {
     public static readonly GradingLog AgXAllocation = new("agx-allocation", LutSpace.AgXLog);
     public static readonly GradingLog AgXLog = new("agx-log", ViewTransform.AgXLog());
-    public static readonly GradingLog FilmicLog = new("filmic-log", LutSpace.Filmic);
+    public static readonly GradingLog FilmicLog = new(Preset.Key(), LutSpace.Filmic);
 
     public Fin<LutSpace> Space { get; }
 }

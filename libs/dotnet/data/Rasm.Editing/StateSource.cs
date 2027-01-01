@@ -128,7 +128,7 @@ public sealed record StateSource<T>(IO<Seq<Entry<T>>> Targets, Source<Unit> Chan
 
 public sealed record StateReading<T>(IO<T> Read, Source<Unit> Changed) where T : notnull;
 
-internal sealed class Broadcast<T>(bool replay = false) where T : notnull {
+public sealed class Broadcast<T>(bool replay = false) where T : notnull {
     private sealed record UntilEnd : TransducerM<IO, Option<T>, T> {
         public override ReducerM<IO, Option<T>, TState> Reduce<TState>(ReducerM<IO, T, TState> reducer)
             => (state, item) => item.Match(
@@ -141,14 +141,14 @@ internal sealed class Broadcast<T>(bool replay = false) where T : notnull {
     private Option<(Option<T> Latest, HashSet<Channel<T>> Subscribers)> _state =
         Some((Option<T>.None, HashSet<Channel<T>>()));
 
-    internal Source<T> Source
+    public Source<T> Source
         => new(SourceT.liftIO<IO, Channel<T>>(use(Subscribed, Unsubscribed))
             .Bind(static channel => SourceT.foreverM(IO.liftVAsync(async env =>
                 await channel.Reader.WaitToReadAsync(env.Token).ConfigureAwait(false)
                     ? Some(await channel.Reader.ReadAsync(env.Token).ConfigureAwait(false))
                     : None)).Transform(new UntilEnd())));
 
-    internal IO<Unit> Publish(T value)
+    public IO<Unit> Publish(T value)
         => IO.lift(() => {
             lock (_gate) {
                 _state.Iter(held => held.Subscribers.Iter(channel => ignore(channel.Writer.TryWrite(value))));
@@ -156,7 +156,7 @@ internal sealed class Broadcast<T>(bool replay = false) where T : notnull {
             }
         });
 
-    internal void Complete() {
+    public void Complete() {
         lock (_gate) {
             _state.Iter(static held => held.Subscribers.Iter(static channel => ignore(channel.Writer.TryComplete())));
             _state = None;

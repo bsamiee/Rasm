@@ -47,11 +47,10 @@ public sealed class GainMapReader : IDisposable {
 
 public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : IClassFixture<GainMapReader> {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(128, 64).ThrowIfFail();
-    private static readonly ColorEncoding s_linearSrgb = new(Gamut.StandardRgb, new Transfer.Linear());
     private static readonly Vector4 s_shadow = new(0.25f, 0.25f, 0.25f, 1f);
     private static readonly Vector4 s_highlight = new(4f, 4f, 4f, 1f);
 
-    private static readonly PixelFrame s_scene = new(default, s_extent, s_extent, new PixelContent.Colors(AlphaConvention.Associated, s_linearSrgb),
+    private static readonly PixelFrame s_scene = new(default, s_extent, s_extent, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb),
         PixelSamples.Fill(s_extent.Width, s_extent.Height, static sample => sample.X < s_extent.Width / 2 ? s_shadow : s_highlight));
 
     public static TheoryData<ImageFormat> Containers => [ImageFormat.Heic, ImageFormat.Jpeg];
@@ -75,15 +74,15 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         (int dark, int bright, int middle) = (s_extent.Width / 4, 3 * s_extent.Width / 4, s_extent.Height / 2);
 
         float baseHighlight = reader.Sample(standard, bright, middle).X;
-        PixelFrame own = await PictureFile.Read(path).RunAsync(TestContext.Current.CancellationToken);
+        PixelFrame own = await PictureFile.Read(path).RunTestAsync();
         PixelFrame plain = await PictureFile.Open(path, static image => IO.lift(image.Standard.ToFin(Errors.None)).Bind(static held => held).Bind(static pixels => pixels.Cut()))
-            .RunAsync(TestContext.Current.CancellationToken);
+            .RunTestAsync();
 
         Assert.InRange(baseHighlight - reader.Sample(standard, dark, middle).X, 0.1f, 1f);
         Assert.InRange(baseHighlight, 0.5f, 1.02f);
         Expect.Close(s_shadow, reader.Sample(expanded, dark, middle), 0.08f);
         Expect.Close(s_highlight, reader.Sample(expanded, bright, middle), 0.7f);
-        Assert.Equal((s_extent, Some(s_linearSrgb)), (own.Extent, own.Content.Encoding));
+        Assert.Equal((s_extent, Some(ColorEncoding.LinearSrgb)), (own.Extent, own.Content.Encoding));
         Expect.Close(s_highlight, own.View.Span[middle, bright], 0.7f);
         Assert.InRange(plain.View.Span[middle, bright].X - plain.View.Span[middle, dark].X, 0.1f, 1f);
         Assert.InRange(plain.View.Span[middle, bright].X, 0.5f, 1.02f);
@@ -119,7 +118,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         destination.AddImage(image, new CGImageDestinationOptions { TiffDictionary = new CGImagePropertiesTiff { Software = Software } });
         Assert.True(destination.Close());
 
-        FileMetadata metadata = await PictureFile.Metadata(path).RunAsync(TestContext.Current.CancellationToken);
+        FileMetadata metadata = await PictureFile.Metadata(path).RunTestAsync();
 
         Assert.Equal(Some(Software), metadata.Software);
     }
@@ -138,6 +137,6 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
 
     private static async Task WriteAsync(string path, PictureFile image, FileMetadata metadata) {
         await using FileStream output = File.Create(path);
-        await image.Write(metadata, output).RunAsync(TestContext.Current.CancellationToken);
+        await image.Write(metadata, output).RunTestAsync();
     }
 }

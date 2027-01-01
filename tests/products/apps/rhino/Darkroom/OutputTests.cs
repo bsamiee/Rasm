@@ -83,7 +83,7 @@ public sealed class OutputTests(Fixtures fixtures) {
         FolderPath folder = FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail();
         FilePath print = folder[stem, OutputTarget.Exr.Suffix];
         FilePath lens = folder[NamePart.Create("Garden_lens"), OutputTarget.Exr.Suffix];
-        FilePath earlier = FilePath.From(await fixtures.PathAsync(Path.GetFileName(lens.To()))).ThrowIfFail();
+        FilePath earlier = await fixtures.FileAsync(Path.GetFileName(lens.To()));
         OutputCapture capture = OutputCapture.Default with { Targets = [new OutputTarget.Exr(OutputDepth.Float32)] };
         DeliveryRequest request = new(capture, None, stem.To(), new PrintResolution(300d, UnitSystem.Millimeters), EffectChain.Empty, []);
         OutputName named = new([], new OutputVersioning.Unversioned(), [], None, OutputTarget.Exr.Suffix);

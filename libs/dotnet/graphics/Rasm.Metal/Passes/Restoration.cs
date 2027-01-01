@@ -81,19 +81,15 @@ internal static class Restoration {
 
     private static imaging_picture_repair Settings(RepairFilter repair) {
         PatchSearch search = repair.Patches.IfNone(static () => new PatchSearch(Reach: 0f));
-        imaging_repair stated = new() {
-            stage = repair.Stage.Map(light: imaging_repair_stage.light, photons: imaging_repair_stage.photons, density: imaging_repair_stage.density), black = repair.Black,
-            sampling = repair.Sampling, donors = (uint)repair.Donors.Count,
-        };
         return new() {
-            repair = repair.Donors.Take(InternalMetalTypes.imaging_repair_most_donors).Fold((Stated: stated, Slot: 0), static (state, donor) => {
-                imaging_repair held = state.Stated;
-                held.donor[state.Slot] = new imaging_repair_donor {
+            repair = new imaging_repair {
+                stage = repair.Stage.Map(light: imaging_repair_stage.light, photons: imaging_repair_stage.photons, density: imaging_repair_stage.density), black = repair.Black,
+                sampling = repair.Sampling, donors = (uint)repair.Donors.Count,
+                donor = repair.Donors.Take(InternalMetalTypes.imaging_repair_most_donors).Map(static donor => new imaging_repair_donor {
                     motion = donor.Motion.Map(static motion => motion.Field).IfNone(default(shading_motion_field)), seconds = donor.Motion.Map(static motion => motion.Seconds).IfNone(1f),
                     offset = donor.Offset, evidence = donor.Recorded ? imaging_repair_evidence.recorded : imaging_repair_evidence.copied,
-                };
-                return (held, state.Slot + 1);
-            }).Stated,
+                }).ToArray(),
+            },
             search = new imaging_patch_search {
                 along = new Vector2(float.Cos((float)search.Course.Radians), float.Sin((float)search.Course.Radians)), aside = search.Aside.IfNone(search.Reach), reach = search.Reach,
                 radius = (uint)search.Radius, faith = search.Faith, spread = search.Spread, seed = search.Seed,
@@ -108,23 +104,29 @@ internal static class Restoration {
     // --- [BLUR]
 
     internal static Fin<PlannedOperation> Stated(DeblurFilter filter, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures) {
-        (Option<Picture> spread, int columns, int rows) = filter.Blur switch {
-            Picture picture => (Some(picture), 0, 0),
-            BlurSheet sheet => (Some(sheet.Spreads), sheet.Columns, sheet.Rows),
-            ShakenBlur or CornerBlur => (Option<Picture>.None, 0, 0),
-        };
-        return spread.Traverse(Taps).As().Map(taps => PlannedOperation.Of(nameof(Planners.imaging_deconvolution_plan), new imaging_deconvolution {
-            filter = new imaging_restoring_filter {
-                width = taps.Map(held => (uint)(held.Width / int.Max(1, columns))).IfNone(0u), height = taps.Map(held => (uint)(held.Height / int.Max(1, rows))).IfNone(0u), noise = filter.Noise, smoothness = filter.Smoothness,
-            },
+        imaging_deconvolution settings = new() {
+            filter = new imaging_restoring_filter { noise = filter.Noise, smoothness = filter.Smoothness },
             overshoot = filter.Overshoot, clipping = filter.Clipping, rounds = (uint)filter.Rounds, across = filter.Border, down = filter.Border,
-            shake = filter.Blur is ShakenBlur { Way: var way } ? way : Vector2.Zero, turn = filter.Blur is ShakenBlur { Turn: var turn } ? turn : 0f,
-            corners = filter.Blur is CornerBlur { Deviation: var deviation } ? deviation : 0f, columns = (uint)columns, rows = (uint)rows,
             origin = filter.Window.Corner, whole = filter.Window.Size,
-        }, imaging_deconvolution_role.restored, [
-            (imaging_deconvolution_role.picture, input), (imaging_deconvolution_role.spread, spread), (imaging_deconvolution_role.strength, filter.Strength),
-        ])
-            .Asking(prepared: [imaging_deconvolution_role.filter, imaging_deconvolution_role.spectrum]) with { Size = size.Fitted(s_widest) });
+        };
+        return filter.Blur switch {
+            Picture picture => Sampled(picture, 0, 0),
+            BlurSheet sheet => Sampled(sheet.Spreads, sheet.Columns, sheet.Rows),
+            ShakenBlur shake => Restored(settings with { shake = shake.Way, turn = shake.Turn }),
+            CornerBlur corner => Restored(settings with { corners = corner.Deviation }),
+        };
+
+        Fin<PlannedOperation> Sampled(Picture spread, int columns, int rows)
+            => Taps(spread).Map(taps => Restored(settings with {
+                filter = settings.filter with { width = (uint)(taps.Width / int.Max(1, columns)), height = (uint)(taps.Height / int.Max(1, rows)) },
+                columns = (uint)columns,
+                rows = (uint)rows,
+            }, spread));
+
+        PlannedOperation Restored(imaging_deconvolution asked, Option<Picture> spread = default)
+            => PlannedOperation.Of(nameof(Planners.imaging_deconvolution_plan), asked, imaging_deconvolution_role.restored, [
+                (imaging_deconvolution_role.picture, input), (imaging_deconvolution_role.spread, spread), (imaging_deconvolution_role.strength, filter.Strength),
+            ]).Asking(prepared: [imaging_deconvolution_role.filter, imaging_deconvolution_role.spectrum]) with { Size = size.Fitted(s_widest) };
 
         Fin<PixelExtent> Taps(Picture drawn)
             => drawn switch {

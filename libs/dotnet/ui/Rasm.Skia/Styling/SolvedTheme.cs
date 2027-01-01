@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using MathNet.Numerics.RootFinding;
 using Rasm.Editing.Values;
 using Rasm.Skia.Media;
@@ -17,6 +18,7 @@ public sealed record SolvedTheme {
     private static readonly Seq<Cvd> s_cvds = [.. Enum.GetValues<Cvd>()];
     private static readonly DerivedCache<SolvedTheme, (Tier Tier, Option<LuminanceRange> Beneath), PaneColors> s_panes = new(capacity: 64);
     private static readonly StyleRole s_pane = new();
+    private static readonly ConditionalWeakTable<ElementStyle, ConditionalWeakTable<View, View>> s_grounds = [];
 
     private readonly Lazy<Seq<Unicolour>> _categories;
 
@@ -56,6 +58,7 @@ public sealed record SolvedTheme {
                             select (entry.Key, ElementStyle.Styled(s_pane, new ViewStyle { Fills = Seq<Paint>(new ColorValue.Ground()), Backdrop = backdrop, Shadows = shadows })));
         Motion = theme.Motion.Lower(host.Choices.Contains(DisplayChoice.LessMotion) ? MotionLevel.Less : MotionLevel.Full);
         Timing = theme.Timing.At(Motion);
+        Sheet = StyleSheet.Base.Combine(theme.Rules);
 
         (Unicolour, HashMap<Ink, Unicolour>) SurfaceOver(Unicolour color) {
             Unicolour mapped = color.ConvertToConfiguration(theme.ColorScheme.Gamut).MapToRgbGamut().WithAlpha(1d);
@@ -66,7 +69,7 @@ public sealed record SolvedTheme {
     public bool Dark => Theme.ColorScheme.Dark;
     public Seq<Unicolour> Categories => _categories.Value;
 
-    internal StyleSheet Sheet => StyleSheet.Base.Combine(Theme.Rules);
+    internal StyleSheet Sheet { get; }
 
     public bool Equals([NotNullWhen(true)] SolvedTheme? other) => ReferenceEquals(this, other) || (other is not null && Stem.CompareTo(other.Stem) is 0 && Theme == other.Theme && Host == other.Host);
 
@@ -84,14 +87,17 @@ public sealed record SolvedTheme {
     public Seq<Unicolour> Series(int count) => count > 0 && !Categories.IsEmpty ? toSeq(Categories.AsEnumerable().Repeat().Take(count)).Strict() : [];
 
     private Seq<Unicolour> Ordered() {
-        Seq<(Unicolour Color, Seq<Unicolour> Views)> shades = Theme.ColorScheme.Categorical.Filter(static color => double.IsFinite(color.RelativeLuminance)).Map(color => {
+        Seq<(Unicolour Color, Seq<Unicolour> Views, double Distance)> shades = Theme.ColorScheme.Categorical.Filter(static color => double.IsFinite(color.RelativeLuminance)).Map(color => {
             Unicolour shade = PaneColors.Adjusted(color, LuminanceRange.At(Surface.Ground.RelativeLuminance), Floors.Mark, Theme.ColorScheme.Gamut).Shade;
             Unicolour visible = shade.Blend(Surface.Ground, BlendMode.Normal);
-            return (shade, visible.Cons(s_cvds.Map(cvd => visible.Simulate(cvd))).Strict());
+            return (shade, visible.Cons(s_cvds.Map(cvd => visible.Simulate(cvd))).Strict(), double.PositiveInfinity);
         }).Strict();
         return SuperEnumerable.Generate((Picked: shades.Take(1).Strict(), Left: shades.Skip(1).Strict()), static step => {
-            (Unicolour Color, Seq<Unicolour> Views) next = step.Left.AsEnumerable().MaxBy(candidate => step.Picked.Min(held => Apart(held.Views, candidate.Views)));
-            return (step.Picked.Add(next), step.Left.Filter(held => !ReferenceEquals(held.Color, next.Color)).Strict());
+            Seq<Unicolour> views = step.Picked[^1].Views;
+            Seq<(Unicolour Color, Seq<Unicolour> Views, double Distance)> candidates = step.Left
+                .Map(held => held with { Distance = double.Min(held.Distance, Apart(views, held.Views)) }).Strict();
+            (Unicolour Color, Seq<Unicolour> Views, double Distance) next = candidates.AsEnumerable().MaxBy(static held => held.Distance);
+            return (step.Picked.Add(next), candidates.Filter(held => !ReferenceEquals(held.Color, next.Color)).Strict());
         }).First(static step => step.Left.IsEmpty).Picked.Map(static held => held.Color).Strict();
 
         static double Apart(Seq<Unicolour> views, Seq<Unicolour> others) => views.Zip(others).Min(static pair => pair.First.Difference(pair.Second, DeltaE.Ok));
@@ -102,7 +108,8 @@ public sealed record SolvedTheme {
     public PaneColors Over(Tier tier, Option<LuminanceRange> beneath) => s_panes.GetOrAdd(this, (tier, beneath), static (key, theme) => theme.Colored(key.Tier, key.Beneath));
 
     internal View Grounded(Tier tier, View view)
-        => Grounds.Find(tier).Map<View>(ground => new View.Layers(view) { Style = ground with { Motion = view.Style.Motion } }).IfNone(view);
+        => Grounds.Find(tier).Map(ground => s_grounds.GetOrCreateValue(ground).GetOrAdd(view,
+            static (content, style) => new View.Layers(content) { Style = style with { Motion = content.Style.Motion } }, ground)).IfNone(view);
 
     internal static bool IsGround(View view) => view.Style.Role == Some(s_pane);
 

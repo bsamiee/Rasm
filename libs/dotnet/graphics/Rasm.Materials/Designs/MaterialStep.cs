@@ -1,4 +1,3 @@
-using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Patterns;
@@ -16,9 +15,9 @@ internal sealed record StepCurve(Key Driver, Seq<(double At, Seq<double> Value)>
 internal sealed record StepNumbers(MaterialPlace Place, Seq<double> Lanes, Seq<StepCurve> Curves, bool Divided);
 
 public sealed unsafe class MaterialStep {
-    internal static Seq<(Func<string, StageList> List, string Title, Func<MaterialStep, Option<MaterialStep>> Source)> Inputs { get; } = [
-        (StageList.On, "Starts from", static step => step.Before),
-        (StageList.With, "Joined with", static step => step.Second),
+    internal static Seq<(Func<string, StageList> List, MaterialInput Input, Func<MaterialStep, Option<MaterialStep>> Source)> Inputs { get; } = [
+        (StageList.On, new MaterialInput(MaterialLinks.Lies, "Starts from") { IsSurface = true }, static step => step.Before),
+        (StageList.With, new MaterialInput(MaterialLinks.Joins, "Joined with") { IsSurface = true }, static step => step.Second),
     ];
 
     private readonly MaterialDesign.Held _design;
@@ -33,6 +32,8 @@ public sealed unsafe class MaterialStep {
     public Seq<string> Stated { get; }
     public Option<MaterialStep> Before { get; }
     public Option<MaterialStep> Second { get; }
+    internal Seq<(MaterialInput Input, Func<string, StageList> List, Option<MaterialStep> Source)> SurfaceInputs
+        => Inputs.Take(Stage.Surfaces).Map(surface => (surface.Input, surface.List, surface.Source(this)));
     public Option<string> Name { get; }
     internal Seq<MaterialStep> Earlier => Stage.Role == Some(MaterialRole.Field) ? _design.Steps : field;
 
@@ -88,7 +89,7 @@ public sealed unsafe class MaterialStep {
 
     private int Count(MaterialPlace list) => _design.Retained(() => Entered((nint)_node->record, list)).IfNone(0);
 
-    internal Seq<Option<string>> Names(string list) => toSeq(Range(0, Count(list))).Map(number => Entry(string.Create(CultureInfo.InvariantCulture, $"{list}[{number}]")).Bind(static entry => entry.Name)).Strict();
+    internal Seq<Option<string>> Names(string list) => toSeq(Range(0, Count(list))).Map(number => Entry(MaterialPath.Indexed(list, number)).Bind(static entry => entry.Name)).Strict();
 
     internal Seq<double> Each(string list, string member)
         => _design.Retained(() => (from rows in Placed(list)
@@ -156,8 +157,8 @@ public sealed unsafe class MaterialStep {
 
     internal Option<(MaterialEdit Edit, double Times)> Moved(string path, double part) {
         return from numbers in Numbers(path)
-               from parameter in numbers.Place.Parameter is MaterialParameter.Valued valued ? Some(valued) : None
-               from moved in numbers.Divided ? Joined(numbers.Lanes.Map((_, lane) => Moved(string.Create(CultureInfo.InvariantCulture, $"{path}[{lane}]"), part)).Somes().Strict()) : Whole(numbers, parameter)
+               from parameter in numbers.Place.Value
+               from moved in numbers.Divided ? Joined(numbers.Lanes.Map((_, lane) => Moved(MaterialPath.Indexed(path, lane), part)).Somes().Strict()) : Whole(numbers, parameter)
                select moved;
 
         static Option<(MaterialEdit Edit, double Times)> Joined(Seq<(MaterialEdit Edit, double Times)> lanes)
@@ -294,7 +295,7 @@ public sealed unsafe class MaterialStep {
         });
 
     private Option<Seq<double>> Read(nint record, MaterialPlace place)
-        => from valued in place.Parameter is MaterialParameter.Valued held ? Some(held) : None
+        => from valued in place.Value
            from at in Address(record, place)
-           select valued.Read(new ReadOnlySpan<byte>((void*)at, place.Lanes * valued.Scalar.Size), place.Lanes);
+           select valued.Conversion.Read(new ReadOnlySpan<byte>((void*)at, place.Lanes * valued.Scalar.Size), place.Lanes);
 }

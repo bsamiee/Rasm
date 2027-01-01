@@ -27,11 +27,12 @@ internal sealed record Countdown(NodaTime.Duration Left, Option<NodaTime.Duratio
     internal bool Elapsed(NodaTime.Duration now) => Deadline.Exists(deadline => deadline <= now);
 
     internal Countdown Observed(Pointers pointers, PaneTree tree, Seq<Key> path, NodaTime.Duration now)
-        => (pointers.Pointer.Exists(at => at.Pane == tree.Pane && tree.Visible(path).Exists(shown => shown.Contains(at.At))), Since.IsSome) switch {
-            (true, true) => Deadline.Filter(due => due > now).Map(due => new Countdown(due - now, None)).IfNone(this),
-            (false, false) when Left > NodaTime.Duration.Zero => this with { Since = Some(now) },
-            _ => this,
-        };
+        => (pointers.At(tree.Pane).Exists(at => tree.At(path).Exists(placed => placed.Place.Unclipped(at, outlines: tree.Outlines)
+            && placed.Place.Local(at).Exists(placed.Frame.Contains))), Since.IsSome) switch {
+                (true, true) => Deadline.Filter(due => due > now).Map(due => new Countdown(due - now, None)).IfNone(this),
+                (false, false) when Left > NodaTime.Duration.Zero => this with { Since = Some(now) },
+                _ => this,
+            };
 }
 
 internal sealed record Timers {
@@ -53,7 +54,7 @@ internal sealed record Timers {
     internal Timers Rearmed(Mount mount, NodaTime.Duration now) {
         HitMap map = mount.Laid.Map;
         Pointers pointers = mount.Pointers;
-        Option<PointerCapture.Tracking> pressed = pointers.Tracking.Filter(static tracking => tracking.Press.Dragged.IsNone);
+        Option<PointerCapture.Tracking> pressed = pointers.Tracking.Filter(static tracking => !tracking.Opened && tracking.Press.Dragged.IsNone);
         return new Timers {
             Expiries = toHashMap(map.Panes.Bind(pane => pane.Tree.Expiring.Choose(layout => layout.View.Behavior.Expires.Map(expiry =>
                 (layout.Path, Expiries.Find(layout.Path).IfNone(() => new Countdown(expiry.Lifetime, Some(now))).Observed(pointers, pane.Tree, layout.Path, now)))))),
@@ -67,9 +68,8 @@ internal sealed record Timers {
                                      from every in button.Repeats
                                      select (tracking.Owner, every)),
             Held = Armed(Held, from tracking in pressed
-                               where !tracking.Opened
                                from view in map.OpeningAround(tracking.Owner, static held => held.Opening.Trigger is Trigger.Held)
-                               select (view.Anchor, mount.Theme.Host.HoldDelay)),
+                               select (view.Identity, mount.Theme.Host.HoldDelay)),
             Holding = Armed(Holding, from tracking in pressed
                                      where !tracking.Rested && mount.Laid.FadesWhileHeld
                                      from owner in map.EnabledInteractionAt(tracking.Owner)

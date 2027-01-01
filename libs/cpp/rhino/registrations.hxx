@@ -48,6 +48,8 @@ public:
 
     auto active() const noexcept -> bool { return state_->active(); }
 
+    auto has_handler() const noexcept -> bool { return state_->callbacks.on != nullptr; }
+
     auto registered() const noexcept -> bool { return state_->ownership.load(std::memory_order_acquire) == Ownership::adopted && !state_->closing.stop_requested(); }
 
     auto ask(const auto& event) const noexcept -> std::expected<void, Rhino_error> { return ask(&Callbacks::on, &event); }
@@ -144,11 +146,11 @@ auto process_slot(const ON_UUID& id) -> Value& {
     return registry.slots[id];
 }
 
-template <std::invocable End>
-    requires std::copy_constructible<End>
+template <typename End>
+    requires std::invocable<const End&> && std::is_nothrow_move_constructible_v<End>
 auto held_until(End end) -> std::shared_ptr<const void> {
-    const auto finish = [release = std::move(end)] noexcept { contain(release); };
-    return std::make_shared<const boost::scope::scope_exit<std::remove_const_t<decltype(finish)>>>(finish);
+    auto finish = boost::scope::make_scope_exit([release = std::move(end)] noexcept { contain(release); });
+    return std::make_shared<decltype(finish)>(std::move(finish));
 }
 
 template <typename Value, std::invocable Make>

@@ -67,7 +67,7 @@ public sealed record StateScope<TOuter, TState>(Func<TOuter, Option<TState>> Rea
     internal Fin<TState> Require(TOuter outer) => Read(outer).Match<Fin<TState>>(static state => state, () => Fault.Of(EditingReason.Missing, Subject));
 
     private static Option<Key> Relative(Key key, Key owner)
-        => key.Within(owner) ? Some(Property.Keyed(new Key.Path([key]).Segments.Skip(new Key.Path([owner]).Segments.Count))) : None;
+        => key.Within(owner) ? Some(Property.Keyed(key.Segments.Skip(owner.Segments.Count))) : None;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

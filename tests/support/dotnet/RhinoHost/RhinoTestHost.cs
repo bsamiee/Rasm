@@ -1,14 +1,13 @@
 using System.Collections.Concurrent;
-using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Display;
 using Rhino.FileIO;
 using Xunit;
 using Xunit.MicrosoftTestingPlatform;
@@ -27,7 +26,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
     private static readonly ConcurrentBag<object> s_abandonedFixtures = [];
     private static readonly Atom<Option<string>> s_abandoned = Atom(Option<string>.None);
 
-    public static IO<Fixture<RhinoDoc>> Document
+    internal static IO<Fixture<RhinoDoc>> Document
         => Usable >> RhinoProcess.Opened(RhinoPlatform.Mode)
             .Transferring(static doc => IO.lift(() => {
                 uint serial = doc.RuntimeSerialNumber;
@@ -48,7 +47,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
     }
 
     public async ValueTask OnTestStartingAsync(IXunitTest test)
-        => _ = await (Usable >> RhinoProcess.Faults.Checked($"before {test.TestDisplayName}", Diagnose)).RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        => _ = await (Usable >> RhinoProcess.Faults.Checked($"before {test.TestDisplayName}", Diagnose)).RunTestAsync().ConfigureAwait(false);
 
     public async ValueTask OnTestFinishedAsync(IXunitTest test)
         => _ = await (MayStillBeRunning(test, TestContext.Current.CancellationToken)
@@ -56,15 +55,23 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
                 : RhinoProcess.Faults.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line)))
             .RunAsync(CancellationToken.None).ConfigureAwait(false);
 
-    public static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect) => Expect.RunSafeAsync(Usable >> effect);
-    public static async Task<T> RunAsync<T>(IO<T> effect) => (await RunSafeAsync(effect).ConfigureAwait(false)).ThrowIfFail();
-    public static IO<T> Bound<T>(IO<T> body) => (RhinoProcess.Bound().OnMainThread >> body.OnMainThread).Bracket();
-    public static IO<T> Native<T>(IO<T> body) => (RhinoProcess.Native.OnMainThread >> body.OnMainThread).Bracket();
+    internal static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect) => Expect.RunSafeAsync(Usable >> effect);
+    internal static async Task<T> RunAsync<T>(IO<T> effect) => (await RunSafeAsync(effect).ConfigureAwait(false)).ThrowIfFail();
+    internal static Task<T> RunOnMainThreadAsync<T>(IO<T> work) => RunAsync(work.Bracket().OnMainThread);
+    internal static IO<T> Bound<T>(IO<T> body) => InSession(RhinoProcess.Bound(), body);
+    internal static IO<T> Native<T>(IO<T> body) => InSession(RhinoProcess.Native, body);
 
-    public static IO<Unit> Applied<TDefinition>() where TDefinition : IDefined<PlugInDefinition>
+    private static IO<T> InSession<T>(IO<Unit> session, IO<T> body) => (session.OnMainThread >> body.OnMainThread).Bracket();
+
+    internal static async Task<T> InDocumentAsync<T>(Fixtures fixtures, Func<RhinoDoc, IO<T>> body, IO<Unit>? session = null) {
+        IO<T> work = body(await fixtures.TakeAsync(Document).ConfigureAwait(false));
+        return await (session is null ? RunOnMainThreadAsync(work) : RunAsync(InSession(session, work))).ConfigureAwait(false);
+    }
+
+    internal static IO<Unit> Applied<TDefinition>() where TDefinition : IDefined<PlugInDefinition>
         => RhinoProcess.Applied(typeof(TDefinition).Assembly, TDefinition.Definition.Apply());
 
-    public static IO<T> Observed<T>(HostEvent<T> notice, IO<Unit> trigger)
+    internal static IO<T> Observed<T>(HostEvent<T> notice, IO<Unit> trigger)
         => IO.env.Bind(caller =>
             (from raised in IO.lift(static () => new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously))
              from scope in Scopes.Acquired(IO.lift(static () => EnvIO.New(token: CancellationToken.None)), static held => IO.lift(held.Dispose).OnMainThread)
@@ -73,14 +80,12 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
              from received in raised.Task.IsCompletedSuccessfully ? IO.liftAsync(env => raised.Task.WaitAsync(env.Token)) : Session.Waited(raised.Task.WaitAsync, notice.Label)
              select received).Bracket());
 
-    public static IO<T> Headless<T>(Func<RhinoDoc, IO<T>> body) => new DocumentSource.Headless().Use(doc => body(doc).OnMainThread);
-    public static (bool Valid, string Log) Audit(RhinoDoc doc) => RhinoProcess.Audit(doc);
-    public static IO<RhinoView> View(RhinoDoc doc, string title, DefinedViewportProjection projection, Size size) => RhinoProcess.Floating(doc, title, projection, size);
+    internal static IO<T> Headless<T>(Func<RhinoDoc, IO<T>> body) => new DocumentSource.Headless().Use(doc => body(doc).OnMainThread);
 
-    public static void PointsClose(Point3d expected, Point3d actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
+    internal static void PointsClose(Point3d expected, Point3d actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
         => Expect.Close(expected, actual, tolerance, static (first, second) => first.IsValid && second.IsValid ? first.DistanceTo(second) : double.NaN, context);
 
-    public static IO<Unit> Write(RhinoDoc doc, string path)
+    internal static IO<Unit> Write(RhinoDoc doc, string path)
         => IO.lift(() => {
             using FileWriteOptions options = new() { SuppressDialogBoxes = true, UpdateDocumentPath = false, WriteUserData = true };
             return Fault.Unless(doc.Write3dmFile(path, options), RhinoReason.Declined, path);
@@ -126,6 +131,9 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static partial class RhinoProcess {
+    internal static async ValueTask<FilePath> FileAsync(this Fixtures fixtures, string name)
+        => FilePath.From(await fixtures.PathAsync(name).ConfigureAwait(false)).ThrowIfFail();
+
     private static partial Task<int> RunAsync(string[] args)
         => TestPlatformTestFramework.RunAsync(args, static (builder, arguments) => builder.AddSelfRegisteredExtensions(arguments));
 }

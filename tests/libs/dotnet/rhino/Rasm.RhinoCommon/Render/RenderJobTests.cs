@@ -13,12 +13,12 @@ public sealed class RenderJobTests {
     [Fact]
     public async Task ATileStartsAtTheLightTheWholeGradientHasThereAndKeepsColorsThatDoNotChange() {
         Rectangle lower = new(0, 20, 100, 60);
-        (Color Top, Color Bottom) backed = await RhinoHost.RunAsync((
+        (Color Top, Color Bottom) backed = await RhinoHost.RunOnMainThreadAsync(
             from settings in use(static () => new RenderSettings {
                 BackgroundStyle = BackgroundStyle.Gradient, BackgroundColorTop = Color.FromArgb(255, 16, 25), BackgroundColorBottom = Color.FromArgb(0, 16, 25),
             })
             from written in RenderSettingsSource.Edit(settings, RenderJob.Backdrop(new PictureTile(lower, lower), new Size(100, 80), gamma: 1.8f))
-            select (settings.BackgroundColorTop, settings.BackgroundColorBottom)).Bracket().OnMainThread);
+            select (settings.BackgroundColorTop, settings.BackgroundColorBottom));
 
         Assert.Equal((Color.FromArgb(217, 16, 25), Color.FromArgb(0, 16, 25)), backed);
     }

@@ -4,12 +4,6 @@ using System.Runtime;
 
 namespace Rasm.Benchmarking;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-public static class CpuCounterDiagnoser {
-    public const string ProcessCounters = nameof(ProcessCounters);
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -50,7 +44,7 @@ public sealed class CpuCounterHandler : IterationHandler<ImmutableArray<(string 
     private readonly PackageEnergy? _packages = OperatingSystem.IsLinux() ? new() : null;
     private bool _wholeProcess;
 
-    public override void Initialize(string? serializedConfig) => _wholeProcess = serializedConfig is CpuCounterDiagnoser.ProcessCounters;
+    public override void Initialize(string? serializedConfig) => _wholeProcess = serializedConfig is BenchHost.ProcessCounters;
 
     private protected override ImmutableArray<(string Metric, double? Value)> Mark() {
         CpuCounts? counts = (OperatingSystem.IsMacOS(), _wholeProcess) switch {

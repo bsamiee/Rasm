@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Reflection;
 using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
-using PolyType.SourceGenModel;
 using Rasm.Editing.Quantities;
 using UnitsNet;
 
@@ -127,6 +126,7 @@ file sealed record Assigning<TArgs>(Argument Slot) : IShapeReader<Assignment<TAr
         return (ref args, stated, value) => (stated || !Slot.Shape.HasDefaultValue ? value : Slot.Shape.DefaultValue) switch {
             TValue direct => Set(ref args, direct),
             null when stated => Set(ref args, default),
+            null when Slot.Shape is { Kind: ParameterKind.MemberInitializer, IsRequired: false } => unit,
             null when StateShape.Of(Slot.Shape.ParameterType) is StateShape.Maybe { Empty: var empty } => Set(ref args, empty() is TValue none ? none : default),
             null when Slot.Shape.IsRequired => Fault.Of(EditingReason.Missing, Slot.Key),
             null => unit,
@@ -147,53 +147,38 @@ internal abstract record Making(Seq<Argument> Arguments) {
     internal Seq<StateMember> Parameters => ResolvedParameters.Value;
 }
 
-internal abstract record Making<T>(Seq<Argument> Arguments) : Making(Arguments) {
-    internal abstract Fin<T> Run(Seq<(bool Stated, object? Value)> values);
-    internal abstract Fin<T> Bare();
-
-    internal Fin<T> Made(Seq<Option<object>> values) => Run(values.Map(static value => (value.IsSome, value.ValueUnsafe())));
+internal sealed record Making<T>(Seq<Argument> Arguments, Func<Option<Seq<(bool Stated, object? Value)>>, Fin<T>> Construct) : Making(Arguments) {
+    internal Fin<T> Made(Seq<Option<object>> values) => Construct(Some(values.Map(static value => (value.IsSome, value.ValueUnsafe()))));
 
     internal Option<Func<TValue, Fin<T>>> Factory<TValue>()
-        => Arguments is [{ Shape.ParameterType.Type: var key }] && key == typeof(TValue) ? Some<Func<TValue, Fin<T>>>(value => Run([(true, value)])) : None;
+        => Arguments is [{ Shape.ParameterType.Type: var key }] && key == typeof(TValue)
+            ? Some<Func<TValue, Fin<T>>>(value => Construct(Some<Seq<(bool, object?)>>([(true, value)])))
+            : None;
 
     internal Option<Func<T, TValue, Fin<T>>> Rebuilder<TValue>(IPropertyShape property, Func<Key, T, Option<object>> held)
         => Arguments.Exists(argument => argument.Reads(property)) && Arguments.ForAll(argument => argument.Reads(property) || argument.Returns)
-            ? Some<Func<T, TValue, Fin<T>>>((owner, value) => Run(Arguments.Map(argument => (true, argument.Reads(property) ? value : held(argument.Key, owner).ValueUnsafe()))))
+            ? Some<Func<T, TValue, Fin<T>>>((owner, value) => Construct(Some(Arguments.Map(argument => (true, argument.Reads(property) ? value : held(argument.Key, owner).ValueUnsafe())))))
             : None;
-}
 
-internal sealed record MakingConstant<T>(T Value) : Making<T>([]) {
-    internal override Fin<T> Run(Seq<(bool Stated, object? Value)> values) => Value;
-    internal override Fin<T> Bare() => Value;
-}
-
-internal sealed record Making<T, TArgs>(Seq<Argument> Arguments, Lazy<Func<TArgs>> Start, Lazy<Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>> Finish)
-    : Making<T>(Arguments) where TArgs : IArgumentState {
-    private readonly Lazy<Seq<Assignment<TArgs>>> _assignments = new(() =>
-        Arguments.Map(static argument => StateShape.Opened(argument.Shape.ParameterType, new Assigning<TArgs>(argument))).Strict());
-
-    internal override Fin<T> Run(Seq<(bool Stated, object? Value)> values) => Construct(Some(values));
-    internal override Fin<T> Bare() => Construct(None);
-
-    private Fin<T> Construct(Option<Seq<(bool Stated, object? Value)>> values)
-        => Try.lift(Fin<T> () => {
-            TArgs args = Start.Value();
+    internal static Making<T> From<TArgs, TResult>(Seq<Argument> arguments, Lazy<Func<TArgs>> start, Lazy<Constructor<TArgs, TResult>> finish, Func<TResult, Fin<T>> result)
+        where TArgs : IArgumentState {
+        Lazy<Seq<Assignment<TArgs>>> assignments = new(() =>
+            arguments.Map(static argument => StateShape.Opened(argument.Shape.ParameterType, new Assigning<TArgs>(argument))).Strict());
+        return new(arguments, values => Try.lift(Fin<T> () => {
+            TArgs args = start.Value();
             try {
                 return values.Match(
-                    Some: supplied => _assignments.Value.Zip(supplied).FoldM(unit, (_, row) => row.First(ref args, row.Second.Stated, row.Second.Value)).As(),
+                    Some: supplied => assignments.Value.Zip(supplied).FoldM(unit, (_, row) => row.First(ref args, row.Second.Stated, row.Second.Value)).As(),
                     None: static () => unit) switch {
                         Fin<LanguageExt.Unit>.Fail { Error: var error } => error,
                         _ when values.IsSome && !args.AreRequiredArgumentsSet => Fault.Of(EditingReason.Missing, typeof(T)),
-                        _ => Finish.Value switch {
-                            Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Left(var invoke) => invoke(ref args),
-                            Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Right(var construct) => construct(ref args),
-                            _ => Fault.Of(EditingReason.Unfit, typeof(T)),
-                        },
+                        _ => result(finish.Value(ref args)),
                     };
             } finally {
                 args.Return();
             }
-        }).Run();
+        }).Run());
+    }
 }
 
 internal sealed record MemberOpening<TOwner>(Key Key, string Name, ITypeShape Shape, Option<IPropertyShape> Property, Seq<Argument> Related,
@@ -212,7 +197,7 @@ internal sealed record MemberOpening<TOwner>(Key Key, string Name, ITypeShape Sh
                 || Related.Choose(static argument => argument.Shape is { HasDefaultValue: true, DefaultValue: T stated } ? Some(stated) : None).Head
                 || property.Bind(held => Makers.Find(make => make.Arguments.Exists(argument =>
                         argument.Reads(held) && argument.Shape is { Kind: ParameterKind.MemberInitializer, IsRequired: false })))
-                    .Bind(make => Try.lift(() => make.Bare().ToOption().Bind(get)).Run().ToOption().Bind(identity))) {
+                    .Bind(make => Try.lift(() => make.Construct(None).ToOption().Bind(get)).Run().ToOption().Bind(identity))) {
             Get = get,
             Set = property.Bind(held => Makers.Choose(make => make.Rebuilder<T>(held, Held)).Head
                 || (typeof(TOwner).IsValueType && held is { HasSetter: true, IsSetterPublic: true }
@@ -300,16 +285,13 @@ internal sealed class Walk(IObjectTypeShape shape, Option<StateShape> known) : T
         });
     }
 
-    public override object? VisitConstructor<TDeclaringType, TArgumentState>(IConstructorShape<TDeclaringType, TArgumentState> constructorShape, object? state = null)
-        => constructorShape.Parameters.Count is 0
-            ? new Making<TDeclaringType, EmptyArgumentState>([], new(static () => static () => EmptyArgumentState.Instance),
-                new(() => {
-                    Func<TDeclaringType> make = constructorShape.GetDefaultConstructor();
-                    return new Constructor<EmptyArgumentState, Fin<TDeclaringType>>((ref _) => make());
-                }))
-            : new Making<TDeclaringType, TArgumentState>(Slots(constructorShape.Parameters),
-                new(constructorShape.GetArgumentStateConstructor),
-                new(() => constructorShape.GetParameterizedConstructor()));
+    public override object? VisitConstructor<TDeclaringType, TArgumentState>(IConstructorShape<TDeclaringType, TArgumentState> constructorShape, object? state = null) {
+        Lazy<Func<TDeclaringType>> create = new(constructorShape.GetDefaultConstructor);
+        return constructorShape.Parameters.Count is 0
+            ? new Making<TDeclaringType>([], _ => Try.lift(() => create.Value()).Run())
+            : Making<TDeclaringType>.From<TArgumentState, TDeclaringType>(Slots(constructorShape.Parameters),
+                new(constructorShape.GetArgumentStateConstructor), new(constructorShape.GetParameterizedConstructor), static made => made);
+    }
 
     public override object? VisitMethod<TDeclaringType, TArgumentState, TResult>(IMethodShape<TDeclaringType, TArgumentState, TResult> methodShape, object? state = null) {
         return methodShape switch {
@@ -318,21 +300,21 @@ internal sealed class Walk(IObjectTypeShape shape, Option<StateShape> known) : T
             _ => null,
         };
 
-        static Func<Option<TDeclaringType>> Seed(Making<TDeclaringType, TArgumentState> make) => () => make.Made([]).ToOption();
+        static Func<Option<TDeclaringType>> Seed(Making<TDeclaringType> make) => () => make.Made([]).ToOption();
 
-        Making<TDeclaringType, TArgumentState> Factory()
-            => new(Slots(methodShape.Parameters), new(methodShape.GetArgumentStateConstructor),
+        Making<TDeclaringType> Factory()
+            => Making<TDeclaringType>.From<TArgumentState, ValueTask<TResult>>(Slots(methodShape.Parameters), new(methodShape.GetArgumentStateConstructor),
                 new(() => {
                     MethodInvoker<TDeclaringType?, TArgumentState, TResult> invoke = methodShape.GetMethodInvoker();
-                    return new Constructor<TArgumentState, Fin<TDeclaringType>>((ref args) => {
+                    return (ref args) => {
                         TDeclaringType? target = default;
-                        return invoke(ref target, ref args) switch {
-                            { IsCompletedSuccessfully: true, Result: Fin<TDeclaringType> outcome } => outcome,
-                            { IsCompletedSuccessfully: true, Result: TDeclaringType made } => made,
-                            _ => Fault.Of(EditingReason.Unfit, typeof(TDeclaringType)),
-                        };
-                    });
-                }));
+                        return invoke(ref target, ref args);
+                    };
+                }), static result => result switch {
+                    { IsCompletedSuccessfully: true, Result: Fin<TDeclaringType> outcome } => outcome,
+                    { IsCompletedSuccessfully: true, Result: TDeclaringType made } => made,
+                    _ => Fault.Of(EditingReason.Unfit, typeof(TDeclaringType)),
+                });
     }
 
     private Seq<Argument> Slots(IReadOnlyList<IParameterShape> parameters)

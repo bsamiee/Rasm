@@ -3,7 +3,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
-using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
@@ -54,12 +53,7 @@ internal static class TemplateRows {
         return [
             CSharpSyntaxTree.ParseText($"global using {typeof(Delegate).Namespace};", options, cancellationToken: CancellationToken.None),
             .. typeof(TemplateRows).Assembly.GetManifestResourceNames().Where(static name => string.Equals(Path.GetExtension(name), ".cs", StringComparison.Ordinal))
-                .OrderBy(static name => name, StringComparer.Ordinal).Select(name => CSharpSyntaxTree.ParseText(Read(name), options, name, cancellationToken: CancellationToken.None)),
+                .OrderBy(static name => name, StringComparer.Ordinal).Select(name => CSharpSyntaxTree.ParseText(CompilationStart.ReadResource(name)!, options, name, cancellationToken: CancellationToken.None)),
         ];
-    }
-
-    private static SourceText Read(string name) {
-        using Stream stream = typeof(TemplateRows).Assembly.GetManifestResourceStream(name);
-        return SourceText.From(stream);
     }
 }

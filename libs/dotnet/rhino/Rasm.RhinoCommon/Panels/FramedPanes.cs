@@ -43,14 +43,11 @@ internal sealed record PaneRaster(DisplayBitmap Image, ResourceLease Lease) : ID
             from lease in renderer.Render(surface.Canvas, Seq(pane), frame, behind.Map(static row => row.Image))
             select lease).Bracket();
 
-    public void Dispose() {
-        Image.Dispose();
-        Lease.Dispose();
-    }
+    public void Dispose() => Calls.Disposed<IDisposable>([Image, Lease]);
 }
 
 internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports, Func<HostSignal, IO<bool>> sent,
-    Func<HashMap<Key, (Point3d World, SKPoint Screen)>> targets) : IDisposable {
+    Func<HashMap<Key, (Point3d World, SKPoint Screen)>> targets, Option<HostSession> owner) : IDisposable {
     private sealed record Placement(PresentedPane Pane, Point3d World, SKPoint Screen, bool Raised) {
         internal SKPoint Offset => Pane.Frame.Location - Screen;
 
@@ -59,7 +56,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
                 && Pane.LocalClip == next.Pane.LocalClip;
     }
 
-    private sealed class Tag(Key key, Func<RhinoView, bool> viewports, Func<HostSignal, IO<bool>> sent)
+    private sealed class Tag(Key key, Func<RhinoView, bool> viewports, Func<HostSignal, IO<bool>> sent, Option<HostSession> owner)
         : UserInterfaceControl(System.Drawing.Point.Empty, System.Drawing.Size.Empty), IDisposable {
         private readonly PaneRenderer _renderer = PaneRaster.OpenRenderer();
         private Option<Placement> _placed;
@@ -80,7 +77,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
                 from placed in _placed
                 from viewport in Optional(args.Viewport)
                 where !placed.Raised && placed.Pane.Visible && Optional(viewport.ParentView).Exists(viewports)
-                select Drawn(placed, viewport.WorldToClient(placed.World), args.Display)).IfNone(unitIO)));
+                select Drawn(placed, viewport.WorldToClient(placed.World), args.Display)).IfNone(unitIO), owner: owner));
 
         private IO<Unit> Drawn(Placement placed, Point2d origin, DisplayPipeline display) {
             float scale = display.DpiScale;
@@ -129,20 +126,19 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
             }).Iter(Received);
 
         private void Received(InputEvent input)
-            => ignore(Session.Run(HeldKeys.Read.Bind(keys => sent(input with { Modifiers = keys.Modifiers, Pane = key }))));
+            => ignore(Session.Run(HeldKeys.Read.Bind(keys => sent(input with { Modifiers = keys.Modifiers, Pane = key })), owner: owner));
 
         // --- [CLEANUP]
 
         private void Cleared() {
             HashMap<float, PaneRaster> held = _rasters;
             _rasters = [];
-            held.Iter(static (_, raster) => raster.Dispose());
+            _ = Calls.Disposed(toSeq(held.Values));
         }
 
         public void Dispose() {
             _placed = None;
-            Cleared();
-            _renderer.Dispose();
+            _ = IO.lift(Cleared).Ensuring(IO.lift(_renderer.Dispose)).Run();
         }
     }
 
@@ -158,7 +154,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
     private IO<bool> Placed(PresentedPane pane, bool raised)
         => IO.lift(() => _tags.Find(pane.Key)).Bind(held => held.Match(
                 Some: IO.pure,
-                None: () => Scopes.Transfer(() => new Tag(pane.Key, viewports, sent), tag =>
+                None: () => Scopes.Transfer(() => new Tag(pane.Key, viewports, sent, owner), tag =>
                     Calls.Accepted(() => doc.ViewUserInterface.Add(tag, _group)).Map(_ => {
                         _tags = _tags.Add(pane.Key, tag);
                         return tag;
@@ -167,10 +163,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
 
     private bool Closed(HashMap<Key, Tag> gone) {
         _tags = _tags.RemoveRange(gone.Keys);
-        gone.Iter((_, tag) => {
-            ignore(doc.ViewUserInterface.Remove(tag));
-            tag.Dispose();
-        });
+        _ = gone.Values.Select(tag => IO.lift(() => ignore(doc.ViewUserInterface.Remove(tag))).Ensuring(IO.lift(tag.Dispose))).RunEvery().Run();
         return !gone.IsEmpty;
     }
 

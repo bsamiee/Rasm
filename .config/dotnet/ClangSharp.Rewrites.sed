@@ -33,7 +33,7 @@ s/new ([A-Za-z0-9_.]*Vector[234])\n *\{/new \1(/
 s/\n *([xyzwXYZW]|GetElement\([0-3]\)) = ([^,]*),/ \2,/g
 s/,\n *\}/)/
 }
-s/ \? 1 : 0(\)? \? )/\1/g
+s/ \? 1 : 0(\)?) \? /\1 ? /g
 s/(^ +|\.|->)(as|base|checked|decimal|event|explicit|fixed|implicit|in|interface|internal|is|lock|object|operator|out|override|params|readonly|ref|string)([^A-Za-z0-9_ (]| [^A-Za-z0-9_ (@"[]|$)/\1@\2\3/g
 s/^( +)([A-Za-z0-9_.]+)\[\] (@?[A-Za-z0-9_]+ = )new (\2\[[0-9]+\])$/\1\2* \3stackalloc \4/
 s/(\([^()]* ([<>]|[<>=!]=) [^()]*\)) == 0/!\1/g
@@ -44,6 +44,7 @@ s/^( +)([A-Za-z0-9_.@>-]+)\.GetElement\(([0-3])\) = (.*);$/\1\2 = \2.WithElement
 s/\.GetElement\(([0-3])\)/[\1]/g
 s/(float\.PositiveInfinity|__builtin_inff)\(\)/float.PositiveInfinity/g
 s/__builtin_nanf\(""u8\)/float.NaN/g
+s/ 0U - ([[:alnum:]_]+)([,; :)])/ unchecked(0U - \1)\2/g
 s/float\.LogP1\(/(float)MathNet.Numerics.SpecialFunctions.Log1p(/g
 s/float\.ExpM1\(/(float)MathNet.Numerics.SpecialFunctions.Expm1(/g
 s/__builtin_strlen\((\w+)\)/System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)\1).Length/g

@@ -37,7 +37,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
             from night in Look(doc, model.Id, model.Layer)
             from undone in UndoRecords.Move(doc, -1)
             select (model.Id, model.Layer, before, refused, kept, night)));
-        (double, bool, double) after = await RhinoHost.RunAsync(Look(doc, seen.Id, seen.Layer));
+        (double, bool, double) after = await RhinoHost.RunOnMainThreadAsync(Look(doc, seen.Id, seen.Layer));
 
         Expect.FailedReason(seen.Refused, RhinoReason.Declined);
         Assert.Equal((5d, false, 10d), seen.Night);
@@ -49,12 +49,36 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         => IO.lift(() => (Assert.IsType<PointObject>(doc.Objects.FindId(id)).PointGeometry.Location.X, doc.Layers[layer].IsVisible, doc.RenderSettings.Sun.Altitude));
 
     [Fact]
+    public Task ASelectiveRestoreRefusesADisabledClientAndUndoEnablesItAgain()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
+            from clients in IO.lift(() => doc.Snapshots.RegisteredClients.Select(static client => client.Id).Take(2).ToArray())
+            let one = s_night with { Clients = Some(Seq(clients[0])) }
+            from saved in one.Save(doc)
+            from read in one.ReadClients(doc)
+            let client = Assert.Single(read)
+            from only in IO.lift(() => {
+                Assert.Equal((clients[0], true), (client.Id, client.Enabled));
+                Assert.Equal(client.Id, Assert.Single(doc.Snapshots.GetClientIds(one.Name)));
+            })
+            from both in (s_night with { Clients = Some(toSeq(clients)) }).Save(doc)
+            from disabled in one.WriteClients(doc, client with { Enabled = false })
+            from refused in one.Restore(doc).Try().Run().As()
+            from observed in IO.lift(() => {
+                Expect.FailedReason(refused, RhinoReason.Declined);
+                Assert.False(doc.Snapshots.IsClientEnabled(one.Name, client.Id));
+                Assert.True(doc.Snapshots.IsClientEnabled(one.Name, clients[1]));
+            })
+            from undone in UndoRecords.Move(doc, -1)
+            from enabled in IO.lift(() => Assert.All(clients, id => Assert.True(doc.Snapshots.IsClientEnabled(one.Name, id)))).OnMainThread
+            from restored in one.Restore(doc)
+            select unit, RhinoProcess.Native);
+
+    [Fact]
     public async Task AnInnerEditRefusedAfterASaveOverASnapshotReturnsItsTextsAndThePlaceOfItsClippingPlane() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        TextOwner texts = (doc.Snapshots, s_night.Name);
-        (Fin<Unit> refused, Option<string> author, double place) = await RhinoHost.RunAsync(RhinoHost.Native(
+        (Fin<Unit> refused, Option<string> author, double place) = await RhinoHost.InDocumentAsync(fixtures, static doc =>
             from id in IO.lift(() => doc.Objects.AddClippingPlane(new Plane(new Point3d(5d, 0d, 0d), Vector3d.ZAxis), 1d, 1d, Assert.IsType<Rhino.Display.RhinoView>(doc.Views.ActiveView, exactMatch: false).ActiveViewportID))
             from saved in s_night.Save(doc)
+            let texts = (doc.Snapshots, s_night.Name)
             from written in UserText.Write(texts, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("author", Some("first"))))
             from moved in Moved(doc, id, -5d)
             from outcome in Commits.Commit(doc, "Finish", Commits.Commit(doc, "Refused",
@@ -62,7 +86,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
             from held in UserText.Get(texts, "author")
             from restored in s_night.Restore(doc)
             from stands in IO.lift(() => Assert.IsType<ClippingPlaneObject>(doc.Objects.FindId(id)).ClippingPlaneGeometry.Plane.OriginX)
-            select (outcome, held, stands)));
+            select (outcome, held, stands), RhinoProcess.Native);
 
         Expect.FailedReason(refused, RhinoReason.Declined);
         Assert.Equal(Some("first"), author);
@@ -73,10 +97,9 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     [InlineData(false)]
     [InlineData(true)]
     public async Task OnlyAReplacementDropsOmittedKeysBesideAnExplicitDeletion(bool replaces) {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        TextOwner texts = (doc.Snapshots, s_night.Name);
-        HashMap<EqStringOrdinalIgnoreCase, string, string> read = await RhinoHost.RunAsync(RhinoHost.Native(
+        HashMap<EqStringOrdinalIgnoreCase, string, string> read = await RhinoHost.InDocumentAsync(fixtures, doc =>
             from saved in s_night.Save(doc)
+            let texts = (doc.Snapshots, s_night.Name)
             from seeded in UserText.Write(texts,
                 HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("A", Some("original")), ("B", Some("removed")), ("C", Some("omitted"))))
             from held in UserText.Read(texts)
@@ -84,7 +107,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
                 ? UserText.Replacing(held, HashMap<EqStringOrdinalIgnoreCase, string, string>(("A", "revised")))
                 : HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("A", Some("revised")), ("B", None)))
             from after in UserText.Read(texts)
-            select after));
+            select after, RhinoProcess.Native);
 
         Assert.Equal((Some("revised"), Option<string>.None, replaces ? Option<string>.None : Some("omitted")), (read.Find("A"), read.Find("B"), read.Find("C")));
     }

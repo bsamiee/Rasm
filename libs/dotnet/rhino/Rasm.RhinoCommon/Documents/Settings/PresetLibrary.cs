@@ -83,7 +83,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         => new(from places in locations.Read
                from listed in places.MapM(place => Listing(doc, place))
                let rows = (Stock + listed.Flatten()).Strict()
-               let documented = toHashSet(rows.Filter(static row => row.Location.Exists(static at => at is PresetLocation.Document)).Map(static row => row.Id).Distinct())
+               let documented = toHashSet(rows.Filter(static row => row.Location.Exists(static at => at is PresetLocation.Document)).Map(static row => row.Id))
                from held in _held.ValueIO
                select toSeq(rows
                    .Filter(row => !documented.Contains(row.Id) || !Moving(held, doc, row.Id).Exists(source => Some(source.Location) == row.Location))
@@ -269,7 +269,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
             | @catch(StorageFailure.CanReplay, error => Revert(done.Undo, error).Bind(IO.fail<(Seq<IO<Unit>> Undo, Option<(string Key, Revision Revision)> File)>)));
 
     private static IO<Error> Revert(Seq<IO<Unit>> undo, Error cause)
-        => undo.IterM(static reverse => reverse).Map(_ => cause)
+        => undo.RunEvery().Map(_ => cause)
             .IfFail(failure => IO.pure<Error>(new StorageFailure(WriteDisposition.Partial, Evidence: null, Error.Many(Seq(cause, failure)))));
 
     private IO<Option<Revision>> Amend(PresetLocation at, string key, Option<Revision> previous, Option<PresetRecord> next)
@@ -318,8 +318,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
            from closed in DocumentEvents.Closing.WithHeadless().Marks().Subscribe(serial => ignore(work.Writer.TryWrite(
                _held.Exchange(held => held with { Moves = held.Moves.Filter((key, _) => key.Document != serial) }).Map(unit))))
            from released in Scopes.Released(_held.Exchange(static held => held with { Listed = [], Unreachable = [], Moves = [] }).Map(unit))
-           from watches in Scopes.Released(IO.lift(() => toSeq(_watching.Value.Keys))
-               .Bind(places => Calls.Each(places.Map(place => Scopes.Clear(_watching, place))).Map(unit)))
+           from watches in Scopes.Released(Scopes.Clear(_watching, static (_, _) => true))
            from folders in IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1)))
            from relocated in Scopes.Forked(locations.Changed.ReduceIO(unit, (_, _) => folders.Post(unit).Map(static _ => Reduced.Continue(unit))))
            from watching in Scopes.Forked(folders.Source.ReduceIO(unit, (_, _) => (WatchFolders | @catch(RhinoResults.NotCancelled, Failed)).Map(static _ => Reduced.Continue(unit))))
@@ -332,8 +331,8 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
     private IO<Unit> Finished(uint document, FilePath path, Seq<Move> moves)
         => from places in locations.Read
            from written in Documents(places).MapM(place => Rows(place.Saved(new ArchiveHeader(path))))
-           let persisted = written.Flatten().Strict()
-           from completed in Calls.Each(moves.Filter(move => persisted.Exists(row => row == move.Target)).Map(move => Retired((document, move.Target.Id), move)))
+           let persisted = toHashSet(written.Flatten())
+           from completed in moves.Filter(move => persisted.Contains(move.Target)).Map(move => Retired((document, move.Target.Id), move)).RunEvery()
            select unit;
 
     private IO<Unit> Retired((uint Document, Guid Id) key, Move move)
@@ -357,13 +356,13 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     private IO<Unit> WatchFolders
         => from places in locations.Read.Map(static rows => toSeq(rows.Filter(static place => place is not PresetLocation.Document).Distinct()).Strict())
+           let active = toHashSet(places)
            from current in _watching.ValueIO
-           let retired = toSeq(current.Keys).Filter(held => !places.Exists(place => place == held)).Strict()
            from starting in places.FilterM(place => Live(place).Map(static watch => watch.IsNone))
-           from changed in when(!retired.IsEmpty || !starting.IsEmpty,
-               Calls.Each(retired.Map(place => Scopes.Clear(_watching, place))
-                   + starting.Map(place => Scopes.Replace(_watching, place, Watch(place)).Map(unit) | @catch(RhinoResults.NotCancelled, Failed))).Map(unit)
-               >> _held.Exchange(held => held with { Listed = held.Listed.Filter((listed, _) => places.Exists(place => place == listed)) }).Map(unit)
+           from changed in when(current.Keys.Any(place => !active.Contains(place)) || !starting.IsEmpty,
+               Scopes.Clear(_watching, (place, _) => !active.Contains(place)).Cons(starting.Map(place =>
+                   Scopes.Replace(_watching, place, Watch(place)).Map(unit) | @catch(RhinoResults.NotCancelled, Failed))).RunEvery()
+               >> _held.Exchange(held => held with { Listed = held.Listed.Filter((listed, _) => active.Contains(listed)) }).Map(unit)
                >> Signalled([])).As()
            select unit;
 

@@ -53,7 +53,7 @@ internal static class ControlEditor {
     }
 
     private static Widget Acting(StudioState studio, MaterialFinish finish, Option<string> place, InfluenceProbe probe, Seq<Mesh> meshes, bool repeats)
-        => place.Map(at => Widget.Deferred((finish.Design, at), Shown(studio.Document, meshes, repeats, DesignMaterial.Resolve(finish.Design, Some(studio.Document)).Bind(design => probe.Rest(design, at))
+        => place.Map(at => Widget.Deferred((finish.Design, at, probe, meshes, repeats), Shown(studio.Document, meshes, repeats, DesignMaterial.Resolve(finish.Design, Some(studio.Document)).Bind(design => probe.Rest(design, at))
             | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<MaterialInfluence>.None))), requiredForPresentation: false)).IfNone(Widget.Empty);
 
     private static IO<(InfluenceProbe Probe, Mesh Mesh)> Own(StudioState studio, MaterialFinish finish, SelectedSurface wall)
@@ -64,7 +64,7 @@ internal static class ControlEditor {
            select own;
 
     private static Option<string> Place(MaterialDesign design, Key hovered) {
-        Seq<Key> segments = new Key.Path([hovered]).Segments;
+        Seq<Key> segments = hovered.Segments;
         return segments.Zip(segments.Tail).Rev().Choose(pair => pair is (Key.Named { Name: var step }, Key.Named { Name: var path })
             && design.Step(step).Exists(held => held.Lanes(path).IsSome) ? Some($"{step}.{path}") : None).Head;
     }

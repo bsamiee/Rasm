@@ -84,8 +84,9 @@ internal closed record OutputTarget {
     private static readonly Seq<RenderChannel> s_auxiliary = toSeq(RenderGuide.Items).Map<RenderChannel>(static role => role.Channel)
         + RenderChannel.Standards.Filter(static channel => channel.Wireframe).Map<RenderChannel>(static channel => channel);
 
+    internal static Flat Png { get; } = new(ImageFormat.Png);
     public static Seq<OutputTarget> Offered { get; } =
-        [new Flat(ImageFormat.Png), new Flat(ImageFormat.Tiff), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8),
+        [Png, new Flat(ImageFormat.Tiff), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8),
             new Flat(ImageFormat.Jpeg), new Flat(ImageFormat.Heic), new Flat(ImageFormat.Avif),
             new GainMap(ImageFormat.Heic), new GainMap(ImageFormat.Avif), new GainMap(ImageFormat.Jpeg), new Flat(ImageFormat.Bmp), new Flat(ImageFormat.Targa)];
 
@@ -162,11 +163,14 @@ internal closed record OutputTarget {
     public Seq<LayerKey> Layers(EffectChain stack, Option<Seq<RenderChannel>> channels = default)
         => this switch {
             Exr { HasLayers: true } => Seq<LayerKey>(new LayerKey.Beauty(), new LayerKey.Raw()),
-            Layered layered => layered.Mode.Map(
-                byEffect: stack.Effects.Filter(effect => effect.Runs && effect.Kind.Stage != EffectStage.Formation && !stack.IsBase(effect))
-                    .Map<LayerKey>(static effect => new LayerKey.Effect(effect.Id)),
-                byStage: Seq<LayerKey>(new LayerKey.Stage(EffectStage.Display), new LayerKey.Stage(EffectStage.SceneLight)),
-                mattesOnly: Seq<LayerKey>()).Add(new LayerKey.Raw()),
+            Layered layered => layered.Mode.Switch(stack,
+                byEffect: static grade => {
+                    HashSet<Guid> basis = grade.BaseIds;
+                    return grade.Effects.Filter(effect => effect.Runs && effect.Kind.Stage != EffectStage.Formation && !basis.Contains(effect.Id))
+                        .Map<LayerKey>(static effect => new LayerKey.Effect(effect.Id));
+                },
+                byStage: static _ => Seq<LayerKey>(new LayerKey.Stage(EffectStage.Display), new LayerKey.Stage(EffectStage.SceneLight)),
+                mattesOnly: static _ => Seq<LayerKey>()).Add(new LayerKey.Raw()),
             Flat or Exr or Dng or GainMap => Seq<LayerKey>(new LayerKey.Beauty()),
         } + (SupportsLayers ? Guides(channels.IfNone(s_standard)) : []);
 
@@ -178,8 +182,8 @@ internal closed record OutputTarget {
             || included.Head
             : included.Find(static layer => layer is LayerKey.Beauty) || included.Head;
 
-    internal Seq<LayerKey> UnavailableGuides(EffectChain stack, Seq<RenderChannel> channels)
-        => IncludedLayers(stack).Filter(key => Supplies(key).Exists(channel => !channels.Exists(held => held == channel)));
+    internal Seq<LayerKey> UnavailableGuides(Seq<RenderChannel> channels)
+        => SupportsLayers ? Guides(s_standard).Filter(key => !Omitted.Contains(key) && Supplies(key).Exists(channel => !channels.Exists(held => held == channel))) : [];
 
     public long EstimatedBytes(PixelExtent extent, EffectChain stack, Option<Seq<RenderChannel>> channels = default) {
         int color = (this is Layered or Flat { Alpha: true } or Exr { Alpha: true } ? 4 : 3) * BitDepth.Bits;
@@ -187,10 +191,10 @@ internal closed record OutputTarget {
         int bits = this switch {
             Exr { HasLayers: true } => layers.Sum(layer => layer switch {
                 LayerKey.Beauty => color,
-                LayerKey.Raw or LayerKey.Matte => 4 * BitDepth.Bits,
+                LayerKey.Raw or LayerKey.Matte or LayerKey.Channel { Source.Wireframe: true } => ExrChannels.Rgba.Names.Count * BitDepth.Bits,
                 LayerKey.Position => 3 * OutputDepth.Float32.Bits,
-                LayerKey.Channel { Source: RenderChannel.Standard source } => source.PixelBytes / sizeof(float)
-                    * (source.Wireframe || source.Channel is RenderWindow.StandardChannels.AlbedoRGB ? BitDepth : OutputDepth.Float32).Bits,
+                LayerKey.Channel { Source: RenderChannel.Standard source } => source.Components.Count
+                    * (source.Channel is RenderWindow.StandardChannels.AlbedoRGB ? BitDepth : OutputDepth.Float32).Bits,
                 LayerKey.Channel or LayerKey.InverseDepth => OutputDepth.Float32.Bits,
                 LayerKey.Stage or LayerKey.Effect => color,
             }),
@@ -227,15 +231,6 @@ internal closed record OutputTarget {
 
     // --- [PUBLICATION]
 
-    public Fin<StagedFile> Staged(RenderedView print, EffectChain stack, Seq<NamePart> parts = default, Option<PrintResolution> resolution = default)
-        => Encoder(print, stack, resolution).Map(file => StagedFile.Encoded(file.Extension, file.Encode, parts));
-
-    internal Fin<BlobSource> Source(RenderedView print, EffectChain stack, PrintResolution resolution)
-        => Encoder(print, stack, Some(resolution)).Map<BlobSource>(static file => new BlobSource.Writer(file.Encode));
-
-    internal IO<Unit> Encoded(RenderedView print, EffectChain stack, Stream stream, Option<PrintResolution> resolution = default)
-        => IO.lift(Encoder(print, stack, resolution)).Bind(file => file.Encode(stream));
-
     internal static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
 
     internal static IO<FileMetadata> Metadata(RhinoDoc doc, Option<CameraView> camera = default, Option<PrintResolution> stated = default)
@@ -248,15 +243,14 @@ internal closed record OutputTarget {
                + camera.Map(static view => (nameof(CameraView), JsonSerializer.Serialize(view, RhinoJson.Options))).ToSeq())
            select new FileMetadata(plugIn.Name, created, resolution.PerInch, fields);
 
-    private Fin<(FileExtension Extension, Func<Stream, IO<Unit>> Encode)> Encoder(RenderedView print, EffectChain stack, Option<PrintResolution> stated)
+    internal Fin<Func<Stream, IO<Unit>>> Encoder(RenderedView print, EffectChain stack, Option<PrintResolution> stated)
         => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), FinishingReason.ColorDepth, BitDepth)
-           from extension in Extension
            from camera in print.Window.Map(print.Camera.Cropped).IfNone(() => print.Camera)
-           select (extension, fun((Stream stream) =>
+           select fun((Stream stream) =>
                from resolution in stated.Match(Some: IO.pure, None: () => Resolution(print.Document))
                from metadata in Metadata(print.Document, Some(camera), Some(resolution))
                from written in Write(print, stack, resolution.Paper(print.Camera.Pixels).Map(static paper => paper.Width), metadata, stream)
-               select written));
+               select written);
 
     private IO<Unit> Write(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, FileMetadata metadata, Stream stream) {
         return this switch {
@@ -352,7 +346,7 @@ internal closed record OutputTarget {
                let pictures = keys.Zip(drawn.Pictures).Map(row => row.First is LayerKey.Raw
                    ? new ExrLayer<PixelReader>(row.First.Title(stack, CultureInfo.InvariantCulture), row.Second, ExrChannels.Rgba)
                    : exr.HasLayers ? naming.Beauty(row.Second, exr.Alpha) : new ExrLayer<PixelReader>(None, row.Second, exr.Alpha ? ExrChannels.Rgba : ExrChannels.Rgb))
-               from guides in exr.AvailableGuides(print, stack, drawn.Value)
+               from guides in exr.AvailableGuides(print, drawn.Value)
                let extra = guides.Map(static row => row.Layer.Layer)
                select (PictureFile)new PictureFile.Exr((pictures + extra).Strict(), exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);
     }
@@ -371,7 +365,7 @@ internal closed record OutputTarget {
                let visible = TiffCover(layered, stack, drawn.Value.Keys)
                let pictures = drawn.Value.Keys.Zip(drawn.Pictures).Map(DocumentLayer (row) =>
                    new DocumentLayer.Raster(row.First.Title(stack, CultureInfo.InvariantCulture), row.Second, BlendingMode.Normal, 1f, visible == Some(row.First))).Strict()
-               from guides in layered.AvailableGuides(print, stack, drawn.Value.Start.Working)
+               from guides in layered.AvailableGuides(print, drawn.Value.Start.Working)
                let sheets = TiffGuides(guides, drawn.Value.Encoding)
                from renderer in GradeEffect.Renderer
                from file in PictureFile.Document.From(layered.Depth, pictures + sheets, (pass, extent) => renderer.Rendered(pass, extent))
@@ -416,8 +410,8 @@ internal closed record OutputTarget {
             _ => throw new ArgumentOutOfRangeException(nameof(layer), layer.Kind, message: null),
         };
 
-    private IO<Seq<(LayerKey Key, FrameLayer Layer)>> AvailableGuides(RenderedView print, EffectChain stack, Gamut working)
-        => SupportsLayers ? print.Frame.Channels.Bind(available => GuidePictures(print, working, IncludedLayers(stack, Some(s_auxiliary.Filter(available.Holds)))))
+    private IO<Seq<(LayerKey Key, FrameLayer Layer)>> AvailableGuides(RenderedView print, Gamut working)
+        => SupportsLayers ? print.Frame.Channels.Bind(available => GuidePictures(print, working, Guides(s_auxiliary.Filter(available.Holds)).Filter(key => !Omitted.Contains(key))))
             : IO.pure(Seq<(LayerKey, FrameLayer)>());
 
     private IO<Seq<(LayerKey Key, FrameLayer Layer)>> GuidePictures(RenderedView print, Gamut working, Seq<LayerKey> keys) {

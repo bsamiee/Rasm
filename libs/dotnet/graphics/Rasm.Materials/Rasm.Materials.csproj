@@ -5,26 +5,29 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Find, design, compare and form procedural materials made of stages, and read and write their maps as EXR, MaterialX, glTF, USD and packed texture sets</Description>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
         <InterfaceLibrary>rasm-materials-processor</InterfaceLibrary>
         <IsRidAgnostic>false</IsRidAgnostic>
         <MetalLibrary>rasm-materials</MetalLibrary>
         <MaterialLooks>rasm-materials-looks</MaterialLooks>
         <_LooksDirectory>$(NativeOutputRoot)$(NativePreset)/$(MaterialLooks)/</_LooksDirectory>
         <RecordForm>Records</RecordForm>
+        <RecordPackage>$(NativeSources)materials</RecordPackage>
         <MaterialX>https://raw.githubusercontent.com/AcademySoftwareFoundation/MaterialX/v1.39.6/libraries</MaterialX>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
+        <None Update="$(PackageReadmeFile)" Pack="true" PackagePath="" />
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="K4os.Compression.LZ4" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SharpGLTF.Core" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="System.Numerics.Tensors" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
@@ -55,20 +58,19 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <InterfaceHeader Include="$(NativeSources)materials/**/*.h" />
-        <BindingHeader Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/design.h;$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)materials/sampler.h;$(NativeSources)materials/scene.h;$(NativeSources)materials/search.h;$(NativeSources)materials/spacings.h;$(NativeSources)materials/unit_lists.h;$(NativeSources)materials/processor/printing.h"
+        <InterfaceHeader Include="$(RecordPackage)/**/*.h" />
+        <BindingHeader Include="$(RecordPackage)/bake.h;$(RecordPackage)/design.h;$(RecordPackage)/interface.h;$(RecordPackage)/library.h;$(RecordPackage)/sampler.h;$(RecordPackage)/scene.h;$(RecordPackage)/search.h;$(RecordPackage)/spacings.h;$(RecordPackage)/unit_lists.h;$(RecordPackage)/processor/printing.h"
             Access="Public" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
-        <BindingHeader Update="$(NativeSources)materials/scene.h" Presets="true" />
+        <BindingHeader Update="$(RecordPackage)/scene.h" Presets="true" />
         <BindingHeader Include="@(InterfaceHeader)" Exclude="@(BindingHeader)" MethodClassName="MaterialTypes" Access="Public" Bodies="true" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Media;Rasm.Imaging.Relief;Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" />
-        <BindingRemap Include="MaterialProperty" Declaration="material_property" MethodClassName="MaterialTypes" />
+        <BindingExclude Include="Material_property_layout;material_channel_at;material_property_is_identity;material_property_lanes;material_property_rows;material_property_is_stated" MethodClassName="MaterialTypes" />
         <InterfaceHeader Include="@(InterfaceHeader)" MethodClassName="MetalInterface" />
-        <BindingHeader Include="$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)shading/pixel_format.h" MethodClassName="MetalInterface" LibraryPath="$(MetalLibrary)" Using="Rasm.Imaging" />
+        <BindingHeader Include="$(RecordPackage)/interface.h;$(RecordPackage)/library.h;$(NativeSources)shading/pixel_format.h" MethodClassName="MetalInterface" LibraryPath="$(MetalLibrary)" Using="Rasm.Imaging" />
         <BindingExport Include="material_interface_read;material_interface_verify;imaging_pixel_maximum_texture_side" MethodClassName="MetalInterface" />
     </ItemGroup>
 
     <ItemGroup Label="Enumerations">
-        <RecordHeader Remove="@(RecordHeader)" />
-        <RecordHeader Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/layouts/unit_list.h;$(NativeSources)materials/search.h;$(NativeSources)materials/stage.h;$(NativeSources)materials/texel.h;$(NativeSources)materials/unit_lists.h" Namespace="$(RootNamespace)" />
+        <RecordHeader Include="$(RecordPackage)/bake.h;$(RecordPackage)/layouts/unit_list.h;$(RecordPackage)/search.h;$(RecordPackage)/stage.h;$(RecordPackage)/texel.h;$(RecordPackage)/unit_lists.h" Namespace="$(RootNamespace)" />
         <RecordEnumeration Include="$(RootNamespace).MaterialAnswerKind" Declaration="material_answer_kind" />
         <RecordEnumeration Include="$(RootNamespace).MaterialAxis" Declaration="material_axis" />
         <RecordEnumeration Include="$(RootNamespace).MaterialLanding" Declaration="material_landing" />
@@ -81,16 +83,17 @@
     </ItemGroup>
 
     <ItemGroup Label="Listing">
-        <_MaterialShader Include="$(NativeSources)materials/**/*.metal" />
-        <_MaterialListingInput Include="@(_MaterialShader);@(InterfaceHeader->Distinct());$(InterfaceDigestScript);$(NativeSources)materials/module.modulemap;$(NativeSources)materials/listing.jq;$(NativeSources)materials/**/*.json;presets.jq" />
-        <_MaterialListingInput Include="$(NativeIncludeRoot)geometry/meshes/*.h;$(NativeSources)scheduling/*.h;$(NativeSources)vector/outlines.h;$(NativeSources)vector/*.json;$(NativeSources)imaging/**/*.h;$(NativeSources)imaging/**/*.json" />
-        <RecordListing Include="$(NativeGenerationDirectory)materials.json" Producer="ListMaterials" />
+        <ListingInput Include="@(InterfaceHeader->DistinctWithCase());$(RecordPackage)/**/*.metal;$(RecordPackage)/**/*.json;$(RecordPackage)/**/*.jq" />
+        <ListingInput Include="$(NativeIncludeRoot)geometry/meshes/*.h;$(NativeIncludeRoot)geometry/meshes/*.json;$(NativeIncludeRoot)geometry/meshes/*.jq" />
+        <ListingInput Include="$(RecordPackage)/interface.cmake;$(InterfaceDigestScript);$(MSBuildProjectFullPath)" />
+        <ListingDigest Include="$(_BindingOutputDir)NativeMethods.digest" Variable="INTERFACE_DIGEST" />
+        <ListingDigest Include="$(NativeGenerationDirectory)materials.digest" Variable="LISTING_DIGEST" />
+        <RecordListing Include="$(NativeGenerationDirectory)materials.json" Package="$(RecordPackage)" />
         <EmbeddedResource Include="@(RecordListing)" LogicalName="materials.json" WithCulture="false" />
         <_MaterialPresets Include="$(NativeGenerationDirectory)MaterialPresets.g.cs" />
         <Compile Include="@(_MaterialPresets)" />
-        <FileWrites Include="@(_MaterialPresets)" />
         <NxOutput Include="@(_MaterialPresets)" />
-        <UpToDateCheckInput Include="@(_MaterialListingInput)" />
+        <FileWrites Include="$(NativeGenerationDirectory)materials.digest;@(_MaterialPresets)" />
     </ItemGroup>
 
     <ItemGroup Label="Measured Looks">
@@ -111,21 +114,17 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ListMaterials" DependsOnTargets="ListRecordHeaders;IncludeGeneratedBindings"
-        Inputs="@(ListingInput);@(_MaterialListingInput);@(NativeLibrary->WithMetadataValue('Identity', '$(MetalLibrary)')->Metadata('BindingDigest'));$(MSBuildProjectFullPath)" Outputs="@(RecordListing);@(_MaterialPresets)">
+    <Target Name="DigestMaterials" BeforeTargets="ListRecords" DependsOnTargets="ListRecordHeaders;WriteInterfaceDigest" Condition="'$(NativeGenerationDirectory)' != ''"
+        Inputs="@(ListingInput->WithoutMetadataValue('Extension', '.json')->WithoutMetadataValue('Extension', '.jq'));$(ListingManifest)" Outputs="$(NativeGenerationDirectory)materials.digest">
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="cmake &quot;-Dinterface_root:PATH=$(RepositoryRoot)&quot; &quot;-Dinterface_include:PATH=$(NativeIncludeRoot)&quot; &quot;-Ddigest_script:FILEPATH=$(InterfaceDigestScript)&quot; &quot;-Dlisting_inputs:FILEPATH=$(ListingManifest)&quot; -Dinterface_output:STRING=materials.digest -Dinterface_content:STRING=@digest@ -P &quot;$(RecordPackage)/interface.cmake&quot;" WorkingDirectory="$(NativeGenerationDirectory)" />
+        <Touch Files="$(NativeGenerationDirectory)materials.digest" />
+    </Target>
+
+    <Target Name="GenerateMaterialPresets" AfterTargets="ListRecords" Condition="'$(NativeGenerationDirectory)' != ''" Inputs="@(RecordListing);presets.jq;$(MSBuildProjectFullPath)" Outputs="@(_MaterialPresets)">
         <PropertyGroup>
-            <_MaterialScratch>$(NativeGenerationDirectory)$([System.IO.Path]::GetRandomFileName())/</_MaterialScratch>
-            <_MaterialInterface>@(NativeLibrary->WithMetadataValue('Identity', '$(MetalLibrary)')->Metadata('BindingDigest'))</_MaterialInterface>
+            <_MaterialScratch>$(NativeGenerationDirectory)$([System.IO.Path]::GetRandomFileName())</_MaterialScratch>
         </PropertyGroup>
-        <ItemGroup>
-            <_MaterialPublished Include="$(NativeSources)materials/interface.h" />
-            <_MaterialPublished Include="@(_MaterialShader)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^MATERIAL_(STAGE|LOSS|BREAK)\x28'))" />
-        </ItemGroup>
-        <MakeDir Directories="$(_MaterialScratch)" />
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="cmake &quot;-Dinterface_headers:STRING=@(_MaterialPublished->'%(FullPath)')&quot; &quot;-Dinterface_root:PATH=$(RepositoryRoot)&quot; &quot;-Dinterface_include:PATH=$(NativeIncludeRoot)&quot; -Dinterface_output:STRING=materials.digest -Dinterface_content:STRING=@digest@ -P &quot;$(InterfaceDigestScript)&quot;" WorkingDirectory="$(_MaterialScratch)" />
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment);INTERFACE_DIGEST=$(_MaterialInterface);LISTING_DIGEST=materials.digest" Command="bash &quot;$(ListingScript)&quot; materials.json &quot;$(NativeIncludeRoot)&quot; graphics/materials graphics/shading" WorkingDirectory="$(_MaterialScratch)" />
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="jq --raw-output --from-file &quot;$(MSBuildProjectDirectory)/presets.jq&quot; materials.json &gt; MaterialPresets.g.cs" WorkingDirectory="$(_MaterialScratch)" />
-        <Move SourceFiles="$(_MaterialScratch)MaterialPresets.g.cs;$(_MaterialScratch)materials.json" DestinationFolder="$(NativeGenerationDirectory)" />
-        <RemoveDir Directories="$(_MaterialScratch)" />
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="jq --raw-output --from-file presets.jq &quot;@(RecordListing)&quot; &gt; &quot;$(_MaterialScratch)&quot;" />
+        <Move SourceFiles="$(_MaterialScratch)" DestinationFiles="@(_MaterialPresets)" />
     </Target>
 </Project>

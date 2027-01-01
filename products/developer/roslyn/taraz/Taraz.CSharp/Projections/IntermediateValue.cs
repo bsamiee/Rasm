@@ -74,7 +74,7 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
             (operation, analysis) => operation is IInvocationOperation call && Receiver(call) is { } receiver
                 && SkipConversions(receiver) is ILocalReferenceOperation { Local: { Type: INamedTypeSymbol { TypeArguments: [_, var edgeType] } graphType } local } read
                 && IsSame(graphType, graph) && IsSame(edgeType, edge)
-                && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(read)
+                && host.Flow(analysis).ReachingDefinitions(read)
                     is [IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: var createdType } creation]
                 && SymbolEqualityComparer.Default.Equals(createdType, graphType)
                 && FirstAncestor<IBlockOperation>(creation)?.Syntax == FirstAncestor<IBlockOperation>(call)?.Syntax
@@ -85,7 +85,7 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
     }
 
     private static AnalyzerAction.MemberReference? Quantities(CompilationStart host) {
-        if (host.Members("P:UnitsNet.IQuantity.Value").OfType<IPropertySymbol>().FirstOrDefault() is not { } value) return null;
+        if (host.Member("P:UnitsNet.IQuantity.Value") is not IPropertySymbol value) return null;
 
         ImmutableDictionary<ISymbol, IMethodSymbol> projections = (
             from pair in new[] {
@@ -157,14 +157,14 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
                 select encoder).FirstOrDefault();
         return PartialReads(host, decoders, (operation, analysis)
             => operation is not IMethodReferenceOperation && TargetSymbol(operation) is IMethodSymbol decoder
-                && Encoder(operation, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } encoder
+                && Encoder(operation, host.Flow(analysis)) is { } encoder
                     ? (operation.Syntax.GetLocation(), DisplayName(encoder.TargetMethod), $"copy the pixels between the rasters in place of `{DisplayName(decoder)}`", [])
                     : null);
     }
 
     private static AnalyzerAction.MemberReference? Sequences(CompilationStart host) {
         if (host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetBuffer") is not { IsEmpty: false } buffers
-            || host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetReadOnlySequence").OfType<IMethodSymbol>().FirstOrDefault() is not { } sequence)
+            || host.Member("M:Microsoft.IO.RecyclableMemoryStream.GetReadOnlySequence") is not IMethodSymbol sequence)
             return null;
 
         INamedTypeSymbol? index = host.Type("T:System.Index");
@@ -206,7 +206,7 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
         return PartialReads(host, buffers, (operation, analysis)
             => operation is IInvocationOperation { Instance: { } instance } buffer && DeclaredOperations.ReadOnlyVariable(instance) is { } stream
                 && Usages(buffer) is [var first, ..] reads && Slice(first) is (var slice, _, { } end)
-                && host.Flow(buffer, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis) is var flow
                 && reads.All(read => IsWhole(buffer, stream, read, flow))
                     ? (buffer.Syntax.GetLocation(), buffer.TargetMethod.Name,
                         slice == first.Parent ? $"copy `{sequence.Name}` into the final array" : $"hash each segment of `{sequence.Name}`",

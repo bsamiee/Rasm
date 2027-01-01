@@ -7,28 +7,52 @@ using Microsoft.CodeAnalysis.CSharp.Testing;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.Rhino;
 using Xunit;
 
 namespace Taraz.Tests;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-public abstract class CSharpRuleTest<TAnalyzer> : CodeFixVerifier<TAnalyzer, CSharpCodeFix, CSharpCodeFixTest<TAnalyzer, CSharpCodeFix>, DefaultVerifier>
-    where TAnalyzer : DiagnosticAnalyzer, new() {
-    protected static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected) {
-        CSharpCodeFixTest<TAnalyzer, CSharpCodeFix> test = new() {
-            TestCode = source,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        };
+public abstract class RuleTest<TAnalyzer, TCodeFix> : CodeFixVerifier<TAnalyzer, TCodeFix, CSharpCodeFixTest<TAnalyzer, TCodeFix>, DefaultVerifier>
+    where TAnalyzer : DiagnosticAnalyzer, new()
+    where TCodeFix : CodeFixProvider, new() {
+    private protected static Task VerifyAsync(CSharpCodeFixTest<TAnalyzer, TCodeFix> test, params DiagnosticResult[] expected) {
         test.ExpectedDiagnostics.AddRange(expected);
         return test.RunAsync(TestContext.Current.CancellationToken);
     }
 
-    protected static Task VerifyGeneratedAsync(ImmutableArray<Type> generators, string source, string? fixedSource = null, int? fixAllIterations = null) {
-        CSharpCodeFixTest<TAnalyzer, CSharpCodeFix> test = new() { Generators = generators, TestCode = source, NumberOfFixAllIterations = fixAllIterations };
-        if (fixedSource is not null) test.FixedCode = fixedSource;
-        return test.RunAsync(TestContext.Current.CancellationToken);
+    private protected static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected)
+        => VerifyAsync(new() { TestCode = source, FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll } }, expected);
+
+    private protected static Task VerifyFilesAsync((string Path, string Source)[] files, params DiagnosticResult[] expected) {
+        CSharpCodeFixTest<TAnalyzer, TCodeFix> test = new();
+        System.Array.ForEach(files, test.TestState.Sources.Add);
+        return VerifyAsync(test, expected);
     }
+
+    private protected static Task VerifySourceAsync(string source, params DiagnosticResult[] expected)
+        => VerifyAsync(new() { TestCode = source }, expected);
+}
+
+public abstract class RhinoRuleTest<TAnalyzer> : RuleTest<TAnalyzer, RhinoCodeFix> where TAnalyzer : DiagnosticAnalyzer, new();
+
+public abstract class CSharpRuleTest<TAnalyzer> : RuleTest<TAnalyzer, CSharpCodeFix> where TAnalyzer : DiagnosticAnalyzer, new() {
+    private protected static DiagnosticResult[] ErrorsAt(string id, params (int Primary, int Related)[] locations)
+        => System.Array.ConvertAll(locations, pair => new DiagnosticResult(id, DiagnosticSeverity.Error).WithLocation(pair.Primary).WithLocation(pair.Related));
+
+    private protected static Task VerifyEditsAsync((string Path, string Before, string? After)[] files, int? fixAllIterations = null, string? globalConfig = null) {
+        CSharpCodeFixTest<TAnalyzer, CSharpCodeFix> test = new() { NumberOfFixAllIterations = fixAllIterations, GlobalConfig = globalConfig };
+        foreach ((string path, string before, string? after) in files) {
+            test.TestState.Sources.Add((path, before));
+            test.FixedState.Sources.Add((path, after ?? before));
+        }
+
+        return VerifyAsync(test);
+    }
+
+    private protected static Task VerifyGeneratedAsync(ImmutableArray<Type> generators, string source)
+        => VerifyAsync(new() { Generators = generators, TestCode = source });
 }
 
 public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<TAnalyzer, TCodeFix, DefaultVerifier>
@@ -49,15 +73,30 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
             $"{actual.Id} was reported as {actual.Severity} instead of an error");
     }
 
-    public OutputKind OutputKind {
-        get => TestState.OutputKind ?? OutputKind.DynamicallyLinkedLibrary;
-        init => TestState.OutputKind = value;
+    internal Func<Func<string, string, string>, string> Rewrite {
+        init {
+            TestCode = value(static (before, _) => before);
+            FixedCode = value(static (_, after) => after);
+        }
     }
 
-    public ImmutableArray<MetadataReference> References { get; init; } = MetadataReferences.Default;
-    public ImmutableArray<DiagnosticAnalyzer> Analyzers { get; init; } = [];
+    internal string MemberRoles {
+        init => TestState.AdditionalFiles.Add(($"/{nameof(MemberRoles)}.Fixture.txt", value));
+    }
 
-    public ImmutableArray<Type> Generators {
+    internal string Dependency {
+        init {
+            ProjectState project = TestState.AdditionalProjects[nameof(Dependency)];
+            project.DocumentationMode = DocumentationMode.Parse;
+            project.Sources.Add(value);
+            TestState.AdditionalProjectReferences.Add(nameof(Dependency));
+        }
+    }
+
+    internal ImmutableArray<MetadataReference> References { get; init; } = MetadataReferences.Default;
+    internal ImmutableArray<DiagnosticAnalyzer> Analyzers { get; init; } = [];
+
+    internal ImmutableArray<Type> Generators {
         get;
         init {
             field = value;
@@ -67,9 +106,10 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
         }
     } = [];
 
-    public string? GlobalConfig { get; init; }
+    internal string? GlobalConfig { get; init; }
 
-    protected override CompilationOptions CreateCompilationOptions() => new CSharpCompilationOptions(OutputKind, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable);
+    protected override CompilationOptions CreateCompilationOptions()
+        => new CSharpCompilationOptions(TestState.OutputKind ?? OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable);
     protected override ParseOptions CreateParseOptions() => new CSharpParseOptions(LanguageVersion.Preview);
     protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [.. base.GetDiagnosticAnalyzers(), .. Analyzers];
     protected override IEnumerable<Type> GetSourceGenerators() => Generators;

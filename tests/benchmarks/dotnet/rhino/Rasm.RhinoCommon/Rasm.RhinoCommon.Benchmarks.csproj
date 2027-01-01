@@ -20,6 +20,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Fixtures">
-        <Compile Include="../../../../support/dotnet/RhinoHost/DisplayBenchHarness.cs" LinkBase="Host" />
+        <Compile Include="../../../../support/dotnet/RhinoHost/ModelGrid.cs;../../../../support/dotnet/RhinoHost/DisplayBenchHarness.cs" LinkBase="Host" />
     </ItemGroup>
 </Project>

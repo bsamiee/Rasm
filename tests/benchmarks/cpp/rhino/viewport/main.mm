@@ -7,9 +7,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <benchmark/benchmark_api.h>
@@ -97,7 +95,6 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
         const double camera_z = projection.CameraLocation().z;
         const bool configured =
             projection.SetFrustum(-half_width, half_width, -half_height, half_height, 1.0, 400.0) && projection.SetScreenPort(0, static_cast<int>(width), static_cast<int>(height), 0, 0, 1);
-        std::unique_ptr<rhino_depth_scene, std::constant_wrapper<rhino_depth_scene_destroy>> scene;
         const auto capture = [&] {
             const auto ramp = grid_of(128, ON_2dPoint{-40.0, -40.0}, ON_2dPoint{40.0, 40.0}, ramp_slope, 0.0);
             const auto markers = std::views::indices(tiles * tiles) | std::views::transform([half_height](int tile) {
@@ -110,10 +107,10 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
                 const auto& [index, mesh] = entry;
                 return rhino_depth_object{.geometry = mesh, .id = ramp_id + static_cast<std::uint32_t>(index)};
             }) | std::ranges::to<std::vector>();
-            return rhino_depth_scene_create(&projection, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
+            return test::Depth_scene{projection, width, height, objects};
         };
         const auto created = configured ? std::optional{capture()} : std::nullopt;
-        const auto prepared = created == rhino_status_done && scene ? std::optional{std::cref(*scene)} : std::nullopt;
+        const auto prepared = created && created->status == rhino_status_done && created->scene ? std::optional{std::cref(*created->scene)} : std::nullopt;
         verify(state, prepared.has_value(), created ? "rhino_depth_scene_create refused the multi-object ramp scene" : "openNURBS refused the camera projection");
         std::ranges::for_each(prepared, [&](const rhino_depth_scene& ready) {
             std::vector<double> depths(pixels);
@@ -127,27 +124,23 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
             verify(state, measure(state, [&] { return rendered = std::ranges::all_of(slices, render_band) && rendered; }), "rhino_depth_scene_sample refused a band of the scene");
             const auto columns = axis_samples(width);
             const auto rows = axis_samples(height);
-            const auto expected = [&](const Axis_sample& row, const Axis_sample& column, std::uint32_t id) -> Hit {
+            const auto expected = [&](std::size_t pixel) -> Hit {
+                const auto& row = rows[height - 1U - pixel / width];
+                const auto& column = columns[pixel % width];
                 const auto tile = row.tile * tiles + column.tile;
                 const auto margin = std::min(column.margin, row.margin);
                 const auto marker = ramp_id + 1U + static_cast<std::uint32_t>(tile);
-                return margin > 1.0 || (margin >= -1.0 && id == marker)
+                return margin > 1.0 || (margin >= -1.0 && ids[pixel] == marker)
                            ? Hit{.id = marker, .depth = camera_z - (marker_lift + static_cast<double>(tile))}
                            : Hit{.id = ramp_id, .depth = camera_z - (ramp_slope * row.normalized * half_height), .spread = ramp_slope * half_height / static_cast<double>(height)};
             };
-            auto verdicts = std::views::indices(rows.size()) | std::views::transform([&](std::size_t index) {
-                const auto differs = [&, row = rows[rows.size() - 1U - index]](const Axis_sample& column, std::uint32_t id, double depth) { return !expected(row, column, id).matches(id, depth); };
-                const auto offset = index * width;
-                return std::views::zip_transform(differs, columns, std::span{ids}.subspan(offset, width), std::span{depths}.subspan(offset, width));
-            }) | std::views::join;
-            const auto mismatches = std::ranges::fold_left(std::move(verdicts) | std::views::enumerate, Mismatches{}, [](Mismatches found, const auto& entry) static {
-                const auto [index, wrong] = entry;
-                const auto pixel = static_cast<std::size_t>(index);
-                return wrong ? Mismatches{.count = found.count + 1U, .first = found.count == 0U ? pixel : found.first, .last = pixel} : found;
+            const auto differs = [&](std::size_t pixel) { return !expected(pixel).matches(ids[pixel], depths[pixel]); };
+            const auto mismatches = std::ranges::fold_left(std::views::indices(pixels) | std::views::filter(differs), Mismatches{}, [](Mismatches found, std::size_t pixel) static {
+                return Mismatches{.count = found.count + 1U, .first = found.count == 0U ? pixel : found.first, .last = pixel};
             });
             const auto diagnosis = [&] {
                 const auto [count, pixel, last] = mismatches;
-                const auto want = expected(rows[height - 1U - pixel / width], columns[pixel % width], ids[pixel]);
+                const auto want = expected(pixel);
                 return std::format("{} mismatches from ({}, {}) to ({}, {}). First pixel holds id {} at depth {}, expected id {} at depth {}",
                     count,
                     pixel % width,

@@ -69,8 +69,6 @@ typedef struct rhino_undo_records {
 
 [[gnu::nothrow]] rhino_status rhino_document_close(uint32_t document);
 
-[[gnu::nothrow]] rhino_status rhino_page_view_groups_sort(uint32_t document, const int32_t* _Nullable indices, size_t count, int32_t* refused);
-
 // --- [FILES]
 
 [[gnu::nothrow]] rhino_status rhino_document_file_write(

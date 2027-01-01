@@ -7,6 +7,7 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -21,6 +22,8 @@ public sealed record Question<TAnswer>(string Title, TAnswer Initial, params Seq
     public Option<string> Accept { get; init; }
     public Option<string> Cancel { get; init; }
     public Option<Key> Focus { get; init; }
+    public Option<Entrance> Entrance { get; init; }
+    public Arrangement Arrangement { get; init; } = new Arrangement.Form();
     public Emphasis Emphasis { get; init; } = Emphasis.Primary;
 
     public Question<TAnswer> In(Messages messages, CultureInfo culture) {
@@ -50,10 +53,8 @@ internal sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Life
         DraggedOut = true,
     };
 
-    public int Limit { get; init; } = 3;
-
     public override View Build(BuildContext context)
-        => new Flex(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Rev()
+        => new Flex(PhysicalAxis.Vertical, Shown.Rev()
             .Map<View>(held => Faced(held.Key, held.Toast, held.Lifetime, context.Format.Culture))) {
             Gap = Gap.Float,
         };

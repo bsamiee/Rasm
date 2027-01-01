@@ -1,3 +1,5 @@
+using System.Linq.Expressions;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using LanguageExt.Traits.Domain;
 using Rasm.Editing;
@@ -85,13 +87,9 @@ public static class AppSettings {
 
     // --- [MODELING_AIDS]
 
-    public static Preference<bool> DragStartsWindowSelection { get; } =
-        Setting(static () => ModelAidSettings.DragStartsWindowSelection, static drag => ModelAidSettings.DragStartsWindowSelection = drag);
-
-    public static Preference<bool> OrthoUseZ { get; } = Setting(static () => ModelAidSettings.OrthoUseZ, static ortho => ModelAidSettings.OrthoUseZ = ortho);
-
-    public static Preference<bool> ShowLayoutDropShadow { get; } =
-        Setting(static () => AppearanceSettings.ShowLayoutDropShadow, static shadow => AppearanceSettings.ShowLayoutDropShadow = shadow);
+    public static Preference<bool> DragStartsWindowSelection { get; } = Setting(static () => ModelAidSettings.DragStartsWindowSelection);
+    public static Preference<bool> OrthoUseZ { get; } = Setting(static () => ModelAidSettings.OrthoUseZ);
+    public static Preference<bool> ShowLayoutDropShadow { get; } = Setting(static () => AppearanceSettings.ShowLayoutDropShadow);
 
     public static Preference<Option<bool>> ShowOrthoHashMarks { get; } = Stored<bool>(s_modelAid);
     public static Preference<Option<bool>> DominantOrtho { get; } = Stored<bool>(s_modelAid);
@@ -100,9 +98,9 @@ public static class AppSettings {
 
     // --- [NUDGES]
 
-    private static readonly Preference<double> s_nudge = Setting(static () => ModelAidSettings.NudgeKeyStep, static value => ModelAidSettings.NudgeKeyStep = value);
-    private static readonly Preference<double> s_ctrl = Setting(static () => ModelAidSettings.CtrlNudgeKeyStep, static value => ModelAidSettings.CtrlNudgeKeyStep = value);
-    private static readonly Preference<double> s_shift = Setting(static () => ModelAidSettings.ShiftNudgeKeyStep, static value => ModelAidSettings.ShiftNudgeKeyStep = value);
+    private static readonly Preference<double> s_nudge = Setting(static () => ModelAidSettings.NudgeKeyStep);
+    private static readonly Preference<double> s_ctrl = Setting(static () => ModelAidSettings.CtrlNudgeKeyStep);
+    private static readonly Preference<double> s_shift = Setting(static () => ModelAidSettings.ShiftNudgeKeyStep);
 
     public static Preference<(UnitsNet.Length Nudge, UnitsNet.Length Ctrl, UnitsNet.Length Shift)> NudgeSteps(RhinoDoc doc) {
         uint serial = doc.RuntimeSerialNumber;
@@ -195,6 +193,16 @@ public static class AppSettings {
         => seconds.Map(static stored => stored.Map(NodaTime.Duration.FromSeconds), static delay => delay.Map(static held => held.TotalSeconds));
 
     // --- [STORES]
+
+    public static Preference<T> Setting<T>(Expression<Func<T>> property) where T : notnull {
+        IO<(PropertyInfo Property, Func<T> Read, Action<T> Write)> member = IO.lift(Access<T>((property.Body as MemberExpression)?.Member).ToFin(Fault.Of(RhinoReason.Unsupported, property.Body)));
+        return Of(member.Bind(static held => IO.lift(held.Read)), value => member.Bind(held => IO.lift(() => held.Write(value))));
+    }
+
+    internal static Option<(PropertyInfo Property, Func<T> Read, Action<T> Write)> Access<T>(MemberInfo? member) where T : notnull
+        => member is PropertyInfo { GetMethod: { IsStatic: true } get, SetMethod: { IsStatic: true } set } property && property.PropertyType == typeof(T)
+            ? Some((property, get.CreateDelegate<Func<T>>(), set.CreateDelegate<Action<T>>()))
+            : None;
 
     public static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull => Of(IO.lift(read), value => IO.lift(() => write(value)));
     public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Windows.Interop;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.RhinoCommon.PlugIns;
@@ -20,6 +21,12 @@ internal sealed partial class CoveredWindows : IDisposable {
     private const uint LocationChanged = 0x800B;
     private const uint Root = 2;
     private const float LogicalDpi = 96f;
+    private const int KeyDown = 0x0100;
+    private const int KeyUp = 0x0101;
+    private const int SystemKeyDown = 0x0104;
+    private const int SystemKeyUp = 0x0105;
+    private const int PreviouslyDown = 1 << 30;
+    private const uint CompositionString = 0x0008;
 
     private readonly Seq<CoveredView> _views;
     private readonly HashSet<nint> _followed;
@@ -53,6 +60,18 @@ internal sealed partial class CoveredWindows : IDisposable {
     private static partial nint GetForegroundWindow();
 
     [LibraryImport("user32")]
+    private static partial nint GetFocus();
+
+    [LibraryImport("imm32")]
+    private static partial nint ImmGetContext(nint window);
+
+    [LibraryImport("imm32")]
+    private static partial int ImmGetCompositionStringW(nint context, uint index, nint buffer, uint bytes);
+
+    [LibraryImport("imm32")]
+    private static partial int ImmReleaseContext(nint window, nint context);
+
+    [LibraryImport("user32")]
     private static partial nint SetActiveWindow(nint window);
 
     [LibraryImport("user32")]
@@ -60,6 +79,37 @@ internal sealed partial class CoveredWindows : IDisposable {
 
     [LibraryImport("user32")]
     private static partial int UnhookWinEvent(nint hook);
+
+    internal static IO<Unit> Keys(Func<nint, bool> focused, Func<ConsoleKey, KeyEventType, bool, bool> keyed) {
+        return Scopes.Acquired(IO.lift(() => ComponentDispatcher.ThreadFilterMessage += Filter).OnMainThread,
+            _ => IO.lift(() => ComponentDispatcher.ThreadFilterMessage -= Filter).OnMainThread);
+
+        void Filter(ref MSG message, ref bool handled) {
+            if (message.message is not (KeyDown or SystemKeyDown or KeyUp or SystemKeyUp)) return;
+            bool released = message.message is KeyUp or SystemKeyUp;
+            if (handled && !released) return;
+            ConsoleKey key = (ConsoleKey)(int)message.wParam;
+            if (key is ConsoleKey.Process or ConsoleKey.Packet || !Enum.IsDefined(key)) return;
+            nint window = message.hwnd;
+            bool repeated = (message.lParam & PreviouslyDown) != 0;
+            handled |= Try.lift(() => released
+                ? keyed(key, KeyEventType.KeyUp, false) && Active()
+                : Active() && !Composing(window) && keyed(key, KeyEventType.KeyDown, repeated))
+                .Run().IfFail(static error => Session.Failed(error, nameof(Keys)).Return(anything: false));
+
+            bool Active() => !ComponentDispatcher.IsThreadModal && window != 0 && window == GetFocus() && focused(window);
+        }
+    }
+
+    private static bool Composing(nint window) {
+        nint context = ImmGetContext(window);
+        if (context is 0) return false;
+        try {
+            return ImmGetCompositionStringW(context, CompositionString, 0, 0) > 0;
+        } finally {
+            _ = ImmReleaseContext(window, context);
+        }
+    }
 
     // --- [PLACEMENT]
 
@@ -70,7 +120,7 @@ internal sealed partial class CoveredWindows : IDisposable {
 
     internal static void Own(FloatingForm form, nint owner) {
         if (form.ControlObject is not System.Windows.Window window) return;
-        System.Windows.Interop.WindowInteropHelper native = new(window);
+        WindowInteropHelper native = new(window);
         if (native.Owner != owner) native.Owner = owner;
     }
 

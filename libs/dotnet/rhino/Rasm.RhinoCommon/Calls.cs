@@ -1,11 +1,11 @@
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Commands;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon;
@@ -29,8 +29,9 @@ public static class Calls {
     public static IO<T> Of<T>(Func<T?> call, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class => IO.lift(() => Checked<T>(call(), new HostCall(expression)));
 
     public static IO<(T Value, TOut Out)> Of<T, TOut>(Func<(T? Value, TOut Out)> call, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class
-        => IO.lift(() => call() switch {
-            (var value, var output) => Checked<T>(value, new HostCall(expression)).Map(held => (held, output)),
+        => IO.lift(() => {
+            (T? value, TOut output) = call();
+            return Checked<T>(value, new HostCall(expression)).Map(held => (held, output));
         });
 
     public static IO<Option<T>> Maybe<T>(Func<T?> call, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class
@@ -44,8 +45,9 @@ public static class Calls {
         => IO.lift(() => Checked(call, minimum, new HostCall(expression)));
 
     public static IO<TOut> Accepted<TOut>(Func<(bool Accepted, TOut Out)> call, [CallerArgumentExpression(nameof(call))] string expression = "")
-        => IO.lift(() => call() switch {
-            (var accepted, var output) => Fault.Unless(accepted, RhinoReason.Declined, new HostCall(expression)).Map(_ => output),
+        => IO.lift(() => {
+            (bool accepted, TOut output) = call();
+            return Fault.Unless(accepted, RhinoReason.Declined, new HostCall(expression)).Map(_ => output);
         });
 
     public static IO<Unit> Accepted(Func<bool> call, [CallerArgumentExpression(nameof(call))] string expression = "")
@@ -63,12 +65,16 @@ public static class Calls {
     }
 
     public static IO<T> OnGeometry<T>(Seq<GeometryBase> sources, IO<T> work)
-        => IO.lift(() => sources.Exists(static geometry => (geometry switch {
+        => IO.lift(() => sources.Exists(static geometry => Owner(geometry).IsDocumentControlled)).Bind(held => held ? work.OnMainThread : work);
+
+    [return: NotNullIfNotNull(nameof(geometry))]
+    internal static GeometryBase? Owner(GeometryBase? geometry)
+        => geometry switch {
             BrepTrim { Brep: { } brep } => brep,
             BrepEdge { Brep: { } brep } => brep,
             BrepFace { Brep: { } brep } => brep,
             _ => geometry,
-        }).IsDocumentControlled)).Bind(held => held ? work.OnMainThread : work);
+        };
 
     internal static Fin<T> Checked<T>(object? value, object subject, Option<int> index = default) where T : class
         => Validated<T>(value, subject, index).MapFail(error => Disposed(Seq(value)).Return(error));
@@ -128,7 +134,7 @@ public static class Calls {
         => (from serial in IO.lift(() => doc.RuntimeSerialNumber)
             from open in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial))
             from scriptable in IO.lift(() => (
-                    Fault.Unless(!Command.InCommand() || Command.InScriptRunnerCommand(), RhinoReason.Unavailable, nameof(Command.InCommand)),
+                    Fault.Unless(open.InCommand(bIgnoreScriptRunnerCommands: true) is 0, RhinoReason.Unavailable, serial),
                     Fault.Unless(!open.IsHeadless, RhinoReason.Unsupported, serial))
                 .Apply(static (_, _) => unit).As())
             from ran in Accepted(() => RhinoApp.RunScript(serial, script, Conversions.Unset(display), echo))

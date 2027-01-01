@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Rasm.Editing.Values;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -26,8 +25,7 @@ internal sealed class ColorBoundary {
         Destination = destination;
         Headroom = headroom is > 1f and < float.PositiveInfinity ? headroom : 1f;
         IsLinear = destination.GammaIsLinear;
-        PreservesExtendedRange = Headroom > 1f || precision is SKColorType.Bgr101010xXR or SKColorType.Bgra10101010XR
-            or SKColorType.RgbaF16 or SKColorType.RgbF16F16F16x or SKColorType.RgbaF32;
+        PreservesExtendedRange = Headroom > 1f || Extended(precision);
         NeedsExtendedLayer = PreservesExtendedRange || !destination.IsSrgb
             || precision is SKColorType.Rgba1010102 or SKColorType.Bgra1010102 or SKColorType.Rgb101010x or SKColorType.Bgr101010x;
         Configuration = SkiaColors.GamutOf(destination, primaries);
@@ -42,6 +40,11 @@ internal sealed class ColorBoundary {
     internal static ColorBoundary Of(SKColorSpace space, SKColorType precision, float headroom)
         => new(space, precision, headroom, space.ToColorSpaceXyz(out SKColorSpaceXyz matrix) ? matrix : SKColorSpaceXyz.Srgb);
 
+    internal static bool Extended(SKImageInfo info) => Extended(info.ColorType) || info.ColorSpace is { IsSrgb: false };
+
+    internal static bool Extended(SKColorType precision)
+        => precision is SKColorType.Bgr101010xXR or SKColorType.Bgra10101010XR or SKColorType.RgbaF16 or SKColorType.RgbF16F16F16x or SKColorType.RgbaF32;
+
     internal SKColorF ToWorking(Unicolour color)
         => Encoding.Filter(_ => color.Configuration == Configuration).Match(
             Some: encoding => {
@@ -51,16 +54,12 @@ internal sealed class ColorBoundary {
             None: () => ToWorking(color.ToSKColorF()));
 
     internal SKColorF ToWorking(SKColorF color) {
-        return Destination.IsSrgb ? color : Converted();
-
-        SKColorF Converted() {
-            SKImageInfo source = new(1, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, SkiaColors.Srgb);
-            using SKData buffer = SKData.Create(2 * source.RowBytes);
-            Span<SKColorF> pixels = MemoryMarshal.Cast<byte, SKColorF>(buffer.Span);
-            pixels[0] = color;
-            using SKPixmap pixel = new(source, buffer.Data, source.RowBytes);
-            return pixel.ReadPixels(source.WithColorSpace(Destination), buffer.Data + source.RowBytes, source.RowBytes) ? pixels[1] : color;
-        }
+        if (Destination.IsSrgb)
+            return color;
+        SKImageInfo source = new(1, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, SkiaColors.Srgb);
+        SKColorF converted = default;
+        using SKPixmap pixel = new(source, (nint)(&color));
+        return pixel.ReadPixels(source.WithColorSpace(Destination), (nint)(&converted), source.RowBytes) ? converted : color;
     }
 }
 
@@ -83,7 +82,7 @@ internal static class SkiaColors {
         (new(RgbConfiguration.Rec2100Hlg), SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Hlg, SKColorSpaceXyz.Rec2020)),
     ];
 
-    private static readonly SKRuntimeEffect s_tint = SKRuntimeEffect.CreateColorFilter("""
+    private static readonly SKRuntimeColorFilterBuilder s_tint = SKRuntimeEffect.BuildColorFilter("""
         layout(color) uniform float4 tint;
         uniform int mask;
         half4 main(half4 drawn) {
@@ -91,7 +90,7 @@ internal static class SkiaColors {
             float3 coverage = mask != 0 ? float3(alpha) : float3(drawn.rgb);
             return half4(float4(tint.rgb * coverage, alpha) * tint.a);
         }
-        """, out _);
+        """);
 
     internal static bool ExceedsSrgb(Configuration gamut)
         => System.Array.Exists(SKColorSpaceXyz.Concat(SKColorSpaceXyz.Srgb.Invert(), SpaceOf(gamut).ToColorSpaceXyz()).Values, static share => share < -1e-3f);
@@ -146,8 +145,8 @@ internal static class SkiaColors {
         internal double Contrast(SKColorF ground) => color.ToUnicolour().ContrastOver(ground.ToUnicolour());
 
         internal SKColorFilter Tinting(bool mask = true) {
-            using SKRuntimeEffectUniforms uniforms = new(s_tint) { ["tint"] = color, [nameof(mask)] = mask ? 1 : 0 };
-            return s_tint.ToColorFilter(uniforms);
+            using SKRuntimeEffectUniforms uniforms = new(s_tint.Effect) { ["tint"] = color, [nameof(mask)] = mask ? 1 : 0 };
+            return s_tint.Effect.ToColorFilter(uniforms);
         }
     }
 

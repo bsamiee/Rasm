@@ -95,14 +95,14 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         => gesture switch {
             Gesture.Press press => Pressed(press).Bind(tracking => tracking.Began(press)),
             Gesture.Scroll or Gesture.Rotate => Moving.Bind(tracking => tracking.Began(gesture)),
-            Gesture.Magnify or Gesture.Perform or Gesture.Text or Gesture.EditText => None,
+            Gesture.Magnify or Gesture.Perform or Gesture.Text => None,
         };
 
     internal override Option<Reply> Performed(Gesture gesture)
         => gesture switch {
             Gesture.Scroll or Gesture.Rotate => Moving.Bind(tracking => tracking.Stepped(gesture)),
             Gesture.Perform perform => Commanded(perform),
-            Gesture.Press or Gesture.Magnify or Gesture.Text or Gesture.EditText => None,
+            Gesture.Press or Gesture.Magnify or Gesture.Text => None,
         };
 
     internal override Option<Reply> Assigned(double number)
@@ -112,7 +112,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
     internal override Reply Refused(double number, AccessibilityRange range) {
         Error reason = Fault.Of(EditingReason.Range, number);
         Option<string> extent = Drag.Value.Domain.Measure.Bind(scale => scale.Within(range.Min, range.Max).Extent(Drag.Value.Format));
-        return new([Drag.Value.Edited(new Edit<T>(EditPhase.Commit, _ => extent.Map(words => Error.New(reason.Code, words, reason)).IfNone(reason)))], None);
+        return new([Drag.Value.Edited(new Edit<T>(EditPhase.Commit, _ => extent.Map(words => Error.New(reason.Code, words, reason)).IfNone(reason)))]);
     }
 
     // --- [COMMANDS]
@@ -120,11 +120,11 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
     private Option<Reply> Commanded(Gesture.Perform perform) {
         KeyModifiers modifiers = perform.Convention.Normalize(perform.Modifiers);
         return perform.Action.SwitchPartially(
-            (This: this, Modifiers: modifiers),
-            @default: static (held, act) => act.Toward.Bind(toward => held.This.Walks && !held.Modifiers.HasFlag(KeyModifiers.Primary)
-                ? held.This.Walked(toward, held.Modifiers.HasFlag(KeyModifiers.Shift)) : held.This.Directed(toward, held.Modifiers)),
+            (This: this, Modifiers: modifiers, Selection: perform.SelectionModifiers),
+            @default: static (held, act) => act.Toward.Bind(toward => held.This.Walks && held.Selection is not KeyModifiers.Primary
+                ? held.This.Walked(toward, held.Selection is KeyModifiers.Shift) : held.This.Directed(toward, held.Modifiers)),
             press: static held => held.This.Aimed.Filter(_ => held.This.Walks).Bind(grip => held.This.Replied(start => Some(start with {
-                Selection = start.Selection.Pressed(held.This.Drag.Grips.Read(start.Value).Map(static read => read.Key), grip.Key, held.Modifiers, clicked: true),
+                Selection = start.Selection.Pressed(held.This.Drag.Grips.Read(start.Value).Map(static read => read.Key), grip.Key, held.Selection, clicked: true),
             }))),
             increment: static held => held.This.Shifted(held.This.Leading, held.This.Rising, 1, Granularity.Step, held.Modifiers),
             decrement: static held => held.This.Shifted(held.This.Leading, -held.This.Rising, -1, Granularity.Step, held.Modifiers),
@@ -140,8 +140,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         Seq<(Key Key, SKRect Frame)> tiles = Framed(Drag.Grips.Read(Current).Strict());
         Option<Key> end = (toward.Sign < 0 ? tiles.Head : tiles.Last).Map(static tile => tile.Key);
         return (toward.Granularity != Granularity.Step ? end : Aimed.Match(
-                Some: grip => tiles.Find(tile => tile.Key == grip.Key)
-                    .Bind(origin => FocusOrder.Toward(origin.Frame, tiles.Filter(tile => tile.Key != grip.Key), toward)),
+                Some: grip => FocusOrder.Toward(grip.Key, tiles, toward, Aim.Owner.Layout),
                 None: () => end))
             .Bind(next => Replied(start => Some(start with {
                 Selection = extend ? start.Selection.Changed(SelectionChange.Include, next) : start.Selection.Navigated([next], next, extend: false),
@@ -236,7 +235,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         Seq<Key> keys = read.Map(static grip => grip.Key).Strict();
         Seq<Vector2> stops = (Drag.Detents + Drag.Value.Default.Map(Drag.Grips.Read).IfNone([]).Map(static grip => grip.At)).Distinct().Strict();
         float extent = Extent(key);
-        KeyModifiers chosen = began.Convention.Normalize(began.Modifiers);
+        KeyModifiers chosen = began.SelectionModifiers;
         Selection clicked = Drag.Selected.Pressed(keys, key, chosen, clicked: true);
         Selection selected = Drag.Selected.Pressed(keys, key, chosen, clicked: false);
         return Tracked(cursor) with { Step = (_, last, gesture) => gesture is Gesture.Press press ? Some(MovedTo(last.Motion, press)) : None };
@@ -256,7 +255,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         bool free = travel == Vector2.Zero || press.Bypasses;
         HashSet<Key> cohort = start.Selection.Holds(key) ? toHashSet(start.Selection.Ordered) : [key];
         (Seq<Grip> moving, Seq<Grip> still) = read.Partition(grip => cohort.Contains(grip.Key));
-        Option<float> grid = !free && press.Modifiers.HasFlag(KeyModifiers.Shift) != Stated.Snaps.IfNone(noneValue: false) ? Some(Spacing) : None;
+        Option<float> grid = !free && press.Convention.ExtendsSelection(press.Modifiers) != Stated.Snaps.IfNone(noneValue: false) ? Some(Spacing) : None;
         Seq<(PhysicalAxis Along, Axis Axis)> axes = Frame.Plane.Dimensions;
         Seq<Grip> targets = moving switch {
             [] => [],
@@ -319,7 +318,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
                Step = (start, _, gesture) => gesture switch {
                    Gesture.Scroll scroll => Scrolled(start, grip, scroll),
                    Gesture.Rotate rotate => Frame.Plane.Rotated(grip.At, rotate.Rotation).Map(to => Moved(start, [grip with { At = to }], rotate.Modifiers)),
-                   Gesture.Press or Gesture.Magnify or Gesture.Perform or Gesture.Text or Gesture.EditText => None,
+                   Gesture.Press or Gesture.Magnify or Gesture.Perform or Gesture.Text => None,
                },
            };
 

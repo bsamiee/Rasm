@@ -70,7 +70,8 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
 
     public IO<MaterialDomain.Object> Domain(MaterialProgram program, Seq<MeshBody> bodies, int body, PixelExtent extent, Option<PixelExtent> measured = default) {
         PixelExtent size = measured.IfNone(extent);
-        SurfaceMeasures asked = this with { Properties = Reads(program.Design).Filter(property => property is not MaterialProperty.Convexity || !program.Radii.IsEmpty).Strict(), Radii = Some(program.Radii) };
+        Seq<UnitsNet.Length> radii = program.Radii;
+        SurfaceMeasures asked = this with { Properties = Reads(program.Design).Filter(property => property is not MaterialProperty.Convexity || !radii.IsEmpty).Strict(), Radii = Some(radii) };
         return from found in (from made in MeshShape.Prepared(bodies)
                               from shapes in made.MapM(static shape => use(() => shape))
                               from scene in use(MeshScene.Of(shapes.Map(static shape => new MeshPlacement(shape)).Strict()))
@@ -96,12 +97,7 @@ internal sealed record MeasuredPlace(
     internal Seq<UnitsNet.Length> Radii { get; } = Asked.Radii.IfNone(() => toSeq(Range(0, 4)).Map(octave => Atlas.Pitch * (1 << (2 * octave)))).Strict();
 
     internal PixelFrame Frame<T>(ReadOnlyMemory<T> rows, Func<T, Vector4> lanes)
-        => new(Window.Location, Size, Extent, new PixelContent.Values(), block => {
-            Span<Vector4> texels = MemoryMarshal.Cast<float, Vector4>(block);
-            ReadOnlySpan<T> values = rows.Span;
-            for (int index = 0; index < texels.Length; index++)
-                texels[index] = lanes(values[index]);
-        });
+        => new(Window.Location, Size, Extent, new PixelContent.Values(), index => lanes(rows.Span[index]));
 
     internal MeasuredPlane Plane<T>(MaterialProperty property, ReadOnlyMemory<T> rows, Func<T, Vector4> lanes) => new(property, Frame(rows, lanes));
 

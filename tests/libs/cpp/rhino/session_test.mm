@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <array>
 #include <ranges>
-#include <utility>
 
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -15,31 +14,19 @@
 #include "rhino_host/headless_document.hxx"
 #include "rhino_host/library_session.hxx"
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-namespace {
-
-auto register_list(const test::Library_session& library) -> test::Display_list_registration {
-    REQUIRE(library.opened == rhino_status_done);
-    auto added = test::Display_list_registration::add(library);
-    REQUIRE(added.has_value());
-    return *std::move(added);
-}
-
-}
+#include "sessions.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Refusing a session clears the incoming pointer without consuming the previous owner", "[rhino][session]") {
-    ON::Begin();
-    const test::Library_session library;
-    REQUIRE(library.opened == rhino_status_done);
-    REQUIRE(library.ownership != nullptr);
-    auto* incoming = library.ownership.get();
+    const auto product = test::new_uuid();
+    const auto session = test::session(product);
+    REQUIRE(session != nullptr);
+    auto* incoming = session.get();
     SECTION("An anonymous product has no ownership identity") { CHECK(rhino_session_open({}, &incoming) == rhino_status_invalid); }
-    SECTION("A worker cannot open a host session") { CHECK(test::off_main_thread(rhino_session_open, library.product, &incoming) == rhino_status_declined); }
+    SECTION("A worker cannot open a host session") { CHECK(test::off_main_thread(rhino_session_open, product, &incoming) == rhino_status_declined); }
     CHECK(incoming == nullptr);
-    CHECK(rhino_session_release(library.ownership.get(), {}) == rhino_status_mismatched);
+    CHECK(rhino_session_release(session.get(), {}) == rhino_status_mismatched);
 }
 
 TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore the pending command only when the last owner leaves", test::Headless_document::tags) {
@@ -51,53 +38,59 @@ TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore th
     const bool next = GENERATE(false, true);
     history->SetRecordNextCommand(next);
     const auto product = test::new_uuid();
-    std::array owners{test::Library_session{.product = product}, test::Library_session{.product = product}};
-    REQUIRE(std::ranges::all_of(owners, [](const auto& owner) static { return owner.opened == rhino_status_done; }));
+    std::array owners{test::session(product), test::session(product)};
     std::array<rhino_handle, 2> holds{};
     std::ranges::for_each(std::views::zip(owners, holds), [this](auto&& pair) {
         auto& [owner, hold] = pair;
-        REQUIRE(rhino_history_recording_pause(owner.ownership.get(), serial(), &hold) == rhino_status_done);
+        REQUIRE(rhino_history_recording_pause(owner.get(), serial(), &hold) == rhino_status_done);
     });
     CHECK(history->RecordSettingStackCount() == depth + 1);
-    CHECK(rhino_session_release(owners[0].ownership.get(), holds[1]) == rhino_status_mismatched);
-    CHECK(rhino_snapshot_temporary_restore(owners[0].ownership.get(), holds[0]) == rhino_status_mismatched);
+    CHECK(rhino_session_release(owners[0].get(), holds[1]) == rhino_status_mismatched);
+    CHECK(rhino_snapshot_temporary_restore(owners[0].get(), holds[0]) == rhino_status_mismatched);
     const auto leaving = GENERATE(0UZ, 1UZ);
-    REQUIRE(rhino_session_release(owners[leaving].ownership.get(), holds[leaving]) == rhino_status_done);
+    REQUIRE(rhino_session_release(owners[leaving].get(), holds[leaving]) == rhino_status_done);
     CHECK(history->RecordSettingStackCount() == depth + 1);
     CHECK_FALSE(history->RecordNextCommand());
-    owners[1UZ - leaving].ownership.reset();
+    owners[1UZ - leaving].reset();
     CHECK(history->RecordSettingStackCount() == depth);
     CHECK(history->RecordNextCommand() == next);
 }
 
 TEST_CASE("A stale or off-thread release cannot retire the replacement display registration", "[rhino][session]") {
-    ON::Begin();
-    test::Library_session library;
-    const auto old = register_list(library);
-    REQUIRE(rhino_session_release(library.ownership.get(), old.handle()) == rhino_status_done);
-    const auto replacement = register_list(library);
-    CHECK(rhino_session_release(library.ownership.get(), old.handle()) == rhino_status_missing);
-    CHECK(test::off_main_thread(rhino_session_release, library.ownership.get(), replacement.handle()) == rhino_status_declined);
+    auto session = test::session();
+    const auto old = test::register_list(session);
+    REQUIRE(rhino_session_release(session.get(), old.handle()) == rhino_status_done);
+    const auto replacement = test::register_list(session);
+    CHECK(rhino_session_release(session.get(), old.handle()) == rhino_status_missing);
+    CHECK(test::off_main_thread(rhino_session_release, session.get(), replacement.handle()) == rhino_status_declined);
     CHECK(old.await_release() == 1U);
     CHECK(replacement.releases() == 0U);
-    library.ownership.reset();
+    session.reset();
     CHECK(replacement.await_release() == 1U);
 }
 
 TEST_CASE("Reopening a product leaves its closed session and registrations retired", "[rhino][session]") {
-    ON::Begin();
-    test::Library_session first;
-    const auto retired = register_list(first);
-    auto* const closed = first.ownership.get();
-    first.ownership.reset();
-    CHECK(retired.await_release() == 1U);
+    const auto product = test::new_uuid();
+    auto first = test::session(product);
+    const auto retired = test::register_list(first);
+    auto* const closed = first.get();
+    SECTION("Closing on the main thread finishes before the product reopens") {
+        first.reset();
+        CHECK(retired.await_release() == 1U);
+    }
+    SECTION("A worker invalidates the session before its registrations return to the main thread") {
+        test::off_main_thread([&first] { first.reset(); });
+        CHECK(retired.releases() == 0U);
+        CHECK(rhino_session_release(closed, retired.handle()) == rhino_status_missing);
+    }
 
-    test::Library_session reopened{.product = first.product};
-    const auto current = register_list(reopened);
+    auto reopened = test::session(product);
+    const auto current = test::register_list(reopened);
     CHECK(rhino_session_release(closed, current.handle()) == rhino_status_missing);
-    CHECK(rhino_session_release(reopened.ownership.get(), retired.handle()) == rhino_status_mismatched);
+    CHECK(rhino_session_release(reopened.get(), retired.handle()) == rhino_status_mismatched);
     rhino_session_close(closed);
+    CHECK(retired.await_release() == 1U);
     CHECK(current.releases() == 0U);
-    reopened.ownership.reset();
+    reopened.reset();
     CHECK(current.await_release() == 1U);
 }

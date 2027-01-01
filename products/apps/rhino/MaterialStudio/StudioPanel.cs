@@ -85,7 +85,7 @@ internal static class StudioTools {
 internal static class StudioPanel {
     private static readonly Seq<Seq<PanelPart>> s_sheet = [[PanelPart.Search, PanelPart.Dock], [PanelPart.Content], [PanelPart.Divider], [PanelPart.Actions]];
 
-    internal static PanelDefinition<StudioState> Interface { get; } = new(new Interface<StudioState>(StudioTools.All.Map(static tool => tool with { Search = new() { Prompt = tool.Help || Some(tool.Name) } })) {
+    internal static PanelDefinition<StudioState> Interface { get; } = new(static () => new Interface<StudioState>(StudioTools.All.Map(static tool => tool with { Search = new() { Prompt = tool.Help || Some(tool.Name) } })) {
         Docked = new(new Place.Panel()) { Lines = [[PanelPart.Switcher], .. s_sheet], Gap = Gap.Inset },
         Undocked = new(new Place.Floating(UnitPoint.Trailing, UnitPoint.Leading, UnitPoint.TopTrailing, UnitPoint.Start) { Region = Region.Active, Movable = true }) {
             Lines = s_sheet,

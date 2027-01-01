@@ -5,12 +5,78 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;
+#if !WINDOWS
+using System.Runtime.Versioning;
+#endif
 
 namespace Rasm.RhinoCommon.Tests.Documents.Events;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class DocumentEventsTests {
+public sealed class DocumentEventsTests(Fixtures fixtures) {
+    [Fact(Timeout = 30000)]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public Task AWindowReportsBothSettingAndClearingItsModifiedFlag()
+        => RhinoHost.InDocumentAsync(fixtures, Modified).WaitAsync(TestContext.Current.CancellationToken);
+
+#if !WINDOWS
+    [Fact(Timeout = 30000)]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
+    public Task NativeModifiedChangesBelongToTheViewedDocumentAndExcludeHeadlessEdits()
+        => RhinoHost.InDocumentAsync(fixtures, static viewed => RhinoHost.Headless(other =>
+            from raised in atomIO(Seq<(uint DocumentSerialNumber, bool Modified)>())
+            from listening in DocumentEvents.ModifiedChanged.In(other).Subscribe(change => raised.Swap(held => held.Add(change)))
+            from added in Commits.Write(other, IO.lift(() => other.Objects.AddPoint(Point3d.Origin)))
+            from changes in Modified(viewed)
+            from drained in MainLoop.Turn
+            from isolated in IO.lift(() => {
+                Assert.True(other.IsHeadless);
+                Assert.NotEqual(viewed.RuntimeSerialNumber, other.RuntimeSerialNumber);
+                Assert.IsType<PointObject>(other.Objects.FindId(added));
+                Assert.False(other.Modified);
+                Assert.Empty(raised.Value);
+            }).OnMainThread
+            select unit), RhinoProcess.Native).WaitAsync(TestContext.Current.CancellationToken);
+#endif
+
+    private static IO<Unit> Modified(RhinoDoc doc)
+        => from ready in IO.lift(() => {
+            doc.UndoRecordingEnabled = true;
+            doc.Modified = false;
+        })
+           let serial = doc.RuntimeSerialNumber
+           let changes = DocumentEvents.ModifiedChanged.In(doc)
+           from dirty in RhinoHost.Observed(changes, Commits.Write(doc, Calls.Accepted(() => doc.Objects.AddPoint(Point3d.Origin) != Guid.Empty)))
+           from changed in IO.lift(() => Assert.True(doc.Modified)).OnMainThread
+           from clean in RhinoHost.Observed(changes, IO.lift(() => { doc.Modified = false; }))
+           from reported in IO.lift(() => {
+               Assert.False(doc.Modified);
+               Assert.Equal(((serial, true), (serial, false)), (dirty, clean));
+           }).OnMainThread
+           select unit;
+
+    [Fact]
+    public async Task AnObjectWatcherHearsOnlyItsDocumentAndReleasingItLeavesTheOtherWatcherLive() {
+        Atom<Seq<Guid>> first = Atom(Seq<Guid>());
+        Atom<Seq<Guid>> second = Atom(Seq<Guid>());
+        IO<(Guid Left, Guid Right)> Both(RhinoDoc one, RhinoDoc two)
+            => from subscribed in DocumentEvents.ObjectAdded.In(one).Subscribe(change => first.Swap(ids => ids.Add(change.ObjectId)))
+               from left in IO.lift(() => one.Objects.AddPoint(Point3d.Origin))
+               from right in IO.lift(() => two.Objects.AddPoint(Point3d.Origin))
+               select (left, right);
+
+        (Guid left, Guid right, Guid later) = await RhinoHost.RunAsync(RhinoHost.Headless(one => RhinoHost.Headless(two =>
+            from listening in DocumentEvents.ObjectAdded.In(two).Subscribe(change => second.Swap(ids => ids.Add(change.ObjectId)))
+            from pair in Both(one, two).Bracket()
+            from ignored in Calls.Accepted(() => one.Objects.AddPoint(new Point3d(1, 2, 3)) != Guid.Empty)
+            from later in IO.lift(() => two.Objects.AddPoint(new Point3d(3, 5, 7)))
+            select (pair.Left, pair.Right, later))));
+
+        Assert.Equal(Seq(left), first.Value);
+        Assert.Equal(Seq(right, later), second.Value);
+    }
+
     [Fact]
     public async Task ReportedObjectsKeepTheirIdentityAfterTheyArePurged()
         => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>

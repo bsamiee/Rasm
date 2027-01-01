@@ -50,13 +50,12 @@ public sealed record SimulationBody(SimulationShape Shape) {
     public Followed<float> Openness { get; init; }
     public Option<(UnitsNet.Temperature Skin, Frequency Rate)> Heat { get; init; }
 
-    private StatedNumber Travel => Velocity.Stated(Field.Offset(static (ref simulation_body row) => ref row.velocity), 3u, static way => new(way, 0f));
-    private StatedNumber Gaps => Openness.Stated(Field.Offset(static (ref simulation_body row) => ref row.openness), 1u, static share => new(share));
-    internal Seq<FieldPart.Following> Follows => Travel.Follows + Gaps.Follows;
-
-    internal simulation_body Record(BoundFields fields)
-        => new() {
-            shape = Shape.Record(fields), velocity = Travel.Value.AsVector3(), spin = Spin, openness = Gaps.Value.X,
+    internal (simulation_body Record, Seq<FieldPart.Following> Follows) Stated() {
+        StatedNumber travel = Velocity.Stated(Field.Offset(static (ref simulation_body row) => ref row.velocity), 3u, static way => new(way, 0f));
+        StatedNumber gaps = Openness.Stated(Field.Offset(static (ref simulation_body row) => ref row.openness), 1u, static share => new(share));
+        return (new simulation_body {
+            velocity = travel.Value.AsVector3(), spin = Spin, openness = gaps.Value.X,
             temperature = Heat.Map(static heat => (float)heat.Skin.Kelvins).IfNone(0f), warming = Heat.Map(static heat => (float)heat.Rate.PerSecond).IfNone(0f),
-        };
+        }, travel.Follows + gaps.Follows);
+    }
 }

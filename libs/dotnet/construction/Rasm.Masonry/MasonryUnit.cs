@@ -2,6 +2,7 @@ using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
+using MathNet.Numerics;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
@@ -55,8 +56,15 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
 
     internal (Seq<ArcVertex> Intrados, Seq<ArcVertex> Extrados) Edges => (Face.Shell.Take(IntradosSides + 1).Strict(), Face.Shell.Skip(IntradosSides + 1).Strict());
 
+    private static Bounds Aligned(ArcPolygon face, Complex along) => face.Placed(Complex.Zero, Complex.Conjugate(along)).Bounds;
+
+    public bool IsFullSize(double tolerance) {
+        Bounds box = Aligned(Face, Along);
+        return double.Max(double.Abs(box.Size.X - Size.Length), double.Abs(box.Size.Y - Size.Height)) <= tolerance;
+    }
+
     public static MasonryUnit Of(UnitKind kind, UnitAddress address, ArcPolygon face, Complex along) {
-        Bounds box = face.Placed(Complex.Zero, Complex.Conjugate(along)).Bounds;
+        Bounds box = Aligned(face, along);
         return new(kind, address, face) { Along = along, Middle = along * box.Center.Planar, Size = (box.Size.X, box.Size.Y) };
     }
 
@@ -124,8 +132,24 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
         }).Select(static row => (row.Unit, row.Count))).Strict();
 }
 
-public sealed record MasonryOpening(
-    ArcPolygon Outline) {
+[ValueObject<int>(KeyMemberName = nameof(Count), KeyMemberAccessModifier = AccessModifier.Public, KeyMemberKind = MemberKind.Property)]
+public sealed partial class WallCourses {
+    public static (double First, WallCourses Courses) Between((double Start, double End) extent, double pitch, double datum = 0d) {
+        double first = double.Floor(Index(extent.Start));
+        return (double.FusedMultiplyAdd(first, pitch, datum), Create(int.CreateChecked(double.Ceiling(Index(extent.End)) - first)));
+
+        double Index(double level) {
+            double position = (level - datum) / pitch;
+            double nearest = double.Round(position, MidpointRounding.ToEven);
+            return position.AlmostEqualRelative(nearest) ? nearest : position;
+        }
+    }
+
+    public Seq<double> Levels(double first, double pitch)
+        => first.Cons(toSeq(Range(1, Count)).Map(index => double.FusedMultiplyAdd(index, pitch, first)));
+}
+
+public sealed record MasonryOpening(ArcPolygon Outline) {
     public double Span { get; init; }
     public RingEnds Ends { get; init; } = new();
     public Option<ArcPolygon> Back { get; init; }

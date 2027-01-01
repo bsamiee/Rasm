@@ -1,10 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <vector>
 
@@ -25,9 +27,12 @@ struct Rows;
 struct Gradient {
     ON_GradientType type;
     ON_SimpleArray<ON_ColorStop> stops;
-    ON_3dPoint from;
-    ON_3dPoint to;
+    ON_Line axis;
     double repeat;
+
+    auto faded(double opacity) const -> Gradient;
+
+    auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_Line> lines, float width, std::optional<CRhinoCacheHandle&> cache = {}, std::optional<ON_Line> along = {}) const -> void;
 };
 
 struct Layer {
@@ -40,8 +45,8 @@ struct Layer {
 };
 
 struct Shaft {
-    std::array<float, 2> key;
-    std::optional<ON_Interval> span;
+    ON_Interval fraction;
+    ON_Interval span;
 };
 
 struct Stroke {
@@ -57,6 +62,8 @@ struct Stroke {
     std::array<CRhinoCacheHandle, 2> head_caches{};
     std::array<ON_Arrowhead::arrow_type, 2> heads{};
     bool inked{};
+
+    auto color(const Layer& layer) const -> std::optional<ON_Color> { return inked ? layer.accent : layer.stroke; }
 
     auto lines(ON_Interval span) -> std::span<const ON_Line>;
 };
@@ -80,6 +87,18 @@ auto draw_translucent(CRhinoDisplayPipeline& pipeline, std::invocable auto draw)
     return std::invoke(draw);
 }
 
+auto draw_screen_lines(CRhinoDisplayPipeline& pipeline, std::ranges::forward_range auto&& lines, const ON_Color& color, float width, const std::optional<Layer>& halo = {}) -> void {
+    const auto stroke = [&](const ON_Color& tint, float thickness) {
+        std::ranges::for_each(lines, [&](const ON_Line& line) {
+            const ON_2fPoint from{line.from};
+            const ON_2fPoint to{line.to};
+            pipeline.Draw2dLine(from.x, from.y, to.x, to.y, tint, thickness, RhinoDashStyle::Solid, false);
+        });
+    };
+    std::ranges::for_each(halo, [&](const Layer& layer) { stroke(*layer.stroke, width + layer.spread); });
+    stroke(color, width);
+}
+
 // --- [CURVES]
 
 auto nurbs_of(const ON_Curve& curve) -> std::optional<ON_NurbsCurve>;
@@ -91,17 +110,6 @@ auto stroke_of(std::unique_ptr<ON_Curve> curve, decltype(Stroke::heads) heads = 
 auto draw_outline(const Draw_pass& target, Stroke& stroke, const Ink& ink, const Resolved_style& style) -> void;
 
 auto draw_heads(const Draw_pass& target, Stroke& stroke, const Resolved_style& style, const Layer& layer) -> void;
-
-// --- [GRADIENTS]
-
-auto faded(ON_SimpleArray<ON_ColorStop> stops, double opacity) -> ON_SimpleArray<ON_ColorStop>;
-
-auto draw_gradient_lines(CRhinoDisplayPipeline& pipeline,
-    std::span<const ON_Line> lines,
-    float width,
-    const Gradient& gradient,
-    const ON_SimpleArray<ON_ColorStop>& stops,
-    std::optional<CRhinoCacheHandle&> cache = std::nullopt) -> void;
 
 // --- [PANELS]
 

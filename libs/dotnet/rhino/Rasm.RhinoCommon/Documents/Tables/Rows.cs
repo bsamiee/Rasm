@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.DocObjects.Tables;
 using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
@@ -20,20 +19,24 @@ public sealed partial class Prune {
 public readonly union ComponentRef<T>(Guid, int, string) where T : ModelComponent {
     internal Error Missing => Fault.Of(RhinoReason.Missing, (Address: Value, Kind: ComponentRef.Kind<T>()));
 
-    public IO<Option<T>> TryFind(RhinoDocCommonTable<T> table, bool deleted = false)
+    public IO<Option<T>> TryFind(RhinoDoc doc, bool deleted = false)
         => (this switch {
-            Guid id => IO.lift(() => Optional(table.Document.Manifest.FindId<T>(id))),
-            int index => IO.lift(() => Optional(table.Document.Manifest.FindIndex<T>(index))),
-            string name => IO.lift(() => {
-                ModelComponentType kind = ComponentRef.Kind<T>();
-                return Fault.Unless(ModelComponent.ModelComponentTypeRequiresUniqueName(kind) && !ModelComponent.ModelComponentTypeIncludesParent(kind), RhinoReason.Unsupported, kind)
-                    .Map(_ => Optional(table.Document.Manifest.FindName<T>(name, Guid.Empty)));
+            Guid id => IO.lift(() => Optional(doc.Manifest.FindId<T>(id))),
+            int index when index < 0 && ComponentRef.Kind<T>() is ModelComponentType.LinePattern => IO.lift(() => Optional(doc.Linetypes.FindIndex(index) as T)),
+            int index => IO.lift(() => Optional(doc.Manifest.FindIndex<T>(index))),
+            string name => IO.lift(Fin<Option<T>> () => ComponentRef.Kind<T>() switch {
+                ModelComponentType.Layer when deleted => Conversions.Rows(doc.Layers)
+                    .Find(layer => layer.IsDeleted && StringComparer.OrdinalIgnoreCase.Equals(layer.FullPath, name)).Bind(static layer => Optional(layer as T)),
+                ModelComponentType.Layer => Conversions.Present(doc.Layers.FindByFullPath(name, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index) as T)),
+                var kind when ModelComponent.ModelComponentTypeRequiresUniqueName(kind) && !ModelComponent.ModelComponentTypeIncludesParent(kind)
+                    => Optional(doc.Manifest.FindName<T>(name, Guid.Empty)),
+                var kind => Fault.Of(RhinoReason.Unsupported, kind),
             }),
-        }).Map(found => found.Filter(row => deleted || !row.IsDeleted));
+        }).Map(found => found.Filter(row => deleted || !row.IsDeleted)).OnMainThread;
 
-    public IO<T> Find(RhinoDocCommonTable<T> table, bool deleted = false) {
+    public IO<T> Find(RhinoDoc doc, bool deleted = false) {
         Error missing = Missing;
-        return TryFind(table, deleted).Bind(found => IO.lift(found.ToFin(missing)));
+        return TryFind(doc, deleted).Bind(found => IO.lift(found.ToFin(missing)));
     }
 
     internal IO<T> Put(IO<Option<T>> lookup, Func<T, IO<T>> change, Func<string, IO<T>> create) {
@@ -111,11 +114,12 @@ public static class RowPlan {
             RowPlan<TRow, TSpec>.Create or RowPlan<TRow, TSpec>.Remove or RowPlan<TRow, TSpec>.Order => IO.pure(value: true),
         }));
 
-    internal static Fin<Seq<T>> Ordered<T>(Seq<T> rows, Func<T, string> key, Func<T, Seq<string>> sources, IEqualityComparer<string> names) where T : notnull {
-        ILookup<string, T> keyed = rows.ToLookup(key, names);
-        return rows.ToBidirectionalGraph(row => sources(row).Bind(source => toSeq(keyed[source])).Select(source => new SEquatableEdge<T>(row, source)), allowParallelEdges: false)
-            .SourceFirst(cycle => Fault.Of(RhinoReason.Repeated, cycle.Map(key).Strict())).Map(static ordered => ordered.Rev().Strict());
-    }
+    internal static IO<Seq<T>> Ordered<T>(Seq<T> rows, Func<T, string> key, Func<T, Seq<string>> sources, IEqualityComparer<string> names) where T : notnull
+        => IO.env.Bind(scope => {
+            ILookup<string, T> keyed = rows.ToLookup(key, names);
+            return IO.lift(rows.ToBidirectionalGraph(row => sources(row).Bind(source => toSeq(keyed[source])).Select(source => new SEquatableEdge<T>(row, source)), allowParallelEdges: false)
+                .SourceFirst(cycle => Fault.Of(RhinoReason.Repeated, cycle.Map(key).Strict()), scope.Token)).Map(static ordered => ordered.Rev().Strict());
+        });
 
     // --- [WRITES]
 

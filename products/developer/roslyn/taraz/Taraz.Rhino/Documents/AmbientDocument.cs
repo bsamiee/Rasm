@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Documents;
@@ -85,8 +84,6 @@ file sealed class CallerDocuments(CompilationStart host, RhinoCommonSymbols sdk)
             ? (local, creation)
             : null;
 
-    internal ImmutableArray<ISymbol> HeadlessLocal(IOperation operation, DataFlow flow) => HeadlessCreation(operation, flow) is ( { } local, _) ? [local] : [];
-
     internal IOperation? TableOwner(IOperation value)
         => TargetSymbol(value) is { } member && (sdk.Tables.Contains(member) || sdk.IsTableMember(member))
             ? CallGraph.Instance(value) : RhinoCommonSymbols.SourceCollection(value);
@@ -94,24 +91,16 @@ file sealed class CallerDocuments(CompilationStart host, RhinoCommonSymbols sdk)
     // --- [CONDITIONS]
 
     internal bool IsActive(IOperation site, IOperation creation, DataFlow flow) {
-        IOperation? Origin(IOperation value)
-            => flow.ReachingDefinitions(value, step => step is IPropertyReferenceOperation { Instance: var owner, Property: var serial } && IsOneOf(serial, sdk.Serials) ? owner : null)
-                is [var document] ? document : null;
-        bool Compared(IOperation left, IOperation right) => Origin(left)?.Syntax == creation.Syntax && Origin(right) is { } read && IsOneOf(TargetSymbol(read), sdk.ActiveDocument);
+        bool Compared(IOperation left, IOperation right)
+            => sdk.DocumentOrigin(flow, left)?.Syntax == creation.Syntax && sdk.DocumentOrigin(flow, right) is { } read && IsOneOf(TargetSymbol(read), sdk.ActiveDocument);
         return (flow.Before(site, step => step is ISimpleAssignmentOperation write && IsOneOf(TargetSymbol(write.Target), sdk.ActiveDocument)) is ( { IsEmpty: false } writes, false)
-                && writes.All(write => write is ISimpleAssignmentOperation set && Origin(set.Value)?.Syntax == creation.Syntax))
+                && writes.All(write => write is ISimpleAssignmentOperation set && sdk.DocumentOrigin(flow, set.Value)?.Syntax == creation.Syntax))
             || flow.Guarded(site, (condition, outcome) => DataFlow.Compared(condition, sdk.Equalities) is (var left, var right, var equal)
                 && equal == outcome && (Compared(left, right) || Compared(right, left)));
     }
 
     internal bool ProvesMissing(IOperation condition, bool outcome, ImmutableArray<ISymbol> path, DataFlow flow)
-        => (SkipConversions(condition) switch {
-            IIsNullOperation { Operand: var tested } when outcome => tested,
-            IPatternOperation pattern when RhinoCommonSymbols.NullPatternPolarity(pattern) == outcome => MatchedValue(pattern),
-            var test when DataFlow.Compared(test, sdk.Equalities) is (var left, var right, var equal) && equal == outcome && IsNullConstant(left) != IsNullConstant(right)
-                => IsNullConstant(left) ? right : left,
-            _ => null,
-        }) is { } missing
+        => sdk.NullTest(condition) is (var missing, var whenNull) && outcome == whenNull
         && flow.Identity(missing) is { IsEmpty: false } identity && DataFlow.SameIdentity(identity, [.. path.Take(identity.Length)]);
 
     internal bool IsIdentityTest(IOperation document)
@@ -143,19 +132,26 @@ public sealed class ActiveDocumentRule() : CompilationStartAnalyzer(Descriptors.
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
         if (sdk.Document is null) return [];
 
-        CallerDocuments documents = host.Table(start => new CallerDocuments(start, sdk));
+        CallerDocuments documents = new(host, sdk);
         ImmutableArray<IMethodSymbol> windows = [
             .. sdk.DocumentWindow.OfType<IMethodSymbol>().Where(window => window.Parameters is [{ Type: var type }] && IsSame(type, sdk.Document)),
         ];
         ImmutableArray<ISymbol> lofts = host.Members(
             "O:Rhino.Geometry.Brep.CreateFromLoft", "O:Rhino.Geometry.Brep.CreateFromLoftRebuild", "O:Rhino.Geometry.Brep.CreateFromLoftRefit");
-        IFieldSymbol? straight = host.Members("F:Rhino.Geometry.LoftType.Straight").OfType<IFieldSymbol>().FirstOrDefault();
+        IFieldSymbol? straight = host.Member("F:Rhino.Geometry.LoftType.Straight") as IFieldSymbol;
         ILookup<ISymbol, ISymbol> sweepTolerances = (
             from type in sdk.Sweeps.Select(static sweep => sweep.ContainingType).Distinct(SymbolEqualityComparer.Default).OfType<INamedTypeSymbol>()
             from tolerance in type.GetMembers("SweepTolerance").Concat(type.GetMembers("AngleToleranceRadians"))
             select (Type: type, Tolerance: tolerance)).ToLookup(static ISymbol (row) => row.Type, static row => row.Tolerance, DeclarationComparer.s_shared);
 
         static string PathText(ImmutableArray<ISymbol> path) => string.Join(".", path.Select(static part => part.Name));
+
+        string? DocumentAt(IOperation operation, OperationAnalysisContext analysis)
+            => documents.ParameterPath(operation, analysis.ContainingSymbol) switch {
+                { IsDefault: true } => null,
+                [] => documents.HeadlessCreation(operation, host.Flow(analysis))?.Local.Name,
+                var path => PathText(path),
+            };
 
         ImmutableArray<Edit> Replacements(ISymbol member, IOperation read, ImmutableArray<ISymbol> path)
             => IsCapturedAsSyntax(read, host) ? [] : (IsOneOf(member, sdk.ActiveDocument), read.Syntax) switch {
@@ -181,42 +177,31 @@ public sealed class ActiveDocumentRule() : CompilationStartAnalyzer(Descriptors.
                 => read is not IMethodReferenceOperation && TargetSymbol(read) is { } member && read.SemanticModel is { } model
                     && !(IsOneOf(member, sdk.ActiveDocument) && documents.IsIdentityTest(read))
                     && documents.ParameterPath(read, analysis.ContainingSymbol) is { IsDefaultOrEmpty: false } path
-                    && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && !flow.Guarded(read, (condition, outcome) => documents.ProvesMissing(condition, outcome, path, flow))
+                    && host.Flow(analysis) is var flow
+                    && !flow.Guarded(read, (condition, outcome) => documents.ProvesMissing(condition, outcome, path, flow)) && PathText(path) is var name
                     ? [Descriptors.ActiveDocument.With(read.Syntax.GetLocation(), model, Replacements(member, read, path), analysis.CancellationToken,
-                        DisplayName(member), PathText(path), $"use `{PathText(path)}`")]
+                        DisplayName(member), name, $"use `{name}`")]
                     : []),
-            .. from row in new[] {
-                   (Members: host.Members(
-                           "M:Rhino.Geometry.Brep.CreateContourCurves(Rhino.Geometry.Brep,Rhino.Geometry.Point3d,Rhino.Geometry.Point3d,System.Double)",
-                           "M:Rhino.Geometry.Brep.CreateContourCurves(Rhino.Geometry.Brep,Rhino.Geometry.Plane)"),
-                       Replacements: host.Members("O:Rhino.Geometry.Intersect.Intersection.BrepPlane")),
-                   (Members: host.Members("M:Rhino.Geometry.Curve.DivideAsContour(Rhino.Geometry.Point3d,Rhino.Geometry.Point3d,System.Double)"),
-                       Replacements: host.Members("O:Rhino.Geometry.Intersect.Intersection.CurvePlane")),
-               }
-               where !row.Members.IsEmpty
-               from replacement in row.Replacements.Take(1)
-               select new AnalyzerAction.MemberReference(row.Members, (operation, analysis)
-                   => operation is IInvocationOperation { TargetMethod: var method } call
-                       && (documents.ParameterPath(call, analysis.ContainingSymbol) switch {
-                           { IsDefault: true } => [],
-                           { IsEmpty: true } => documents.HeadlessLocal(call, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)),
-                           var declared => declared,
-                       }) is { IsEmpty: false } path
-                       ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(method), PathText(path),
-                           $"call `{DisplayName(replacement)}` with `{PathText(path)}.ModelAbsoluteTolerance`")]
+            .. from contour in host.Members("O:Rhino.Geometry.Brep.CreateContourCurves", "O:Rhino.Geometry.Curve.DivideAsContour").GroupBy(
+                   static member => member.ContainingType, SymbolEqualityComparer.Default)
+               from replacement in host.Members("O:Rhino.Geometry.Intersect.Intersection.BrepPlane", "O:Rhino.Geometry.Intersect.Intersection.CurvePlane")
+                   .OfType<IMethodSymbol>().Where(method => method.Parameters is [{ Type: var type }, _, { Type.SpecialType: SpecialType.System_Double }, ..] && IsSame(type, contour.Key)).Take(1)
+               select new AnalyzerAction.MemberReference([.. contour], (operation, analysis)
+                   => operation is IInvocationOperation call && DocumentAt(call, analysis) is { } document
+                       ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(call.TargetMethod), document,
+                           $"call `{DisplayName(replacement)}` with `{document}.ModelAbsoluteTolerance`")]
                        : []),
             new AnalyzerAction.MemberReference(lofts, (operation, analysis)
                 => straight is not null && operation is IInvocationOperation { TargetMethod: var method } call
                     && documents.ParameterPath(call, analysis.ContainingSymbol) is { IsDefault: false, IsEmpty: true }
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && documents.HeadlessLocal(call, flow) is { IsEmpty: false } path && call.Arguments.Any(argument => IsCurved(argument, flow))
-                    ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(method), PathText(path),
-                        $"loft with `{DisplayName(straight)}` or check the result against `{PathText(path)}.ModelAbsoluteTolerance`")]
+                    && host.Flow(analysis) is var flow
+                    && documents.HeadlessCreation(call, flow) is (var document, _) && call.Arguments.Any(argument => IsCurved(argument, flow))
+                    ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(method), document.Name,
+                        $"loft with `{DisplayName(straight)}` or check the result against `{document.Name}.ModelAbsoluteTolerance`")]
                     : []),
             new AnalyzerAction.MemberReference(host.Members("O:Rhino.DocObjects.RhinoObject.CreateSections"), (operation, analysis)
                 => operation is IInvocationOperation { Instance: { } section } call
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     && documents.HeadlessCreation(call, flow) is ({ } document, var creation)
                     && flow.ReachingDefinitions(section, documents.TableOwner) is { IsEmpty: false } owners
                     && owners.All(owner => owner.Syntax == creation.Syntax)
@@ -226,15 +211,11 @@ public sealed class ActiveDocumentRule() : CompilationStartAnalyzer(Descriptors.
                     : []),
             new AnalyzerAction.MemberReference(sdk.Sweeps, (operation, analysis)
                 => operation is IInvocationOperation { Instance: { } sweeper } call
-                    && documents.ParameterPath(call, analysis.ContainingSymbol) is { IsDefault: false } parameterPath
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && (parameterPath.IsEmpty ? documents.HeadlessLocal(call, flow) : parameterPath) is { IsEmpty: false } path
+                    && DocumentAt(call, analysis) is { } document && host.Flow(analysis) is var flow
                     && flow.ReachingDefinitions(sweeper) is [IObjectCreationOperation { Type: { } type } creation]
-                    && sweepTolerances[type].Where(tolerance => flow.Before(call, step =>
-                        step is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property } } assignment
-                        && IsSame(property, tolerance) && flow.Sets(assignment, creation)).FromEntry).ToImmutableArray() is { IsEmpty: false } tolerances
-                    ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(call.TargetMethod), PathText(path),
-                        $"set {string.Join(" and ", tolerances.Select(static tolerance => $"`{tolerance.Name}`"))} from the tolerances of `{PathText(path)}`")]
+                    && sweepTolerances[type].Where(tolerance => flow.MemberWrites(call, creation, tolerance).FromEntry).ToImmutableArray() is { IsEmpty: false } tolerances
+                    ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(call.TargetMethod), document,
+                        $"set {string.Join(" and ", tolerances.Select(static tolerance => $"`{tolerance.Name}`"))} from the tolerances of `{document}`")]
                     : []),
         ];
     }

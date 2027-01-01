@@ -29,8 +29,8 @@ public sealed class ComputeServerTests {
         public JsonElement Json => JsonElement.Parse(Body);
     }
 
-    private sealed class Server(Func<Received, (HttpStatusCode Status, string Body)> answer) : IDisposable {
-        private readonly Replies _replies = new(answer);
+    private sealed class Server(Func<Received, (HttpStatusCode Status, string Body)> answer) : HttpMessageHandler {
+        private readonly ConcurrentQueue<Received> _received = new();
         private ComputeServer? _client;
 
         public int? CompressAbove { get; init; }
@@ -38,22 +38,17 @@ public sealed class ComputeServerTests {
 
         public ComputeServer Client => _client ??= new ComputeServer(s_endpoint) {
             ApiKey = Optional(ApiKey),
-            Client = new HttpClient(_replies, disposeHandler: false),
+            Client = new HttpClient(this, disposeHandler: false),
             CompressAbove = Optional(CompressAbove),
         };
 
-        public Seq<Received> Received => _replies.Received;
-
-        public void Dispose() {
-            _client?.Client.Dispose();
-            _replies.Dispose();
-        }
-    }
-
-    private sealed class Replies(Func<Received, (HttpStatusCode Status, string Body)> answer) : HttpMessageHandler {
-        private readonly ConcurrentQueue<Received> _received = new();
-
         public Seq<Received> Received => toSeq(_received).Strict();
+
+        protected override void Dispose(bool disposing) {
+            if (disposing)
+                _client?.Client.Dispose();
+            base.Dispose(disposing);
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
             bool compressed = request.Content is { Headers.ContentEncoding.Count: > 0 };
@@ -102,6 +97,11 @@ public sealed class ComputeServerTests {
 
     private static RhinoArchive Stored(int volume) => RhinoArchive.From(70, 2382394509u, BitConverter.GetBytes(volume)).ThrowIfFail();
 
+    private static async Task<Fin<T>> AnsweredAsync<T>(ComputeCall<T> call, string body, HttpStatusCode status = HttpStatusCode.OK) where T : notnull {
+        using Server server = new(_ => (status, body));
+        return await Expect.RunSafeAsync(server.Client.Run(call));
+    }
+
     // --- [CALLS]
 
     [Fact]
@@ -145,11 +145,6 @@ public sealed class ComputeServerTests {
         Assert.Equal(new { Volume = 8d, Centroid = new Point3d(1d, 1d, 1d) },
             (await AnsweredAsync(ComputeCall.Of(() => VolumeMassProperties.Compute(stored.As<Brep>())).Select(static mass => new { mass.Volume, mass.Centroid }), """[8, {"X":1,"Y":1,"Z":1}]"""))
             .ThrowIfFail());
-
-        static async Task<Fin<T>> AnsweredAsync<T>(ComputeCall<T> call, string answer) where T : notnull {
-            using Server server = new(_ => (HttpStatusCode.OK, answer));
-            return await Expect.RunSafeAsync(server.Client.Run(call));
-        }
     }
 
     [Fact]
@@ -157,7 +152,7 @@ public sealed class ComputeServerTests {
         using Server server = new(static _ => (HttpStatusCode.OK, "1")) { CompressAbove = 1024 };
         string text = new('z', 2048);
 
-        _ = (await Expect.RunSafeAsync(Seq(text, text, "z").MapM(sent => server.Client.Run(ComputeCall.Of<int>("echo", sent))))).ThrowIfFail();
+        _ = await Seq(text, text, "z").MapM(sent => server.Client.Run(ComputeCall.Of<int>("echo", sent))).RunTestAsync();
 
         Assert.Equal([($"[\"{text}\"]", false), ($"[\"{text}\"]", true), ("[\"z\"]", false)], server.Received.Map(static request => (request.Body, request.Compressed)));
     }
@@ -171,8 +166,8 @@ public sealed class ComputeServerTests {
         }));
         Seq<ComputeCall<double>> lengths = Seq(Stored(1), Stored(2)).Map(static stored => ComputeCall.Of(() => stored.As<Curve>().GetLength()));
 
-        Seq<Fin<double>> one = (await Expect.RunSafeAsync(server.Client.Run(lengths.Take(1), callsPerRequest: 2))).ThrowIfFail();
-        Seq<Fin<double>> two = (await Expect.RunSafeAsync(server.Client.Run(lengths, callsPerRequest: 2))).ThrowIfFail();
+        Seq<Fin<double>> one = await server.Client.Run(lengths.Take(1), callsPerRequest: 2).RunTestAsync();
+        Seq<Fin<double>> two = await server.Client.Run(lengths, callsPerRequest: 2).RunTestAsync();
         _ = await Expect.FailReasonAsync(server.Client.Run(ComputeCall.Of<JsonElement>("empty/route")), RhinoReason.Unfinished);
 
         Assert.Equal([10d], one.Map(static length => length.ThrowIfFail()));
@@ -184,19 +179,15 @@ public sealed class ComputeServerTests {
 
     [Fact]
     public async Task AScriptGivesItsOutputsOrWhatItRaisedOrWhyTheServerRefusedIt() {
-        ScriptResult ran = (await EvaluatedAsync(HttpStatusCode.OK, """{"outputs":{"area":12.5},"stdout":"ok","stderr":"","elapsedMs":14.2}""")).ThrowIfFail();
-        Fin<ScriptResult> raised = await EvaluatedAsync(HttpStatusCode.BadRequest,
-            """{"error":"ScriptError","type":"ValueError","message":"bad input","traceback":"line 1","stdout":"o","stderr":"e"}""");
+        ComputeCall<ScriptResult> script = ScriptLanguage.Python3.Call("area = 12.5", outputs: ["area"]);
+        ScriptResult ran = (await AnsweredAsync(script, """{"outputs":{"area":12.5},"stdout":"ok","stderr":"","elapsedMs":14.2}""")).ThrowIfFail();
+        Fin<ScriptResult> raised = await AnsweredAsync(script,
+            """{"error":"ScriptError","type":"ValueError","message":"bad input","traceback":"line 1","stdout":"o","stderr":"e"}""", HttpStatusCode.BadRequest);
 
         Assert.Equal(12.5d, ran.Output<double>("area").ThrowIfFail());
         Assert.Equal((Some("ok"), Some(NodaTime.Duration.FromMilliseconds(14.2d))), (ran.Stdout, ran.Elapsed));
         Assert.Equal(new ScriptFailure("ValueError", "bad input", "line 1", "o", "e"), Expect.FailedReason(raised, RhinoReason.Raised).Subject);
-        _ = Expect.FailedReason(await EvaluatedAsync(HttpStatusCode.Forbidden, """{"error":"ScriptingDisabled","message":"disabled"}"""), RhinoReason.Unsupported);
-
-        static async Task<Fin<ScriptResult>> EvaluatedAsync(HttpStatusCode status, string body) {
-            using Server server = new(_ => (status, body));
-            return await Expect.RunSafeAsync(server.Client.Run(ScriptLanguage.Python3.Call("area = 12.5", outputs: ["area"])));
-        }
+        _ = Expect.FailedReason(await AnsweredAsync(script, """{"error":"ScriptingDisabled","message":"disabled"}""", HttpStatusCode.Forbidden), RhinoReason.Unsupported);
     }
 
     // --- [SERVERS]
@@ -211,12 +202,12 @@ public sealed class ComputeServerTests {
             _ => (HttpStatusCode.InternalServerError, ""),
         });
 
-        (bool, bool, int, NodaTime.Duration) facts = (await Expect.RunSafeAsync(
+        (bool, bool, int, NodaTime.Duration) facts = await (
             from healthy in server.Client.Healthy
             from accepted in server.Client.KeyAccepted
             from children in server.Client.ActiveChildren
             from idle in server.Client.IdleSpan
-            select (healthy, accepted, children, idle))).ThrowIfFail();
+            select (healthy, accepted, children, idle)).RunTestAsync();
 
         Assert.Equal((true, false, 0, NodaTime.Duration.FromSeconds(3600d)), facts);
         Assert.Equal(["/healthcheck", "/validate", "/activechildren", "/idlespan"], server.Received.Map(static request => request.Route));
@@ -241,7 +232,7 @@ public sealed class ComputeServerTests {
 
         Assert.Equal([RhinoReason.Mismatched, RhinoReason.Unsupported, RhinoReason.Missing, RhinoReason.Missing],
             met.RequireFailure().Failures<Fault<RhinoReason>>().Choose(static fault => fault.Reason));
-        Assert.Equal((new Version(9, 4, 26352, 2002), new Version(9, 0, 2, 0), Option<string>.None), (await Expect.RunSafeAsync(server.Client.Version)).ThrowIfFail());
+        Assert.Equal((new Version(9, 4, 26352, 2002), new Version(9, 0, 2, 0), Option<string>.None), await server.Client.Version.RunTestAsync());
         Assert.All(server.Received, static request => Assert.Equal(Some("secret-key"), request.Key));
     }
 
@@ -286,9 +277,8 @@ public sealed class ComputeServerTests {
                 """),
         });
 
-        DefinitionResult solved = (await Expect.RunSafeAsync(
-            server.Client.Run(GrasshopperDefinition.Read(Encoding.UTF8.GetBytes("<ghx/>"), "panel.ghx"))
-                .Bind(panel => server.Client.Run(panel.Solve(s_context, ("width", GrasshopperTree.Of(4.5d))) with { Metadata = Map(("project", (object)"panel")) })))).ThrowIfFail();
+        DefinitionResult solved = await server.Client.Run(GrasshopperDefinition.Read(Encoding.UTF8.GetBytes("<ghx/>"), "panel.ghx"))
+            .Bind(panel => server.Client.Run(panel.Solve(s_context, ("width", GrasshopperTree.Of(4.5d))) with { Metadata = Map(("project", (object)"panel")) })).RunTestAsync();
 
         Assert.Equal(["/io", "/grasshopper", "/grasshopper"], server.Received.Map(static request => request.Route));
         Assert.Equal("md5_KEY", server.Received[1].Json.GetProperty("Pointer").GetString());
@@ -316,8 +306,7 @@ public sealed class ComputeServerTests {
             ? Ports
             : (HttpStatusCode.OK, $$$"""{"dataformat":1,"values":[],"values-grasshopper":{"Data":"{{{Convert.ToBase64String(native)}}}"}}"""));
 
-        DefinitionResult solved = (await Expect.RunSafeAsync(
-            server.Client.Run(GrasshopperDefinition.Read("panel.gh")).Bind(panel => server.Client.Run(panel.Solve(s_context, stored))))).ThrowIfFail();
+        DefinitionResult solved = await server.Client.Run(GrasshopperDefinition.Read("panel.gh")).Bind(panel => server.Client.Run(panel.Solve(s_context, stored))).RunTestAsync();
 
         JsonElement sent = server.Received[1].Json;
         Assert.Equal(1, sent.GetProperty("DataFormat").GetInt32());
@@ -328,7 +317,7 @@ public sealed class ComputeServerTests {
     [Fact]
     public async Task EveryUnknownAndMissingInputIsNamedBeforeASolveIsSent() {
         using Server server = new(static _ => Ports);
-        GrasshopperDefinition panel = (await Expect.RunSafeAsync(server.Client.Run(GrasshopperDefinition.Read("panel.gh")))).ThrowIfFail();
+        GrasshopperDefinition panel = await server.Client.Run(GrasshopperDefinition.Read("panel.gh")).RunTestAsync();
 
         Fin<DefinitionResult> refused = await Expect.RunSafeAsync(server.Client.Run(panel.Solve(s_context, ("bogus", GrasshopperTree.Of(1)))));
 
@@ -363,17 +352,17 @@ public sealed class ComputeServerTests {
         });
 
         _ = await Expect.FailReasonAsync(server.Client.Children(ChildPoolAction.Launch, 6005), RhinoReason.Taken);
-        Assert.Equal((Seq<int>(), Seq(6006), Option<int>.None), (await Expect.RunSafeAsync(server.Client.Children(ChildPoolAction.Launch, 6006))).ThrowIfFail());
-        Assert.Equal((Seq(6006), Seq(6007), Some(1)), (await Expect.RunSafeAsync(server.Client.Children(ChildPoolAction.Recycle))).ThrowIfFail());
-        Assert.Equal(9L, (await Expect.RunSafeAsync(server.Client.PurgeCache)).ThrowIfFail());
+        Assert.Equal((Seq<int>(), Seq(6006), Option<int>.None), await server.Client.Children(ChildPoolAction.Launch, 6006).RunTestAsync());
+        Assert.Equal((Seq(6006), Seq(6007), Some(1)), await server.Client.Children(ChildPoolAction.Recycle).RunTestAsync());
+        Assert.Equal(9L, await server.Client.PurgeCache.RunTestAsync());
     }
 
     [Fact]
     public async Task OnlyAClassUnderARouteIsRegisteredAsAnEndpoint() {
         _ = await Expect.FailReasonAsync(ComputeEndpoints.Register(typeof(WallFunctions), "http://bad"), RhinoReason.Unqualified);
         _ = await Expect.FailReasonAsync(ComputeEndpoints.Register(typeof(IAsyncDisposable), "valid/prefix"), RhinoReason.Invalid);
-        _ = (await Expect.RunSafeAsync(ComputeEndpoints.Register(typeof(WallFunctions), "/custom/walls"))).ThrowIfFail();
+        await ComputeEndpoints.Register(typeof(WallFunctions), "/custom/walls").RunTestAsync();
 
-        Assert.Equal([("custom/walls", typeof(WallFunctions))], (await Expect.RunSafeAsync(ComputeEndpoints.Registered)).ThrowIfFail());
+        Assert.Equal([("custom/walls", typeof(WallFunctions))], await ComputeEndpoints.Registered.RunTestAsync());
     }
 }

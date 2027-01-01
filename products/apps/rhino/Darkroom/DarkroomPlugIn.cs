@@ -26,16 +26,21 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     private static readonly Lazy<PlugInDefinition> s_definition = new(static () => new PlugInDefinition {
         Registered = [RenderRegistrations.DefinedEffect<GradeEffect>()],
         Views = [FinishingPanel.Definition, PlugInSettings.Page],
-        Commands = [FinishingPanel.Interface.Open, Overlays.Command, .. GradeCommands.All, OutputCapture.Command, OutputExport.Command, LightingSetups.Command, ViewportStyleEditor.Command, SceneLighting.Command, CameraCommands.Camera, QueueCommands.Queue],
+        Commands = [
+            FinishingPanel.Interface.Open, .. GradeCommands.All,
+            new("DarkroomOutput", OutputCapture.Command),
+            new("DarkroomExport", OutputExport.Command),
+            new("DarkroomReference", LightingSetups.Command) { Refusal = GradeCommands.Refused },
+            new("DarkroomViewportStyle", ViewportStyleEditor.Command) { Refusal = GradeCommands.Refused },
+            new("DarkroomLight", SceneLighting.Command) { Style = Rhino.Commands.Style.ScriptRunner, Refusal = GradeCommands.Refused },
+            new("DarkroomCamera", CameraCommands.Camera) { Refusal = GradeCommands.Refused },
+            QueueCommands.Queue,
+        ],
         Stored = [ValueHistory.Archive],
         Logger = PlugInTelemetry.Logger(MetalRenderer.InstrumentationName),
-        Startup = [
-            GradeEffect.Snapshots, GradeEffect.Requested, LookLibrary.Follow,
-            IO.lift(static () => SolvedMatter.Follow).Bind(identity),
-            DocumentEvents.Closing.WithHeadless().Marks().Within(static serial => IO.lift(() => PictureCache.Closed(serial))),
-            FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Follow, SkyLighting.Stored,
-            DocumentEvents.Each(static doc => SkyLighting.Follow(doc)),
-        ],
+        Startup = [IO.lift(static () => GradeEffect.Snapshots >> GradeEffect.Requested >> LookLibrary.Follow
+            >> SolvedMatter.Follow >> PictureCache.Closing >> FinishingPanel.Interface.Follow(QueueInspection.Observe)
+            >> QueueRun.Follow >> SkyLighting.Stored >> DocumentEvents.Each(static doc => SkyLighting.Follow(doc))).Flatten()],
     });
 
     internal static Instant Now => Clock.GetCurrentInstant();

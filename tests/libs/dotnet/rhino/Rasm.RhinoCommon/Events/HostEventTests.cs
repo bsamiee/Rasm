@@ -50,6 +50,51 @@ public sealed class HostEventTests {
     }
 
     [Fact]
+    public async Task AReentrantListenerThatThrowsCannotDropTheOtherSubscription() {
+        Atom<int> changes = Atom(0);
+        Atom<Seq<int>> received = Atom(Seq<int>());
+        Action<int> react = value => {
+            Record(value);
+            _ = changes.Swap(static _ => 2);
+            throw new InvalidOperationException(nameof(AReentrantListenerThatThrowsCannotDropTheOtherSubscription));
+        };
+        void Record(int value) => received.Swap(rows => rows.Add(value));
+        IO<Unit> listen = HostEvent.Of(changes).Shared().Subscribe(value => Interlocked.Exchange(ref react, Record)(value));
+
+        await RhinoHost.RunAsync(RhinoHost.Bound(
+            from first in Scopes.Owned(listen)
+            from second in Scopes.Owned(listen)
+            from nested in changes.SwapIO(static _ => 1)
+            from removed in first.Release
+            from remaining in changes.SwapIO(static _ => 3)
+            from detached in second.Release
+            from ignored in changes.SwapIO(static _ => 4)
+            select unit));
+
+        Assert.Equal(Seq(1, 2, 2, 1, 3), received.Value);
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task ReopeningASharedEventCannotDeliverAChangeQueuedForThePreviousListener() {
+        Atom<int> changes = Atom(0);
+        Atom<Seq<int>> received = Atom(Seq<int>());
+        HostEvent<int> pending = new(nameof(changes), send => HostEvent.Of(changes).Within(value => MainLoop.Post(IO.lift(() => send(value)))));
+        HostEvent<int> shared = pending.Shared();
+        IO<Unit> listen = shared.Subscribe(value => received.Swap(rows => rows.Add(value)));
+
+        await RhinoHost.RunAsync(RhinoHost.Bound(
+            from first in Scopes.Owned(listen)
+            from sent in changes.SwapIO(static _ => 1)
+            from delivered in MainLoop.Turn
+            from reopened in (changes.SwapIO(static _ => 2).Map(unit) >> first.Release >> listen >> changes.SwapIO(static _ => 3).Map(unit)).OnMainThread
+            from drained in MainLoop.Turn
+            select unit));
+
+        Assert.Equal(Seq(1, 3), received.Value);
+    }
+
+    [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AReactionQueuedByAReleasedOrRefusedSubscriptionNeverRuns() {
         Atom<int> input = Atom(0);
@@ -68,6 +113,30 @@ public sealed class HostEventTests {
             select attempts));
         Assert.All(results, result => Assert.Same(refusal, result.RequireFailure()));
         Assert.Equal(1, Assert.Single(received.Value));
+    }
+
+    [Fact(Timeout = 30000)]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task TheLatestChangeOfEachTurnWaitsForThePreviousReactionToStop() {
+        Atom<int> changes = Atom(0);
+        Atom<Seq<int>> stopped = Atom(Seq<int>());
+        Atom<(int Value, bool OnMain, Seq<int> Stopped)> started = Atom((0, false, Seq<int>()));
+        HostEvent<(int Value, bool OnMain, Seq<int> Stopped)> entered = HostEvent.Of(started);
+        IO<Unit> React(int value)
+            => started.SwapIO(_ => (value, RhinoApp.IsOnMainThread, stopped.Value))
+                .Bind(_ => IO.liftAsync(static scope => Task.Delay(Timeout.InfiniteTimeSpan, TimeProvider.System, scope.Token).ToUnit()))
+                .Ensuring(stopped.SwapIO(prior => prior.Add(value)));
+
+        ((int, bool, Seq<int>) initial, (int, bool, Seq<int>) replacement, Seq<int> finished) = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from listening in Scopes.Owned(HostEvent.Of(changes).Within(React, Delivery.Latest))
+            from first in RhinoHost.Observed(entered, changes.SwapIO(static _ => 1).Map(unit))
+            from next in RhinoHost.Observed(entered, changes.SwapIO(static _ => 2).Bind(_ => changes.SwapIO(static _ => 3)).Map(unit))
+            from released in listening.Release
+            select (first, next, stopped.Value))).WaitAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal((1, false, Seq<int>()), initial);
+        Assert.Equal((3, false, Seq(1)), replacement);
+        Assert.Equal(Seq(1, 3), finished);
     }
 
     // --- [NAMED_CALLBACKS]

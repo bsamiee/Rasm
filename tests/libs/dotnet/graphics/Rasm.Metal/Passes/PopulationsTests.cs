@@ -1,9 +1,6 @@
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
-using Rasm.Imaging.Color;
-using Rasm.Imaging.Color.Views;
-using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -21,7 +18,7 @@ public sealed class PopulationsTests {
         PixelExtent extent = PixelExtent.Validated(640, 360).ThrowIfFail();
         Picture dark = extent.Solid(Vector4.UnitW);
         Fin<PixelFrame> Drawn(float members)
-            => TestHost.Rendered(dark, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb),
+            => TestHost.Rendered(dark, EffectSamples.Context with { Extent = extent },
                 EffectSamples.Chain(Flakes.Default with { Clusters = Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.3f), members) })).RunSafe();
 
         Assert.True(Drawn(400f).IsSucc);

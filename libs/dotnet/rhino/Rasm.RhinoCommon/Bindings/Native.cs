@@ -12,7 +12,6 @@ namespace Rasm.RhinoCommon.Bindings;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public delegate rhino_status NativeEntry<T>(T* value) where T : unmanaged;
 public delegate rhino_status RowsEntry<TValue>(TValue* value, rhino_rows rows) where TValue : unmanaged;
 public delegate rhino_status RowBatchesEntry<TValue>(TValue* value, rhino_rows rows, rhino_rows extra) where TValue : unmanaged;
 public delegate rhino_status SessionEntry<T>(rhino_session* session, T* value) where T : unmanaged;
@@ -179,7 +178,7 @@ public static unsafe class Native {
 
     // --- [CALLS]
 
-    public static Fin<T> Value<T>(object subject, NativeEntry<T> entry, params ReadOnlySpan<object?> held) where T : unmanaged {
+    public static Fin<T> Value<T>(object subject, SentEntry<T, rhino_status> entry, params ReadOnlySpan<object?> held) where T : unmanaged {
         T value = default;
         Fin<NativeResource> session = Session.Native;
         try {
@@ -196,7 +195,7 @@ public static unsafe class Native {
         return answer.MapFail(error => index.Fold(error, static (held, at) => held.Indexed(at)));
     }
 
-    public static Fin<T> Geometry<T>(object subject, NativeEntry<nint> entry, params ReadOnlySpan<object?> held) where T : GeometryBase
+    public static Fin<T> Geometry<T>(object subject, SentEntry<nint, rhino_status> entry, params ReadOnlySpan<object?> held) where T : GeometryBase
         => Value(subject, entry, held).Bind(made => Calls.Checked<T>(AdoptedGeometry(made), subject));
 
     public static GeometryBase? AdoptedGeometry(nint address) {
@@ -207,7 +206,7 @@ public static unsafe class Native {
 
     // --- [ROWS]
 
-    public static Fin<Seq<T>> Rows<TRow, T>(object subject, Func<TRow, T> read, NativeEntry<rhino_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
+    public static Fin<Seq<T>> Rows<TRow, T>(object subject, Func<TRow, T> read, SentEntry<rhino_rows, rhino_status> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
         => Received(subject, RowReceiver.Of(subject, read), entry, held);
 
     public static Fin<(TValue Value, Seq<T> Rows)> Rows<TValue, TRow, T>(object subject, Func<TRow, T> read, RowsEntry<TValue> entry, params ReadOnlySpan<object?> held)
@@ -231,17 +230,20 @@ public static unsafe class Native {
                select (value, primary, additional);
     }
 
-    public static Fin<T> Read<TRow, T>(object subject, Func<ReadOnlySpan<TRow>, T> read, NativeEntry<rhino_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
+    public static Fin<T> Read<TRow, T>(object subject, Func<ReadOnlySpan<TRow>, T> read, SentEntry<rhino_rows, rhino_status> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
         => Received(subject, RowReceiver.Spanned(subject, read), entry, held);
 
-    public static Fin<Seq<T>> GeometryRows<T>(object subject, Func<Option<GeometryBase>, Fin<T>> read, NativeEntry<rhino_rows> entry, params ReadOnlySpan<object?> held)
+    public static Fin<T> One<TRow, T>(object subject, Func<TRow, Fin<T>> read, SentEntry<rhino_rows, rhino_status> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
+        => Read<TRow, Fin<T>>(subject, rows => rows.IsEmpty ? Fault.Of(RhinoReason.Missing, subject) : read(rows[0]), entry, held).Bind(identity);
+
+    public static Fin<Seq<T>> GeometryRows<T>(object subject, Func<Option<GeometryBase>, Fin<T>> read, SentEntry<rhino_rows, rhino_status> entry, params ReadOnlySpan<object?> held)
         => Received(subject, RowReceiver.Geometry(subject, read), entry, held);
 
     public static Fin<Seq<T>> GeometryRows<TRow, T>(
-        object subject, Func<TRow, Option<GeometryBase>, Fin<T>> read, NativeEntry<rhino_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
+        object subject, Func<TRow, Option<GeometryBase>, Fin<T>> read, SentEntry<rhino_rows, rhino_status> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
         => Received(subject, RowReceiver.Geometry(subject, read), entry, held);
 
-    private static Fin<T> Received<T>(object subject, RowReceiver<T> receiver, NativeEntry<rhino_rows> entry, ReadOnlySpan<object?> held) {
+    private static Fin<T> Received<T>(object subject, RowReceiver<T> receiver, SentEntry<rhino_rows, rhino_status> entry, ReadOnlySpan<object?> held) {
         using RowReceiver<T> rows = receiver;
         return rows.Take(Value<byte>(subject, _ => {
             rhino_rows lent = rows.Rows;
@@ -303,7 +305,7 @@ public static unsafe class RowReceiver {
     internal delegate rhino_status Delivery(void* rows, nuint count, nint* geometry);
 
     public static RowReceiver<Seq<T>> Of<TRow, T>(object subject, Func<TRow, T> read) where TRow : unmanaged
-        => Spanned<TRow, Seq<T>>(subject, rows => LanguageExt.Seq.createRange(rows).Map(read).Strict());
+        => new(subject, (rows, count, _) => LanguageExt.Seq.generate(count, index => read(((TRow*)rows)[index])).Strict());
 
     public static RowReceiver<T> Spanned<TRow, T>(object subject, Func<ReadOnlySpan<TRow>, T> read) where TRow : unmanaged
         => new(subject, (rows, count, _) => read(new ReadOnlySpan<TRow>(rows, count)));

@@ -23,11 +23,7 @@ public static class Groups {
 
     // --- [ROWS]
 
-    public static IO<Option<Group>> TryFind(RhinoDoc doc, ComponentRef<Group> address)
-        => IO.lift(() => doc.Groups).Bind(table => address.TryFind(table)).OnMainThread;
-
-    public static IO<Group> Find(RhinoDoc doc, ComponentRef<Group> address)
-        => IO.lift(() => doc.Groups).Bind(table => address.Find(table)).OnMainThread;
+    public static IO<Group> Find(RhinoDoc doc, ComponentRef<Group> address) => address.Find(doc);
 
     // --- [WRITES]
 
@@ -44,10 +40,10 @@ public static class Groups {
     public static IO<Group> Put(RhinoDoc doc, ComponentRef<Group> address, GroupSpec spec)
         => Commits.Write(doc,
             spec.Resolve(doc).Bind(members => address.Put(
-                TryFind(doc, address), held => Changed(doc, held, spec.Name, members).Map(changed => changed.IfNone(held)), _ => Added(doc, spec.Name, members))));
+                address.TryFind(doc), held => Changed(doc, held, spec.Name, members).Map(changed => changed.IfNone(held)), _ => Created(doc, members, Some(spec.Name)))));
 
     public static IO<Group> Add(RhinoDoc doc, GroupSpec spec)
-        => Commits.Write(doc, spec.Resolve(doc).Bind(members => Added(doc, spec.Name, members)));
+        => Commits.Write(doc, spec.Resolve(doc).Bind(members => Created(doc, members, Some(spec.Name))));
 
     public static IO<ComponentIdentity> Remove(RhinoDoc doc, ComponentRef<Group> address)
         => Commits.Write(doc,
@@ -61,7 +57,7 @@ public static class Groups {
 
     public static IO<Unit> Undelete(RhinoDoc doc, ComponentRef<Group> address)
         => Commits.Write(doc,
-            IO.lift(() => doc.Groups).Bind(table => address.Find(table, deleted: true))
+            address.Find(doc, deleted: true)
                 .Bind(group => {
                     int index = group.Index;
                     return EditTransaction.Created(Calls.Accepted(() => doc.Groups.Undelete(index)), _ => Dropped(doc, index));
@@ -80,27 +76,24 @@ public static class Groups {
     private static Seq<int> Indices(RhinoObject item) => Conversions.Rows(item.GetGroupList());
 
     private static IO<int> Copied(RhinoDoc doc, int source)
-        => from original in TryFind(doc, source)
-           from index in Created(doc, [])
-           from copy in Find(doc, index)
-           from text in original.Traverse(static known => UserText.Read(known)).As()
-           from written in UserText.Write(copy, text.IfNone(HashMap<EqStringOrdinalIgnoreCase, string, string>()).Map(static value => Some(value)))
-           select index;
+        => from original in new ComponentRef<Group>(source).TryFind(doc)
+           from copy in Created(doc, [])
+           from written in original.Traverse(known => UserText.Read(known).Bind(text => UserText.Write(copy, text.Map(static value => Some(value))))).As()
+           select copy.Index;
 
     public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, Func<GroupTable, int, int> act)
         => Commits.Write(doc, Find(doc, address).Bind(held => EditTransaction.Keep(doc, Members(doc.Groups, held)) >> IO.lift(() => act(doc.Groups, held.Index))));
 
-    internal static IO<int> Created(RhinoDoc doc, Seq<Guid> members, Option<string> name = default)
+    internal static IO<Group> Created(RhinoDoc doc, Seq<Guid> members, Option<string> name = default)
         => EditTransaction.Keep(doc, members) >> EditTransaction.Created(
             IO.lift(() => Conversions.Present(doc.Groups.Add(name.ValueUnsafe(), members)).ToFin(Fault.Of(name.IsSome ? RhinoReason.Taken : RhinoReason.Declined, (name, members)))),
-            index => Dropped(doc, index));
+            index => Dropped(doc, index)).Bind(index => Joined(doc, index, members));
 
-    private static IO<Group> Added(RhinoDoc doc, string name, Seq<Guid> members)
-        => from index in Created(doc, members, Some(name))
-           from added in Find(doc, index)
-           let missing = toSeq(members.Except(Members(doc.Groups, added))).Strict()
-           from joined in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, (name, missing)))
-           select added;
+    private static IO<Group> Joined(RhinoDoc doc, ComponentRef<Group> address, Seq<Guid> members)
+        => from row in Find(doc, address)
+           let missing = toSeq(members.Except(Members(doc.Groups, row))).Strict()
+           from joined in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, (row.Name, missing)))
+           select row;
 
     private static IO<Unit> Dropped(RhinoDoc doc, int index) => Calls.Accepted(() => doc.Groups.IsDeleted(index) || doc.Groups.Delete(index));
 
@@ -118,7 +111,7 @@ public static class Groups {
               from added in when(!missing.IsEmpty, EditTransaction.Keep(doc, missing) >> Calls.Accepted(() => doc.Groups.AddToGroup(index, missing))).As()
               from dropped in when(!extras.IsEmpty, ObjectEdits.Attributes(doc, new ObjectTarget.Ids(extras),
                   _ => [Step.Write<ObjectAttributes>(attributes => IO.lift(() => attributes.RemoveFromGroup(index)))], Some(ObjectModes.Ignored)).Map(unit)).As()
-              from updated in Find(doc, id)
+              from updated in Joined(doc, id, members)
               select Some(updated)
             : IO.pure(Option<Group>.None);
     }
@@ -134,7 +127,7 @@ public static class Groups {
 
     public static IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<Group, GroupSpec>> plan)
         => RowPlan.Apply(doc, plan,
-            create: spec => spec.Resolve(doc).Bind(members => Added(doc, spec.Name, members)).Map(static row => ComponentIdentity.Of(row)),
+            create: spec => spec.Resolve(doc).Bind(members => Created(doc, members, Some(spec.Name))).Map(static row => ComponentIdentity.Of(row)),
             change: (row, spec) =>
                 from live in Find(doc, row.Id)
                 from members in spec.Resolve(doc)

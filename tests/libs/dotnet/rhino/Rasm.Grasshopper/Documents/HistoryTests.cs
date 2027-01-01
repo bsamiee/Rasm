@@ -23,7 +23,7 @@ public sealed class HistoryTests {
 
     [Fact]
     public Task APropertyChangeAcrossMixedOwnersRollsBackTheFirstAssignmentAndIdentifiesTheIncompatibleObject()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in Definition.With<Subtraction>()
             let relay = new Relay { UserName = "inlet" }
             from placed in IO.lift(() => Assert.True(graph.Document.Objects.Add(relay)))
@@ -34,12 +34,12 @@ public sealed class HistoryTests {
                 Assert.Equal("inlet", relay.UserName);
                 Assert.Empty(graph.Document.Undo.CentralUndoSequence);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AnObjectAlreadyInAnotherDocumentCannotBeStolenByASecondPlacement()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from owner in RelayGraph.Of(1)
             from other in GrasshopperHost.Inert
             from failed in other.Edit(("Transfer", nameof(Relay)), DocumentEdit.Place(owner[0], PointF.Empty)).Try().Run().As()
@@ -48,7 +48,7 @@ public sealed class HistoryTests {
                 Assert.Same(owner[0], owner.Document.Objects.Find(owner[0].InstanceId));
                 Assert.Null(other.Objects.Find(owner[0].InstanceId));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
@@ -72,7 +72,7 @@ public sealed class HistoryTests {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ARefusedLastWireRollsBackTheEarlierRenameAndKeepsTheRedoBranch()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in RelayGraph.Of(Seq("source", "target").Map(static name => new Relay { UserName = name }).Strict(), (0, 1))
             from other in RelayGraph.Of(1)
             from changed in graph.Document.Edit(("Rename", "Target"), DocumentEdit.Rename(graph[1], "saved"))
@@ -84,12 +84,36 @@ public sealed class HistoryTests {
                 graph.Document.Undo.Redo();
                 Assert.Equal("saved", graph[1].UserName);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ARefusedReplacementRestoresThePreviousPreviewAndLeavesItWithdrawable()
+        => RhinoHost.RunOnMainThreadAsync(
+            from graph in RelayGraph.Of(Seq(new Relay { UserName = "ash" }))
+            from other in RelayGraph.Of(1)
+            from preview in graph.Document.ReplaceEdit(None, ("Edit", "Stock"), [DocumentEdit.Rename(graph[0], "oak")])
+            let held = Assert.Single(preview.ToSeq())
+            from refused in graph.Document.ReplaceEdit(preview, ("Edit", "Stock"),
+                [DocumentEdit.Rename(graph[0], "elm"), DocumentEdit.Connect(graph[0], other[0])]).Try().Run().As()
+            from restored in IO.lift(() => {
+                _ = Expect.FailedReason(refused, RhinoReason.Invalid);
+                Assert.Equal("oak", graph[0].UserName);
+                Assert.Same(Assert.Single(held.Node.ToSeq()), Assert.Single(graph.Document.Undo.CentralUndoSequence));
+            })
+            from withdrawn in held.Withdraw
+            from observed in IO.lift(() => {
+                Assert.True(withdrawn);
+                Assert.Equal("ash", graph[0].UserName);
+                Assert.Empty(graph.Document.Undo.CentralUndoSequence);
+                Assert.Null(graph.Document.Undo.FirstRedo);
+            })
+            select unit);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ASliderSetByAnEditMovesItsGripToItsOwnStepAndUndoPutsBothBack()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from document in GrasshopperHost.Inert
             let slider = new NumberSliderObject("height", new UiNumber(1, 2m, 0m, 10m))
             let held = fun(() => (slider.InternalNumber.Value, Assert.Single(slider.PersistentData.NonNullItems)))
@@ -100,13 +124,13 @@ public sealed class HistoryTests {
                 document.Undo.Undo();
                 Assert.Equal((2m, 2d), held());
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     // --- [RECORDS]
 
     [Fact]
     public Task ReplayingAGroupRestoresExactlyItsMembersAndTheirReverseMembership()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in RelayGraph.Of(3)
             let members = new ObjectQuery(Seq(graph[2].InstanceId, graph[0].InstanceId, graph[2].InstanceId))
             let parents = members.Related(Relationship.Groups)
@@ -122,12 +146,12 @@ public sealed class HistoryTests {
                 Assert.Equal(bay.InstanceId, Assert.Single(parents.Find(graph.Document)).InstanceId);
                 Assert.Equal([0, 2], new ObjectQuery(Seq(bay.InstanceId)).Related(Relationship.Content).Find(graph.Document).Map(member => graph.At(member.InstanceId)).Order());
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task WithdrawingAnEarlierRecordKeepsTheLaterEditUndoableAndRedoable()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from document in GrasshopperHost.Inert
             let left = new Relay { UserName = "left" }
             let right = new Relay { UserName = "right" }
@@ -153,28 +177,51 @@ public sealed class HistoryTests {
                 history.Redo();
                 Assert.Equal(("width", "height"), (left.UserName, right.UserName));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task APreviewIsReplacedAndWithdrawnApartFromAnEarlierRenameOfTheSameObject()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in RelayGraph.Of(1)
             from named in graph.Document.Edit(("Rename", "Stock"), DocumentEdit.Rename(graph[0], "ash"))
             from typed in graph.Document.ReplaceEdit(None, ("Edit", "Stock"), [DocumentEdit.Rename(graph[0], "o")])
             from replaced in graph.Document.ReplaceEdit(typed, ("Edit", "Stock"), [DocumentEdit.Rename(graph[0], "oak")])
+            from stale in graph.Document.ReplaceEdit(typed, ("Edit", "Stock"), []).Try().Run().As()
             let shown = graph[0].UserName
             from withdrawn in replaced.Traverse(static preview => preview.Withdraw).As()
             from observed in IO.lift(() => {
+                _ = Expect.FailedReason(stale, RhinoReason.Mismatched);
                 Assert.Equal(("oak", Some(value: true), "ash"), (shown, withdrawn, graph[0].UserName));
                 Assert.Equal(named.Node, Some(Assert.Single(graph.Document.Undo.CentralUndoSequence)));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ReturningToTheInitialValueRemovesThePreviewAndRestoresEverySelectedObject()
+        => RhinoHost.RunOnMainThreadAsync(
+            from graph in RelayGraph.Of(2)
+            let pair = new ObjectQuery(Seq(graph[0].InstanceId, graph[1].InstanceId))
+            from grouped in graph.Document.Edit(("Rename", "Pair"), DocumentEdit.Rename(pair, "pine"))
+            from editing in graph.Document.ReplaceEdit(None, ("Edit", "Pair"), [DocumentEdit.Rename(pair, "elm")])
+            from displayed in IO.lift(() => {
+                Assert.Equal(("elm", "elm"), (graph[0].UserName, graph[1].UserName));
+                Assert.Equal(2, Assert.Single(editing.ToSeq()).ActionCount);
+            })
+            from reset in graph.Document.ReplaceEdit(editing, ("Edit", "Pair"), [])
+            from restored in IO.lift(() => {
+                Assert.True(reset.IsNone);
+                Assert.Equal(("pine", "pine"), (graph[0].UserName, graph[1].UserName));
+                Assert.Same(Assert.Single(grouped.Node.ToSeq()), graph.Document.Undo.FirstUndo);
+                Assert.Null(graph.Document.Undo.FirstRedo);
+            })
+            select unit);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task RestoringAcrossACompoundEditKeepsEveryActionWithItsOwnerOnBothSidesOfTheCursor()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from document in GrasshopperHost.Inert
             let left = new Relay { UserName = "first" }
             let right = new Relay { UserName = "last" }
@@ -203,12 +250,12 @@ public sealed class HistoryTests {
                 Assert.True(Definition.Wired(left, right));
                 Assert.Same(connection, history.FirstUndo);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task RestoringAForeignNodeReportsThatNodeAndLeavesTheRedoBranchAvailable()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from document in GrasshopperHost.Inert
             from other in GrasshopperHost.Inert
             let relay = new Relay()
@@ -223,5 +270,5 @@ public sealed class HistoryTests {
                 document.Undo.Redo();
                 Assert.IsType<Relay>(document.Objects.Find(relay.InstanceId));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 }

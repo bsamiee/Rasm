@@ -1,6 +1,4 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Hosting;
 using Xunit;
 
@@ -8,7 +6,7 @@ namespace Taraz.Tests.Rhino.Hosting;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, CSharpCodeFixTest<MacGuardRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class MacGuardTests : RhinoRuleTest<MacGuardRule> {
     [Fact]
     public Task AnImmediateNullDoesNotProveThatAnInteractiveOpenFailed()
         => VerifyAnalyzerAsync("""
@@ -137,8 +135,8 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
 
     [Fact]
     public Task AConsoleHostOwnsItsArgumentsButCannotDockAMacView()
-        => new CSharpCodeFixTest<MacGuardRule, RhinoCodeFix> {
-            OutputKind = OutputKind.ConsoleApplication,
+        => VerifyAsync(new() {
+            TestState = { OutputKind = OutputKind.ConsoleApplication },
             TestCode = """
                 using System;
                 using Rhino.Display;
@@ -148,5 +146,5 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
                     internal static void Dock(RhinoView view) => {|TRH0103:view.Floating = false|};
                 }
                 """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
 }

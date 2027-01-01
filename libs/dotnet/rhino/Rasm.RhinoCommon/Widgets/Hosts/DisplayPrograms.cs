@@ -147,8 +147,8 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
         rhino_operation row = scalar switch {
             Scalar.Constant { Amount: var value } => new() { kind = rhino_operation_kind.constant, constant = value },
             Scalar.Read { Of: var bound, Component: var component, Kind: var kind } => new() { kind = kind, component = First(bound) + (uint)component },
-            Scalar.Pane pane => _controls.Find((pane.Owner, pane.Control)).Map(box => new rhino_operation {
-                kind = rhino_operation_kind.screen, axis = (uint)pane.Axis, constant = box.Left + box.Width * (float)pane.At.X, ordinate = box.Top + box.Height * (float)pane.At.Y,
+            Scalar.Pane pane => pane.In(_controls).Map(point => new rhino_operation {
+                kind = rhino_operation_kind.screen, axis = (uint)pane.Axis, constant = point.X, ordinate = point.Y,
             }).IfNone(new rhino_operation { kind = rhino_operation_kind.constant, constant = Point3d.Unset.X }),
             Scalar.ViewportPoint point => new() {
                 kind = rhino_operation_kind.viewport_point, axis = (uint)point.Axis, constant = (float)(point.Axis is 0 ? point.At.X : point.At.Y),

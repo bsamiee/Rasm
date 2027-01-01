@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
@@ -90,10 +88,7 @@ public sealed class ReadThenSwapTests : CSharpRuleTest<ReadThenSwapRule> {
             internal static int ConvertedInside(Atom<int> state) => state.Swap(_ => (int)state + 1);
         }
         """,
-            new DiagnosticResult("TNET0902", DiagnosticSeverity.Error).WithLocation(0).WithLocation(5),
-            new DiagnosticResult("TNET0902", DiagnosticSeverity.Error).WithLocation(1).WithLocation(6),
-            new DiagnosticResult("TNET0902", DiagnosticSeverity.Error).WithLocation(2).WithLocation(7),
-            new DiagnosticResult("TNET0902", DiagnosticSeverity.Error).WithLocation(3).WithLocation(8));
+            ErrorsAt("TNET0902", (0, 5), (1, 6), (2, 7), (3, 8)));
 
     [Fact]
     public Task OnlyTheDelegateThatPublishesTheSnapshotCanLoseAConcurrentWrite()
@@ -117,5 +112,5 @@ public sealed class ReadThenSwapTests : CSharpRuleTest<ReadThenSwapRule> {
                 }
             }
             """,
-            new DiagnosticResult("TNET0902", DiagnosticSeverity.Error).WithLocation(0).WithLocation(1));
+            ErrorsAt("TNET0902", (0, 1)));
 }

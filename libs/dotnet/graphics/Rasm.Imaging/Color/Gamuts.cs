@@ -139,7 +139,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
     // --- [CATALOG]
 
-    internal static Option<Gamut> OfInterop(string id) => Known.Find(known => known.InteropId == Some(id));
+    public static Option<Gamut> OfInterop(string id) => Known.Find(known => known.InteropId == Some(id));
 
     public string ToValue() => Key.IfNone(Configuration.Rgb.Name);
 

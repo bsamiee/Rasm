@@ -1,4 +1,3 @@
-using Taraz.CSharp;
 using Taraz.CSharp.Declarations;
 using Xunit;
 
@@ -219,7 +218,7 @@ public sealed class ForwardingPropertyTests : CSharpRuleTest<SingleReaderRule> {
 
     [Fact]
     public Task OnlyTheForwarderOwnedByThisProjectCanBeRemoved()
-        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
+        => VerifyAsync(new() {
             GlobalConfig = """
             is_global = true
             [/Shared.cs]
@@ -238,5 +237,5 @@ public sealed class ForwardingPropertyTests : CSharpRuleTest<SingleReaderRule> {
             }
             """),
             }, },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
 }

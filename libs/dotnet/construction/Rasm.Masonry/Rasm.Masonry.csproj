@@ -11,7 +11,7 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
-        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="HyperJet" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.IO.Hashing" />

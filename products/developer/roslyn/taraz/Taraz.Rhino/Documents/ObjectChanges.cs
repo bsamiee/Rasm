@@ -186,7 +186,7 @@ public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descripto
 
         IEnumerable<Diagnostic> LostChanges(IOperation edit, OperationAnalysisContext analysis)
             => Target(edit) is ( { } owner, { } member, var assigned) && (IsOneOf(member, sdk.ObjectStates) || symbols.HoldsState(owner.Type))
-                && host.Flow(edit, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis) is var flow
                 && (IsSame(owner.Type, symbols.Texture) ? LostTexture(edit, owner, flow) : LostState(edit, owner, member, assigned, flow, analysis.CancellationToken))
                     is (var changed, var commit)
                 ? [Diagnostic.Create(Descriptors.UncommittedChange, edit.Syntax.GetLocation(), DisplayName(member), changed.Syntax, DisplayName(commit))]

@@ -21,7 +21,7 @@ const FIXTURE = {
 };
 
 const it = test.extend('releaseBuild', { scope: 'file' }, async ({ fileWorkspace, frameworks }) => {
-    const { stdout } = await fileWorkspace.write({ ...FIXTURE, 'Directory.Build.props': frameworks }).run('dotnet', ['msbuild', PROJECT, '-restore', '-target:Build', '-p:Configuration=Release', '-getProperty:ToolTargetFramework']);
+    const { stdout } = await fileWorkspace.write({ ...FIXTURE, ...frameworks }).run('dotnet', ['msbuild', PROJECT, '-restore', '-target:Build', '-p:Configuration=Release', '-getProperty:ToolTargetFramework']);
     const graph = await fileWorkspace.graph(plugin);
     return { framework: stdout.trim(), run: (...options: readonly string[]) => fileWorkspace.execute(testExecutor, { graph, ...RELEASE_TEST }, { seed: 1, __unparsed__: [...options, '--', '--filter-method', '*OnlyInTool'] }) };
 });

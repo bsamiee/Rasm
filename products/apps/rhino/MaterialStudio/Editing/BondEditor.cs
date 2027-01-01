@@ -24,6 +24,7 @@ using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -31,7 +32,7 @@ namespace MaterialStudio.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<material_units> Units) {
+internal sealed class UnitLayout {
     private const double Smallest = 0.004;
     private const float Lengths = 4f;
     private const float Weight = 1f / 96f;
@@ -42,7 +43,20 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
     internal static Func<MaterialDesign, Seq<UnitLayout>> Of { get; } = memo<MaterialDesign, Seq<UnitLayout>>(static design =>
         design.Controls<material_units>().Map(units => new UnitLayout(design, units)).Filter(static layout => layout.Numbers is ( > 0d, > 0d, _, _)).Strict());
 
-    private readonly MaterialControl<material_bond> _bond = Units.Control(static (ref units) => ref units.bond);
+    private readonly MaterialControl<material_bond> _bond;
+    internal MaterialDesign Design { get; }
+    internal MaterialControl<material_units> Units { get; }
+    internal (double Length, double Height, double Beside, double Above) Numbers { get; }
+    internal double Breadth { get; }
+    internal double Area => (Numbers.Length + Numbers.Beside) * (Numbers.Height + Numbers.Above);
+
+    private UnitLayout(MaterialDesign design, MaterialControl<material_units> units) {
+        (Design, Units, _bond) = (design, units, units.Control(static (ref held) => ref held.bond));
+        Numbers = (Read(Length), Read(Height), Read(Beside), Read(Above));
+        Breadth = units.Read(design).Map(static held => (double)held.breadth).Filter(static depth => depth > 0d).IfNone((Numbers.Length - Numbers.Beside) / 2d);
+
+        double Read(Field<MaterialDesign, double> member) => member.Member.Read(design).IfNone(0d);
+    }
 
     internal bool IsTurned => Units.Read(Design).Exists(static units => units.angle is not 0f);
     private Option<material_division> Outer => _bond.Rows(static (ref bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row);
@@ -108,14 +122,6 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
         }
     }
 
-    internal (double Length, double Height, double Beside, double Above) Numbers {
-        get {
-            return (Read(Length), Read(Height), Read(Beside), Read(Above));
-
-            double Read(Field<MaterialDesign, double> member) => member.Member.Read(Design).IfNone(0d);
-        }
-    }
-
     private Field<MaterialDesign, double> Jointed(string name, Option<int> row, MaterialMember<material_units, float> gap)
         => Sized(name, 0d, row.Map(entry => _bond.Rows(static (ref bond) => ref bond.joints).Row<material_joint_width>(entry).Control(static (ref joint) => ref joint.width))
             .Filter(own => own.Read(Design).Exists(static width => width > 0f)).IfNone(() => Units.Control(gap)));
@@ -140,8 +146,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 
     internal float Proportion(material_bond_drawing drawing) {
         (double length, double height, double beside, double above) = Numbers;
-        double breadth = Units.Read(Design).Map(static held => (double)held.breadth).Filter(static depth => depth > 0d).IfNone((length - beside) / 2d);
-        Vector3 unit = new((float)length, (float)height, (float)breadth);
+        Vector3 unit = new((float)length, (float)height, (float)Breadth);
         return (Vector3.Dot(drawing.across, unit) + (float)beside) / (Vector3.Dot(drawing.rise, unit) + (float)above);
     }
 
@@ -149,14 +154,13 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 
     internal Field<MaterialDesign, MaterialPreset> Pattern {
         get {
-            (double Length, double Height, double Beside, double Above) numbers = Numbers;
             Field<MaterialDesign, MaterialPreset> preset = _bond.Preset;
             Seq<MaterialPreset> bonds = toSeq(_bond.Presets.OrderBy(Interlocks)).Strict();
             return (preset with {
                 Member = preset.Member with { Domain = _ => new Domain<MaterialPreset>.Offered(bonds) },
                 Name = "Pattern",
                 Face = (design, bond) => (preset.Face(design, bond) with { Section = Interlocks(bond) ? "Patterns" : "Bonds" })
-                    .Styled(picture: Some<ItemPicture>(new ItemPicture.Live((bond.Name, numbers), size => Drawn(bond, size)))),
+                    .Styled(picture: Some<ItemPicture>(new ItemPicture.Live((bond.Name, Numbers, Breadth), size => Drawn(bond, size)))),
                 Help = "Each is drawn at the size and joints of this material. Rest on one to see it on the wall. A new bond lets go of kept bricks.",
             }).Styled(arrangement: Some<Arrangement>(MaterialGallery.Tiles));
         }
@@ -173,7 +177,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
             from laid in IO.lift(() => plain.Edit(layout._bond.Set(bond)))
             from read in MaterialPieces.Of(laid, new LayoutRequest(new LayoutFace(new(-unit, -unit, 0f), new((Lengths + 1f) * unit, size.Height / scale + unit, 0f))))
             from surface in Scopes.Acquired(Calls.Of(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height))))
-            from outlines in Scopes.Acquired(Calls.Of(() => SKPath.ParseSvgPathData(read.Drawing().Transformed(new(scale, 0f, 0f, -scale, 0f, size.Height)).To())))
+            from outlines in use(() => read.Drawing().Transformed(new(scale, 0f, 0f, -scale, 0f, size.Height)).Drawn())
             from pen in use(() => new SKPaint { Color = s_ink, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = Weight * size.Width })
             from stroked in IO.lift(() => surface.Canvas.DrawPath(outlines, pen))
             from image in Calls.Of(() => surface.Snapshot())
@@ -200,7 +204,7 @@ internal static class BondEditor {
     private const double Darkest = 0.3;
     private const double Lightest = 0.9;
 
-    private static readonly StateScope<StudioState, MaterialDesign> s_bonded = new(static state => state.Finish.Map(static finish => finish.Design)) {
+    private static readonly StateScope<StudioState, MaterialDesign> s_bonded = StudioState.Designed with {
         Write = Some<Func<StudioState, MaterialDesign, Fin<StudioState>>>(static (state, design) => StudioState.Designed.Written(state, design)
             .Map(next => state.IsDraft ? next : next.With(static (_, own) => own with { Units = [] }, everywhere: true))),
     };
@@ -209,15 +213,14 @@ internal static class BondEditor {
 
     // --- [REPEAT]
 
-    internal static IO<StudioState> Closed(StudioState before, StudioState after)
-        => (from prior in before.Finish
-            from finish in after.Finish
-            where prior.Design != finish.Design && prior.Width.Equals(finish.Width) && before.Identity == after.Identity
-            from old in UnitLayout.Of(prior.Design).Last
-            from current in UnitLayout.Of(finish.Design).Find(layout => layout.Units.Property.Key == old.Units.Property.Key)
-            where !old.Numbers.Equals(current.Numbers)
-            select Closed(after.Document, finish, (old.Numbers.Height, old.Numbers.Above).Equals((current.Numbers.Height, current.Numbers.Above))))
-            .Map(read => read.Map(held => after.With(held))).IfNone(() => IO.pure(after));
+    internal static Option<IO<MaterialFinish>> Closed(StudioState before, StudioState after)
+        => from prior in before.Finish
+           from finish in after.Finish
+           where prior.Design != finish.Design && prior.Width.Equals(finish.Width) && before.Bench.Subject == after.Bench.Subject
+           from old in UnitLayout.Of(prior.Design).Last
+           from current in UnitLayout.Of(finish.Design).Find(layout => layout.Units.Property.Key == old.Units.Property.Key)
+           where !old.Numbers.Equals(current.Numbers)
+           select Closed(after.Document, finish, (old.Numbers.Height, old.Numbers.Above).Equals((current.Numbers.Height, current.Numbers.Above)));
 
     private static IO<MaterialFinish> Closed(Rhino.RhinoDoc document, MaterialFinish finish, bool across)
         => (from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))

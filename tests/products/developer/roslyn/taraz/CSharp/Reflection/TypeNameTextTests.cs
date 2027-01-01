@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-using Taraz.CSharp;
 using Taraz.CSharp.Reflection;
 using Xunit;
 
@@ -180,7 +178,7 @@ public sealed class TypeNameTextTests : CSharpRuleTest<TypeNameTextRule> {
 
     [Fact]
     public Task ReportsATypeNameStoredInItsOwnProjectButNotInARecordOfAReferencedOne()
-        => new CSharpCodeFixTest<TypeNameTextRule, CSharpCodeFix> {
+        => VerifyAsync(new() {
             TestCode = """
         using Vendor;
 
@@ -191,26 +189,17 @@ public sealed class TypeNameTextTests : CSharpRuleTest<TypeNameTextRule> {
             internal static Label Shown<T>() => new({|TNET0702:typeof(T).Name|});
         }
         """,
-            TestState = {
-                AdditionalProjects = {
-                    ["Dependency"] = {
-                        DocumentationMode = DocumentationMode.Parse,
-                        Sources = { """
+            Dependency = """
         namespace Vendor;
 
         public sealed record Key(string Name);
-        """ },
-                    },
-                },
-                AdditionalProjectReferences = { "Dependency" },
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """,
+        });
 
     [Fact]
     public Task TheOverloadChosenAcrossFilesDeterminesWhetherTheTypeNameIsStored()
-        => new CSharpCodeFixTest<TypeNameTextRule, CSharpCodeFix> {
-            TestState = { Sources = {
-                ("/Models.cs", """
+        => VerifyFilesAsync([
+            ("/Models.cs", """
             using System;
 
             internal sealed partial record Entry(Guid Key, string Text);
@@ -223,7 +212,7 @@ public sealed class TypeNameTextTests : CSharpRuleTest<TypeNameTextRule> {
                 }
             }
             """),
-                ("/Calls.cs", """
+            ("/Calls.cs", """
             using System;
 
             internal static partial class Flow {
@@ -231,9 +220,6 @@ public sealed class TypeNameTextTests : CSharpRuleTest<TypeNameTextRule> {
                 internal static Entry Printed(Type type, Guid key) => Build(key, type.Name);
             }
             """),
-            }, },
-            ExpectedDiagnostics = {
-                Diagnostic("TNET0702").WithLocation(0).WithArguments("type.Name", "Entry"),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        ],
+        Diagnostic("TNET0702").WithLocation(0).WithArguments("type.Name", "Entry"));
 }

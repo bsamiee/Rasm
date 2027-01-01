@@ -1,13 +1,12 @@
 using BenchmarkDotNet.Attributes;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
-using Grasshopper2.Doc;
-using Grasshopper2.Parameters;
 using Rasm.Benchmarking;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Benchmarks.Components;
 
@@ -29,85 +28,43 @@ internal sealed class KeptRail : IDefined<ObjectDefinition> {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Components")]
-public class KeptIterationsBenchmarks {
-    private sealed record Edit(IO<SolutionReport> Solve, ImmutableArray<double> Moments);
-    private sealed record EditCase(ModularComponent Component, Edit Primary, Edit Alternate);
-
+public class KeptIterationsBenchmarks : ComponentBenchmark {
     private const double Tolerance = 1e-9;
-
-    private RhinoBenchHost.Scope? _scope;
-    private EditCase? _case;
-    private (Edit Edit, SolutionReport Report)? _last;
 
     [Params(40, 160, 640, 2_560)]
     public int Panels { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
-    [GlobalSetup]
-    public void Prepare() {
-        _last = null;
-        (_case, _scope) = RhinoBenchHost.OpenSession(
-            GrasshopperHost.Loaded >> GrasshopperHost.Inert.Bind(document => IO.lift(() => Configured(document)).OnMainThread),
-            (fixture, token) => _ = RhinoBenchHost.Run(
-                from primary in fixture.Primary.Solve
-                from checkedPrimary in Validated(fixture.Component, fixture.Primary, primary)
-                from alternate in fixture.Alternate.Solve
-                from checkedAlternate in Validated(fixture.Component, fixture.Alternate, alternate)
-                select unit, token),
-            Cancellation);
-    }
-
     [Benchmark]
-    public SolutionReport EditOne() {
-        EditCase fixture = DigestValidator.Required(_case);
-        Edit edit = ReferenceEquals(_last?.Edit, fixture.Primary) ? fixture.Alternate : fixture.Primary;
-        SolutionReport report = DigestValidator.Required(_scope).Run(edit.Solve);
-        _last = (edit, report);
-        return report;
-    }
+    public SolutionReport EditOne() => Next();
 
-    private EditCase Configured(Document document) {
+    private protected override IO<Fixture> Configured() {
         Random random = new(733);
         ImmutableArray<(double Span, double Load)> panels = [.. Enumerable.Range(0, Panels).Select(_ =>
             (double.Lerp(3d, 12d, random.NextDouble()), double.Lerp(5d, 40d, random.NextDouble())))];
-        ModularComponent component = Hosting.Create<KeptRail, ModularComponent>().ThrowIfFail();
-        DigestValidator.Require("Grasshopper accepted the benchmark component", document.Objects.Add(component));
-        IO<SolutionReport> solve = DocumentSolutions.Solve(document, SolutionMode.Headless);
-
-        Edit WithPanels(ImmutableArray<(double Span, double Load)> rows) {
-            Tree<Curve> rails = Garden.TreeFromList(rows.Select(static Curve (row) => new LineCurve(Point3d.Origin, new Point3d(row.Span, 0d, 0d))));
-            Tree<double> loads = Garden.TreeFromList(rows.Select(static row => row.Load));
-            return new(IO.lift(() => {
-                Seq<(int Index, ITree Tree)>((0, rails), (1, loads)).Iter(input => {
-                    IParameter parameter = component.Parameters.Input(input.Index);
-                    parameter.PersistentDataWeak = input.Tree;
-                    parameter.Expire();
-                });
-                component.Expire();
-            }).OnMainThread >> solve, [.. rows.Select(static row => row.Load * row.Span * row.Span * 0.125d)]);
-        }
-
         int edited = Panels / 2;
-        return new(component, WithPanels(panels), WithPanels(panels.SetItem(edited, panels[edited] with { Load = panels[edited].Load * 1.5d })));
+        IO<Seq<Curve>> rails = toSeq(panels).MapM(static row => use(Curve () => new LineCurve(Point3d.Origin, new Point3d(row.Span, 0d, 0d))));
+        return from primary in rails
+               from alternate in rails
+               let component = Hosting.Create<KeptRail, ModularComponent>().ThrowIfFail()
+               from fixture in Registered(component, solve => {
+                   Edit WithPanels(Seq<Curve> curves, ImmutableArray<(double Span, double Load)> rows) {
+                       ImmutableArray<double> expected = [.. rows.Select(static row => row.Load * row.Span * row.Span * 0.125d)];
+                       Tree<double> loads = Garden.TreeFromList(rows.Select(static row => row.Load));
+                       return Changed(component, solve, token => Results(component, loads.Paths, expected, token),
+                           (component.Parameters.Input(0), Garden.TreeFromList(curves)), (component.Parameters.Input(1), loads));
+                   }
+
+                   return (WithPanels(primary, panels), WithPanels(alternate, panels.SetItem(edited, panels[edited] with { Load = panels[edited].Load * 1.5d })));
+               })
+               select fixture;
     }
 
-    private static IO<Unit> Validated(ModularComponent component, Edit edit, SolutionReport report)
-        => IO.lift(environment => report.Valid().Bind(solution => {
-            DigestValidator.Require("Component output belongs to the reported solution", DigestValidator.Required(component.State.Data).Id == solution.Id);
-            return component.Parameters.Output(0).Solved<double>(environment.Token).Map(tree => {
-                double[] moments = [.. tree.NonNullItems];
-                DigestValidator.Require("Every panel answered with the moment of its own span and load", moments.Length == edit.Moments.Length
-                    && moments.Zip(edit.Moments).All(static pair => double.Abs(pair.First - pair.Second) <= Tolerance * pair.Second));
-                return unit;
-            });
-        })).OnMainThread;
-
-    [GlobalCleanup]
-    public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope,
-            from last in IO.lift(() => _last ?? throw new InvalidOperationException("Grasshopper produced no measured solution."))
-            from verified in Validated(DigestValidator.Required(_case).Component, last.Edit, last.Report)
-            select unit);
+    private static Fin<Unit> Results(ModularComponent component, Paths paths, ImmutableArray<double> expected, CancellationToken cancellationToken)
+        => component.Parameters.Output(0).Solved<double>(cancellationToken).Map(tree => {
+            double[] moments = [.. tree.NonNullItems];
+            DigestValidator.Require("Every panel answered with the moment of its own span and load", tree.Paths == paths
+                && tree.LeafCount == expected.Length && moments.Length == expected.Length
+                && moments.Zip(expected).All(static pair => double.Abs(pair.First - pair.Second) <= Tolerance * pair.Second));
+            return unit;
+        });
 }

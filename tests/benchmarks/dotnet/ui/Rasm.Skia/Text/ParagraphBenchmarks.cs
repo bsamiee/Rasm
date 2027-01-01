@@ -1,6 +1,7 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Skia.Benchmarks.Sessions;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -17,14 +18,12 @@ public enum ParagraphMode {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory(nameof(Typography))]
-public class ParagraphBenchmarks : IDisposable {
+public class ParagraphBenchmarks : MountedPanel {
     private const float ColumnWidth = 240f;
+    private const float ExpandedWidth = ColumnWidth + 1f;
 
-    private MountedPanel? _panel;
     private TextLayout? _layout;
     private float _width = ColumnWidth;
-    private int _codePoints;
-    private ulong _expected;
 
     [Params(24, 96, 384)]
     public int Words { get; init; }
@@ -35,74 +34,58 @@ public class ParagraphBenchmarks : IDisposable {
     [ParamsAllValues]
     public ParagraphMode Mode { get; init; }
 
-    [GlobalSetup]
-    public void Prepare() {
-        try {
-            MountedPanel panel = MountedPanel.Open(Script, MountedPanel.Viewport);
-            _panel = panel;
-            string text = MountedPanel.Prose(Script, Words, seed: 0);
-            _codePoints = text.EnumerateRunes().Count();
-            View.Text view = new(text) {
-                MaxLines = Mode switch {
-                    ParagraphMode.Wrap => None,
-                    ParagraphMode.Elide => Some(1),
-                },
-            };
-            Cascade cascade = Cascade.Root(panel.SolvedTheme, panel.SolvedTheme.Over(Tier.Panel, None), Tier.Panel).Entered(view);
-            (_layout, _) = Typesetting.Composed(panel.Fonts, cascade, view, None, panel.SolvedTheme.Host.Format.Culture);
-            TextLayout set = Flowed(ColumnWidth);
-            bool fitted = set.Lines.ForAll(static line => line.Width is > 0f and <= ColumnWidth + 0.5f);
+    private protected override TextScript Language => Script;
+
+    private protected override Action Begin(Mount mount) {
+        SolvedTheme theme = mount.Theme;
+        string text = Prose(Words, seed: 0);
+        View.Text view = new(text) {
+            MaxLines = Mode switch {
+                ParagraphMode.Wrap => None,
+                ParagraphMode.Elide => Some(1),
+            },
+        };
+        Cascade cascade = Cascade.Root(theme, theme.Over(Tier.Panel, None), Tier.Panel).Entered(view);
+        (_layout, _) = Typesetting.Composed(theme.Host.Fonts, cascade, view, None, theme.Host.Format.Culture);
+        (ulong, ulong) expected = (Digest(ExpandedWidth), Digest(ColumnWidth));
+        return () => DigestValidator.RequireEqual(nameof(Flow), expected, (Digest(ExpandedWidth), Digest(ColumnWidth)));
+
+        ulong Digest(float width) {
+            TextLayout set = Flowed(width);
+            DigestValidator.RequireEqual(nameof(Flow), width, set.Width);
+            DigestValidator.RequireEqual(nameof(Flow), text, set.Text);
+            bool fitted = set.Lines.ForAll(line => line.Width > 0f && line.Width <= width + 0.5f);
             bool shaped = Mode switch {
                 ParagraphMode.Wrap => !set.Truncated
                     && set.Lines.Count > 1
-                    && set.Lines.Last.Exists(line => line.Range.End == _codePoints)
-                    && set.Lines.Zip(set.Lines.Tail).ForAll(static pair => pair.Second.Top > pair.First.Top),
+                    && set.Lines.Head.Exists(static line => line.Range.Start is 0)
+                    && set.Lines.Last.Exists(line => line.Range.End == text.Length)
+                    && set.Lines.Zip(set.Lines.Tail).ForAll(static pair => pair.Second.Top > pair.First.Top && pair.First.Range.End == pair.Second.Range.Start)
+                    && !set.Glyphs.IsEmpty && set.Glyphs.ForAll(static held => held.Run.Source.IsSome),
                 ParagraphMode.Elide => set.Truncated
                     && set.Lines.Count is 1
-                    && set.Boxes.Sum(static box => box.Range.End - box.Range.Start) < _codePoints,
+                    && set.Glyphs.Exists(static held => held.Run.Source.IsNone)
+                    && !set.Boxes.IsEmpty
+                    && set.Boxes.Sum(static box => box.Range.End - box.Range.Start) < text.Length,
             };
             DigestValidator.Require(nameof(Flow), fitted && shaped);
-            _expected = LayoutDigest(set);
-        } catch {
-            Dispose();
-            throw;
+            return DigestValidator.HashSpan([
+                set.Truncated ? 1 : 0,
+                .. set.Lines.Bind(static line => Seq(
+                    line.Range.End,
+                    BitConverter.SingleToInt32Bits(line.Top),
+                    BitConverter.SingleToInt32Bits(line.Width),
+                    BitConverter.SingleToInt32Bits(line.Height))),
+                .. set.Glyphs.Bind(static held => Seq(
+                    BitConverter.SingleToInt32Bits(held.Origin.X),
+                    BitConverter.SingleToInt32Bits(held.Run.Width),
+                    held.Run.Glyphs.Length)),
+            ]);
         }
     }
 
     [Benchmark]
-    public object Flow() => Flowed(_width = _width > ColumnWidth ? ColumnWidth : ColumnWidth + 1f);
+    public object Flow() => Flowed(_width = _width > ColumnWidth ? ColumnWidth : ExpandedWidth);
 
     private TextLayout Flowed(float width) => DigestValidator.Required(_layout).At(width);
-
-    private static ulong LayoutDigest(TextLayout set)
-        => DigestValidator.HashSpan([
-            set.Truncated ? 1 : 0,
-            .. set.Lines.Bind(static line => Seq(
-                line.Range.End,
-                BitConverter.SingleToInt32Bits(line.Top),
-                BitConverter.SingleToInt32Bits(line.Width),
-                BitConverter.SingleToInt32Bits(line.Height))),
-            .. set.Glyphs.Bind(static held => Seq(
-                BitConverter.SingleToInt32Bits(held.Origin.X),
-                BitConverter.SingleToInt32Bits(held.Run.Width),
-                held.Run.Glyphs.Length)),
-        ]);
-
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Flow), _expected, LayoutDigest(Flowed(ColumnWidth)));
-        } finally {
-            Dispose();
-        }
-    }
-
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        using MountedPanel? panel = disposing ? Interlocked.Exchange(ref _panel, value: null) : null;
-    }
 }

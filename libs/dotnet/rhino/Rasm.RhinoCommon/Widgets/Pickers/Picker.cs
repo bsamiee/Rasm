@@ -25,7 +25,7 @@ public static class Picker {
     public static Field<TState, T> Of<TState, T>(
         Expression<Func<TState, T>> member, Func<Bound<T>, RhinoDoc, IO<T>> pick, Func<T, string>? named = null) where TState : notnull where T : notnull
         => Row.Of(member).Drawn(bound => new PickerField<T>(bound, _ => new DocumentSource.Modeless()
-            .Use(doc => (StockDialog.Attended >> pick(bound, doc)).OnMainThread)
+            .Use(doc => (RhinoProcess.Interactive >> pick(bound, doc)).OnMainThread)
             .Map(static chosen => Some(chosen))
             | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<T>.None))) with {
             Face = named is null ? Item.Of : held => new Item<T>(named(held)),
@@ -57,7 +57,7 @@ public static class Picker {
                     int index => new ComponentRef<Layer>(index),
                     string path => new ComponentRef<Layer>(path),
                 }))
-                from layer in chosen.Layer.Find(doc.Layers)
+                from layer in Layers.Table.Find(doc, chosen.Layer)
                 select Named<T>(layer, layer.FullPath),
             ModelComponentType.LinePattern =>
                 from chosen in StockDialog.Linetype(value.Name, doc, value.Value.Bind(static picked => picked.Value switch {

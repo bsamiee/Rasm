@@ -83,8 +83,10 @@ internal static class StandardStyles {
             new(new(0.43d, -0.37d, 0.82d), Rgb(0x4f8c9e)) { Specular = Rgb(0xb2ebff), Intensity = 0.57d },
         ];
         ViewportLines drafting = Linework(ink, fineInk, fineInk);
+        ViewportLineStyle authored = new() { Visible = true, ColorSource = ViewportLineSource.Object, WidthSource = ViewportLineSource.Object };
+        ViewportLineStyle fine = ViewportLineStyle.Of(fineInk, 1f);
         VisualStyle solar = Shaded("Sun Shadows", Rgb(0xf3f5fb), SurfaceColor(Rgb(0xfffaf0)),
-            Curves(Some((solarInk, 1))),
+            Curves(ViewportLineStyle.Of(solarInk, 1f)),
             Shadows(75, quality: 1, blur: 1d, color: Some(solarInk)), ShadowGround(visible: true),
             Lighting(DisplayPipelineAttributes.LightingSchema.SceneLighting, ambient: Some(Rgb(0x8199cb)), lightColors: Some(value: false))) with {
             LinkAmbient = true,
@@ -95,7 +97,7 @@ internal static class StandardStyles {
                 Creases = ViewportLineStyle.Of(Rgb(0x2b3038), 1f),
                 Intersections = ViewportLineStyle.Of(Rgb(0x2b3038), 1f),
             })
-            : Edges(Rgb(0x2b3038), width: 1, meshEdges: false);
+            : Edges(Rgb(0x2b3038), meshEdges: false);
         ViewportPainting watercolor = new() {
             Enabled = true, Medium = PaintingMedium.Watercolor, Details = true, Outlines = true, Coloring = true, Paint = true,
             WatercolorSkyTop = Rgb(0xdce8f2), WatercolorSkyBottom = Rgb(0xf7f3ec), WatercolorPigment = 0.9f, WatercolorWashSteps = 0.75f, WatercolorBleed = 1.1f,
@@ -138,17 +140,17 @@ internal static class StandardStyles {
                 Shadows(new() { Intensity = 100, SkylightQuality = 2, SoftEdgeQuality = 4, Blur = 0d, Color = risoBlue }),
                 ShadowGround(visible: false),
                 s_flatGamma,
-                new ViewportStyle { Lines = new() { Curves = ObjectLine(risoBlue) } },
-                Section(Some((risoBlue, 2)), Some(risoBlue)),
+                Curves(ObjectLine(risoBlue)),
+                Section(risoBlue, risoBlue),
                 s_honorOrder) with { LinkAmbient = true },
             Mode("Blueprint", DisplayModeDescription.TechId,
                 Background(Rgb(0x0f263b), Some(Rgb(0x183854))),
-                TechnicalDrawing(Some(Rgb(0x15324b)),
+                TechnicalDrawing(Rgb(0x15324b),
                     Linework(blueprintInk, Rgb(0xb5d7e8), blueprintDetail) with {
                         Creases = ViewportLineStyle.Of(Rgb(0x7eb0cc), 1f), HiddenLines = ViewportLineStyle.Of(Rgb(0x3d6885), 1f),
                     }),
-                new ViewportStyle { Lines = new() { Curves = ObjectLine(Rgb(0xcfe9f5)) } },
-                Section(Some((blueprintInk, 2)), Some(Rgb(0x2d516e))),
+                Curves(ObjectLine(Rgb(0xcfe9f5))),
+                Section(blueprintInk, Rgb(0x2d516e)),
                 s_flatGamma,
                 s_ghostedContext,
                 s_honorOrder),
@@ -162,7 +164,7 @@ internal static class StandardStyles {
                 Shadows(new() { Intensity = 100, SkylightQuality = 4, SoftEdgeQuality = 0, Blur = 2d, Bias = 15d, TransparencyTolerance = 90, ShadowMapSize = 8192, Color = Color.Black }),
                 ShadowGround(visible: false),
                 Edges(blushInk, meshEdges: false),
-                new ViewportStyle { Lines = new() { Curves = ObjectLine(blushInk) } },
+                Curves(ObjectLine(blushInk)),
                 s_flatGamma),
             Mode("Watercolor Wash", DisplayModeDescription.RenderedId,
                 Background(Rgb(0xf7f3ec)),
@@ -181,22 +183,21 @@ internal static class StandardStyles {
                 new ViewportFace { Diffuse = Rgb(0xfbf3df), ShineIntensity = Some(0) },
                 Rgb(0xd9d7ce), Some(paper),
                 Shadows(47, quality: 10, blur: 10d, color: Some(Rgb(0x555758))), ShadowGround(visible: true)),
-            Shaded("Layer Diagram", paper, Curves(), Edges(ink), ObjectColors(), unlit, s_honorOrder),
+            Shaded("Layer Diagram", paper, Curves(authored), Edges(ink), ObjectColors(), unlit, s_honorOrder),
             Shaded("Section Poché", paper, SurfaceColor(Rgb(0xeee8dc)),
                 Edges(fineInk, meshEdges: false),
                 Section(fill: Some(ink)),
                 Shadows(18, quality: 6, blur: 5d), s_honorOrder),
             solar,
-            PaperDrawing("Construction Axon", DisplayModeDescription.TechId, coolPaper, Some(coolPaper),
-                drafting with { HiddenLines = ViewportLineStyle.Of(Rgb(0xa5bac4), 1f) }, Some((marine, 1))).Styled(s_honorOrder),
+            PaperDrawing("Construction Axon", DisplayModeDescription.TechId, coolPaper,
+                drafting with { HiddenLines = ViewportLineStyle.Of(Rgb(0xa5bac4), 1f) }, ViewportLineStyle.Of(marine, 1f)),
             Mode("Ink Elevation", DisplayModeDescription.PenId, Background(paper),
-                Section(Some((ink, 2))), s_honorOrder)
-                .Styled(TechnicalDrawing(paper, drafting, Some((fineInk, 1)))),
+                Section(ink), s_honorOrder)
+                .Styled(TechnicalDrawing(paper, drafting, fine)),
             Mode("Etched Plate", DisplayModeDescription.MonochromeId, [Background(paper), .. shadowless])
-                .Styled(TechnicalDrawing(Rgb(0xefe4d0), drafting, Some((fineInk, 1)),
-                    DisplayPipelineAttributes.LightingSchema.DefaultLighting)
+                .Styled(TechnicalDrawing(Rgb(0xefe4d0), drafting, fine, DisplayPipelineAttributes.LightingSchema.DefaultLighting)
                     + new ViewportStyle { Shading = new() { ParallelLinePixels = 1, ParallelLineSeparation = 5, ParallelLineRotation = 23 } }),
-            PaperDrawing("Contour Drawing", DisplayModeDescription.PenId, paper, Some(paper), new() { Silhouettes = ViewportLineStyle.Of(ink, 3f) }).Styled(s_honorOrder),
+            PaperDrawing("Contour Drawing", DisplayModeDescription.PenId, paper, new() { Silhouettes = ViewportLineStyle.Of(ink, 3f) }),
             Mode("Shaded Ink", DisplayModeDescription.MonochromeId,
                 Background(Rgb(0xe7e9e6), Some(Rgb(0xc2c8c7))),
                 Shadows(50, quality: 4, blur: 3d, color: Some(ink)), ShadowGround(visible: true))
@@ -207,10 +208,10 @@ internal static class StandardStyles {
                 Background(Rgb(0xf7faf9)),
                 Face(new ViewportFace { Diffuse = Rgb(0xaebfc2), Transparency = 0.78d }),
                 s_honorOrder + s_transparent,
-                Curves(), unlit),
+                Curves(authored), unlit),
             Mode("Structure Through Cladding", DisplayModeDescription.XRayId, Background(coolPaper),
                 Face(new ViewportFace { Diffuse = Rgb(0xc0d4d8), Transparency = 0.64d }),
-                Edges(marine), Curves(Some((marine, 2))),
+                Edges(marine), Curves(ViewportLineStyle.Of(marine, 2f)),
                 new ViewportStyle { Shading = new() { Xray = true, Transparent = true } }),
             Mode("Ghosted Assembly", DisplayModeDescription.GhostedId,
                 Background(Rgb(0xe4eaed), Some(Rgb(0xb4c3ce))),
@@ -246,14 +247,14 @@ internal static class StandardStyles {
                 Background(Rgb(0xeaf0ee), Some(Rgb(0xc7d5d2))),
                 SurfaceColor(Rgb(0xeeeee3)),
                 Edges(Rgb(0x797e71), meshEdges: false),
-                Section(Some((marine, 2))),
+                Section(marine),
                 Shadows(27, quality: 7, blur: 6d), ShadowGround(visible: true), s_honorOrder),
             Shaded("Backface Review", coolPaper, SurfaceColor(Rgb(0xc0cdd0)), Edges(fineInk),
                 new ViewportStyle { Back = new() { Color = Rgb(0xbe4f47) } }),
             Shaded("Mesh Survey", coolPaper,
                 new ViewportStyle { Shading = new() { VertexColors = true } },
                 Edges(new ViewportLines {
-                    MeshEdges = ViewportLineStyle.Of(fineInk, 1f),
+                    MeshEdges = fine,
                     MeshWires = ViewportLineStyle.Of(topologyInk, 1f),
                     NakedMeshEdges = ViewportLineStyle.Of(Rgb(0x327381), 2f),
                     NonmanifoldMeshEdges = ViewportLineStyle.Of(defectInk, 3f),
@@ -269,15 +270,14 @@ internal static class StandardStyles {
                     SubDBoundaries = ViewportLineStyle.Of(ink, 2f),
                     NonmanifoldSubDEdges = ViewportLineStyle.Of(defectInk, 3f),
                 })),
-            PaperDrawing("Assembly Ink", DisplayModeDescription.MonochromeId, paper, Some(paper),
-                drafting.Each(static line => line with { Pixels = 1f }), authoredCurves: true).Styled(s_honorOrder),
-            (solar with { Name = "Daylight Section", LinkAmbient = true }).Styled(
+            PaperDrawing("Assembly Ink", DisplayModeDescription.MonochromeId, paper, drafting.Each(static line => line with { Pixels = 1f }), authored),
+            (solar with { Name = "Daylight Section" }).Styled(
                 SectionStyles(fills: false) + Shadows(new() { IgnoreClippingPlanes = true }) + s_honorOrder),
             ShadedStudy("Charcoal Relief", DisplayModeDescription.AmbientOcclusionId,
                 new ViewportFace { Diffuse = Rgb(0x62676a), ShineIntensity = Some(0) },
                 Rgb(0x1e2024), Some(Rgb(0x40434a)),
                 Shadows(43, quality: 9, blur: 9d, color: Some(Rgb(0x171920))), ShadowGround(visible: true),
-                Section(Some((Rgb(0xe5cdb1), 2)), Some(Rgb(0x996c53)))),
+                Section(Rgb(0xe5cdb1), Rgb(0x996c53))),
         ];
     }
 
@@ -294,16 +294,12 @@ internal static class StandardStyles {
     private static VisualStyle ShadedStudy(string name, Guid basis, ViewportFace material, Color top, Option<Color> bottom, params Seq<ViewportStyle> layers)
         => Mode(name, basis, [Background(top, bottom), Face(material), .. layers]);
 
-    private static VisualStyle PaperDrawing(string name, Guid basis, Color paper, Option<Color> face, ViewportLines lines,
-        Option<(Color Color, int Width)> curves = default, bool authoredCurves = false)
-        => Mode(name, basis, Background(paper), TechnicalDrawing(face, lines, curves, authoredCurves: authoredCurves));
+    private static VisualStyle PaperDrawing(string name, Guid basis, Color paper, ViewportLines lines, Option<ViewportLineStyle> curves = default)
+        => Mode(name, basis, Background(paper), TechnicalDrawing(paper, lines, curves), s_honorOrder);
 
-    private static ViewportStyle TechnicalDrawing(Option<Color> face, ViewportLines lines, Option<(Color Color, int Width)> curves = default,
-        DisplayPipelineAttributes.LightingSchema lighting = DisplayPipelineAttributes.LightingSchema.None, bool authoredCurves = false)
-        => face.Map(SurfaceColor).IfNone(static () => new ViewportStyle { Front = new() { Source = ViewportFaceSource.Object } })
-            + s_matchedBack
-            + Lighting(lighting)
-            + (curves.IsSome || authoredCurves ? Curves(curves) : new ViewportStyle { Lines = new() { Curves = s_hidden } })
+    private static ViewportStyle TechnicalDrawing(Color face, ViewportLines lines, Option<ViewportLineStyle> curves = default,
+        DisplayPipelineAttributes.LightingSchema lighting = DisplayPipelineAttributes.LightingSchema.None)
+        => SurfaceColor(face) + s_matchedBack + Lighting(lighting) + Curves(curves.IfNone(s_hidden))
             + new ViewportStyle { Shading = new() { Xray = false, Transparent = false, VertexColors = false } }
             + (lighting is DisplayPipelineAttributes.LightingSchema.None ? Shadows(0, 0, 0d) + ShadowGround(visible: false) : new ViewportStyle())
             + Lines(lines);
@@ -333,30 +329,24 @@ internal static class StandardStyles {
     private static ViewportStyle Lines(ViewportLines lines) => new ViewportStyle { Lines = s_noDrawing } + new ViewportStyle { Lines = lines };
     private static ViewportStyle Edges(ViewportLines edges) => new ViewportStyle { Lines = s_noEdges } + new ViewportStyle { Lines = edges };
 
-    private static ViewportStyle Edges(Color color, int width = 1, bool meshEdges = true) {
-        ViewportLineStyle stroke = ViewportLineStyle.Of(color, width);
+    private static ViewportStyle Edges(Color color, bool meshEdges = true) {
+        ViewportLineStyle stroke = ViewportLineStyle.Of(color, 1f);
         return Edges(new ViewportLines { SurfaceEdges = stroke, NakedEdges = stroke, MeshEdges = meshEdges ? stroke : s_hidden, SubDCreases = stroke, SubDBoundaries = stroke });
     }
 
     private static ViewportLineStyle ObjectLine(Color color) => new() { Color = color, ObjectScale = 1f };
 
-    private static ViewportStyle Curves(Option<(Color Color, int Width)> stroke = default)
-        => new() {
-            Lines = new() {
-                Curves = stroke.Map(static value => ViewportLineStyle.Of(value.Color, value.Width))
-                    .IfNone(static () => new ViewportLineStyle { Visible = true, ColorSource = ViewportLineSource.Object, WidthSource = ViewportLineSource.Object }),
-            },
-        };
+    private static ViewportStyle Curves(ViewportLineStyle stroke) => new() { Lines = new() { Curves = stroke } };
 
     private static ViewportStyle Isocurves(Color u, Color v)
         => new() { Lines = new() { IsocurvesU = new() { Color = u, Pixels = 1f }, IsocurvesV = new() { Color = v, Pixels = 1f } }, Visibility = new() { FlatFaceIsocurves = false } };
 
-    private static ViewportStyle Section(Option<(Color Color, int Pixels)> edge = default, Option<Color> fill = default)
+    private static ViewportStyle Section(Option<Color> edge = default, Option<Color> fill = default)
         => new() {
             ClippingPlanes = new() { UseSectionStyles = false, ShowFills = fill.IsSome, Fill = fill },
-            Lines = new() { ClippingEdges = edge.Map(static stroke => ViewportLineStyle.Of(stroke.Color, stroke.Pixels)).IfNone(s_hidden) },
+            Lines = new() { ClippingEdges = edge.Map(static color => ViewportLineStyle.Of(color, 2f)).IfNone(s_hidden) },
         };
 
-    private static ViewportStyle SectionStyles(bool edges = true, bool fills = true)
-        => new() { ClippingPlanes = new() { UseSectionStyles = true, ShowFills = fills }, Lines = new() { ClippingEdges = new() { Visible = edges } } };
+    private static ViewportStyle SectionStyles(bool fills = true)
+        => new() { ClippingPlanes = new() { UseSectionStyles = true, ShowFills = fills }, Lines = new() { ClippingEdges = new() { Visible = true } } };
 }

@@ -37,10 +37,12 @@ public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
 
 [SmartEnum<string>]
 public sealed partial class ShapeOperation {
-    public static readonly ShapeOperation Union = new("union");
-    public static readonly ShapeOperation Difference = new("difference");
-    public static readonly ShapeOperation Intersection = new("intersection");
-    public static readonly ShapeOperation Morph = new("morph");
+    public static readonly ShapeOperation Union = new(Preset.Key(), shading_distance_field.union);
+    public static readonly ShapeOperation Difference = new(Preset.Key(), shading_distance_field.difference);
+    public static readonly ShapeOperation Intersection = new(Preset.Key(), shading_distance_field.intersection);
+    public static readonly ShapeOperation Morph = new(Preset.Key(), shading_distance_field.morph);
+
+    internal shading_distance_field Code { get; }
 }
 
 public closed record DistanceField {
@@ -96,13 +98,16 @@ public closed record DistanceField {
 
 [SmartEnum<string>]
 public sealed partial class ShapeKind {
-    public static readonly ShapeKind Ellipse = new("ellipse");
-    public static readonly ShapeKind Box = new("box");
-    public static readonly ShapeKind Polygon = new("polygon");
-    public static readonly ShapeKind Ring = new("ring");
-    public static readonly ShapeKind Cross = new("cross");
-    public static readonly ShapeKind Heart = new("heart");
-    public static readonly ShapeKind Triangle = new("triangle");
+    public static readonly ShapeKind Ellipse = new(Preset.Key(), static (shape, half) => (shading_distance_field.ellipse, new Vector4(half, shape.Exponent, 0f), new Vector4(shape.Taper, shape.Bend, 0f, 0f)));
+    public static readonly ShapeKind Box = new(Preset.Key(), static (shape, half) => (shading_distance_field.box, new Vector4(half, shape.Roundness, 0f), Vector4.Zero));
+    public static readonly ShapeKind Polygon = new(Preset.Key(), static (shape, half) => (shading_distance_field.polygon, new Vector4(half, shape.Sides, shape.Inset), new Vector4(shape.Roundness, 0f, 0f, 0f)));
+    public static readonly ShapeKind Ring = new(Preset.Key(), static (shape, half) => (shading_distance_field.ellipse, new Vector4(half, shape.Exponent, 1f - shape.Inset), new Vector4(shape.Taper, shape.Bend, 0f, 0f)));
+    public static readonly ShapeKind Cross = new(Preset.Key(), static (shape, half) => (shading_distance_field.cross, new Vector4(half, shape.Inset, shape.Roundness), Vector4.Zero));
+    public static readonly ShapeKind Heart = new(Preset.Key(), static (_, half) => (shading_distance_field.heart, new Vector4(half, 0f, 0f), Vector4.Zero));
+    public static readonly ShapeKind Triangle = new(Preset.Key(), static (shape, half) => (shading_distance_field.triangle, new Vector4(half, shape.Apex, shape.Roundness), Vector4.Zero));
+
+    [UseDelegateFromConstructor]
+    internal partial (shading_distance_field Operation, Vector4 First, Vector4 Second) Figure(ShapePrimitive shape, Vector2 half);
 }
 
 public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height) {
@@ -126,15 +131,15 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
         => Sized(Half(extent)).Map(DistanceField (shape) => new DistanceField.Placed(shape, DistanceField.Point(extent, Placement.Center), Placement.Rotation));
 
     public UnitRect Bounds(PixelExtent extent) {
-        (Vector2 center, Vector2 reach) = (Placement.Center.Vector, Half(extent) * new Vector2(Span, 1f) * extent.ShortSide / new Vector2(extent.Width, extent.Height));
+        (Vector2 center, Vector2 reach) = (Placement.Center.Vector, Half(extent) * new Vector2(Span, 1f) * extent.ShortSide / extent.Point(Vector2.One));
         return new UnitRect(UnitPoint.Clamped(center - reach), UnitPoint.Clamped(center + reach));
     }
 
     public Fin<ShapePrimitive> Filling(UnitRect area, PixelExtent extent) {
-        Vector2 reach = Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Scale(extent)) / new Vector2(Span, 1f);
+        Vector2 reach = extent.Point(Vector2.Abs(area.High.Vector - area.Low.Vector)) / (2f * Scale(extent)) / new Vector2(Span, 1f);
         return from width in ShortSideLength.Of(reach.X, extent)
                from height in ShortSideLength.Of(reach.Y, extent)
-               select this with { Width = width, Height = height, Placement = Placement with { Center = UnitPoint.Clamped((area.Low.Vector + area.High.Vector) / 2f) } };
+               select this with { Width = width, Height = height, Placement = Placement with { Center = area.Center } };
     }
 
     internal float Reach(PixelExtent extent, Vector2 origin) {
@@ -153,7 +158,7 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
 
     internal Fin<DistanceField.Shape> Sized(Vector2 half) {
         bool solid = Positive(half.X) && Positive(half.Y);
-        bool finite = float.IsFinite(Roundness) && float.IsFinite(Inset) && float.IsFinite(Apex);
+        bool finite = Vector3.AllWhereAllBitsSet(Vector3.IsFinite(new(Roundness, Inset, Apex)));
         bool oval = solid && Positive(Exponent) && Taper is >= -1f and <= 1f && float.IsFinite(Bend);
         return Fault.Unless(
                 Kind.Map(ellipse: oval, box: true, polygon: Sides >= 3 && Positive(half.X) && finite, ring: oval,

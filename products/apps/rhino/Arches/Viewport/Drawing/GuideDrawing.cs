@@ -108,7 +108,7 @@ internal static class GuideDrawing {
     internal static Complex Reflect(Complex at, double side) => new(side * at.Real, at.Imaginary);
 
     private static WidgetStyle Mirrored(WidgetStyle style, double side, double share = 1d) => style.Faded((side > 0d ? 1d : 0.5d) * share * style.Opacity.IfNone(1d));
-    private static Widget TracedProfile(Arch arch, WidgetStyle style) => Trace(Path(arch.At(arch.Shape.Profile.Line.Sampled())), style);
+    private static Widget TracedProfile(Arch arch, WidgetStyle style) => Trace(Path(arch.At(arch.Shape.Profile.Line.Sampled(tolerance: ArchStone.Drawn))), style);
 
     private static (PartFrame Frame, Func<Complex, Point3d> At) Half(Arch arch, double side)
         => (new PartFrame.Model(new Rhino.Geometry.Plane(arch.Facing.Origin, side * arch.Facing.XAxis, arch.Facing.YAxis)), at => new Point3d(at.Real * arch.Length, at.Imaginary * arch.Length, 0d));

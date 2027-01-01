@@ -25,14 +25,12 @@ public enum CollectionViewRegime {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory(nameof(Controls))]
-public class CollectionViewBenchmarks : IDisposable {
+public class CollectionViewBenchmarks : MountedPanel {
     private const uint Shelf = 50u;
 
-    private MountedPanel? _panel;
     private Mount? _start;
     private Seq<Key> _materials;
     private ImmutableArray<string> _names = [];
-    private ulong _expected;
 
     [Params(200, 2_000)]
     public int Materials { get; init; }
@@ -40,21 +38,13 @@ public class CollectionViewBenchmarks : IDisposable {
     [ParamsAllValues]
     public CollectionViewRegime Regime { get; init; }
 
-    [GlobalSetup]
-    public void Prepare() {
-        try {
-            MountedPanel panel = MountedPanel.Open(TextScript.Latin, MountedPanel.Viewport);
-            _panel = panel;
-            _materials = toSeq(Enumerable.Range(0, Materials)).Map(static Key (index) => new Key.Ordinal((uint)index)).Strict();
-            _names = [.. Enumerable.Range(0, Materials).Select(static index => MountedPanel.Prose(TextScript.Latin, words: 2, index))];
-            _start = panel.Mount.Show(Library(), NodaTime.Duration.Zero).ThrowIfFail().Next;
-            (Mount next, Dispatch output) = Shown();
-            DigestValidator.Require(nameof(Redrawn), next.Accessibility[MountedPanel.Pane].Flattened.Count is > 8 and < 400);
-            _expected = MountedPanel.LayoutDigest((next, output));
-        } catch {
-            Dispose();
-            throw;
-        }
+    private protected override TextScript Language => TextScript.Latin;
+
+    private protected override Action Begin(Mount mount) {
+        _materials = Ordinals(Materials);
+        _names = [.. Enumerable.Range(0, Materials).Select(index => Prose(words: 2, index))];
+        _start = mount.Show(Library(), NodaTime.Duration.Zero).ThrowIfFail().Next;
+        return Observe(nameof(Redrawn), Shown, static (next, _) => next.Accessibility[Pane].Flattened.Count is > 8 and < 400);
     }
 
     [Benchmark]
@@ -73,7 +63,7 @@ public class CollectionViewBenchmarks : IDisposable {
                 CollectionViewRegime.Ranked => Some<Func<Key, Option<SearchMatch>>>(static key => new SearchMatch(Fraction.Clamped(IndexOf(key) % 97u / 97f)) { Facts = [new SearchFact("moss")] }),
             },
         };
-        return [new PaneContent(MountedPanel.Pane, new Place.Panel(), Tier.Panel, gallery) { Width = Sizing.Fill, Height = Sizing.Fill }];
+        return [new PaneContent(Pane, new Place.Panel(), Tier.Panel, gallery) { Width = Sizing.Fill, Height = Sizing.Fill }];
     }
 
     private Item<Key> Faced(Key key)
@@ -83,24 +73,4 @@ public class CollectionViewBenchmarks : IDisposable {
         };
 
     private static uint IndexOf(Key key) => ((Key.Ordinal)key).Index;
-
-    // --- [CLEANUP]
-
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Redrawn), _expected, MountedPanel.LayoutDigest(Shown()));
-        } finally {
-            Dispose();
-        }
-    }
-
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        using MountedPanel? panel = disposing ? Interlocked.Exchange(ref _panel, value: null) : null;
-    }
 }

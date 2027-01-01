@@ -16,6 +16,31 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Packages">
+        <PackageReference Include="LanguageExt.Streaming" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="PolyType" />
+        <PackageReference Include="QuikGraph" />
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="SuperLinq" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="UnitsNet" />
+        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/typography/Rasm.Unicode/Rasm.Unicode.csproj" />
+    </ItemGroup>
+
     <ItemGroup Label="Native Interface">
         <InterfaceHeader Include="$(NativeSources)**/*.h" />
         <BindingRemap Include="Point2d;Vector2d;Interval;Line;Plane;Circle;Arc;Sphere;Cylinder;BoundingBox;ComponentIndex" />

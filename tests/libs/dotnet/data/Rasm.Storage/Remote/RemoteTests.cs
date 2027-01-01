@@ -6,6 +6,7 @@ using System.Text;
 using Rasm.Storage.Caching;
 using Rasm.Storage.Files;
 using Rasm.Storage.Remote;
+using Rasm.Storage.Serialization;
 using Rasm.Storage.Tests.Contracts;
 using Rasm.Storage.Tests.Files;
 using Rasm.Storage.Watching;
@@ -18,30 +19,35 @@ namespace Rasm.Storage.Tests.Remote;
 
 public sealed class RemoteStageTests(Fixtures fixtures) : StageTests {
     protected override async ValueTask<(StoreAddress Address, Func<string, byte[], Task> Write)> WorkspaceAsync() {
-        DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
-        FolderAddress folder = new(FolderPath.From(root.FullName).ThrowIfFail());
+        FolderAddress folder = await fixtures.FolderAsync();
         RemoteAddress endpoint = await Wire.ListenAsync(fixtures, async context => {
-            _ = await folder.Use(Now, target => RemoteCatalog.Empty.Handle(target, context.Request.BodyReader, context.Response.BodyWriter))
+            _ = await folder.Use(StoreTests.FixedTime, target => RemoteCatalog.Empty.Handle(target, context.Request.BodyReader, context.Response.BodyWriter))
                 .RunAsync(context.RequestAborted).ConfigureAwait(false);
         }, RemoteCatalog.Empty);
-        return (endpoint, (key, bytes) => File.WriteAllBytesAsync(Path.Join(root.FullName, key), bytes, TestContext.Current.CancellationToken));
+        return (endpoint, (key, bytes) => File.WriteAllBytesAsync(Path.Join(folder.Root.To(), key), bytes, TestContext.Current.CancellationToken));
     }
 }
 
-public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FolderAddress address = new(FolderPath.From(folder.FullName).ThrowIfFail());
-        return await Wire.ServeAsync(fixtures, address, Now, RemoteCatalog.Empty);
+public sealed class RemoteTests(Fixtures fixtures) : BlobTests(async now => await Wire.ServeAsync(fixtures, await fixtures.FolderAsync(), now, RemoteCatalog.Empty)) {
+    [Fact]
+    public void AWireNameBelongsToOneTypeUntilThatTypeIsRenamed() {
+        StoreCodec<Movement>.MsgPack movements = new();
+        StoreCodec<Position>.MsgPack positions = new();
+        RemoteCatalog catalog = RemoteCatalog.Empty.WithType("entry", movements).ThrowIfFail();
+
+        Assert.Equal("entry", Expect.FailedReason(catalog.WithType("entry", positions), StorageReason.Taken).Subject);
+        _ = Expect.FailedReason(catalog.WithType(" ", movements), StorageReason.Invalid);
+        RemoteCatalog renamed = catalog.WithType("delta", movements).Bind(next => next.WithType("entry", positions)).ThrowIfFail();
+        _ = Expect.FailedReason(renamed.WithType("delta", positions), StorageReason.Taken);
+        _ = Expect.FailedReason(catalog.WithType("entry", positions), StorageReason.Taken);
     }
 
     [Fact]
     public async Task TheHandshakeDistinguishesWatchingFromFollowingAndReadingFromPresigning() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress folder = await AddressAsync();
         RemoteAddress memory = await Wire.ServeAsync(fixtures, new MemoryAddress(8), Now, RemoteCatalog.Empty);
-        await using Store files = await folder.Open(Now).RunAsync(token);
-        await using Store cache = await memory.Open(Now).RunAsync(token);
+        await using Store files = await folder.Open(Now).RunTestAsync();
+        await using Store cache = await memory.Open(Now).RunTestAsync();
         Operation<Source<ChangeNotice>> watch = ChangeNotice.Watch("drafts");
 
         _ = files.Check(watch).ThrowIfFail();
@@ -57,9 +63,8 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
     [InlineData("image", "images", true)]
     public async Task ADownloadRequiresTheDeclaredByteCountAndAnEndOfStreamFrame(string stored, string sent, bool closed) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
-        await File.WriteAllBytesAsync(Path.Join(root.FullName, "image"), Encoding.UTF8.GetBytes(stored), token);
-        FolderAddress folder = new(FolderPath.From(root.FullName).ThrowIfFail());
+        FolderAddress folder = await fixtures.FolderAsync();
+        await File.WriteAllBytesAsync(Path.Join(folder.Root.To(), "image"), Encoding.UTF8.GetBytes(stored), token);
         Store target = await fixtures.OwnAsync(folder.Open(Now));
         RemoteAddress endpoint = await Wire.ListenAsync(fixtures, async context => {
             Pipe response = new(new PipeOptions(pauseWriterThreshold: 1, resumeWriterThreshold: 1));
@@ -85,8 +90,7 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
     [Fact(Timeout = 15000)]
     public async Task LosingTheReplyAllowsRetryOfTheReadButNeverTheConditionalCreate() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
-        FolderAddress folder = new(FolderPath.From(root.FullName).ThrowIfFail());
+        FolderAddress folder = await fixtures.FolderAsync();
         Store target = await fixtures.OwnAsync(folder.Open(Now));
         Atom<int> requests = Atom(0);
         RemoteAddress endpoint = await Wire.ListenAsync(fixtures, async context => {
@@ -105,7 +109,7 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
         Assert.Equal(WriteDisposition.Unknown, Assert.IsType<StorageFailure>(lost).Disposition);
         Assert.True(StorageReason.Unavailable.IsCauseOf(lost));
         Assert.Equal(2, requests.Value);
-        Assert.Equal("only", await File.ReadAllTextAsync(Path.Join(root.FullName, "first"), token));
+        Assert.Equal("only", await File.ReadAllTextAsync(Path.Join(folder.Root.To(), "first"), token));
         BlobMeta found = Assert.Single((await client.Run(Blob.Head("first")).RunAsync(token)).ToSeq());
         Assert.Equal("only"u8.Length, found.ByteCount);
         Assert.Equal(4, requests.Value);
@@ -113,23 +117,20 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
 
     [Fact]
     public async Task AStreamingCommandCannotSneakIntoABatchBehindAValidWrite() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        StoreAddress endpoint = await AddressAsync();
-        await using Store client = await endpoint.Open(Now).RunAsync(token);
+        await using Store client = await OpenAsync();
         Operation<WriteOutcome<FileReceipt>> put = Blob.Write(new BlobTarget.Named("item"), new BlobSource.Bytes("x"u8.ToArray()));
         Operation<Option<long>> read = Blob.Read("item", static (meta, _) => IO.pure(meta.ByteCount));
         Operation<Option<long>> batch = Operation.Apply(put.Map<Func<Option<long>, Option<long>>>(static _ => static size => size), read).As().In(new Scope.Batch());
 
         _ = Expect.FailedReason(client.Check(batch), StorageReason.Unsupported);
         _ = await Expect.FailReasonAsync(client.Run(batch), StorageReason.Unsupported);
-        Assert.Equal(None, await client.Run(Blob.Head("item")).RunAsync(token));
+        Assert.Equal(None, await client.Run(Blob.Head("item")).RunTestAsync());
     }
 
     [Fact(Timeout = 30000)]
     public async Task AStreamSpanningMultiplePipeWindowsKeepsItsFinalShortChunkInBothDirections() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FolderAddress address = new(FolderPath.From(folder.FullName).ThrowIfFail());
+        FolderAddress address = await fixtures.FolderAsync();
         RemoteAddress endpoint = await Wire.ServeAsync(fixtures, address, Now, RemoteCatalog.Empty);
         await using Store client = await endpoint.Open(Now).RunAsync(token);
         byte[] data = new byte[3 * PipeOptions.Default.PauseWriterThreshold + 17];
@@ -139,22 +140,81 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
             return unit;
         }));
         WriteOutcome<FileReceipt> written = await client.Run(Blob.Write(new BlobTarget.Named("render"), source)).RunAsync(token);
-        Assert.Equal(data, await File.ReadAllBytesAsync(Path.Join(folder.FullName, "render"), token));
+        Assert.Equal(data, await File.ReadAllBytesAsync(Path.Join(address.Root.To(), "render"), token));
         Revision revision = Assert.Single(written.Value.Revision.ToSeq());
         Option<byte[]> hash = await client.Run(Blob.Read("render", static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)),
             new BlobRead(Verified: true), revision)).RunAsync(token);
         Assert.Equal(SHA256.HashData(data), Assert.Single(hash.ToSeq()));
     }
 
+    [Fact(Timeout = 15000)]
+    public async Task ARefusalAfterTheFirstChunkClosesTheSourceBeforeReturningTheServerReason() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        RemoteAddress endpoint = await Wire.ListenAsync(fixtures, static async context => {
+            PipeReader input = context.Request.BodyReader;
+            Frame reply = await Frame.Read(input, RemoteLimits.Default).RunAsync(context.RequestAborted) switch {
+                Frame.Hello => new Frame.Welcome(StoreCapabilities.Blobs, [], RemoteLimits.Default),
+                Frame.Open { Stream: StreamRequest.WriteBlob { Target: BlobTarget.Named target } }
+                    when await Frame.Read(input, RemoteLimits.Default).RunAsync(context.RequestAborted) is Frame.Chunk
+                    => new Frame.Closed([new Refusal(StorageReason.Full, target.Key, None)]),
+                Frame.Welcome or Frame.Run or Frame.Ran or Frame.Open or Frame.Chunk or Frame.Noticed or Frame.Closed or Frame.UploadCommitted
+                    => throw new InvalidDataException(),
+            };
+            _ = await reply.Written(context.Response.BodyWriter).RunAsync(context.RequestAborted);
+        }, RemoteCatalog.Empty);
+        await using Store client = await endpoint.Open(Now).RunAsync(token);
+        Pipe source = new();
+        await using Stream producer = source.Writer.AsStream();
+        await producer.WriteAsync("unfinished"u8.ToArray(), token);
+        BlobTarget.Named target = new("render");
+        BlobSource upload = BlobSource.Reading(() => IO.lift(() => source.Reader.AsStream()));
+
+        Error error = await client.Run(Blob.Write(target, upload)).RequireFailureAsync();
+
+        Assert.Equal(WriteDisposition.NotStarted, Assert.IsType<StorageFailure>(error).Disposition);
+        Assert.True(StorageReason.Full.IsCauseOf(error));
+        Assert.Equal(target.Key, error.Single<Fault<StorageReason>>().Subject);
+        Assert.True((await source.Writer.FlushAsync(token)).IsCompleted);
+    }
+
+    [Theory(Timeout = 15000)]
+    [InlineData(-1)]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task NeitherAMismatchedCommitNorDataAfterItCanReplaceAStoredBlob(int discrepancy) {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FolderAddress folder = await fixtures.FolderAsync();
+        RemoteAddress endpoint = await Wire.ServeAsync(fixtures, folder, Now, RemoteCatalog.Empty);
+        await using Store store = await endpoint.Open(Now).RunAsync(token);
+        BlobTarget.Named target = new("render");
+        WriteOutcome<FileReceipt> original = await store.Run(Blob.Write(target, new BlobSource.Bytes("original"u8.ToArray()))).RunAsync(token);
+        Precondition.Matching match = new(Assert.Single(original.Value.Revision.ToSeq()));
+        Frame.Chunk chunk = new("partial"u8.ToArray());
+        Frame[] frames = [
+            new Frame.Open(new StreamRequest.WriteBlob(target, new BlobHeaders(), match), RemoteLimits.Default),
+            chunk,
+            new Frame.UploadCommitted(chunk.Bytes.Length + discrepancy),
+            .. discrepancy is 0 ? Seq(chunk) : [],
+        ];
+        using ByteArrayContent body = new([.. frames.SelectMany(frame => Frame.Serializer.Serialize(in frame, token))]);
+        body.Headers.ContentType = Frame.Media;
+        using HttpClient peer = new() { DefaultRequestVersion = HttpVersion.Version20, DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact };
+        using HttpResponseMessage response = await peer.PostAsync(endpoint.Endpoint, body, token);
+        _ = response.EnsureSuccessStatusCode();
+        Frame.Closed refusal = Assert.IsType<Frame.Closed>(Frame.Serializer.Deserialize<Frame>(await response.Content.ReadAsByteArrayAsync(token), token));
+
+        Assert.Equal(discrepancy is 0 ? StorageReason.Unreadable : StorageReason.Corrupt, Assert.Single(refusal.Refusals).Reason);
+        Assert.Equal("original", await File.ReadAllTextAsync(Path.Join(folder.Root.To(), target.Key), token));
+        Assert.True(await store.Run(Blob.Delete(target.Key, match)).RunAsync(token));
+    }
+
     [Fact]
     public async Task BatchRepliesKeepTheirCommandPositionsAcrossAMissingMiddleValue() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        StoreAddress endpoint = await AddressAsync();
-        await using Store client = await endpoint.Open(Now).RunAsync(token);
-        _ = await client.Run(Blob.Write(new BlobTarget.Named("one"), new BlobSource.Bytes("1"u8.ToArray()))).RunAsync(token);
-        _ = await client.Run(Blob.Write(new BlobTarget.Named("two"), new BlobSource.Bytes("22"u8.ToArray()))).RunAsync(token);
+        await using Store client = await OpenAsync();
+        _ = await client.Run(Blob.Write(new BlobTarget.Named("one"), new BlobSource.Bytes("1"u8.ToArray()))).RunTestAsync();
+        _ = await client.Run(Blob.Write(new BlobTarget.Named("two"), new BlobSource.Bytes("22"u8.ToArray()))).RunTestAsync();
         Operation<Seq<Option<BlobMeta>>> batch = Seq("two", "missing", "one").Traverse(Blob.Head).As().In(new Scope.Batch());
-        Seq<Option<BlobMeta>> result = await client.Run(batch).RunAsync(token);
+        Seq<Option<BlobMeta>> result = await client.Run(batch).RunTestAsync();
         Assert.Equal(Seq(Some(2L), Option<long>.None, Some(1L)), result.Map(static item => item.Map(static meta => meta.ByteCount)));
     }
 

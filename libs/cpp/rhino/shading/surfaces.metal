@@ -158,13 +158,24 @@ auto facing_plane(const float3 outward, const float3 stated, const metal::float2
     return {flat(axes[0]), flat(axes[1]), normal};
 }
 
-auto is_clipped(constant rhino::shading::Camera& camera, const uint planes, const float3 eye) -> bool {
-    const auto cut = [&](const uint, const uint2 held) {
-        const rhino::shading::Plane plane = camera.planes[metal::ctz(held.x)];
-        const float above = metal::dot(float4(plane.equation), float4(eye, 1.0F));
-        return uint2(held.x & (held.x - 1U), uint(above > 0.0F && above < plane.depth));
+auto is_clipped(const device rhino::shading::Camera& camera, const uint planes, const float3 eye) -> bool {
+    constexpr uint width = rhino::shading::planes_per_mask;
+    const device auto* const equations = reinterpret_cast<const device rhino::shading::Plane*>(&camera + 1);
+    const auto test = [&](const uint first, const uint mask) {
+        const auto cut = [&](const uint, const uint2 held) {
+            const rhino::shading::Plane plane = equations[first + metal::ctz(held.x)];
+            const float above = metal::dot(float4(plane.equation), float4(eye, 1.0F));
+            return uint2(held.x & (held.x - 1U), uint(above > 0.0F && above < plane.depth));
+        };
+        return fold(Steps<width>(metal::popcount(mask)), uint2(mask, 0U), cut, [](const uint2 held) { return held.y == 0U; }).y != 0U;
     };
-    return fold(Steps<rhino::shading::most_planes>(metal::popcount(planes)), uint2(planes, 0U), cut, [](const uint2 held) { return held.y == 0U; }).y != 0U;
+    const auto listed = [&] {
+        const uint count = (camera.plane_count - 1U) / width + 1U;
+        const device auto* const masks = reinterpret_cast<const device uint*>(equations + camera.plane_count) + size_t(planes - 1U) * count;
+        const auto block = [&](const uint index, const bool) { return test(index * width, masks[index]); };
+        return fold(Steps<UINT_MAX / width + 1U>(count), false, block, [](const bool cut) { return !cut; });
+    };
+    return camera.plane_count <= width ? test(0U, planes) : listed();
 }
 
 auto seen_at(const metal::texture2d<uint, metal::access::read> visibility, constant rhino::shading::Grid& grid, const uint2 pixel) -> uint2 {
@@ -262,7 +273,7 @@ auto height_lane() -> uint {
     };
 }
 
-[[fragment]] auto rhino_shading_visibility(const Surface_varying in [[stage_in]], constant rhino::shading::Camera& camera [[buffer(3)]]) -> uint2 {
+[[fragment]] auto rhino_shading_visibility(const Surface_varying in [[stage_in]], const device rhino::shading::Camera& camera [[buffer(3)]]) -> uint2 {
     const bool clipped = has_planes && is_clipped(camera, in.planes, in.eye);
     clipped ? metal::discard_fragment() : void();
     return in.number;
@@ -308,19 +319,19 @@ auto height_lane() -> uint {
         write_bound(steps, step, texel);
         write_bound(frames, frame, texel);
     };
-    const auto surface_at = [&] {
+    const auto surface_at = [&]<uint... Corner>(metal::integer_sequence<uint, Corner...>) __attribute__((always_inline)) {
         const device rhino::shading::Instance& instance = instances[number.x - 1U];
         const device rhino::shading::Part& part = parts[instance.part];
-        const uint3 triangle(part.indices[3U * number.y], part.indices[3U * number.y + 1U], part.indices[3U * number.y + 2U]);
-        const metal::float3x3 points(float3(part.vertices[triangle.x].position), float3(part.vertices[triangle.y].position), float3(part.vertices[triangle.z].position));
-        const metal::float3x3 eyes(from_eye(instance, projection, points[0]), from_eye(instance, projection, points[1]), from_eye(instance, projection, points[2]));
-        const metal::float3x4 clips(projection.to_clip * float4(eyes[0], 1.0F), projection.to_clip * float4(eyes[1], 1.0F), projection.to_clip * float4(eyes[2], 1.0F));
-        const metal::float3x3 materials(placed_material(part, triangle.x, points[0]), placed_material(part, triangle.y, points[1]), placed_material(part, triangle.z, points[2]));
+        const uint3 triangle(part.indices[3U * number.y + Corner]...);
+        const metal::float3x3 points(float3(part.vertices[triangle[Corner]].position)...);
+        const metal::float3x3 eyes(from_eye(instance, projection, points[Corner])...);
+        const metal::float3x4 clips((projection.to_clip * float4(eyes[Corner], 1.0F))...);
+        const metal::float3x3 materials(placed_material(part, triangle[Corner], points[Corner])...);
         const Barycentric seen = Barycentric::of(clips, sample_position(pixel), float2(texture_extent(visibility)));
         const metal::float2x3 step = seen.moved(materials);
         const metal::float2x2 across(step[0].xy, step[1].xy);
         const auto frame_at = [&] {
-            const metal::float3x3 normals(float3(part.vertices[triangle.x].normal), float3(part.vertices[triangle.y].normal), float3(part.vertices[triangle.z].normal));
+            const metal::float3x3 normals(float3(part.vertices[triangle[Corner]].normal)...);
             const Tangent_plane plane = facing_plane(metal::cross(eyes[1] - eyes[0], eyes[2] - eyes[0]), placed_normal(instance.axes, seen.at(normals)), seen.moved(eyes), across);
             const metal::float3x3 frame = basis(plane.outward);
             const float angle = metal::precise::atan2(metal::dot(plane.across, frame[1]), metal::dot(plane.across, frame[0])) * M_1_PI_F;
@@ -329,7 +340,7 @@ auto height_lane() -> uint {
         };
         write(part.slot, float4(seen.at(materials), 1.0F), float4(across[0], across[1]), metal::is_null_texture(frames) ? float4(0.0F) : frame_at());
     };
-    number.x != 0U ? surface_at() : write(rhino_shading_no_slot, float4(0.0F), float4(0.0F), float4(0.0F));
+    number.x != 0U ? surface_at(metal::make_integer_sequence<uint, 3>{}) : write(rhino_shading_no_slot, float4(0.0F), float4(0.0F), float4(0.0F));
 }
 
 // --- [COMPOSITE]
@@ -337,7 +348,7 @@ auto height_lane() -> uint {
 [[fragment]] auto rhino_shading_composite(const Surface_varying in [[stage_in]],
     constant rhino::shading::Lighting& lighting [[buffer(0)]],
     constant rhino::shading::Result& result [[buffer(1)]],
-    constant rhino::shading::Camera& camera [[buffer(3)]],
+    const device rhino::shading::Camera& camera [[buffer(3)]],
     const metal::texture2d<uint, metal::access::read> visibility [[texture(0)]],
     const metal::depth2d<float, metal::access::read> depths [[texture(1)]],
     const metal::array<metal::texture2d<float>, rhino_shading_most_maps> maps [[texture(2)]]) -> float4 {

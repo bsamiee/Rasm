@@ -257,10 +257,12 @@ auto normalize_fractions(const ON_wString& expression, const ON_ParseSettings& s
         const std::wstring_view denominator = barred ? fraction.substr(static_cast<std::size_t>(bar - fraction.begin()) + 1U) : std::wstring_view{};
         const auto after = std::ranges::find_if_not(denominator, digit);
         const bool rational = barred && after != denominator.begin() && (after == denominator.end() || !settings.IsDecimalPoint(static_cast<ON__UINT32>(*after)));
-        return settings.IsInteriorWhiteSpace(static_cast<ON__UINT32>(input[separator])) && integer && rational;
+        return integer && rational;
     };
-    const std::wstring normalized = std::views::indices(input.size()) | std::views::transform([&](std::size_t index) { return mixed(index) ? L'-' : input[index]; }) | std::ranges::to<std::wstring>();
-    return ON_wString{normalized.data(), static_cast<int>(normalized.size())};
+    const auto space = [&](std::size_t index) { return settings.IsInteriorWhiteSpace(static_cast<ON__UINT32>(input[index])); };
+    ON_wString normalized = expression;
+    std::ranges::for_each(std::views::indices(input.size()) | std::views::filter(space) | std::views::filter(mixed), [&](std::size_t index) { normalized[static_cast<int>(index)] = L'-'; });
+    return normalized;
 }
 
 auto parse_with(const ON_wString& text, std::invocable<const wchar_t*, int, ON_ParseSettings*, double*> auto parser) -> std::expected<double, Parse_error> {
@@ -513,11 +515,12 @@ auto readout_words_of(const Reader& reader, rhino_range readout, std::uint32_t f
         return Word{
             .text = written(run),
             .font = run.font.count == 0U ? font : run.font.first,
-            .field = run.field,
-            .format = run.format,
-            .accelerator = run.accelerator,
-            .refused = evaluate(reader, run.refused) > 0.0,
-            .accent = evaluate(reader, run.accent) > 0.0,
+            .attributes =
+                {.component = run.field.count != 0U ? std::optional{run.field.first} : std::nullopt,
+                    .format = run.format,
+                    .accelerator = run.accelerator,
+                    .refused = evaluate(reader, run.refused) > 0.0,
+                    .accent = evaluate(reader, run.accent) > 0.0},
             .tabular = run.kind != rhino_readout_kind_text,
             .size = evaluate(reader, run.size)
         };

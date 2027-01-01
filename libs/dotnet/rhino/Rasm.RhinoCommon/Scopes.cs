@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq.Expressions;
-using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Traversals;
 using Rhino.Runtime;
@@ -34,23 +34,25 @@ file sealed class Lease<T>(T value, Func<T, IO<Unit>> release) {
             .Bind(close => close is null ? unitIO : close(Value).Blocking);
 }
 
-file sealed class LayeredProperty<T>(Func<T> read, Action<T> write) {
+file sealed class LayeredProperty<T> {
     private readonly LinkedList<Func<T, T>> _changes = [];
     private T? _original;
 
-    internal void Add(LinkedListNode<Func<T, T>> change) {
+    internal void Add(LinkedListNode<Func<T, T>> change, Func<T> read, Action<T> write) {
         _original = _changes.Count is 0 ? read() : _original;
         _changes.AddLast(change);
-        Write();
+        write(Value);
     }
 
-    internal void Remove(LinkedListNode<Func<T, T>> change) {
+    internal void Remove(LinkedListNode<Func<T, T>> change, Action<T> write) {
         if (change.List is null) return;
         _changes.Remove(change);
-        Write();
+        T value = Value;
+        _original = _changes.Count is 0 ? default : _original;
+        write(value);
     }
 
-    private void Write() => write(_changes.Aggregate(_original!, static (held, change) => change(held)));
+    private T Value => _changes.Aggregate(_original!, static (held, change) => change(held));
 }
 
 public sealed class LatestWork {
@@ -94,7 +96,7 @@ public sealed class LatestWork {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Scopes {
-    private static readonly ConditionalWeakTable<object, ConcurrentDictionary<PropertyInfo, Lazy<object>>> s_layered = [];
+    private static readonly ConditionalWeakTable<object, ConcurrentDictionary<Delegate, object>> s_layered = [];
 
     // --- [RELEASES]
 
@@ -104,17 +106,17 @@ public static class Scopes {
         => use(() => new Lease<Unit>(unit, _ => release), static lease => lease.Close()).Map(unit).Uninterrupted;
 
     public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value)
-        => IO.lift(read).Bind(prior => Released(IO.lift(() => write(prior)).OnMainThread) >> IO.lift(() => write(value))).OnMainThread;
+        => Attached(IO.lift(read).Bind(prior => Released(IO.lift(() => write(prior)).OnMainThread) >> IO.lift(() => write(value)))).OnMainThread;
 
     public static IO<Unit> Changed<TOwner, T>(TOwner owner, Expression<Func<TOwner, T>> property, Func<T, T> change, Action<TOwner, T>? write = null) where TOwner : class
-        => (from member in IO.lift(Fin<PropertyInfo> () => property.Body is MemberExpression { Member: PropertyInfo { CanRead: true, CanWrite: true } held }
-                ? held : Fault.Of(RhinoReason.Unsupported, property))
-            let layered = (LayeredProperty<T>)s_layered.GetOrCreateValue(owner).GetOrAdd(member, static (held, host) => new Lazy<object>(() => new LayeredProperty<T>(
-                () => (T)held.GetValue(host.Owner)!, value => (host.Write ?? ((target, next) => held.SetValue(target, next)))(host.Owner, value))), (Owner: owner, Write: write)).Value
-            let layer = new LinkedListNode<Func<T, T>>(change)
-            from released in Released(IO.lift(() => layered.Remove(layer)).OnMainThread)
-            from changed in IO.lift(() => layered.Add(layer))
-            select unit).OnMainThread;
+        => Attached(from access in IO.lift(() => Step.Accessors<TOwner, T>.Of(property).ToFin(Fault.Of(RhinoReason.Unsupported, property)))
+                    let layered = (LayeredProperty<T>)s_layered.GetOrCreateValue(owner).GetOrAdd(access.Read, static _ => new LayeredProperty<T>())
+                    let layer = new LinkedListNode<Func<T, T>>(change)
+                    let assign = write ?? access.Write
+                    let apply = new Action<T>(value => assign(owner, value))
+                    from released in Released(IO.lift(() => layered.Remove(layer, apply)).OnMainThread)
+                    from changed in IO.lift(() => layered.Add(layer, () => access.Read(owner), apply))
+                    select unit).OnMainThread;
 
     public static IO<T> Restoring<T>(IO<T> change, IO<Unit> restore)
         => change | @catch(error => restore.Uninterrupted.MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error));
@@ -137,10 +139,7 @@ public static class Scopes {
     public static IO<Option<T>> Acquired<T>(IO<Option<T>> acquire) where T : IDisposable => Acquired(acquire.Map(static found => found.ToSeq())).Map(static held => held.Head);
 
     public static IO<Seq<T>> Acquired<T>(IO<Seq<T>> acquire) where T : IDisposable
-        => IO.env.Bind(environment =>
-            (from rows in acquire.Scoped(Some(environment))
-             from registered in Released(IO.lift(() => Calls.Disposed(rows)))
-             select rows).Uninterrupted);
+        => Acquired(acquire, static rows => IO.lift(() => Calls.Disposed(rows)));
 
     public static IO<T> Captured<T>(Func<T> make, Func<T, IEnumerable<IDisposable?>> outputs) => Captured(IO.lift(make), outputs);
 
@@ -161,14 +160,19 @@ public static class Scopes {
         return IO.liftAsync(scope => shared.GetValueAsync(scope.Token));
     }
 
+    public static IO<T> PerSession<T>(IO<T> body) {
+        ConditionalWeakTable<HostSession, IO<T>> sessions = [];
+        return IO.lift(static () => Session.Current).Bind(owner => sessions.GetValue(owner, session => Session.Shared(session, body)));
+    }
+
     public static IO<ForkIO<T>> Forked<T>(IO<T> body)
         => IO.env.Bind(parent => Owned(Acquired(Transfer(
                 () => EnvIO.New(token: parent.Token),
                 scope => IO.lift(() => Session.StartFork(body, scope).Map(worker => (Scope: scope, Worker: worker)))), static run =>
-                    Calls.Each(Seq(
+                    Seq(
                             IO.liftAsync(() => run.Scope.Source.CancelAsync().ToUnit()),
-                            run.Worker.Await.Map(unit) | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))))
-                        .Map(unit).Ensuring(IO.lift(run.Scope.Dispose)).Uninterrupted))
+                            run.Worker.Await.Map(unit) | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO))
+                        .RunEvery().Ensuring(IO.lift(run.Scope.Dispose)).Uninterrupted))
             .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterrupted)).Uninterrupted);
 
     public static IO<T> Started<T>(Func<Func<T, IO<Unit>>, IO<Unit>> run)
@@ -184,14 +188,18 @@ public static class Scopes {
     public static IO<T> Serialized<T>(IO<T> body, EnvIO owner)
         => Shared(Acquired(SerialGate), owner).Bind(gate => IO.env.Bind(caller => Entered(gate, body, caller.Token)));
 
+    public static IO<T> Serialized<T>(Channel<Unit> gate, IO<T> work)
+        => IO.env.Bind(scope => IO.liftVAsync(() => gate.Writer.WriteAsync(unit, scope.Token).ToUnit())
+            .Using(_ => work.Scoped(Some(scope)), _ => IO.lift(() => ignore(gate.Reader.TryRead(out _)))));
+
     public static IO<T> Serialized<T>(Func<Func<IO<Unit>, IO<Unit>>, IO<(T Value, IO<Unit> Close)>> open) {
         return Acquired(Transfer(SerialGate, gate =>
                 Transfer(static () => new CancellationTokenSource(), closing =>
                     Transfer(static () => EnvIO.New(token: CancellationToken.None), scope => Opened(gate, closing, scope)))),
-                static held => Calls.Each(Seq(
+                static held => Seq(
                         IO.liftAsync(() => held.Closing.CancelAsync().ToUnit()),
-                        Entered(held.Gate, held.Close.Scoped(Some(held.Scope)), CancellationToken.None)))
-                    .Map(unit)
+                        Entered(held.Gate, held.Close.Scoped(Some(held.Scope)), CancellationToken.None))
+                    .RunEvery()
                     .Ensuring(IO.lift(held.Scope.Dispose))
                     .Ensuring(IO.lift(held.Gate.Dispose))
                     .Ensuring(IO.lift(held.Closing.Dispose))
@@ -201,9 +209,12 @@ public static class Scopes {
         IO<(T Value, IO<Unit> Close, EnvIO Scope, ReentrantSemaphore Gate, CancellationTokenSource Closing)> Opened(
             ReentrantSemaphore gate, CancellationTokenSource closing, EnvIO scope) {
             CancellationToken token = closing.Token;
-            return open(body => IO.env.Bind(caller => caller.Token.CanBeCanceled
-                    ? Transfer(() => CancellationTokenSource.CreateLinkedTokenSource(token, caller.Token), linked => Entered(gate, body.Scoped(scope.Resources), linked.Token)).Bracket()
-                    : Entered(gate, body.Scoped(scope.Resources), token))).Scoped(Some(scope))
+            return open(body => IO.liftVAsync(async caller => {
+                token.ThrowIfCancellationRequested();
+                using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, caller.Token);
+                using EnvIO active = EnvIO.New(scope.Resources, linked.Token, linked, caller.SyncContext);
+                return await gate.ExecuteAsync(() => body.RunAsync(active), linked.Token).ConfigureAwait(false);
+            })).Scoped(Some(scope))
                 .Map(opened => (opened.Value, opened.Close, scope, gate, closing));
         }
     }
@@ -228,7 +239,7 @@ public static class Scopes {
     public static IO<Seq<Option<T>>> Transfer<T>(Seq<IO<Option<T>>> values) where T : IDisposable => Transferred(values, static found => found.ToSeq());
     public static IO<Seq<Seq<T>>> Transfer<T>(Seq<IO<Seq<T>>> values) where T : IDisposable => Transferred(values, static rows => rows);
 
-    private static IO<Seq<TItem>> Transferred<TItem, T>(Seq<IO<TItem>> values, Func<TItem, Seq<T>> owned) where T : IDisposable {
+    internal static IO<Seq<TItem>> Transferred<TItem, T>(Seq<IO<TItem>> values, Func<TItem, Seq<T>> owned) where T : IDisposable {
         return atomIO(Seq<T>()).Bind(TransferAll);
 
         IO<Seq<TItem>> TransferAll(Atom<Seq<T>> acquired) {
@@ -256,6 +267,13 @@ public static class Scopes {
 
     public static IO<Unit> Clear<T>(Ref<Option<Owned<T>>> slot) => slot.Exchange(static _ => None).Bind(Release).Uninterrupted;
     public static IO<Unit> Clear<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key) => slots.Exchange(held => held.Remove(key)).Map(held => held.Find(key)).Bind(Release).Uninterrupted;
+
+    public static IO<Unit> Clear<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, Func<TKey, T, bool> remove)
+        => atomicIO(() => {
+            HashMap<TKey, Owned<T>> removed = slots.Value.Filter((key, held) => remove(key, held.Value));
+            _ = slots.Swap(rows => rows.RemoveRange(removed.Keys));
+            return removed.Values.Select(static held => held.Release);
+        }).Bind(static releases => releases.RunEvery()).Uninterrupted;
 
     private static IO<T> Replaced<T>(IO<T> body, Func<Owned<T>, IO<Option<Owned<T>>>> exchange)
         => IO.env.Bind(environment =>

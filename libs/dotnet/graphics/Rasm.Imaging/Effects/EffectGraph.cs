@@ -7,6 +7,7 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Storage.Digests;
+using SuperLinq;
 
 namespace Rasm.Imaging.Effects;
 
@@ -15,10 +16,7 @@ namespace Rasm.Imaging.Effects;
 public sealed record EffectStep(Effect Effect, Picture Input, EffectResult Result, Picture Mixed, EffectContext Context) {
     public Option<EffectReach> Reach { get; internal init; }
 
-    internal Option<ColorTransform> PointColor
-        => Effect.Plain && Result is EffectResult.Replacement { Pass: Picture.Transformed point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty
-            ? Some(point.Transform)
-            : None;
+    internal Option<ColorTransform> PointColor => Effect.Plain ? Result.PointColor(Input) : None;
 
     public Option<ColorTransform> Color => PointColor.Map(color => Effect.Exposure is 0f ? color : ColorTransform.Of([color, Picture.Exposure(Effect.Exposure)]));
 }
@@ -47,7 +45,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     public Fin<EffectGraph> Until(Guid effect) {
         Seq<Effect> all = All;
-        return IndexOf(all, held => held.Id == effect).ToFin(Fault.Of(ImagingReason.Missing, effect)).Map(index => {
+        return EffectChain.Position(all, effect).Map(index => {
             Seq<Effect> kept = all.Take(index + 1).Strict();
             ImmutableHashSet<Guid> ids = [.. kept.Map(static item => item.Id)];
             return Prefix(Steps.TakeWhile(step => ids.Contains(step.Effect.Id)).Strict(), kept);
@@ -68,11 +66,11 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     public Fin<EffectGraph> Without(Guid effect) {
         Seq<Effect> all = All;
-        return IndexOf(all, held => held.Id == effect).ToFin(Fault.Of(ImagingReason.Missing, effect)).Bind(index => {
-            Seq<Effect> remaining = (all.Take(index) + all.Skip(index + 1)).Strict();
-            return IndexOf(Steps, step => step.Effect.Id == effect).Match(
-                Some: at => Stepped(Prefix(Steps.Take(at).Strict(), remaining), all.Skip(index + 1)),
-                None: () => this with { Chain = remaining });
+        return EffectChain.Position(all, effect).Bind(index => {
+            Seq<Effect> remaining = toSeq(all.Exclude(index, 1)).Strict();
+            return Steps.FindIndex(step => step.Effect.Id == effect) is >= 0 and var at
+                ? Stepped(Prefix(Steps.Take(at).Strict(), remaining), all.Skip(index + 1))
+                : this with { Chain = remaining };
         });
     }
 
@@ -145,9 +143,6 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
             None: () => this with { Steps = [], Root = Steps.Head.Map(static step => step.Input).IfNone(Root), Context = Start, Through = StageOf(Start), Chain = chain, Applied = [] });
 
     private static EffectStage StageOf(EffectContext context) => context.DisplayReferred ? EffectStage.Display : EffectStage.SceneLight;
-
-    private static Option<int> IndexOf<T>(Seq<T> items, Func<T, bool> match)
-        => items.Map(static (item, index) => (Item: item, Index: index)).Find(entry => match(entry.Item)).Map(static entry => entry.Index);
 }
 
 public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float Low = -10f, [property: Range(1f, 40f)] float Span = 20f)
@@ -164,7 +159,7 @@ public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float
     public Transfer Transfer { get; init; } = new Transfer.Linear();
     public LutFormat Format { get; init; } = LutFormat.Cube;
 
-    private double MaximumEdge => double.Floor(double.Cbrt(Canvas.Map(static canvas => (long)canvas.Width * canvas.Height).IfNone(PixelExtent.MaximumPixels)));
+    private double MaximumEdge => double.Floor(double.Cbrt(Canvas.Map(static canvas => canvas.Count).IfNone(PixelExtent.MaximumPixels)));
     public ColorEncoding Target => new(Gamut, Transfer);
 
     public EffectLut BoundedBy(PixelExtent canvas) => this with { Canvas = canvas };

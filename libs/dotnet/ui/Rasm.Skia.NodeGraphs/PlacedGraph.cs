@@ -1,4 +1,5 @@
 using System.Numerics;
+using NetTopologySuite.Geometries;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
@@ -35,10 +36,11 @@ public sealed class PlacedGraph {
     public Option<SKRect> Bounds { get; }
     public Seq<(Key First, Key Second)> Overlaps { get; }
 
-    internal PlacedGraph(Graph graph, GraphLayout layout, Vector2 facing, CancellationToken token) {
+    internal PlacedGraph(Graph graph, GraphLayout layout, Vector2 facing, Option<HashMap<Key, Vector2>> previous, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
         Graph = graph;
         HashMap<Key, Vector2> sizes = toHashMap(graph.Nodes.Map(node => (node.Key, node.Measured(layout, graph.Collapsed.Contains(node.Key)))));
-        Positions = new NodePlacement(graph, layout, sizes, token).Positions(facing);
+        Positions = new NodePlacement(graph, layout, sizes, token).Positions(facing, previous);
         HashMap<Key, SKRect> boxes = sizes.Map((key, size) => SKRect.Create(Positions.Find(key).IfNone(Vector2.Zero), new SKSize(size)));
         Overlaps = GraphBounds.Overlaps(boxes.Filter((key, _) => graph.Placed.ContainsKey(key)));
 
@@ -60,17 +62,21 @@ public sealed class PlacedGraph {
         Seq<PlacedPort> ports = (Nodes.Bind(static node => node.Ports) + Frames.Bind(static frame => frame.Ports)).Strict();
         Seq<(Key Owner, SKRect Bounds)> obstacles = (Nodes.Map(static node => (Owner: node.Value.Key, Bounds: node.Box))
             + frames.Filter(static frame => frame.Collapsed).Map(static frame => (Owner: frame.Frame.Key, Bounds: frame.Box))).Strict();
-        Seq<Wire> wires = graph.Wires.Filter(wire => !hiding.Find(wire.From.Node).Exists(frame => Within(wire, frame))).Strict();
+        Seq<Wire> wires = toSeq(graph.Wires.Filter(wire => !hiding.Find(wire.From.Node).Exists(frame => Within(wire, frame))).DistinctBy(static wire => wire.Identity)).Strict();
 
-        _router = new(ports, obstacles, layout);
+        _router = new(ports, obstacles, layout, previous.IsSome);
         Wires = _router.Route(wires, token: token);
         _nodes = toHashMap(Nodes.Map(static node => (node.Value.Key, node)));
         _frames = toHashMap(Frames.Map(static frame => (frame.Value.Key, frame)));
         _nodeIndex = SpatialIndex.Of(Nodes.Map(static node => (node.Box, node.Value.Key)));
         _portIndex = SpatialIndex.Of(ports.Map(static port => (SKRect.Create(port.At, SKSize.Empty), port.Key)));
-        _wireIndex = SpatialIndex.Of(wires.Map(static wire => wire.Identity).Distinct().Choose(key => Wires.Find(key).Bind(static route => route.ToOption())
-            .Map(route => (SKRect.Inflate(route.Bounds, route.HitWidth * 0.5f, route.HitWidth * 0.5f), key))));
-        Bounds = GraphBounds.Enclosing(obstacles.Map(static box => box.Bounds) + Frames.Map(static frame => frame.Box)
+        _wireIndex = SpatialIndex.Of(from wire in wires
+                                     let key = wire.Identity
+                                     from box in Wires[key].Match(
+                                         Succ: static route => Seq(SKRect.Inflate(route.Bounds, route.HitWidth * 0.5f, route.HitWidth * 0.5f)),
+                                         Fail: _ => Seq(wire.From, wire.To).Choose(FindPort).Choose(port => FindNode(port.Owner).Map(static node => node.Box) || FindFrame(port.Owner).Map(static frame => frame.Box)))
+                                     select (box, key));
+        Bounds = GraphBounds.Enclosing(Nodes.Map(static node => node.Box) + Frames.Map(static frame => frame.Box)
             + toSeq(Wires.Values).Choose(static route => route.ToOption()).Map(static route => route.Bounds));
 
         Seq<PlacedPort> Perimeter(SKRect box, Key owner, int rows, Seq<Slot> slots)
@@ -107,23 +113,17 @@ public sealed class PlacedGraph {
 
     public Seq<Key> NodesIn(SKRect region) => _nodeIndex.Query(region);
 
-    public Seq<Key> WiresIn(SKRect region) {
-        Seq<PlacedPort> ports = NodesIn(region).Choose(_nodes.Find).Bind(static node => node.Ports)
-            + Frames.Filter(frame => frame.Box.IntersectsWithInclusive(region)).Bind(static frame => frame.Ports);
-        return (_wireIndex.Query(region) + ports.Bind(port => Graph.ConnectedTo(port.Key)).Map(static wire => wire.Identity)
-            .Filter(key => Wires.Find(key).Exists(static route => route.IsFail))).Distinct().Strict();
-    }
+    public Seq<Key> WiresIn(SKRect region) => _wireIndex.Query(region).Distinct();
 
     public Option<Key> HitNode(Vector2 at, float slop = 0f) => _nodeIndex.Query(Around(at, slop)).Last;
     public Option<PortKey> HitPort(Vector2 at, float radius) => _portIndex.Nearest(at, radius);
 
     public Option<Key> HitWire(Vector2 at, float slop = 0f)
-        => toSeq(from key in _wireIndex.Query(Around(at, slop)).Rev()
-                 from route in Wires[key].ToSeq()
-                 let distance = route.DistanceTo(at)
-                 where distance <= route.HitWidth * 0.5f + slop
-                 orderby distance
-                 select key).Head;
+        => (from key in _wireIndex.Query(Around(at, slop)).Rev()
+            from route in Wires[key].ToSeq()
+            let distance = route.DistanceTo(at)
+            where distance <= route.HitWidth * 0.5f + slop
+            select (Key: Some(key), Distance: distance)).DefaultIfEmpty().MinBy(static hit => hit.Distance).Key;
 
     public Fin<WireRoute> Route(Wire wire, Option<Vector2> pointer = default, CancellationToken token = default)
         => _router.Route([wire], pointer, token)[wire.Identity];
@@ -168,43 +168,64 @@ internal static class GraphBounds {
     internal static HashMap<Key, Vector2> Separate(
         Seq<(Key Key, SKRect Box, bool Fixed, Option<PhysicalAxis> Travel)> boxes, Vector2 gap, CancellationToken token) {
         Vector2 room = Figure.Placeable(gap) ? Vector2.Max(gap, Vector2.Zero) : Vector2.Zero;
-        return toSeq(boxes.OrderBy(static item => item.Fixed ? 0 : item.Travel.IsSome ? 1 : 2))
-            .Fold((Positions: HashMap<Key, Vector2>(), Walls: Seq<SKRect>()), (state, item) => {
-                token.ThrowIfCancellationRequested();
-                SKRect box = item.Box.Standardized;
-                Vector2 corner = item.Fixed ? (Vector2)box.Location : Closest(box, state.Walls, item.Travel);
-                SKRect settled = SKRect.Create(corner, box.Size);
-                float reach = float.Max(float.Max(float.Abs(settled.Left), float.Abs(settled.Right)), float.Max(float.Abs(settled.Top), float.Abs(settled.Bottom)));
-                float rounding = 4f * (float.BitIncrement(reach) - reach);
-                return (state.Positions.TryAdd(item.Key, corner), state.Walls.Add(SKRect.Inflate(settled, room.X - rounding, room.Y - rounding)));
-            }).Positions;
+        NetTopologySuite.Index.Quadtree.Quadtree<(Envelope Region, SKRect Box)> walls = new();
+        HashMap<Key, Vector2> positions = [];
+        foreach ((Key key, SKRect bounds, bool pinned, Option<PhysicalAxis> travel) in boxes.OrderBy(static item => item.Fixed ? 0 : item.Travel.IsSome ? 1 : 2)) {
+            token.ThrowIfCancellationRequested();
+            SKRect box = bounds.Standardized;
+            Vector2 corner = pinned ? (Vector2)box.Location : Closest(box, travel);
+            SKRect settled = SKRect.Create(corner, box.Size);
+            SKRect wall = SKRect.Inflate(settled, Margin(room.X, settled.Left, settled.Right), Margin(room.Y, settled.Top, settled.Bottom));
+            Envelope region = Region(wall);
+            walls.Insert(region, (region, wall));
+            positions = positions.TryAdd(key, corner);
+        }
 
-        Vector2 Closest(SKRect box, Seq<SKRect> walls, Option<PhysicalAxis> travel) {
-            if (!walls.Exists(box.IntersectsWith))
+        return positions;
+
+        static Envelope Region(SKRect box) => new(box.Left, box.Right, box.Top, box.Bottom);
+
+        static float Margin(float spacing, float from, float to) {
+            float reach = float.Max(float.Abs(from), float.Abs(to));
+            return float.Max(0f, spacing - 4f * (float.BitIncrement(reach) - reach));
+        }
+
+        Vector2 Closest(SKRect box, Option<PhysicalAxis> travel) {
+            if (!walls.Query(Region(box)).Any(wall => box.IntersectsWith(wall.Box)))
                 return box.Location;
 
-            Seq<SKRect> forbidden = walls.Map(wall => new SKRect(Before(wall.Left, box.Width), Before(wall.Top, box.Height), wall.Right, wall.Bottom)).Strict();
             PhysicalAxis axis = travel.IfNone(PhysicalAxis.Vertical);
             PhysicalAxis cross = axis.Cross;
             float offset = cross.Of(box.Location);
             float desired = axis.Of(box.Location);
-            Seq<SKRect> starts = toSeq(forbidden.OrderBy(wall => axis.Of(wall.Location))).Strict();
-            Seq<SKRect> ends = toSeq(forbidden.OrderByDescending(axis.End)).Strict();
-            Seq<float> candidates = travel.IsSome ? Seq(offset) : forbidden.Bind(wall => Seq(cross.Of(wall.Location), cross.End(wall))).Add(offset).Distinct();
-            return candidates.Map(Candidate).MinBy(point => {
-                double dx = (double)point.X - box.Left;
-                double dy = (double)point.Y - box.Top;
-                return dx * dx + dy * dy;
-            });
+            Envelope strip = axis.Map(horizontal: new Envelope(double.NegativeInfinity, double.PositiveInfinity, box.Top, box.Bottom),
+                vertical: new Envelope(box.Left, box.Right, double.NegativeInfinity, double.PositiveInfinity));
+            Vector2 aligned = Candidate(Forbidden(strip), offset);
+            if (travel.IsSome)
+                return aligned;
 
-            Vector2 Candidate(float at) {
+            double reach = double.Abs((double)axis.Of(aligned) - desired);
+            Seq<SKRect> nearby = Forbidden(new Envelope(box.Left - reach, box.Right + reach, box.Top - reach, box.Bottom + reach));
+            return nearby.Bind(wall => Seq(cross.Of(wall.Location), cross.End(wall))).Distinct()
+                .Filter(at => at != offset && double.Abs((double)at - offset) <= reach)
+                .Map(at => Candidate(nearby, at)).Add(aligned)
+                .MinBy(point => double.Hypot((double)point.X - box.Left, (double)point.Y - box.Top));
+
+            Seq<SKRect> Forbidden(Envelope region) => toSeq(from wall in walls.Query(region)
+                                                            where region.Intersects(wall.Region)
+                                                            let bounds = new SKRect(Before(wall.Box.Left, box.Width), Before(wall.Box.Top, box.Height), wall.Box.Right, wall.Box.Bottom)
+                                                            orderby axis.Of(bounds.Location)
+                                                            select bounds).Strict();
+
+            Vector2 Candidate(Seq<SKRect> starts, float at) {
                 token.ThrowIfCancellationRequested();
-                bool Crosses(SKRect wall) => cross.Of(wall.Location) < at && at < cross.End(wall);
-                float after = starts.Filter(Crosses).Fold(desired, (held, wall) =>
-                    axis.Of(wall.Location) < held && held < axis.End(wall) ? axis.End(wall) : held);
-                float before = ends.Filter(Crosses).Fold(desired, (held, wall) =>
-                    axis.Of(wall.Location) < held && held < axis.End(wall) ? axis.Of(wall.Location) : held);
-                return axis.With(cross.With(Vector2.Zero, at), (double)desired - before <= (double)after - desired ? before : after);
+                (float before, float after) = starts.Filter(wall => cross.Of(wall.Location) < at && at < cross.End(wall))
+                    .Map(wall => (Low: axis.Of(wall.Location), High: axis.End(wall)))
+                    .FoldWhile((Low: float.NegativeInfinity, High: float.NegativeInfinity),
+                        static (held, span) => span.Low >= held.High ? span : (held.Low, float.Max(held.High, span.High)),
+                        step => step.Value.Low < float.Max(desired, step.State.High));
+                float nearest = after <= desired ? desired : (double)desired - before <= (double)after - desired ? before : after;
+                return axis.With(cross.With(Vector2.Zero, at), nearest);
             }
 
             static float Before(float edge, float extent) {

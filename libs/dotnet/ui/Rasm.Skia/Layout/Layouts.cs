@@ -1,7 +1,6 @@
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Skia.Figures;
-using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -13,22 +12,27 @@ namespace Rasm.Skia.Layout;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Layouts {
+    private static readonly View s_scrollbar = new View.Layers { Key = View.Handle, Style = StyleRole.Scrollbar };
 
     // --- [ARRANGEMENT]
 
-    internal static LayoutNode Arrange(LayoutPass pass, Cascade root, Key pane, View node, SKSize size) {
+    internal static LayoutNode Arrange(LayoutPass pass, Cascade root, Key pane, View node, SKSize size, Option<LayoutNode> measured = default) {
         LayoutPass offered = pass with { Width = size.Width, Height = size.Height };
-        LayoutNode built = Built(offered, root, [pane], node, pass.Prior.Find([pane]), Some(size));
-        return Reused(built, offered.Prior).Exists(prior => prior.Frame == SKRect.Create(size))
-            ? built : Framed(offered, built, SKRect.Create(size)).Cornered();
+        SKRect frame = SKRect.Create(size);
+        Option<LayoutNode> wide = measured.Filter(held => held.Frame.Width.CompareTo(size.Width) is 0);
+        Option<LayoutNode> ready = wide.Filter(held => !held.Adapts(offered, size));
+        LayoutNode built = ready.IfNone(() => Built(offered, root, [pane], node, wide || pass.Prior.Find([pane]), Some(size)));
+        return built.Frame == frame && built.Reused(pass.Prior).Exists(prior => prior.Frame == frame) ? built
+            : Framed(offered, built, frame, measured: ready.IsSome).Cornered();
     }
 
-    internal static LayoutNode Framed(LayoutPass pass, LayoutNode layout, SKRect frame) {
+    internal static LayoutNode Framed(LayoutPass pass, LayoutNode layout, SKRect frame, bool measured = false) {
         return pass.Adapts ? Arranged() : Axes(pass, layout);
 
         LayoutNode Arranged() {
             HashMap<Key, HashMap<int, float>> groups = Lattice.Columns(layout);
-            LayoutNode placed = Axes(pass with { SharedColumns = groups }, Shared(layout, groups));
+            LayoutNode placed = measured && !layout.HasSharedColumns ? Placed(pass, layout, PhysicalAxis.Vertical, frame.Top, frame.Height)
+                : Axes(pass with { SharedColumns = groups }, Shared(layout, groups));
             HashMap<Key, HashMap<int, float>> settled = Lattice.Columns(placed);
             return settled == groups ? placed : Axes(pass with { SharedColumns = settled }, Shared(placed, settled));
         }
@@ -38,14 +42,14 @@ internal static class Layouts {
     }
 
     internal static Fin<LayoutNode> Unique(LayoutNode layout, HashMap<Seq<Key>, LayoutNode> prior)
-        => Reused(layout, prior).IsSome ? layout : toSeq(SuperEnumerable.TraverseDepthFirst(layout, held => held.Members.Filter(member => Reused(member, prior).IsNone)))
+        => layout.Reused(prior).IsSome ? layout : toSeq(SuperEnumerable.TraverseDepthFirst(layout, held => held.Members.Filter(member => member.Reused(prior).IsNone)))
             .Bind(static held => toSeq(held.Children.IndexBy(static member => member.Path)).Filter(static entry => entry.index > 0).Map(static entry => entry.item.Path))
             .Strict() switch {
                 { IsEmpty: true } => layout,
                 var repeated => Error.Many(repeated.Map(static path => (Error)Fault.Of(SkiaReason.Repeated, path))),
             };
 
-    internal static SKSize Preferred(LayoutPass pass, LayoutNode layout, SKSize offered) {
+    internal static (LayoutNode Layout, SKSize Size) Preferred(LayoutPass pass, LayoutNode layout, SKSize offered) {
         LayoutPass measured = pass with { Height = offered.Height };
         LayoutNode candidate = layout.Adapts(measured, offered)
             ? Built(measured, layout.Cascade, layout.Path, layout.View, Some(layout), Some(offered)) : layout;
@@ -53,24 +57,19 @@ internal static class Layouts {
         LayoutNode shared = Shared(candidate, groups);
         LayoutNode wide = Placed(measured with { SharedColumns = groups }, shared, PhysicalAxis.Horizontal,
             0f, float.Min(shared.Basis(PhysicalAxis.Horizontal, offered.Width), offered.Width));
-        return new SKSize(wide.Frame.Width, float.Min(wide.Basis(PhysicalAxis.Vertical, offered.Height), offered.Height));
+        return (wide, new SKSize(wide.Frame.Width, float.Min(wide.Basis(PhysicalAxis.Vertical, offered.Height), offered.Height)));
     }
-
-    private static Option<LayoutNode> Reused(LayoutNode layout, HashMap<Seq<Key>, LayoutNode> prior)
-        => prior.Find(layout.Path).Filter(layout.SameStructure);
 
     // --- [BUILDING]
 
     internal static LayoutNode Built(LayoutPass pass, Cascade cascade, Seq<Key> path, View node, Option<LayoutNode> prior, Option<SKSize> allocated = default) {
-        HashSet<StyleState> live = pass.Live.Find(path).IfNone(HashSet<StyleState>());
         bool changed = pass.Changed.Contains(path);
         SKSize offer = node is View.Component ? allocated.IfNone(Provisional) : SKSize.Empty;
         Option<LayoutNode> reusable = prior.Filter(kept => kept.Path == path && !changed && kept.Mirrors == pass.Mirrors
-            && kept.Cascade.Equals(cascade) && !kept.Adapts(pass, offer) && Lattice.Covers(pass, kept));
+            && kept.Cascade.Equals(cascade) && !kept.Adapts(pass, offer));
 
         LayoutPass descendants = node is View.Plotted && pass.Mirrors ? pass with { Mirrors = false } : pass;
-        return (reusable.Filter(kept => ViewComparison.SameActions(kept.View, node) && kept.View.Equals(node))
-            || reusable.Filter(kept => ViewComparison.SameLook(kept.View, node)).Bind(Rebind)).IfNone(() => Build([]));
+        return reusable.Filter(kept => ViewComparison.SameView(kept.View, node) && Lattice.Covers(pass, kept)).IfNone(Build);
 
         SKSize Provisional() {
             SKSize available = prior.Filter(kept => !changed && ReferenceEquals(kept.View, node)).Map(static kept => kept.Offer)
@@ -79,107 +78,83 @@ internal static class Layouts {
                 node.Height.Definite(cascade.Theme).IfNone(available.Height));
         }
 
-        Option<LayoutNode> Rebind(LayoutNode kept)
-            => node switch {
-                View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Canvas => Some(
-                    ((kept, node) switch {
-                        (LayoutNode.Text textNode, View.Text textView) => textNode with { View = node, Written = textView },
-                        _ => kept with { View = node },
-                    }).Cornered()),
-                View.List or View.Overflowing or View.Component => None,
-                View.Flex or View.Grid or View.Scroll or View.Layers or View.Arranged or View.Fitted or View.Opening or View.Plotted => FixedMembers(node).Strict() switch {
-                    var segments when segments.Count != kept.Members.Count => None,
-                    var segments => segments.Zip(kept.Members).Map(pair => (pair.First.View, At: path.Add(pair.First.Segment), Member: pair.Second))
-                        .Map(held => Built(descendants, kept.Inner, held.At, held.View, pass.Prior.Find(held.At) || Some(held.Member).Filter(member => member.Path == held.At)))
-                        .Strict() switch {
-                            var members when members.Zip(kept.Members).ForAll(static pair => pair.First.SameStructure(pair.Second))
-                                => (kept.WithMembers(members) with { View = node }).Cornered(),
-                            var members => Build(members),
-                        },
-                },
-            };
-
-        LayoutNode Build(Seq<LayoutNode> rebound) {
-            Cascade inner = cascade.Entered(node with { Style = node.Style with { States = node.Style.States.Union(live) } });
-            LayoutNode shell = node.Written.Match(
+        LayoutNode Build() {
+            Option<LayoutNode> matched = reusable.Filter(kept => node is not (View.List or View.Overflowing or View.Component) && ViewComparison.SameLook(kept.View, node));
+            HashSet<StyleState> live = pass.Live.Find(path).IfNone([]);
+            Cascade inner = matched.Map(static kept => kept.Inner).IfNone(() => cascade.Entered(node, live));
+            LayoutNode Fresh() => node.Written.Match(
                 Some: text => {
-                    (TextLayout laid, Inking inking) = Typesetting.Composed(pass.Fonts, inner, text,
-                        node.Behavior.Interaction.Bind(Option<TextSelection> (part) => part switch {
-                            Interaction.Select select => select.Share(text.Content),
-                            Interaction.Enter { Selection: var selection } => selection.Bind(static bound => bound.Value),
-                            Interaction.Press or Interaction.Choose or Interaction.Drag or Interaction.Navigate or Interaction.Trace or Interaction.Chord or Interaction.Browse => None,
-                        }), pass.Format.Culture);
-                    return (LayoutNode)new LayoutNode.Text(text, laid, inking) {
-                        Path = path,
-                        View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Live = live,
-                    };
+                    (TextLayout laid, Inking inking) = Typesetting.Composed(pass.Fonts, inner, text, ViewComparison.Selection(node), pass.Format.Culture);
+                    return (LayoutNode)new LayoutNode.Text(inner, text, laid, inking) { Path = path, View = node, Cascade = cascade, Live = live };
                 },
-                None: () => new LayoutNode.Box { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Live = live });
-            Option<Lattice> window = node.Case<View.List>().Map(list => Lattice.Of(shell with {
-                Frame = prior.Map(static held => held.Frame).IfNone(SKRect.Empty),
-                Members = prior.Map(static held => held.Members).IfNone([]),
-                Virtual = prior.Filter(held => held.Inner.Equals(inner) && held.View is View.List previous
-                    && previous.Axis == list.Axis && previous.Across == list.Across && ReferenceEquals(previous.Rows, list.Rows))
-                    .Bind(static held => held.Virtual),
-            }, list));
-            HashMap<Seq<Key>, LayoutNode> earlier = prior.Map(static held => HashMap<Seq<Key>, LayoutNode>()
-                .AddOrUpdateRange(held.Members.Map(static child => (child.Path, child)))).IfNone([]);
+                None: () => new LayoutNode.Box(inner) { Path = path, View = node, Cascade = cascade, Live = live });
+            LayoutNode shell = matched.IfNone(Fresh);
+            (LayoutNode owner, Seq<int> rows) = node.Case<View.List>().Map(list => {
+                Lattice window = Lattice.Of(shell with {
+                    Frame = prior.Map(static held => held.Frame).IfNone(SKRect.Empty),
+                    Members = prior.Map(static held => held.Members).IfNone([]),
+                    Virtual = prior.Filter(held => held.Inner.Equals(inner) && held.View is View.List previous
+                        && previous.Axis == list.Axis && previous.Across == list.Across && ReferenceEquals(previous.Rows, list.Rows))
+                        .Bind(static held => held.Virtual),
+                }, list);
+                return (window.Layout, window.Visible(pass, list));
+            }).IfNone((shell, []));
             Option<BuildContext.Measurement> scope = node.Case<View.Component>().Map(_ => shell.Room(pass, offer))
                 .Map(room => new BuildContext.Measurement(descendants with { Width = room.Width, Height = room.Height }, path,
                     prior.Bind(static held => held.Scope).Map(static held => held.Memory).IfNone(static () => new BuildContext.BuildMemory())));
             LayoutPass nearby = scope.Map(static held => held.Pass).IfNone(descendants);
-            Seq<(LayoutNode Layout, int Ordinal)> built = (node switch {
-                View.List list => window.Map(held => held.Visible(pass, list)).IfNone([])
-                    .Map(held => (held.Key, Element: list.Element(held.Key), held.Index))
-                    .Map(held => (Segment: held.Key, View: held.Element with {
-                        Style = held.Element.Style
-                        with { Role = held.Element.Style.Role | Some(list.Rows) },
-                    }, Ordinal: held.Index)),
-                View.Overflowing overflowing => CollapsedItems.Members(overflowing),
-                View.Component component => Segments(scope.Map(held => held.Drawn(component, new BuildContext(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, nearby.Width) {
-                    Enclosing = inner,
-                    Height = nearby.Height,
-                    Layout = pass.Layout,
-                    Hovered = pass.Hovered.Filter(hover => hover.StartsWith(path)).Map(hover => hover.Skip(path.Count).Strict()),
-                })).ToSeq()),
-                View.Flex or View.Grid or View.Scroll or View.Layers or View.Arranged or View.Fitted or View.Opening or View.Plotted
-                    or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Canvas => FixedMembers(node),
-            }).Map(member => (Member: member, At: path.Add(member.Segment)))
-                .Map((held, index) => (Layout: rebound.At(index)
-                    .IfNone(() => Built(nearby, inner, held.At, held.Member.View, pass.Prior.Find(held.At) || earlier.Find(held.At))), held.Member.Ordinal))
-                .Strict();
-            Seq<LayoutNode> members = built.Map(static member => member.Layout).Strict();
-            LayoutNode layout = shell with {
-                Frame = window.Map(static held => held.Layout.Frame).IfNone(SKRect.Empty),
-                Virtual = window.Bind(static held => held.Layout.Virtual),
+            Seq<LayoutNode> members = Members();
+            return matched.Filter(kept => members.Count == kept.Members.Count && members.Zip(kept.Members).ForAll(static pair => pair.First.SameStructure(pair.Second)))
+                .Map(kept => (kept switch {
+                    LayoutNode.Text written => written with { View = node, Written = node.Written.IfNone(written.Written) },
+                    LayoutNode.Box box => box.WithMembers(members) with { View = node },
+                }).Cornered()).IfNone(MeasureMembers);
+
+            LayoutNode MeasureMembers() => Measured((matched.IsSome ? Fresh() : owner) with {
                 Mirrors = pass.Mirrors,
                 Offer = offer,
-                Scope = scope || node.Case<View.Arranged>().Map(_ => new BuildContext.Measurement(descendants with { Prior = [] }, path, new BuildContext.BuildMemory())),
+                Scope = scope || node.Case<View.Arranged>().Map(_ => new BuildContext.Measurement(descendants.Retained(), path, new BuildContext.BuildMemory())),
                 Members = members,
-                Children = members.Take((node.Case<View.Overflowing>().Map(static overflowing => overflowing.Views.Count)
-                    | node.Case<View.Fitted>().Map(static _ => 1)).IfNone(members.Count)).Strict(),
-                Ordinals = built.Map(static member => member.Ordinal).Strict(),
-            };
-            return Measured(layout);
+                Children = node.Case<View.Overflowing>().Map(view => members.Take(view.Views.Count))
+                    .IfNone(() => node is View.Fitted ? members.Take(1) : members),
+                Ordinals = rows,
+            });
+
+            Seq<LayoutNode> Members() {
+                Option<Lazy<HashMap<Seq<Key>, LayoutNode>>> earlier = prior.Map(static held => new Lazy<HashMap<Seq<Key>, LayoutNode>>(
+                    () => HashMap<Seq<Key>, LayoutNode>().AddOrUpdateRange(held.Members.Map(static child => (child.Path, child)))));
+                return (node switch {
+                    View.List list => rows.Map(index => {
+                        Key key = list.Keys[index];
+                        View element = list.Element(key);
+                        return (Segment: key, View: element.Style.Role.IsSome ? element : element with { Style = element.Style with { Role = list.Rows } });
+                    }),
+                    View.Overflowing overflowing => CollapsedItems.Members(overflowing),
+                    View.Component component => Segments(scope.Map(held => held.Drawn(component, new BuildContext(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, nearby.Width) {
+                        Enclosing = inner,
+                        Height = nearby.Height,
+                        Layout = pass.Layout,
+                        Hovered = pass.Hovered.Filter(hover => hover.StartsWith(path)).Map(hover => hover.Skip(path.Count).Strict()),
+                    })).ToSeq()),
+                    View.Flex flex => Segments(flex.Views),
+                    View.Grid grid => Segments(grid.Rows.Flatten()),
+                    View.Scroll scroll => Segments([scroll.Content, s_scrollbar]),
+                    View.Layers layers => Segments(layers.Views),
+                    View.Arranged arranged => Segments(arranged.Views),
+                    View.Fitted fitted => Segments(fitted.First.Cons(fitted.Others)),
+                    View.Opening opening => Segments([opening.Owner]),
+                    View.Plotted plotted => Segments(plotted.Views.Map(static pinned => pinned.View)),
+                    View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Canvas => [],
+                }).Map(member => {
+                    Seq<Key> at = path.Add(member.Segment);
+                    return Built(nearby, inner, at, member.View, pass.Prior.Find(at) || earlier.Bind(index => index.Value.Find(at)));
+                }).Strict();
+            }
         }
     }
 
-    internal static Seq<(Key Segment, View View, int Ordinal)> Segments(Seq<View> nodes)
-        => nodes.Map(static (node, index) => (Segment: node.Key.IfNone(() => new Key.Position((uint)index)), View: node, Ordinal: index));
-
-    private static Seq<(Key Segment, View View, int Ordinal)> FixedMembers(View node)
-        => node switch {
-            View.Flex { Views: var views } => Segments(views),
-            View.Grid { Rows: var rows } => Segments(rows.Flatten()),
-            View.Scroll { Content: var content } => Segments([content])
-                .Add((View.Handle, new View.Layers { Key = View.Handle, Style = StyleRole.Scrollbar }, 1)),
-            View.Layers { Views: var views } => Segments(views),
-            View.Arranged { Views: var views } => Segments(views),
-            View.Fitted { First: var first, Others: var others } => Segments(first.Cons(others)),
-            View.Opening { Owner: var owner } => Segments([owner]),
-            View.Plotted { Views: var views } => Segments(views.Map(static pinned => pinned.View)),
-            View.List or View.Overflowing or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Canvas or View.Component => [],
-        };
+    internal static Seq<(Key Segment, View View)> Segments(Seq<View> nodes)
+        => nodes.Map(static (node, index) => (node.Key.IfNone(() => new Key.Position((uint)index)), node));
 
     private static LayoutNode Measured(LayoutNode layout) {
         float width = (from aspect in layout.Aspect
@@ -189,7 +164,7 @@ internal static class Layouts {
     }
 
     private static LayoutNode Shared(LayoutNode root, HashMap<Key, HashMap<int, float>> groups) {
-        return groups.IsEmpty ? root : Resized(root);
+        return root.HasSharedColumns ? Resized(root) : root;
 
         LayoutNode Resized(LayoutNode node) {
             HashMap<int, float> widths = node.View.Case<View.Grid>().Bind(static grid => grid.Columns.Shared).Bind(groups.Find).IfNone([]);
@@ -217,7 +192,7 @@ internal static class Layouts {
             LayoutNode.Box { View: View.Arranged } box when minimum => Widest(box.Children),
             LayoutNode.Box { View: View.Arranged { Rule: var rule } } box => along == PhysicalAxis.Horizontal
                 ? rule.Size(None, Sized(box)).Width : rule.Size(Some(float.Max(0f, offer - 2f * box.Inset)), Sized(box)).Height,
-            LayoutNode.Box { View: View.Scroll } box => Widest(Scroller.Panes(box)),
+            LayoutNode.Box { View: View.Scroll } box => box.Children.Head.Map(Reach).IfNone(0f),
             LayoutNode.Box { View: View.Glyph } box => box.Style[LengthProperty.Icon],
             LayoutNode.Box { View: View.Image image } => along.Of(image.Rules.NaturalSize(image.Source.Info.Size)),
             LayoutNode.Box { View: View.Layers or View.Component or View.Opening } box => Widest(box.Children),
@@ -237,7 +212,7 @@ internal static class Layouts {
         SKRect frame = along.Spanned(layout.Frame, start, extent);
         SKSize offer = along == PhysicalAxis.Horizontal ? new SKSize(extent, layout.Offer.Height) : new SKSize(layout.Offer.Width, extent);
         return pass.Adapts && layout.Adapts(pass, offer) ? Redrawn()
-            : Reused(layout, pass.Prior).Filter(held => held.Frame.Size == layout.Frame.Size && along.Of(layout.Frame.Size).CompareTo(extent) is 0)
+            : layout.Reused(pass.Prior).Filter(held => held.Frame.Size == layout.Frame.Size && along.Of(layout.Frame.Size).CompareTo(extent) is 0)
                 .Map(_ => layout.Moved(along, start)).IfNone(() => PlacedAxis(pass, layout with { Frame = frame, Offer = offer }, along));
 
         LayoutNode Redrawn() {
@@ -261,19 +236,20 @@ internal static class Layouts {
             View.Grid grid => framed.Shown(Lattice.Of(framed, grid).Arranged(available)),
             View.List list => Lattice.Arranged(available, list),
             View.Scroll scroll => Scroller.Arranged(available, scroll),
-            View.Layers layers => framed.Shown((framed.Members.Take(1).Map(first => Filled(available, first))
-                + FlexLines.Across(available, framed.Members.Tail, None, along.Of(layers.Align), available.Band)).Strict()),
+            View.Layers layers => framed.Shown(framed.Members.Take(1).Map(first => Filled(available, first))
+                + FlexLines.Across(available, framed.Members.Tail, None, along.Of(layers.Align), available.Band)),
             View.Arranged { Rule: var rule } => along == PhysicalAxis.Horizontal ? framed : Ruled(available, rule),
             View.Fitted fitted => Chosen(available, fitted),
             View.Overflowing overflowing => CollapsedItems.Arranged(available, overflowing),
             View.Plotted plotted => PlotMargins.Plot(available, plotted),
             View.Component or View.Opening or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Canvas
-                => framed.Shown(framed.Members.Map(member => Filled(available, member)).Strict()),
+                => framed.Shown(framed.Members.Map(member => Filled(available, member))),
         };
         return along.Switch(
             (Room: available, Layout: arranged),
             horizontal: static held => {
-                LayoutNode wrapped = Wrapped(held.Room, held.Layout);
+                LayoutNode wrapped = held.Layout is LayoutNode.Text text && text.Typeset.Width.CompareTo(held.Room.Space) is not 0
+                    ? text with { Typeset = text.Typeset.At(held.Room.Space) } : held.Layout;
                 return wrapped with { Intrinsic = new SKSize(wrapped.Intrinsic.Width, IntrinsicHeight(wrapped, wrapped.Frame.Width)) };
             },
             vertical: static held => held.Layout switch {
@@ -283,14 +259,6 @@ internal static class Layouts {
                 LayoutNode.Box box => box,
             });
     }
-
-    private static LayoutNode Wrapped(AvailableSpace available, LayoutNode layout)
-        => layout switch {
-            LayoutNode.Text wrapped when wrapped.Typeset.Width.CompareTo(available.Space) is not 0 => wrapped with {
-                Typeset = wrapped.Typeset.At(available.Space),
-            },
-            LayoutNode.Text or LayoutNode.Box => layout,
-        };
 
     private static Seq<MeasuredView> Sized(LayoutNode layout)
         => layout.Scope.Map(scope => layout.Members.Map(member => new MeasuredView(scope.Pass, member)).Strict()).IfNone([]);
@@ -313,7 +281,7 @@ internal static class Layouts {
                     <= available.FittingSpace) || available.Layout.Members.Last)
                 .Map(chosen => available.Layout with { Children = [Filled(available, chosen)] })
                 .IfNone(available.Layout),
-            (false, true) => available.Layout.Shown(available.Layout.Members.Map(member => Filled(available, member)).Strict()),
+            (false, true) => available.Layout.Shown(available.Layout.Members.Map(member => Filled(available, member))),
             (false, false) => available.Layout with { Children = available.Layout.Children.Map(child => Filled(available, child)).Strict() },
         };
 

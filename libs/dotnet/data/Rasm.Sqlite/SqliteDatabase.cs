@@ -60,7 +60,9 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
             .ToFin(Fault.Of(StorageReason.Unavailable, typeof(SqliteConnection)));
 
     internal static IO<SqliteConnection> Connect(string source, Option<string> vector, int busyTimeout)
-        => IO.lift(() => new SqliteConnection(source)).Transferring(connection =>
+        => IO.lift(() => new SqliteConnection(source) {
+            DefaultTimeout = int.Max(1, (int)TimeSpan.FromMilliseconds(busyTimeout).TotalSeconds),
+        }).Transferring(connection =>
             from opened in IO.lift(connection.Open)
             from handle in IO.lift(Handle(connection))
             from configured in IO.lift(() => {
@@ -79,18 +81,13 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
             ? failure
             : Fault.Unless(raw.sqlite3_get_autocommit(handle) is 0, StorageReason.Conflict, typeof(SqliteTransaction));
 
-    internal static IO<T> OffUi<T>(IO<T> work)
-        => IO.liftVAsync(env => SynchronizationContext.Current is null
-            ? work.RunAsync(env)
-            : new ValueTask<T>(Task.Run(() => work.RunAsync(env).AsTask(), env.Token)));
-
     internal IO<T> Session<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> work, bool suspendForeignKeys = false)
-        => OffUi(IO.lift(Admit)
+        => IO.lift(Admit)
             .Using(_ => IO.liftAsync(env => (access is SqlAccess.Read ? _readers : _writer).EnterAsync(env.Token))
                 .Using(_ => access is SqlAccess.Read
                     ? Connect(reader, schema.Vec0, busyTimeoutMs).Using(connection => Transact(connection, access, isolation, work))
                     : Transact(writer, access, isolation, work, suspendForeignKeys), static permit => IO.lift(permit.Dispose)),
-                _ => IO.lift(Depart)));
+                _ => IO.lift(Depart)).OffUi;
 
     private int Admit() {
         lock (_admission)

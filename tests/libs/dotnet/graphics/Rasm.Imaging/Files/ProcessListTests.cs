@@ -19,7 +19,7 @@ public sealed class ProcessListTests {
 
     private static async Task<XDocument> WrittenAsync(LutFormat format, ColorTransform transform) {
         await using MemoryStream stream = new();
-        await format.Encode(transform, "look", FileMetadata.Empty).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
+        await format.Encode(transform, "look", FileMetadata.Empty).ThrowIfFail()(stream).RunTestAsync();
         stream.Position = 0;
         return await XDocument.LoadAsync(stream, LoadOptions.None, TestContext.Current.CancellationToken);
     }

@@ -150,4 +150,34 @@ public sealed class ErrorDiagnosticsTests {
         Assert.Equal(ActivityStatusCode.Unset, span.Status);
         Assert.Null(span.GetTagItem("error.type"));
     }
+
+    [Fact(Timeout = 15000)]
+    public async Task CancellingSuspendedWorkCompletesTheLiveSpanOnceBeforeItStops() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using ActivitySource source = new(nameof(CancellingSuspendedWorkCompletesTheLiveSpanOnceBeforeItStops));
+        List<Activity> stopped = [];
+        List<(Activity Span, Fin<int> Outcome, bool Stopped)> completed = [];
+        using ActivityListener listener = Listen(source, stopped.Add, ActivitySamplingResult.AllDataAndRecorded);
+        Activity? parent = Activity.Current;
+        TaskCompletionSource<Activity?> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        IO<int> work = IO.liftAsync(async env => {
+            entered.SetResult(Activity.Current);
+            await Task.Delay(Timeout.InfiniteTimeSpan, TimeProvider.System, env.Token);
+            return 0;
+        });
+        Task<int> pending = source.Span("plot", work, complete: (span, outcome) => completed.Add((span, outcome, span.IsStopped))).RunAsync(stop.Token).AsTask();
+        Activity? running = await entered.Task.WaitAsync(token);
+        await stop.CancelAsync();
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(token));
+
+        (Activity span, Fin<int> outcome, bool ended) = Assert.Single(completed);
+        Assert.Same(running, span);
+        Assert.False(ended);
+        Assert.True(outcome.RequireFailure().IsCancellation);
+        Assert.Same(span, Assert.Single(stopped));
+        Assert.Equal(ActivityStatusCode.Unset, span.Status);
+        Assert.Empty(span.Events);
+        Assert.Same(parent, Activity.Current);
+    }
 }

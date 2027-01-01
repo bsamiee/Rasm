@@ -18,10 +18,10 @@
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="BitMiracle.LibTiff.NET" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="DotNext" />
         <PackageReference Include="Egami" />
         <PackageReference Include="Egami.Formats.Extended" />
         <PackageReference Include="Egami.Heic" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
@@ -30,6 +30,7 @@
         <PackageReference Include="Sep" />
         <PackageReference Include="ShimSkiaSharp" />
         <PackageReference Include="SixLabors.ImageSharp" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="Svg.Custom" />
         <PackageReference Include="Svg.Model" />
         <PackageReference Include="Svg.SceneGraph" />

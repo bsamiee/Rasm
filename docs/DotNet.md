@@ -29,7 +29,7 @@ Files of the .NET workspace and the change each owns:
 |  [19]   | `.config/dotnet/Metal.targets`                             | Metal library compile, embed, and `AnalyzeMetal`                           |
 |  [20]   | `Compiler Types` in root targets                           | `closed` and `union` types on frameworks older than `ToolTargetFramework`  |
 |  [21]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license `Rasm.Imaging` names in its project file                |
-|  [22]   | `libs/dotnet/Directory.Build.props`                        | Packability, tags, `NativeSources`, row of the C library, `messages/`      |
+|  [22]   | `libs/dotnet/Directory.Build.props`                        | `LanguageExt.Core`, tags, packing, native headers, libraries and messages   |
 |  [23]   | `libs/dotnet/Directory.Build.targets`                      | Exact versions among packages that bind C headers                          |
 |  [24]   | `libs/dotnet/graphics/Directory.Build.props`               | Embedded metallib, image plans and shared records                          |
 |  [25]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost`, the Rhino C library, its headers and renamed declarations     |
@@ -60,8 +60,8 @@ Placement rules:
 - Root targets import these files above their own items, which read the references a file adds
 - ClangSharp loads for all projects. `EmbedMetalLibrary`, `RhinoHost` and `RecordForm` select Metal, Rhino and record generation respectively
 - `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig` in projects that state `SupportedPlatforms`, host Rhino, compile Metal or target `-macos`
-- Metal compiles read `.config/metal.cfg`, which root targets name for `EmbedMetalLibrary`
-- Metal sources compile to one object each, rebuilt with the headers it includes, and `LinkMetal` links the current list
+- `Metal.targets` reads `.config/metal.cfg` for each project that sets `EmbedMetalLibrary`
+- Each Metal object tracks the headers its source includes. A change to the set of candidate headers rebuilds the library. `LinkMetal` links the current object list
 - `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, crash dumps)
 - NuGet uses its per-user package folder. `FetchedResource` stores downloads under `dotnet/fetched/<sha256>` in local application data
 - Use `docs/API.md` for public API design, and `docs/architecture/CSharp.md` for categories, assemblies, folders, and visibility
@@ -93,7 +93,8 @@ Shells and workloads:
 - Shell `rhino` adds `dotnet-diagnostics` and `cpp` to `dotnet`
 - `nx upgrade rasm` updates each manifest in `.config/dotnet/workloads.json` to the newest release in its feature band
 - Restores install the workloads their projects state as `NxWorkload`, once per checkout, SDK and pin, and Forge maintenance removes older packs
-- AppKit and Metal hosts take the platform and `Microsoft.macOS` package versions from the workload and the deployment target from `xcode.xcconfig`
+- `NxWorkload` accepts feed names from `NuGet.config` or URLs in `Sources`. Workload installation uses the declared order
+- The macOS workload sets the target platform version and `MicrosoftmacOSPackageVersion` for AppKit and Metal hosts. `Directory.Packages.props` uses that version for `Microsoft.macOS`, and `xcode.xcconfig` sets the deployment target
 
 Nix and NuGet ownership:
 - Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`)
@@ -105,14 +106,14 @@ Nix and NuGet ownership:
 - Nix SDK is read-only, and `dotnet workload` writes into `DOTNET_CLI_HOME` for each feature band holding a `userlocal` marker
 - Test and benchmark tasks run without `DOTNET_CLI_HOME`, so the SDK reads user-local workloads from `.dotnet` in their temporary `HOME`
 - `@rasm/nx-dotnet` links installed packs and manifests into that folder and copies the install state selecting manifest versions
-- `MacOSHost.props` installs `macos` from nuget.org, the daily SDK feed and the feed for its `net11.0` pack
+- `MacOSHost.props` lists nuget.org, the daily SDK feed and `macios` for the `macos` workload. The manifest also requires a .NET 11 SDK pack from `macios`
 - macOS test and benchmark hosts run on CoreCLR and keep complete assemblies for discovery by reflection
 - Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members
 - `ClangSharp.Rewrites.sed` corrects what the generator writes: C bodies it translates wrong, constants of unnamed enums as `int`, functions of a set without `LibraryPath`, annotations of the header
 - Attributes meant for Swift expand to nothing for the generator, which refuses each it does not know. Add another beside `swift_name` in `ClangSharp.targets`
-- Each binding set writes `<Set>.inputs` from the resolved path of each tool, its arguments, interface headers and digest entry
-- Generators read `<Set>.inputs`, and a change to it regenerates the set
-- Editors generate native bindings and records under `$(IntermediateOutputPath)design-time/` so a build can replace its own outputs independently
+- Each binding set records its tools, arguments, interface headers and digest entry in `<Set>.inputs`. A change to that file regenerates the set
+- `records/listing.inputs` tracks the listing tools and input files. The listing also depends on the digests declared by its project
+- Editors look for generators in `.cache/listing-tools/bin` first and write bindings and records under `$(IntermediateOutputPath)design-time/` so a build can replace its own outputs independently
 
 ## [03]-[MANIFESTS]
 
@@ -162,8 +163,8 @@ Keep each project focused on its own settings.
 - Leave `Version` and `VersionOverride` off `PackageReference`. The central catalog groups packages by capability
 - Give each release project a single unconditional `Version`. The SDK emits `Description` as assembly metadata even for tests and benchmarks
 - State `SupportedPlatforms` in a project or its folder props. Root targets derive the `SupportedPlatform` items, `SupportedOSPlatform` attributes and Nx `metadata.platforms`
-- Leave out what a folder or root file supplies: compiler types, `RhinoCommon` of a `RhinoHost`, unsafe code of generated bindings, plug-in shells
-- State `Publicize` rows for the Rhino internals a package calls. `RhinoHost.targets` adds the packages that open them
+- Folder and root files supply `LanguageExt.Core` to libraries, `RhinoCommon` to hosts, compiler types, binding settings and plug-in shells
+- Group Rhino internals by assembly and declaring scope. The project expands those members into individual `Publicize` items and `RhinoHost.targets` adds the packages that open them
 - Keep `Version` in each project, as `nx release` rewrites it there for one package at a time
 - Root targets grant internals to `$(AssemblyName).Tests`, `.Pure.Tests` and `.Benchmarks`. Declare differently named friends explicitly
 - Root targets `Package Usings` key global usings on a direct `PackageReference`, `Workspace Usings` on a `ProjectReference`
@@ -224,7 +225,7 @@ Catalog rules (`Directory.Packages.props`):
 - `Rhino Tests` and `Rhino Benchmarks` inherit C# defaults and map `Release` to `Interface` and `Headless` respectively
 - `Workspace.slnx` becomes Nx project `rasm`, which owns `upgrade` and a `restore` of every member
 - Builds, packs, formatters, tests and benchmarks restore the projects of their run and what those reference. Cache hits skip it
-- Runs skip a restore while the inputs of its `restore` target, the SDK and the assets file match the last one. `nx restore` always restores
+- Runs reuse a restore while its inputs, SDK, assets file and generated NuGet imports match the previous run. `nx restore` always restores
 - Restores inside a suite or benchmark run outside its private home, as NuGet writes the package folder path into each project's assets
 
 ## [04]-[SETTINGS]
@@ -320,6 +321,7 @@ Inference rules:
 - Library builds and every `check` hash reference assemblies of referenced projects, so an edit inside a method body keeps their keys
 - Nx looks up a dependent whose references on disk give a cached key first, so an edit inside a method body builds its own project alone
 - Builds that copy references or native libraries, and packs, hash the sources of the projects below them
+- Native builds and Yak archives follow copied project references and their linked dependencies, including libraries that compile without copying
 - Bindings hash the headers they read, so an edit in a native source leaves library builds cached
 - Off macOS a library compiles without its native build. Projects copying or packing a native library wait for the `Configuration` its `NxImplicitDependency` states
 - ClangSharp writes each binding set’s header digest without reading a native binary. Nx keeps the digest with the generated sources. Before copying a bound library or packing it for NuGet, MSBuild compares its adjacent `.digest` with the binding set’s digest. The binding still checks the interface of the library it loads
@@ -333,7 +335,7 @@ Inference rules:
 - Nx schedules project references before their consumers, and builds and publishes set `BuildProjectReferences=false`
 - Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
 - Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
-- Suites and benchmarks on macOS output their app bundle alone, with its signing stamps, as a build signs no file whose stamp stands
+- Nx caches each macOS test or benchmark bundle with its signing stamps. `DotNetRuntimeVersion` separates builds that use different native runtimes
 - Other intermediates and NuGet's assets file stay in the checkout that wrote them
 - `build` runs one project directly, and the projects of one command as one generated solution in one MSBuild run, each after its dependencies
 - That solution states the configuration and platform of each project a run reaches, with `Build` off for projects outside it
@@ -414,14 +416,14 @@ Subjects, what their projects state, and what a case opens:
 |  [06]   | Grasshopper 2            | Folder `rhino`, package `Grasshopper2` | `RhinoHost.RunAsync`, with `Inert`    | `test-host -c headless` |
 
 - `RhinoHost.Headless` opens a document for its body, and `GrasshopperHost.Inert` a Grasshopper document in the state `Inert`
-- Rhino benchmarks open both in `[GlobalSetup]` through `RhinoBenchHost.OpenSession`, after `GrasshopperHost.Loaded` for Grasshopper
+- Rhino benchmarks open both in `[GlobalSetup]` through `RhinoBenchmark.Open`, after `GrasshopperHost.Loaded` for Grasshopper
 - Suites naming `Grasshopper2` get `Rasm.Grasshopper`, and Grasshopper 2 loads before their first case
 
 Take `Fixtures` in the constructor of a test class and open resources inside the test body. `TakeAsync` registers result-aware settlement and `OwnAsync` registers async disposal. The test scope settles resources in reverse registration order and attempts every settlement after cancellation or failure. Use `Expect.FailedReason` for an expected reason and `Expect.Close` for a numerical tolerance with its units and norm chosen by the case. Build image expectations from an independent sample function through `PixelSamples` so the implementation under test cannot generate its own oracle.
 
 Rhino host harness:
-- `RhinoHost.targets` runs suites and benchmarks inside Rhino and references the library its sources open sessions with
-- `RhinoInstalled.targets` drives the installed app for a suite with `RhinoInProcess` false (`tests/e2e/rhino/`)
+- `Harness.props` imports `RhinoInstalled.targets` for Rhino suites and benchmarks. It selects the installed app and imports `RhinoHost.targets` for in-process runs
+- Suites with `RhinoInProcess` false drive the installed app externally (`tests/e2e/rhino/`)
 - `RhinoAssemblies.targets` gives suites Rhino's assemblies without Rhino, on every system
 - `RhinoInstallation.targets` finds Rhino for each of them and takes its major and lowest build from `RhinoSdkLine`
 - Installed-app drivers use ordinary solution entries, reference the Rhino SDK packages themselves and name the plug-ins under test in `NxTestPackage`
@@ -501,7 +503,7 @@ Rhino plug-ins:
 - The shell loads the adjacent body DLL through its own `AssemblyLoadContext` and resolves dependencies from the SDK’s `.deps.json`. Only runtime delegates and host types cross that boundary
 - `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
 - `usvg`, `resvg` and `svg_to_ico` paint those SVG files
-- `icons/mark.ico` and `icons/mark.png` stand in for the mark on machines without those programs, and a plug-in without a mark has no icon
+- Without a source SVG, `icons/mark.ico` and `icons/mark.png` supply the plug-in and package icons independently
 - Suites load the built shell. Yak packs the SDK publish folder
 - Bindings load the library beside their assembly or from `runtimes/<rid>/native/` below it, then from the component's runtime assets
 - `LibraryScope="System"` leaves resolution to the runtime
@@ -510,6 +512,7 @@ Rhino plug-ins:
 - `Darbast` writes `manifest.yml` from the project’s assembly and package properties. It lists the SDK publish files in `yak-files.json` by `SupportedPlatform` (consuming `PlugInNativeLibrary` and `PlugInExcludedPublishFile` supplied by the consumer's MSBuild targets), omitting assemblies and runtime folders for other systems
 - On a local publish, `SelectPlugInLibraries` in `products/apps/rhino/Directory.Build.targets` passes only the running host's native libraries and `Darbast` lists only the host Yak platform when native libraries are present. Under `-c release` (`PackAllNativeRuntimes=true`), it selects every target runtime's native libraries, checks their interface digests, and stops when any file is missing
 - `nx pack` builds one Yak archive per key (`mac`, `win`, or both) from a single publish. Each list gives sorted paths from the publish folder with `/`, including `manifest.yml` and excluding `yak-files.json`
+- Release packages for macOS include Metal archives from the publish list. A freshly built archive takes precedence beside its matching dylib
 - Without `yak-files.json`, the Nx plugin packs the publish folder apart from earlier archives, targeting `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 - `nx install` takes the archive for the running system or a universal archive, replaces the entire Yak package directory and removes case-insensitive duplicates
 - A release on the Mac pushes each archive through `yak push` with `YAK_TOKEN`

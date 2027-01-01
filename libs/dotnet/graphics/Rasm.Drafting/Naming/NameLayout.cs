@@ -14,27 +14,22 @@ public sealed record NameField(string Key, string Characters, int MinWidth = 1, 
     public Seq<(string Code, string Meaning)> Codes { get; init; }
     public Option<Clause> Source { get; init; }
 
-    public bool Fits(int length) => length >= MinWidth && MaxWidth.ForAll(max => length <= max);
+    public bool Fits(int length) => length >= MinWidth && length <= MaxWidth.IfNone(int.MaxValue);
 
-    public Option<int> Rank(ReadOnlySpan<char> value) => Rank(value, allowed: null);
+    public Option<int> Rank(ReadOnlySpan<char> value) => Classify(value).Rank;
 
-    internal Option<int> Rank(ReadOnlySpan<char> value, SearchValues<char>? allowed)
-        => Fits(value.Length) && !(allowed is null ? value.ContainsAnyExcept(Characters) : value.ContainsAnyExcept(allowed)) ? Listed(value) : None;
+    internal (Option<int> Rank, Option<DraftingReason> Refusal) Classify(ReadOnlySpan<char> value, SearchValues<char>? allowed = null) {
+        return !Fits(value.Length) ? (None, DraftingReason.Width)
+            : (allowed is null ? value.ContainsAnyExcept(Characters) : value.ContainsAnyExcept(allowed)) ? (None, DraftingReason.Characters)
+            : FirstNumber.IsNone ? Listed(value, Codes.AsSpan())
+            : int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number >= FirstNumber.IfNone(0) ? (number, None) : (None, DraftingReason.Range);
 
-    internal Option<DraftingReason> Refusal(ReadOnlySpan<char> value)
-        => !Fits(value.Length) ? DraftingReason.Width
-            : value.ContainsAnyExcept(Characters) ? DraftingReason.Characters
-            : Listed(value).IsSome ? None
-            : FirstNumber.IsSome ? DraftingReason.Range : DraftingReason.Unlisted;
-
-    private Option<int> Listed(ReadOnlySpan<char> value) {
-        if (FirstNumber.IsSome)
-            return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number >= FirstNumber.IfNone(0) ? Some(number) : None;
-        ReadOnlySpan<(string Code, string Meaning)> codes = Codes.AsSpan();
-        for (int index = 0; index < codes.Length; index++)
-            if (value.StartsWith(codes[index].Code, StringComparison.Ordinal))
-                return index;
-        return codes.IsEmpty ? Some(0) : None;
+        static (Option<int>, Option<DraftingReason>) Listed(ReadOnlySpan<char> text, ReadOnlySpan<(string Code, string Meaning)> codes) {
+            for (int index = 0; index < codes.Length; index++)
+                if (text.StartsWith(codes[index].Code, StringComparison.Ordinal))
+                    return (index, None);
+            return codes.IsEmpty ? (0, None) : (None, DraftingReason.Unlisted);
+        }
     }
 }
 
@@ -48,7 +43,8 @@ public closed record NameLayout {
             System.Range[] slots = new System.Range[fields.Count + 1];
             int count = text.AsSpan().Split(slots, Separator);
             return count == fields.Count
-                ? fields.Map((_, index) => standard.Rank(index, text.AsSpan(slots[index])).Map(rank => (slots[index], Some(rank)))).Traverse(static part => part).As()
+                ? fields.Map((_, index) => (Slot: slots[index], standard.Classify(index, text.AsSpan(slots[index])).Rank))
+                    .Traverse(static part => part.Rank.IsSome ? Some(part) : None).As()
                 : count > fields.Count ? None
                 : fields.Index().Reverse().Aggregate(HashMap((count, Seq<(System.Range Slot, Option<int> Rank)>())), (suffixes, field) => {
                     HashMap<int, Seq<(System.Range Slot, Option<int> Rank)>> skipped = field.Item.Required
@@ -56,23 +52,23 @@ public closed record NameLayout {
                         : suffixes.Map(static parts => (default(System.Range), Option<int>.None).Cons(parts));
                     return suffixes.AsIterable().Fold(skipped, (matches, suffix) => {
                         int token = suffix.Key - 1;
-                        return token >= 0 && token <= field.Index && standard.Rank(field.Index, text.AsSpan(slots[token])) is { IsSome: true } rank
+                        return token >= 0 && token <= field.Index && standard.Classify(field.Index, text.AsSpan(slots[token])).Rank is { IsSome: true } rank
                             ? matches.AddOrUpdate(token, (slots[token], rank).Cons(suffix.Value))
                             : matches;
                     });
                 }).Find(0);
         }
 
-        internal override Seq<NameRefusal> Refusals(Seq<NameField> fields, string text) {
+        internal override Seq<NameRefusal> Refusals(NamingStandard standard, string text) {
             string[] tokens = text.Split(Separator);
             Seq<NameRefusal> unused = toSeq(tokens).Map(static token => new NameRefusal(None, token, DraftingReason.Surplus)).Strict();
             Seq<NameRefusal>[] surplus = [.. Enumerable.Range(0, tokens.Length + 1).Select(unused.Skip)];
-            return fields.Rev().Fold(surplus, (rest, field) => [
+            return standard.Fields.Rev().Fold(surplus, (rest, field) => [
                 .. rest.Select((after, at) => {
                     Seq<NameRefusal> skipped = field.Required ? new NameRefusal(field, "", DraftingReason.Missing).Cons(after) : after;
                     Seq<NameRefusal> taken = at == tokens.Length
                         ? skipped
-                        : field.Refusal(tokens[at]).Map(reason => new NameRefusal(field, tokens[at], reason)).ToSeq() + rest[at + 1];
+                        : field.Classify(tokens[at]).Refusal.Map(reason => new NameRefusal(field, tokens[at], reason)).ToSeq() + rest[at + 1];
                     return taken.Count <= skipped.Count ? taken : skipped;
                 }),
             ])[0];
@@ -90,55 +86,41 @@ public closed record NameLayout {
                 : fields[index].MaxWidth.Map(width => entry.Map(text => text.PadRight(width, Pad)).IfNone(() => new string(Pad, width))) | entry));
         }
 
-        internal override Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text) {
-            Seq<NameField> fields = standard.Fields;
-            return Starts(fields, text.Length).Map((start, index) => Slice(index, start)).Traverse(static part => part).As();
+        internal override Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text)
+            => Slots(standard, text).Traverse(static part => part.Refusal.IsNone ? Some((part.Slot, part.Rank)) : None).As();
 
-            Option<(System.Range Slot, Option<int> Rank)> Slice(int index, int start) {
-                NameField field = fields[index];
+        internal override Seq<NameRefusal> Refusals(NamingStandard standard, string text)
+            => Slots(standard, text).Choose((index, part) => part.Refusal.Map(reason =>
+                new NameRefusal(reason == DraftingReason.Surplus ? None : standard.Fields[index], text[part.Slot], reason)));
+
+        private Seq<(System.Range Slot, Option<int> Rank, Option<DraftingReason> Refusal)> Slots(NamingStandard standard, string text)
+            => standard.Starts.Map((at, index) => {
+                NameField field = standard.Fields[index];
+                int start = int.Min(at, text.Length);
                 int remaining = text.Length - start;
                 int width = field.MaxWidth.IfNone(remaining);
                 return remaining switch {
-                    0 => field.Required ? None : Some((default(System.Range), Option<int>.None)),
-                    _ when index == fields.Count - 1 => SuffixSeparator.Exists(separator => text[start] != separator)
-                        ? None : Ranked((start + SuffixSeparator.Count())..text.Length),
-                    _ when width > remaining => None,
+                    0 => (default, None, field.Required ? DraftingReason.Missing : None),
+                    _ when index == standard.Fields.Count - 1 => SuffixSeparator.Exists(separator => text[start] != separator || remaining is 1)
+                        ? (start..text.Length, None, DraftingReason.Surplus) : Ranked((start + SuffixSeparator.Count())..text.Length),
+                    _ when width > remaining => (start..text.Length, None, DraftingReason.Width),
                     _ => text.AsSpan(start, width).TrimEnd(Pad).Length switch {
-                        0 => field.Required || width == remaining ? None : Some((start..start, Option<int>.None)),
+                        0 when field.Required => (start..start, None, DraftingReason.Missing),
+                        0 when width == remaining => (start..text.Length, None, DraftingReason.Surplus),
+                        0 => (start..start, None, None),
                         var length => Ranked(start..(start + length)),
                     },
                 };
 
-                Option<(System.Range Slot, Option<int> Rank)> Ranked(System.Range slot)
-                    => standard.Rank(index, text.AsSpan(slot)).Map(rank => (slot, Some(rank)));
-            }
-        }
-
-        internal override Seq<NameRefusal> Refusals(Seq<NameField> fields, string text) {
-            return Starts(fields, text.Length).Choose((index, start) => Refusal(fields[index], index == fields.Count - 1, text[start..]));
-
-            Option<NameRefusal> Refusal(NameField field, bool last, string rest)
-                => (rest, last) switch {
-                    ("", _) => Refused(field, ""),
-                    (_, true) when SuffixSeparator.Exists(separator => rest[0] != separator || rest.Length is 1) => new NameRefusal(None, rest, DraftingReason.Surplus),
-                    (_, true) => Refused(field, rest[SuffixSeparator.Count()..]),
-                    (_, false) when field.MaxWidth.Exists(width => width > rest.Length) => new NameRefusal(field, rest, DraftingReason.Width),
-                    (_, false) => rest[..field.MaxWidth.IfNone(rest.Length)] switch {
-                        var slot when !field.Required && slot.Length == rest.Length && slot.All(symbol => symbol == Pad) => new NameRefusal(None, slot, DraftingReason.Surplus),
-                        var slot => Refused(field, slot.TrimEnd(Pad)),
-                    },
-                };
-
-            static Option<NameRefusal> Refused(NameField field, string found)
-                => (found is "" ? Some(DraftingReason.Missing).Filter(_ => field.Required) : field.Refusal(found)).Map(reason => new NameRefusal(field, found, reason));
-        }
-
-        private static Seq<int> Starts(Seq<NameField> fields, int length)
-            => fields.Scan(0L, static (start, field) => start + field.MaxWidth.IfNone(0)).Take(fields.Count).Map(start => (int)long.Min(start, length)).Strict();
+                (System.Range, Option<int>, Option<DraftingReason>) Ranked(System.Range slot) {
+                    (Option<int> rank, Option<DraftingReason> refusal) = standard.Classify(index, text.AsSpan(slot));
+                    return (slot, rank, refusal);
+                }
+            });
     }
 
     internal abstract bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix);
     internal abstract string Compose(Seq<NameField> fields, HashMap<string, string> entries);
     internal abstract Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text);
-    internal abstract Seq<NameRefusal> Refusals(Seq<NameField> fields, string text);
+    internal abstract Seq<NameRefusal> Refusals(NamingStandard standard, string text);
 }

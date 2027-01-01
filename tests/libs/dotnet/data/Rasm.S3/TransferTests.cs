@@ -13,8 +13,6 @@ namespace Rasm.S3.Tests;
 
 [Collection<RustFsFixture>]
 public sealed class TransferTests(RustFs server) {
-    private static readonly IO<Instant> s_now = IO.lift(TimeProvider.System.GetCurrentInstant);
-
     [Fact(Timeout = 30_000)]
     public async Task CancellationInsideTheEncoderCannotPublishAPartialReplacement() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -22,10 +20,8 @@ public sealed class TransferTests(RustFs server) {
         byte[] completed = "completed"u8.ToArray();
         S3Address address = (await server.BucketAsync(token)) with { WriterSpillBytes = partial.Length - 1 };
         BlobTarget.Named target = new("frame");
-        PutObjectResponse original = await server.Client.PutObjectAsync(new PutObjectRequest {
-            BucketName = address.Bucket, Key = target.Key, ContentBody = "prior", UseChunkEncoding = false,
-        }, token);
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        PutObjectResponse original = await server.PutAsync(address, target.Key, "prior", token);
+        await using Store store = await address.Open(Buckets.Now).RunAsync(token);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         BlobSource.Writer interrupted = new(output => IO.liftAsync(async env => {
             await output.WriteAsync(partial, env.Token);
@@ -58,7 +54,7 @@ public sealed class TransferTests(RustFs server) {
             BucketName = address.Bucket, Key = uploads[1].Key, UploadId = uploads[1].UploadId, PartNumber = 1,
             PartSize = part.Length, InputStream = part, UseChunkEncoding = false,
         }, token);
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        await using Store store = await address.Open(Buckets.Now).RunAsync(token);
         Seq<(string Key, string UploadId, Instant InitiatedAt)> pending = await store.Run(S3Address.PendingUploads("one/")).RunAsync(token);
         Assert.Equal(uploads.Take(2).Select(static upload => upload.UploadId).Order(StringComparer.Ordinal),
             pending.Select(static upload => upload.UploadId).Order(StringComparer.Ordinal));
@@ -78,8 +74,8 @@ public sealed class TransferTests(RustFs server) {
             .. Enumerable.Range(0, 1001).Select(static i => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"frames/{i}")),
         ];
         await Parallel.ForEachAsync(existing.Append("keep"), token, async (key, cancel) =>
-            _ = await server.Client.PutObjectAsync(new PutObjectRequest { BucketName = address.Bucket, Key = key, ContentBody = "x", UseChunkEncoding = false }, cancel));
-        await using Store store = await address.Open(s_now).RunAsync(token);
+            _ = await server.PutAsync(address, key, "x", cancel));
+        await using Store store = await address.Open(Buckets.Now).RunAsync(token);
         Seq<string> requested = ["absent", .. existing, existing[0], "missing", existing[^1]];
         Seq<bool> results = await store.Run(requested.Traverse(static key => Blob.Delete(key)).As().In(new Scope.Batch())).RunAsync(token);
         Assert.Equal(Enumerable.Repeat(element: true, existing.Length).Prepend(element: false).Concat([false, false, false]), results.AsEnumerable());
@@ -91,7 +87,7 @@ public sealed class TransferTests(RustFs server) {
     public async Task UserMetadataCannotOverrideTheDigestEvenWithDifferentCasing() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        await using Store store = await address.Open(Buckets.Now).RunAsync(token);
         ContentDigest forged = ContentDigest.From(DigestKind.Sha256, SHA256.HashData("good"u8)).ThrowIfFail();
         BlobHeaders headers = new(Metadata: Map(($"Digest-{forged.Kind.Key}", forged.ToValue())));
         _ = Expect.FailedReason(store.Check(Blob.Write(new BlobTarget.Named("payload"),
@@ -107,7 +103,7 @@ public sealed class TransferTests(RustFs server) {
             BucketName = address.Bucket, Key = "payload", ContentBody = "evil", UseChunkEncoding = false,
             Metadata = { [$"x-amz-meta-digest-{digest.Kind.Key}"] = digest.ToValue() },
         }, token);
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        await using Store store = await address.Open(Buckets.Now).RunAsync(token);
         Assert.Equal(Some(digest), Assert.Single((await store.Run(Blob.Head("payload")).RunAsync(token)).ToSeq()).Digest);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Read("payload",
             static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)), new BlobRead(Verified: true))), StorageReason.Corrupt);
@@ -117,7 +113,7 @@ public sealed class TransferTests(RustFs server) {
     public async Task APreSignedUploadCannotBeUsedForReadsOrChangeTheMeaningOfEscapedPathSegments() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        await using Store store = await address.Open(Buckets.Now).RunAsync(token);
         const string Key = "drafts/طرح +%2F#1.txt";
         Uri upload = await store.Run(Blob.Presign(Key, PresignMethod.Put, NodaTime.Duration.FromMinutes(5))).RunAsync(token);
         using HttpClient client = new();

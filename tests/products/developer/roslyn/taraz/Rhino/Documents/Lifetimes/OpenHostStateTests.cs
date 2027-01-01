@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Documents.Lifetimes;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Documents.Lifetimes;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, RhinoCodeFix, CSharpCodeFixTest<OpenHostStateRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class OpenHostStateTests : RhinoRuleTest<OpenHostStateRule> {
     [Fact]
     public Task OnePopCannotRestoreTwoNestedTransforms()
         => VerifyAnalyzerAsync("""
@@ -226,8 +224,8 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
 
     [Fact]
     public Task AReleaseAttachedAfterAcquisitionCanBeSkippedBeforeItStarts()
-        => new CSharpCodeFixTest<OpenHostStateRule, RhinoCodeFix> {
-            TestState = { AdditionalFiles = { ("/MemberRoles.Fixture.txt", "O:Cleanups.Ensuring;Cleanup") } },
+        => VerifyAsync(new() {
+            MemberRoles = "O:Cleanups.Ensuring;Cleanup",
             TestCode = """
                 using LanguageExt;
                 using LanguageExt.Traits;
@@ -256,7 +254,7 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
                 Diagnostic().WithLocation(0).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
                 Diagnostic().WithLocation(1).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
             },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
 
     [Fact]
     public Task APostDrawCallbackMustPopTheSameStackItsPreDrawCallbackPushed()

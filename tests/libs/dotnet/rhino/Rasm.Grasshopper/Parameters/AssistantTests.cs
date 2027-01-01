@@ -107,7 +107,7 @@ public sealed class AssistantTests {
 
     [Fact]
     public Task ReopeningAMultipartBakeKeepsDistinctPartKeysInOneGroupWithoutConsumingTheSourceCurves()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from file in use(static () => new File3dm())
             from elbow in use(static () => Elbow.Of(3, 4))
             from baked in new Bake("rail", Guid.NewGuid(), Garden.TreeFromList([elbow])).Into(file)
@@ -122,5 +122,5 @@ public sealed class AssistantTests {
                 }).Strict();
                 Assert.Equal([(0, parts[0].Group, 3d), (1, parts[0].Group, 4d)], parts);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 }

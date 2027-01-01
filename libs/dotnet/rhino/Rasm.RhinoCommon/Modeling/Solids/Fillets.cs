@@ -72,8 +72,8 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
         => IO.lift((Conversions.Known(Blend), Conversions.Known(Rail)).Apply(static (_, _) => unit).As()) >> Operations.Abandonable(Seq(brep), held => Rounded(conditions, held[0]));
 
     private IO<Shapes<Brep>> Rounded(Conditions conditions, Brep brep)
-        => (from read in toSeq(Radii.AsIterable()).Map(static row => (Source: row.Key, Item: row))
-                .Apart(conditions with { Progress = None }, row => IO.lift(() => Read(conditions.Tolerances, brep, row.Key, row.Value)))
+        => (from read in toSeq(Radii.AsIterable()).Apart(conditions with { Progress = None },
+                row => IO.lift(() => Read(conditions.Tolerances, brep, row.Key, row.Value)), static row => row.Key)
             let worn = toSeq(read.Made.Map(static row => row.Made).Filter(static arris => arris.Reach > 0d).OrderBy(static arris => arris.Reach / arris.Length)).Strict()
             let sharp = new Rounding([], [], read.Refused)
             from rounding in worn.IsEmpty ? IO.pure(sharp) : Fitted(edges => Cut(conditions.Tolerances, brep, edges), sharp, worn)

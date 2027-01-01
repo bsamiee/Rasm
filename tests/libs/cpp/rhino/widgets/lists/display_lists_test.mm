@@ -24,13 +24,13 @@
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/session.h"
+#include "rhino/sessions.hxx"
 #include "rhino/viewport/drawings.h"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/hosts/scenes.hxx"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hxx"
 #include "rhino_host/evaluated_list.hxx"
-#include "rhino_host/library_session.hxx"
 #include "testing/corpus.hxx"
 #include "testing/string_makers.hxx"
 
@@ -83,35 +83,33 @@ auto statement() -> test::Display_list {
     };
 }
 
-struct Display : test::Library_session {
+struct Display {
+    decltype(test::session()) session = test::session();
     test::Display_list stated = statement();
     rhino_handle handle{};
 
-    Display() {
-        ON::Begin();
-        REQUIRE(opened == rhino_status_done);
-    }
-
     auto add(const rhino_display_list& list) -> rhino_refused_row {
         rhino_refused_row refused{};
-        const auto status = rhino_display_list_add(ownership.get(), &list, test::display_callbacks, &handle, &refused);
+        const auto status = rhino_display_list_add(session.get(), &list, test::display_callbacks, &handle, &refused);
         REQUIRE(refused.status == status);
         return refused;
     }
 
-    auto expect(rhino_status want) -> void {
+    auto expect(rhino_status want, std::optional<rhino_display_pool> pool = {}, std::optional<std::uint32_t> row = {}) -> void {
         const auto refused = add(stated.spec());
         CAPTURE(refused.pool, refused.row);
         CHECK(refused.status == want);
+        std::ranges::for_each(pool, [&](rhino_display_pool expected) { CHECK(refused.pool == expected); });
+        std::ranges::for_each(row, [&](std::uint32_t expected) { CHECK(refused.row == expected); });
     }
 
-    auto define(const rhino_display_list& list) const -> rhino_status { return rhino_display_list_define(ownership.get(), handle, &list, nullptr); }
+    auto define(const rhino_display_list& list) const -> rhino_status { return rhino_display_list_define(session.get(), handle, &list, nullptr); }
 
-    auto set(std::uint32_t first, std::span<const double> values) const -> rhino_status { return rhino_display_list_values_set(ownership.get(), handle, first, values.data(), values.size(), {}); }
+    auto set(std::uint32_t first, std::span<const double> values) const -> rhino_status { return rhino_display_list_values_set(session.get(), handle, first, values.data(), values.size(), {}); }
 
     auto bounds() const -> ON_BoundingBox {
         rhino_bounding_box box{};
-        REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, 0U, {}, &box) == rhino_status_done);
+        REQUIRE(rhino_display_list_bounds_read(session.get(), handle, 0U, {}, &box) == rhino_status_done);
         return ON_BoundingBox{std::bit_cast<ON_3dPoint>(box.min), std::bit_cast<ON_3dPoint>(box.max)};
     }
 
@@ -141,22 +139,17 @@ TEST_CASE_METHOD(Display, "Scalar program operands name an existing component, p
 }
 
 TEST_CASE_METHOD(Display, "A component batch must supply exactly one finite value per component", "[rhino][lists]") {
-    const auto refused_row = [this](auto read) {
-        CAPTURE(stated.values);
-        const auto refused = add(stated.spec());
-        CHECK(refused.status == rhino_status_invalid);
-        CHECK(refused.pool == rhino_display_pool_values);
-        read(refused.row);
-    };
     SECTION("A batch one value short or one value long") {
         const auto count = stated.components.size();
         stated.values.resize(GENERATE_COPY(count - 1UZ, count + 1UZ));
-        refused_row([](std::uint32_t) static {});
+        CAPTURE(stated.values);
+        expect(rhino_status_invalid, rhino_display_pool_values);
     }
     SECTION("A nonfinite value names its own row") {
         const auto [row, value] = GENERATE(table<std::uint32_t, double>({{0U, nonfinite}, {1U, infinity}, {2U, -infinity}}));
         stated.values[row] = value;
-        refused_row([row](std::uint32_t refused) { CHECK(refused == row); });
+        CAPTURE(stated.values);
+        expect(rhino_status_invalid, rhino_display_pool_values, row);
     }
 }
 
@@ -270,13 +263,13 @@ TEST_CASE_METHOD(Display, "Only a live bitmap can supply a shadow after a drawin
     };
     const auto draw = [&](rhino_drawing_kind source) {
         rhino_handle drawing{};
-        REQUIRE(rhino_drawing_add(ownership.get(), source == rhino_drawing_kind_path ? &path : &bitmap, &drawing) == rhino_status_done);
+        REQUIRE(rhino_drawing_add(session.get(), source == rhino_drawing_kind_path ? &path : &bitmap, &drawing) == rhino_status_done);
         return drawing;
     };
     const auto drawing = draw(kind);
     stated.styles.front().shadow.image = drawing;
     std::ranges::for_each(replacement, [&](rhino_drawing_kind next) {
-        REQUIRE(rhino_session_release(ownership.get(), drawing) == rhino_status_done);
+        REQUIRE(rhino_session_release(session.get(), drawing) == rhino_status_done);
         REQUIRE(draw(next).index == drawing.index);
     });
     expect(reason);
@@ -288,10 +281,7 @@ TEST_CASE_METHOD(Display, "A corrupt style reports the first offending row even 
     stated.styles.resize(first + 2U);
     stated.styles[first].font = 1U;
     stated.styles.back().approach.t1 = nonfinite;
-    const auto refused = add(stated.spec());
-    CHECK(refused.status == rhino_status_out_of_range);
-    CHECK(refused.pool == rhino_display_pool_styles);
-    CHECK(refused.row == first);
+    expect(rhino_status_out_of_range, rhino_display_pool_styles, first);
 }
 
 TEST_CASE_METHOD(Display, "Alternate palettes require exactly two equal style banks", "[rhino][lists]") {
@@ -477,7 +467,6 @@ TEST_CASE_METHOD(Display, "A failed edit leaves the last complete coordinate cha
 }
 
 TEST_CASE("A bounds read resolves a list once after each value edit and reuses that resolve while nothing changes", "[rhino][lists]") {
-    ON::Begin();
     auto stated = statement();
     stated.operations = {component(0U)};
     stated.primitives = {point};

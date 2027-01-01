@@ -13,17 +13,29 @@ using Xunit;
 
 namespace Rasm.Materials.Tests.Designs;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+public sealed class MaterialSheets : IDisposable {
+    internal MaterialLibrary Library { get; } = MaterialLibrary.Open().Run();
+    internal material_texture Texture { get; } = new() { color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), roughness = 0.25f, ior = 1.75f, film_ior = 1.375f };
+
+    internal MaterialDesign Halved(material_texture texture, Func<MaterialDesign, MaterialEdit> edit)
+        => (from sheet in MaterialDesign.Of("sheet", texture, Library)
+            from picture in PixelFrame.Row([new Vector4(0.25f), new Vector4(0.75f)], new PixelContent.Values())
+            from design in sheet.Edit(MaterialEdit.Field("halves", new field_picture { sampling = field_sampling.nearest }),
+                MaterialEdit.Set($"halves.{nameof(field_picture.picture)}", picture), edit(sheet))
+            select design).ThrowIfFail();
+
+    public void Dispose() => Library.Dispose();
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
+public sealed class MaterialDesignTests(Fixtures fixtures, MaterialSheets sheets) : IClassFixture<MaterialSheets> {
     private const string Measured = "ink.measured";
 
-    private static readonly material_texture s_authored = new() { color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), roughness = 0.25f, ior = 1.75f, film_ior = 1.375f };
-
-    private readonly MaterialLibrary _library = MaterialLibrary.Open().Run();
-
     private MaterialDesign Printed(double measured)
-        => MaterialDesign.Of(MaterialEdit.Add("paper", s_authored) + MaterialEdit.Add("print", MaterialListing.Current.Preset(nameof(material_impression), "offset"), on: "paper"), _library)
+        => MaterialDesign.Of(MaterialEdit.Add("paper", sheets.Texture) + MaterialEdit.Add("print", MaterialListing.Current.Preset(nameof(material_impression), "offset"), on: "paper"), sheets.Library)
             .Bind(design => design.Edit(MaterialEdit.Set($"print.{Measured}", measured))).ThrowIfFail();
 
     private static MaterialStep Print(MaterialDesign design) => design.Step("print").IfNone(static () => throw new InvalidOperationException());
@@ -32,14 +44,14 @@ public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
 
     [Fact]
     public void ControlsOutsideTheirLimitsAreRefusedByName() {
-        Fault<MaterialReason> refused = Expect.FailedReason(MaterialDesign.Of("sheet", s_authored with { ior = 9f }, _library), MaterialReason.Outside);
+        Fault<MaterialReason> refused = Expect.FailedReason(MaterialDesign.Of("sheet", sheets.Texture with { ior = 9f }, sheets.Library), MaterialReason.Outside);
 
         Assert.Equal("formed[0].ior", Assert.IsType<MaterialRefusal>(refused.Subject).Place);
     }
 
     [Fact]
     public void AControlOfOneLaneStatesItsPlaceItsScalarAndItsEnds() {
-        MaterialDesign sheet = MaterialDesign.Of("sheet", s_authored, _library).ThrowIfFail();
+        MaterialDesign sheet = MaterialDesign.Of("sheet", sheets.Texture, sheets.Library).ThrowIfFail();
         MaterialControl<float> film = sheet.Control("sheet", static (ref material_texture stage) => ref stage.film);
 
         MaterialDesign design = sheet.Edit(MaterialEdit.Field("drying", new field_value { most = 1f }), film.Follow("drying", (0d, 0.25f), (1d, 0.75f))).ThrowIfFail();
@@ -73,7 +85,7 @@ public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
 
         Fin<MaterialDesign> Switched(MaterialDesign design, string name, bool on)
             => Assert.Single(MaterialEditor.Fields<imaging_ink>(driven, Print(driven), "ink", []).Choose(static row => Optional(row as Field<MaterialDesign, bool>)),
-                row => row.Property.Key == MaterialPath.KeyOf("print", $"{Measured}.{name}")).Member.Written(design, on).Bind(changed => MaterialDesign.Read(changed.To(), _library));
+                row => row.Property.Key == MaterialPath.KeyOf("print", $"{Measured}.{name}")).Member.Written(design, on).Bind(changed => MaterialDesign.Read(changed.To(), sheets.Library));
     }
 
     [Fact]
@@ -91,28 +103,20 @@ public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
     [Fact]
     public void ASurfaceUsedTwiceIsFormedOnceAndBeforeWhatReadsIt() {
         MaterialDesign design = MaterialDesign.Of(
-            MaterialEdit.Add("stone", s_authored) + MaterialEdit.Add("joined", default(material_mixture)) + MaterialEdit.Add("wet", s_authored, StageList.With("joined"), on: "stone"),
-            _library).ThrowIfFail();
+            MaterialEdit.Add("stone", sheets.Texture) + MaterialEdit.Add("joined", default(material_mixture)) + MaterialEdit.Add("wet", sheets.Texture, StageList.With("joined"), on: "stone"),
+            sheets.Library).ThrowIfFail();
 
         Assert.Equal(["stone", "wet", "joined"], design.Steps.Choose(static step => step.Name));
     }
 
     [Fact]
     public async Task ADesignKeepsItsNumberWhereverItsPicturesLieAndANamedStateHasItsOwn() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        MaterialDesign held = MaterialDesign.Of("sheet", s_authored, _library).Bind(static sheet => sheet.Edit(
-            MaterialEdit.Field("halves", new field_picture { sampling = field_sampling.nearest }),
-            MaterialEdit.Set($"halves.{nameof(field_picture.picture)}", PixelFrame.Row([new Vector4(0.25f), new Vector4(0.75f)], new PixelContent.Values()).ThrowIfFail()),
-            MaterialEdit.Set("sheet.roughness", 0.75d).In("worn"))).ThrowIfFail();
+        MaterialDesign held = sheets.Halved(sheets.Texture, static _ => MaterialEdit.Set("sheet.roughness", 0.75d).In("worn"));
 
-        MaterialDesign saved = await held.Save(await fixtures.PathAsync("sheet.json")).RunAsync(token);
-        UInt128 number = await held.Identity.RunAsync(token);
+        MaterialDesign saved = await held.Save(await fixtures.PathAsync("sheet.json")).RunTestAsync();
+        UInt128 number = await held.Identity.RunTestAsync();
 
-        Assert.Equal(number, await saved.Identity.RunAsync(token));
-        Assert.NotEqual(number, await held.In("worn").ThrowIfFail().Identity.RunAsync(token));
+        Assert.Equal(number, await saved.Identity.RunTestAsync());
+        Assert.NotEqual(number, await held.In("worn").ThrowIfFail().Identity.RunTestAsync());
     }
-
-    // --- [CLEANUP]
-
-    public void Dispose() => _library.Dispose();
 }

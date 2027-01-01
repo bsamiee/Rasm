@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Display.Capture;
 using Rasm.RhinoCommon.Documents.Views;
-using Rhino;
 using Xunit;
 #if !WINDOWS
 using Rasm.RhinoCommon.Display.Cameras;
@@ -25,9 +24,8 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
 #if !WINDOWS
     [InlineData(true)]
 #endif
-    public async Task PixelsOffCenterLocateTheVisibleSurfaceThoughTheSlabBehindWasAddedLast(bool cropped) {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Native(
+    public Task PixelsOffCenterLocateTheVisibleSurfaceThoughTheSlabBehindWasAddedLast(bool cropped)
+        => RhinoHost.InDocumentAsync(fixtures, doc =>
             from view in SteppedScene.Shown(doc, new Size(460, 320))
             let port = view.ActiveViewport
             let points = Seq(SteppedScene.OnBlock, SteppedScene.OnSlab)
@@ -46,8 +44,7 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
                     Assert.Equal(pixels[index].Y, screen.Y, 1d);
                 });
             }).OnMainThread
-            select unit));
-    }
+            select unit, RhinoProcess.Native);
 
 #if !WINDOWS
     [Fact]

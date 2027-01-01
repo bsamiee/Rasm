@@ -45,14 +45,14 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
         // --- [CANCELLATION]
 
         ImmutableArray<ISymbol> assertions = host.Members("O:Xunit.Assert.True");
-        ISymbol? cancelled = host.Members("F:LanguageExt.Common.Errors.Cancelled").FirstOrDefault();
+        ISymbol? cancelled = host.Member("F:LanguageExt.Common.Errors.Cancelled");
         ImmutableArray<ISymbol> runs = host.Members("O:LanguageExt.IOExtensions.RunSafe", "O:LanguageExt.IOExtensions.RunSafeAsync");
         ImmutableArray<IMethodSymbol> tried = GetMethods(package.IO, "Try");
         ImmutableArray<ISymbol> finRuns = host.Members("P:LanguageExt.FinT`2.runFin", "O:LanguageExt.FinTExtensions.Run");
         ImmutableArray<IMethodSymbol> cancel = GetMethods(source, nameof(CancellationTokenSource.Cancel), "CancelAsync", nameof(CancellationTokenSource.CancelAfter));
         ImmutableArray<IMethodSymbol> link = GetMethods(source, nameof(CancellationTokenSource.CreateLinkedTokenSource));
         ImmutableArray<IMethodSymbol> delayed = GetMethods(source, nameof(CancellationTokenSource.CancelAfter));
-        ISymbol? infinite = host.Members("F:System.Threading.Timeout.InfiniteTimeSpan").FirstOrDefault();
+        ISymbol? infinite = host.Member("F:System.Threading.Timeout.InfiniteTimeSpan");
         bool DisablesTimer(IInvocationOperation call)
             => IsOneOf(call.TargetMethod, delayed) && call.Arguments is [{ Value: var delay }]
                 && (delay.ConstantValue.Value is Timeout.Infinite || IsSame(TargetSymbol(SkipConversions(delay)), infinite));
@@ -93,13 +93,13 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
         return [
             new AnalyzerAction.MemberReference(package.Runs, (operation, analysis) =>
                 operation is IInvocationOperation run && EnclosingStep(run) is { } step
-                && host.Flow(run, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && !Environments(run, flow).Any(origin => SuppliesEnvironment(origin, flow))
+                && host.Flow(analysis) is var flow && !Environments(run, flow).Any(origin => SuppliesEnvironment(origin, flow))
                     ? [Diagnostic.Create(Descriptors.EarlyRun, run.Syntax.GetLocation(), run.Syntax, DisplayName(step.TargetMethod))]
                     : []),
             new AnalyzerAction.MemberReference(assertions.IsEmpty || cancelled is null ? [] : host.Members("O:LanguageExt.Common.Error.Is"), (operation, analysis) =>
                 operation is IInvocationOperation { Instance: { } error, Arguments: [{ Value: var expected }] } test && Asserted(test)
                 && IsSame(TargetSymbol(SkipConversions(expected)), cancelled)
-                && host.Flow(test, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis) is var flow
                 && flow.ReachingDefinitions(error, Result) is [IInvocationOperation run] && RunsObservedResult(run, flow)
                 && Environments(run, flow) is [IInvocationOperation factory] && IsOneOf(factory.TargetMethod, package.EnvIOFactories)
                 && factory.Arguments.Any(input => IsSame(input.Parameter?.Type, tokenType) && CancelsToken(input.Value, flow))
@@ -110,10 +110,10 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
     }
 
     private static IEnumerable<AnalyzerAction> Recoveries(CompilationStart host, LanguageExtSymbols package, ISymbol cancelled) {
-        ISymbol? isExpected = host.Members("P:LanguageExt.Common.Error.IsExpected").FirstOrDefault();
-        ISymbol? isExceptional = host.Members("P:LanguageExt.Common.Error.IsExceptional").FirstOrDefault();
-        ISymbol? code = host.Members("P:LanguageExt.Common.Error.Code").FirstOrDefault();
-        ISymbol? unitIO = host.Members("F:LanguageExt.Prelude.unitIO").FirstOrDefault();
+        ISymbol? isExpected = host.Member("P:LanguageExt.Common.Error.IsExpected");
+        ISymbol? isExceptional = host.Member("P:LanguageExt.Common.Error.IsExceptional");
+        ISymbol? code = host.Member("P:LanguageExt.Common.Error.Code");
+        ISymbol? unitIO = host.Member("F:LanguageExt.Prelude.unitIO");
         ImmutableArray<ISymbol> exceptionTests = host.Members("O:LanguageExt.Common.Error.HasException");
         ImmutableArray<ISymbol> typeTests = host.Members("O:LanguageExt.Common.Error.IsType");
         ImmutableArray<ISymbol> errorTests = host.Members("O:LanguageExt.Common.Error.Is", "O:LanguageExt.Common.Error.HasCode");
@@ -128,7 +128,7 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
             "O:LanguageExt.Prelude.Fail", "O:LanguageExt.Prelude.fail", "O:LanguageExt.Prelude.error", "O:LanguageExt.Prelude.FailEff", "O:LanguageExt.Prelude.FinFail",
             "O:LanguageExt.Prelude.raise", "O:LanguageExt.Traits.Fallible.fail", "O:LanguageExt.Traits.Fallible.error", "O:LanguageExt.Common.Error.Throw",
             "M:LanguageExt.Fin`1.Fail.#ctor(LanguageExt.Common.Error)");
-        object? cancelledCode = host.Members("F:LanguageExt.Common.ErrorCodes.Cancelled").OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue;
+        object? cancelledCode = (host.Member("F:LanguageExt.Common.ErrorCodes.Cancelled") as IFieldSymbol)?.ConstantValue;
         static bool IsMember(ISymbol symbol, ISymbol? member) => OverriddenMembersAndSelf(symbol).Any(declaration => IsSame(declaration, member));
         static bool IsHandledError(IOperation? value, IParameterSymbol? error) => value is not null && IsSame(Variable(SkipConversions(value)), error);
 
@@ -257,7 +257,7 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
         return [
             new AnalyzerAction.MemberReference(recoveries, (operation, analysis) =>
                 operation is IInvocationOperation call && !IsCapturedAsSyntax(call, host)
-                && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && CanRunCancelled(call, flow)
+                && host.Flow(analysis) is var flow && CanRunCancelled(call, flow)
                 && RecoveredTest(call, flow, analysis.CancellationToken) is (var site, var test, var error)
                     ? [Diagnostic.Create(Descriptors.RecoveredCancellation, site.GetLocation(), test, error)]
                     : []),

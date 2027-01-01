@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Events;
 using Rhino;
 using Rhino.Display;
@@ -48,12 +49,13 @@ public closed record RigBasis {
     public IO<Plane> At(RhinoDoc doc, Point3d focus)
         => this switch {
             World => IO.pure(new Plane(focus, Vector3d.XAxis, Vector3d.ZAxis)),
-            View view => IO.lift(() => Conversions.Required(RhinoViewport.FromId(view.Viewport), subject: view.Viewport))
-                .Bind(static viewport => Calls.Accepted(() => (viewport.GetCameraFrame(out Plane frame), frame)))
-                .Map(frame => frame with { Origin = focus }),
+            View view => IO.lift(() => Viewports.Read(doc, view.Viewport, static row => Some((row.Viewport.GetCameraFrame(out Plane frame), frame)))
+                    .ToFin(Fault.Of(RhinoReason.Missing, view.Viewport)))
+                .Bind(static result => Calls.Accepted(() => result, nameof(RhinoViewport.GetCameraFrame)))
+                .Map(frame => frame with { Origin = focus }).OnMainThread,
             Frame frame => IO.lift(() => Conversions.Required(doc.Objects.FindId(frame.Object), subject: frame.Object)
                     .Bind(static found => Conversions.Required(Conversions.Present(found.ObjectFrame()))))
-                .Map(axes => new Plane(focus, axes.XAxis, axes.ZAxis)),
+                .Map(axes => new Plane(focus, axes.XAxis, axes.ZAxis)).OnMainThread,
         };
 }
 
@@ -173,15 +175,11 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     private static HostEvent<Unit> Touched(RhinoDoc doc, HashSet<Guid> ids)
         => DocumentEvents.ObjectReplacing.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
-            + DocumentEvents.ObjectDeleted.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
-            + DocumentEvents.ObjectUndeleted.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
+            + (DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectUndeleted.In(doc)).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
             + DocumentEvents.ObjectsTransformed.In(doc).Choose(args => Conversions.Present((args.Objects + args.GripOwners).Exists(row => ids.Contains(row.Id)), unit));
 
     private static HostEvent<Unit> ViewMoved(RhinoDoc doc, Guid viewport)
-        => HostEvent.Of<ViewEventArgs>(static h => RhinoView.Modified += h, static h => RhinoView.Modified -= h)
-            .Choose(args => Conversions.Present(
-                args.View is { } view
-                && view.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber
-                && (view.MainViewport.Id == viewport || (view is RhinoPageView page && Conversions.Rows(page.GetDetailViews()).Exists(detail => detail.Viewport.Id == viewport))),
-                unit));
+        => Viewports.Modified.In(doc).Choose(args => Conversions.Present(args.View is { } view &&
+            (view.MainViewport.Id == viewport || (view is RhinoPageView && doc.Objects.FindId(viewport) is DetailViewObject detail &&
+                detail.ParentPageView?.RuntimeSerialNumber == view.RuntimeSerialNumber)), unit));
 }

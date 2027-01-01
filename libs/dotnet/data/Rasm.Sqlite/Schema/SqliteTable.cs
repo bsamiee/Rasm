@@ -38,15 +38,11 @@ internal sealed record SqliteObject(SqliteObjectKind Kind, string Owner, string 
     };
 
     internal (SqliteObjectKind Space, string Owner, string Name) Identity
-        => Kind switch {
-            SqliteObjectKind.Catalog => (Kind, Owner.IdentifierKey(), Name.IdentifierKey()),
-            SqliteObjectKind.RowId => (SqliteObjectKind.Column, Owner.IdentifierKey(), Name.IdentifierKey()),
-            SqliteObjectKind.Column or SqliteObjectKind.NotNull or SqliteObjectKind.Check => (Kind, Owner.IdentifierKey(), Name.IdentifierKey()),
-            SqliteObjectKind.Table or SqliteObjectKind.View or SqliteObjectKind.Index or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger
-                => (SqliteObjectKind.Table, "", Name.IdentifierKey()),
-        };
+        => Kind is SqliteObjectKind.Table || IsAttached
+            ? (SqliteObjectKind.Table, "", Name.IdentifierKey())
+            : (Kind is SqliteObjectKind.RowId ? SqliteObjectKind.Column : Kind, Owner.IdentifierKey(), Name.IdentifierKey());
 
-    internal string Path => Identity.Owner.Length is 0 ? Name : $"{Owner}.{Name}";
+    internal string Path => Kind is SqliteObjectKind.Table || IsAttached ? Name : $"{Owner}.{Name}";
 
     internal string Added
         => Kind switch {
@@ -67,36 +63,26 @@ internal sealed record SqliteObject(SqliteObjectKind Kind, string Owner, string 
             SqliteObjectKind.Check or SqliteObjectKind.Catalog => "",
         };
 
-    internal SqliteObject Reowned(string former, string next)
+    internal SqliteObject Renamed(string owner, HashMap<string, string> columns)
         => this with {
-            Owner = string.Equals(Owner.IdentifierKey(), former.IdentifierKey(), StringComparison.Ordinal) ? next : Owner,
-            Name = Kind is SqliteObjectKind.Table && string.Equals(Name.IdentifierKey(), former.IdentifierKey(), StringComparison.Ordinal) ? next : Name,
+            Owner = owner,
+            Name = Kind is SqliteObjectKind.Table ? owner
+                : Kind is SqliteObjectKind.Column or SqliteObjectKind.NotNull ? columns.Find(Name.IdentifierKey()).IfNone(Name) : Name,
         };
-
-    internal SqliteObject RekeyedColumn(string former, string next)
-        => Kind is SqliteObjectKind.Column or SqliteObjectKind.NotNull && string.Equals(Name.IdentifierKey(), former.IdentifierKey(), StringComparison.Ordinal)
-            ? this with { Name = next }
-            : this;
 }
 
-internal sealed record SqliteForeignKey(string Name, Seq<string> LocalColumns, string TargetTable, Seq<string> RemoteColumns, DeleteAction OnDelete) {
-    internal string Format(Func<string, string> tableName, Func<string, string, string> columnName, string ownerTable) {
-        string action = OnDelete switch {
-            DeleteAction.NoAction => "NO ACTION",
-            DeleteAction.Restrict => "RESTRICT",
-            DeleteAction.Cascade => "CASCADE",
-            DeleteAction.SetNull => "SET NULL",
-        };
-        return $"CONSTRAINT {Name.Quoted()} FOREIGN KEY ({string.Join(", ", LocalColumns.Map(col => columnName(ownerTable, col).Quoted()))}) "
-            + $"REFERENCES {tableName(TargetTable).Quoted()}({string.Join(", ", RemoteColumns.Map(col => columnName(TargetTable, col).Quoted()))}) ON DELETE {action}";
-    }
+internal sealed record SqliteForeignKey(string Name, string TargetTable, Seq<(string Local, string Remote)> Columns, DeleteAction OnDelete) {
+    internal string Format(Func<string, string> tableName, Func<string, string, string> columnName, string ownerTable)
+        => $"CONSTRAINT {Name.Quoted()} FOREIGN KEY ({string.Join(", ", Columns.Map(col => columnName(ownerTable, col.Local).Quoted()))}) "
+            + $"REFERENCES {tableName(TargetTable).Quoted()}({string.Join(", ", Columns.Map(col => columnName(TargetTable, col.Remote).Quoted()))}) "
+            + $"ON DELETE {SqlDialect.OnDelete(OnDelete)}";
 }
 
 internal sealed record SqliteIndex(string Name, bool Unique, Seq<(string Column, bool Descending)> Columns, Option<string> WhereSql) {
     internal string Format(string tableName, Func<string, string> columnName)
         => $"{(Unique ? "CREATE UNIQUE INDEX" : "CREATE INDEX")} {Name.Quoted()} ON {tableName.Quoted()}"
             + $"({string.Join(", ", Columns.Map(col => col.Descending ? $"{columnName(col.Column).Quoted()} DESC" : columnName(col.Column).Quoted()))})"
-            + $"{string.Concat(WhereSql.Map(static text => $" WHERE {text}").ToSeq())}";
+            + WhereSql.Map(static text => $" WHERE {text}").IfNone("");
 }
 
 internal sealed record SqliteColumn(SqliteObjectKind Kind, string Owner, string Name, string Clauses, Option<string> Source, Option<string> Former,
@@ -111,17 +97,13 @@ internal sealed record SqliteColumn(SqliteObjectKind Kind, string Owner, string 
 internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Seq<SqliteColumn> Columns, Option<(bool Unique, Seq<string> Columns)> KeyConstraint,
     Seq<SqliteForeignKey> ForeignKeys, Seq<SqliteIndex> Indexes, Seq<SqliteObject> Parts, Option<SqliteLexical> Lexical, Option<SqliteVector> Vector, Option<string> Former,
     HashSet<string> Dropped) {
-    private static readonly Func<string, string> s_identityTable = static name => name;
-    private static readonly Func<string, string, string> s_identityColumn = static (_, column) => column;
+    private readonly SqliteObject _table = new(SqliteObjectKind.Table, Descriptor.Name.Name, Descriptor.Name.Name,
+        string.Join(", ", FormatConstraints(Descriptor.Name.Name, KeyConstraint, ForeignKeys, identity, static (_, column) => column)));
 
-    internal Seq<string> Constraints { get; } = FormatConstraints(Descriptor.Name.Name, KeyConstraint, ForeignKeys, s_identityTable, s_identityColumn);
-
-    internal Seq<SqliteObject> Objects { get; } = [
-        new SqliteObject(SqliteObjectKind.Table, Descriptor.Name.Name, Descriptor.Name.Name,
-            string.Join(", ", FormatConstraints(Descriptor.Name.Name, KeyConstraint, ForeignKeys, s_identityTable, s_identityColumn))),
+    internal Seq<SqliteObject> Objects { get => _table.Cons(field); } = [
         .. Columns.Map(static column => column.Declaration),
         .. Columns.Choose(static column => column.Constraint),
-        .. Indexes.Map(index => new SqliteObject(SqliteObjectKind.Index, Descriptor.Name.Name, index.Name, index.Format(Descriptor.Name.Name, s_identityTable))),
+        .. Indexes.Map(index => new SqliteObject(SqliteObjectKind.Index, Descriptor.Name.Name, index.Name, index.Format(Descriptor.Name.Name, identity))),
         .. Parts,
     ];
 
@@ -171,7 +153,7 @@ internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Se
     internal string Created(string name)
         => $"CREATE TABLE {name.Quoted()}({string.Join(", ", Columns.Map(static column => column.Definition)
             + Parts.Filter(static part => part.Kind is SqliteObjectKind.Check).Map(static part => part.Sql)
-            + Constraints)}) STRICT";
+            + (_table.Sql.Length is 0 ? [] : Seq(_table.Sql)))}) STRICT";
 
     internal Seq<string> Rebuilt(HashSet<string> held) {
         string table = Descriptor.Name.Name;

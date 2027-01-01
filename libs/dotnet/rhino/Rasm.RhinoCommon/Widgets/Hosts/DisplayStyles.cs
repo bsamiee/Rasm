@@ -68,7 +68,12 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
     internal rhino_range Text(Limit limit) => limit.Refusal.Map(static reason => LocalText.Of(reason.Message).Local).Map(Text).IfNone(default(rhino_range));
 
     internal uint Format(ReadoutFormat format, Option<CultureInfo> language = default)
-        => DisplayRows.Intern(_formatted, (Format: format, Language: language.IfNone(_culture)), key => _formats.Add((key.Format switch {
+        => DisplayRows.Intern(_formatted, (Format: format, Language: language.IfNone(_culture)), key => _formats.Add(Lowered(key.Format, key.Language) with {
+            zero = key.Language.NumberFormat.NativeDigits[0] is [not '0' and var zero] ? zero : default(ushort),
+        }));
+
+    private rhino_format Lowered(ReadoutFormat format, CultureInfo language)
+        => format switch {
             ReadoutFormat.Measured { Notation: Notation.Number { Decimals: var places, Suffix: var suffix } }
                 => new rhino_format { kind = rhino_format_kind.number, factor = 1d, dimension = 1, digits = places, suffix = Text(suffix) },
             ReadoutFormat.Measured { Notation: Notation.Spatial { Power: var power, Places: var places } }
@@ -83,7 +88,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
                     _ => _angles,
                 },
             },
-            ReadoutFormat.Measured { Notation: Notation.Time } => _formats.Rows[(int)Format(ReadoutFormat.Clock, key.Language)],
+            ReadoutFormat.Measured { Notation: Notation.Time } => Lowered(ReadoutFormat.Clock, language),
             ReadoutFormat.Measured { Notation: Notation.Physical { Unit: var unit, Places: var places } } => new rhino_format {
                 kind = rhino_format_kind.number,
                 factor = UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit).ConversionFromBase switch {
@@ -92,7 +97,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
                 },
                 dimension = 1,
                 digits = places.IfNone(-1),
-                suffix = Text(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, key.Language)),
+                suffix = Text(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, language)),
             },
             ReadoutFormat.Split { Pieces: var pieces } => new rhino_format {
                 kind = rhino_format_kind.split, dimension = 1, digits = -1,
@@ -102,7 +107,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
                 kind = rhino_format_kind.item,
                 dimension = 1, digits = -1, items = _texts.Add(labels, Text),
             },
-        }) with { zero = key.Language.NumberFormat.NativeDigits[0] is [not '0' and var zero] ? zero : default(ushort) }));
+        };
 
     internal rhino_range Readout(Readout readout, WidgetStyle style, StyleEnvironment environment)
         => _readoutRuns.Add(readout.Runs, run => (run switch {

@@ -19,6 +19,8 @@
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/queue.hxx"
+#include "graphics/scheduling/transients.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/errors.hxx"
 
@@ -51,14 +53,18 @@ auto Pass::projection() const -> std::optional<ON_Xform> {
 }
 
 auto Pass::bind(std::span<const std::byte> bytes, MTLRenderStages stages, NSUInteger index) const -> std::expected<void, values::Rhino_error> {
-    const bool inlined = bytes.size() <= inline_bytes;
-    const id<MTLBuffer> buffer = inlined ? nil : [encoder.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
-    return require(!bytes.empty() && (inlined || buffer != nil), bytes.empty() ? values::Rhino_error::invalid : values::Rhino_error::out_of_memory).transform([&] {
-        const id<MTLRenderCommandEncoder> vertex = (stages & MTLRenderStageVertex) != 0U ? encoder : nil;
-        const id<MTLRenderCommandEncoder> fragment = (stages & MTLRenderStageFragment) != 0U ? encoder : nil;
-        inlined ? [vertex setVertexBytes:bytes.data() length:bytes.size() atIndex:index] : [vertex setVertexBuffer:buffer offset:0U atIndex:index];
-        inlined ? [fragment setFragmentBytes:bytes.data() length:bytes.size() atIndex:index] : [fragment setFragmentBuffer:buffer offset:0U atIndex:index];
-    });
+    const id<MTLRenderCommandEncoder> vertex = (stages & MTLRenderStageVertex) != 0U ? encoder : nil;
+    const id<MTLRenderCommandEncoder> fragment = (stages & MTLRenderStageFragment) != 0U ? encoder : nil;
+    const auto inlined = [&] {
+        [vertex setVertexBytes:bytes.data() length:bytes.size() atIndex:index];
+        [fragment setFragmentBytes:bytes.data() length:bytes.size() atIndex:index];
+    };
+    const auto bind_buffer = [&](id<MTLBuffer> buffer) {
+        [vertex setVertexBuffer:buffer offset:0U atIndex:index];
+        [fragment setFragmentBuffer:buffer offset:0U atIndex:index];
+    };
+    return bytes.size() <= inline_bytes ? require(!bytes.empty(), values::Rhino_error::invalid).transform(inlined)
+                                        : graphics::scheduling::buffer({.device = encoder.device}, bytes).transform_error(refusal_of).transform(bind_buffer);
 }
 
 auto metal_clip(const ON_4dPoint& point) -> simd_float4 {
@@ -124,11 +130,13 @@ auto Pass_pipelines::prepare(const Pass::Format& format, std::span<const Stage> 
 
 auto Pass_pipelines::bind(const Pass& pass, const Stage& stage, Depth_test depth) -> std::expected<void, values::Rhino_error> {
     const bool reads_depth = depth.shown != Depth_test::Shown::always || depth.written;
+    const id<MTLDepthStencilState> test = depths_[std::to_underlying(depth.shown)][static_cast<std::size_t>(depth.written)];
     return require(pass.encoder.device == device_ && (!reads_depth || pass.format.depth != MTLPixelFormatInvalid), values::Rhino_error::unsupported)
+        .and_then([&] { return require(test != nil, values::Rhino_error::out_of_memory); })
         .and_then([&] { return pipeline(pass.format, stage); })
         .transform([&](id<MTLRenderPipelineState> state) {
             [pass.encoder setRenderPipelineState:state];
-            [pass.encoder setDepthStencilState:depths_[std::to_underlying(depth.shown)][static_cast<std::size_t>(depth.written)]];
+            [pass.encoder setDepthStencilState:test];
             [pass.encoder setCullMode:MTLCullModeNone];
         });
 }
@@ -158,10 +166,13 @@ auto refusal_of(const graphics::scheduling::Failure& failure) -> values::Rhino_e
 }
 
 auto library_of(id<MTLDevice> device) -> std::expected<id<MTLLibrary>, values::Rhino_error> {
-    const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
+    return graphics::scheduling::library_of(device, {.path = nullptr, .bytes = archive.data(), .size = archive.size()}).transform_error(refusal_of);
+}
+
+auto function_of(id<MTLLibrary> library, NSString* name, MTLFunctionConstantValues* constants) -> std::expected<id<MTLFunction>, values::Rhino_error> {
     NSError* error = nil;
-    const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;
-    return graphics::scheduling::required<id<MTLLibrary>>(library, error, "the viewport has no Metal library").transform_error(refusal_of);
+    const id<MTLFunction> made = [library newFunctionWithName:name constantValues:constants error:&error];
+    return graphics::scheduling::required<id<MTLFunction>>(made, error, graphics::scheduling::text(name)).transform_error(refusal_of);
 }
 
 }

@@ -26,10 +26,7 @@ internal sealed class SessionLogger : ILogger, IDisposable {
         => ignore(Composed.Iter(held => held.Log(logLevel, eventId, state, exception, formatter)));
 
     internal static Fin<HostSession> Open(Either<Skin, PlugIn> host, Assembly assembly, IO<ILogger> compose, Func<HostSession, IO<Unit>> configure)
-        => Session.Run(Scopes.Transfer(() => new SessionLogger(compose), logger => Session.Open(host, assembly, logger)), nameof(Session.Open))
-            .Bind(owner => owner.Run(configure(owner).Scoped(), nameof(Session.Open)).Match(
-                Succ: _ => owner,
-                Fail: error => owner.Shutdown().Match<Fin<HostSession>>(Succ: _ => error, Fail: cleanup => error + cleanup)));
+        => Session.Open(Scopes.Transfer(() => new SessionLogger(compose), logger => Session.Open(host, assembly, logger)), configure);
 
     internal static Unit Told(HostSession owner, string text)
         => fun(() => owner.Logger.Log(LogLevel.Information, default, text, exception: null, static (said, _) => said))();

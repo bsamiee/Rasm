@@ -935,7 +935,7 @@ auto boundary(std::invocable auto lower) noexcept -> field_lowered try {
 
 auto field_response_at(field_response response, packed_float4 level) noexcept -> packed_float4 {
     const auto knots = borrowed(response.knots);
-    const bool uniform = simd_equal(level, simd_make_float4(level.x, level.x, level.x, level.x));
+    const bool uniform = simd_all(std::equal_to{}(level, level.xxxx));
     return knots.empty()                    ? level
            : uniform || knots.size() == 1UZ ? between(knots, response.blend, level.x)
                                             : per_lane([&](std::size_t lane) { return between(knots, response.blend, level[lane])[lane]; });

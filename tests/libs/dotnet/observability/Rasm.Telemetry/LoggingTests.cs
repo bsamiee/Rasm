@@ -11,8 +11,13 @@ namespace Rasm.Telemetry.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed partial class LoggingTests(Fixtures fixtures) {
+    private const string Program = "plot";
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Saved frame {Frame}")]
     private static partial void Saved(ILogger logger, int frame);
+
+    private static async Task<JsonElement[]> RecordsAsync(DirectoryInfo folder)
+        => [.. (await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", $"{Program}.log"), TestContext.Current.CancellationToken)).Select(static line => JsonElement.Parse(line))];
 
     // --- [SETTINGS]
 
@@ -27,7 +32,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
     public void AnInvalidSettingIsReportedOnceAcrossAllLoggingRoots(string key, string value) {
         using ConfigurationManager settings = new() { [key] = value };
 
-        SettingRejection refusal = Assert.Single(LogSettings.Read(settings, "plot", ["Layout", "Render"]).Rejected);
+        SettingRejection refusal = Assert.Single(LogSettings.Read(settings, Program, ["Layout", "Render"]).Rejected);
 
         Assert.Equal(($"PLOT_{key}", value), (refusal.Setting, refusal.Value));
     }
@@ -42,7 +47,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
     public void AValueAtTheEdgeOfWhatASettingAcceptsIsTakenWithoutARefusal(string key, string value) {
         using ConfigurationManager settings = new() { [key] = value };
 
-        Assert.Empty(LogSettings.Read(settings, "plot", ["Plot"]).Rejected);
+        Assert.Empty(LogSettings.Read(settings, Program, ["Plot"]).Rejected);
     }
 
     [Fact]
@@ -50,25 +55,24 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         using ConfigurationManager settings = new() { ["OUTPUT_DIR"] = folder.FullName, ["LOG_TARGET"] = " FILE ", ["LOG_FILES"] = "2", ["LOG_ARCHIVE_DAYS"] = "30" };
 
-        LogDestination.File file = Assert.IsType<LogDestination.File>(LogSettings.Read(settings, "plot", ["Plot"]).Destination);
+        LogDestination.File file = Assert.IsType<LogDestination.File>(LogSettings.Read(settings, Program, ["Plot"]).Destination);
         settings["LOG_TARGET"] = "stderr";
-        using ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, "plot", ["Plot"]));
+        using ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, Program, ["Plot"]));
         _ = factory.CreateLogger("Plot");
 
         Assert.Equal((Path.Join(folder.FullName, "log", "plot.log"), 2, 30), (file.Path, file.MaxArchiveFiles, file.MaxArchiveDays));
-        _ = Assert.IsType<LogDestination.StandardError>(LogSettings.Read(settings, "plot", ["Plot"]).Destination);
+        _ = Assert.IsType<LogDestination.StandardError>(LogSettings.Read(settings, Program, ["Plot"]).Destination);
         Assert.Empty(folder.EnumerateFileSystemInfos());
     }
 
     [Fact]
     public async Task ReloadingAFaultyFilterRetainsValidRulesAndReportsOnlyNewRefusals() {
-        const string Name = "plot";
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         using ConfigurationManager settings = new() {
             ["OUTPUT_DIR"] = folder.FullName,
             ["LOG_FILTER"] = "invalid, Plot.Work=off",
         };
-        using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, Name, static input => LogSettings.Read(input, Name, ["Plot"])))) {
+        using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, Program, static input => LogSettings.Read(input, Program, ["Plot"])))) {
             ILogger logger = factory.CreateLogger("Plot.Work");
             Saved(logger, 1);
             settings["LOG_FILTER"] = "invalid, Plot.Work=info, Plot=unknown";
@@ -77,8 +81,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
             Saved(logger, 2);
         }
 
-        string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", $"{Name}.log"), TestContext.Current.CancellationToken);
-        JsonElement[] attributes = [.. lines.Select(static line => JsonElement.Parse(line).GetProperty("attributes"))];
+        JsonElement[] attributes = [.. (await RecordsAsync(folder)).Select(static row => row.GetProperty("attributes"))];
         Assert.Equal(["invalid", "Plot=unknown"],
             attributes.Where(static row => row.TryGetProperty("variable", out _)).Select(static row => row.GetProperty("value").GetString()), StringComparer.Ordinal);
         Assert.Equal(2, Assert.Single(attributes, static row => row.TryGetProperty("Frame", out _)).GetProperty("Frame").GetInt32());
@@ -93,13 +96,12 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         using Activity span = new("publish");
         span.ActivityTraceFlags = ActivityTraceFlags.Recorded;
         span.Start();
-        using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, "plot", ["Plot"]))) {
+        using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, Program, ["Plot"]))) {
             ILogger logger = factory.CreateLogger("Plot");
             logger.Failed(Error.Many(Error.New(409, "name taken"), Error.New(new IOException("disk full")), Error.New(new FormatException("invalid date"))));
         }
 
-        string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", "plot.log"), TestContext.Current.CancellationToken);
-        JsonElement row = JsonElement.Parse(Assert.Single(lines));
+        JsonElement row = Assert.Single(await RecordsAsync(folder));
         JsonElement attributes = row.GetProperty("attributes");
         Assert.Equal(17, row.GetProperty("severity_number").GetInt32());
         Assert.Equal(span.TraceId.ToHexString(), row.GetProperty("trace_id").GetString());
@@ -124,13 +126,12 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         using Activity span = new("cancel-check");
         span.IsAllDataRequested = true;
         _ = span.Start();
-        using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, "plot", ["Plot"], resource: duplicated))) {
+        using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, Program, ["Plot"], resource: duplicated))) {
             ILogger logger = factory.CreateLogger("Plot");
             _ = logger.Failed(Errors.Cancelled);
         }
 
-        string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", "plot.log"), TestContext.Current.CancellationToken);
-        JsonElement row = JsonElement.Parse(Assert.Single(lines));
+        JsonElement row = Assert.Single(await RecordsAsync(folder));
         Assert.Equal("second", row.GetProperty("resource").GetProperty("service.name").GetString());
         Assert.Equal(5, row.GetProperty("severity_number").GetInt32());
         Assert.Equal(ActivityStatusCode.Unset, span.Status);
@@ -140,7 +141,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
     public async Task ConcurrentAppendsPreserveEarlierRecordsAndEachWritersOrderExactlyOnce() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         using ConfigurationManager settings = new() { ["OUTPUT_DIR"] = folder.FullName, ["LOG_AGE"] = "None" };
-        Action<ILoggingBuilder> configure = builder => builder.AddJsonLines(settings, "plot", ["Plot"]);
+        Action<ILoggingBuilder> configure = builder => builder.AddJsonLines(settings, Program, ["Plot"]);
         using (ILoggerFactory previous = LoggerFactory.Create(configure)) {
             ILogger logger = previous.CreateLogger("Plot");
             Saved(logger, 0);
@@ -155,8 +156,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
                 () => Task.FromResult(toSeq(Enumerable.Range(1, 64)).Iter(frame => Saved(right, -frame))));
         }
 
-        string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", "plot.log"), TestContext.Current.CancellationToken);
-        int[] frames = [.. lines.Select(static line => JsonElement.Parse(line).GetProperty("attributes").GetProperty("Frame").GetInt32())];
+        int[] frames = [.. (await RecordsAsync(folder)).Select(static row => row.GetProperty("attributes").GetProperty("Frame").GetInt32())];
         Assert.Equal(0, frames[0]);
         Assert.Equal(Enumerable.Range(-64, 129), frames.Order());
         Assert.Equal(Enumerable.Range(1, 64), frames.Where(static frame => frame > 0));

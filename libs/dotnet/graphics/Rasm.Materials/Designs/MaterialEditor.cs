@@ -41,41 +41,39 @@ public static class MaterialEditor {
                 + Design.Steps.Choose(static step => step.Chain).Distinct()
                     .Map<Row<MaterialDesign>>(chain => new Group<MaterialDesign>(Laid($"chains.{chain}.stages")) { Name = chain, Key = new Key.Named(chain) }));
 
-        internal Seq<Row<MaterialDesign>> Grouped {
-            get {
-                Seq<(MaterialStep Step, Option<parameter_subject> Subject, Row<MaterialDesign> Row)> rows = toSeq((Design.Steps + Design.Fields).DistinctBy(static step => step.Place, StringComparer.Ordinal))
-                    .Bind(step => Record(step, step.Stage, None, flat: true).Map(held => (step, held.Subject, held.Row))).Strict();
-                return Shared.Cons(toSeq(Enum.GetValues<parameter_subject>()).Choose(subject => rows.Filter(row => row.Subject == Some(subject)).Strict() switch {
-                    [] => None,
-                    var about => Some<Row<MaterialDesign>>(new Group<MaterialDesign>(toSeq(about.GroupBy(static row => row.Step.Key, StringComparer.Ordinal)).Map<Row<MaterialDesign>>(static held =>
+        internal Seq<Row<MaterialDesign>> Grouped
+            => Shared.Cons(toSeq(Design.Members.Bind(step => Record(step, step.Stage, None, flat: true)
+                    .Choose(held => held.Subject.Map(subject => (Step: step, Subject: subject, held.Row))))
+                .GroupBy(static row => row.Subject).OrderBy(static group => group.Key)).Map<Row<MaterialDesign>>(static group =>
+                    new Group<MaterialDesign>(toSeq(group.GroupBy(static row => row.Step.Key, StringComparer.Ordinal)).Map<Row<MaterialDesign>>(static held =>
                         new Group<MaterialDesign>(toSeq(held).Map(static row => row.Row)) { Name = held.First().Step.Title, Key = new Key.Named(held.Key) })) {
-                        Name = Titled(subject.ToString()), Key = new Key.Named(subject.ToString()),
-                    }),
-                }));
-            }
-        }
+                        Name = Titled(group.Key.ToString()), Key = new Key.Named(group.Key.ToString()),
+                    }));
 
         private Row<MaterialDesign> Shared
             => new Group<MaterialDesign>(toSeq(Design.Fields.Filter(static step => step.Name.IsSome).OrderByDescending(static step => step.Record<field_value>().IsSome)).Map(Stage)) {
                 Name = "Shared", Key = new Key.Named("fields"),
-                Actions = [Adding("Add field", static role => role is MaterialRole.Field, static (name, record, preset) => MaterialEdit.Field(name, record, preset))],
+                Actions = [Adding("Add field", static role => role is MaterialRole.Field, static name => ($"fields.{name}", None))],
             };
 
         private Group<MaterialDesign> Listed(StageList list, string name)
             => new(Laid(list.Place)) {
                 Name = name, Key = new Key.Named(list.Place),
-                Actions = [Adding("Add stage", static role => role is not MaterialRole.Field and not MaterialRole.Part, (stage, record, preset) => MaterialEdit.Add(stage, record, preset, list))],
+                Actions = [Adding("Add stage", static role => role is not MaterialRole.Field and not MaterialRole.Part, name => (StageList.Append(list), name))],
             };
 
         private Seq<Row<MaterialDesign>> Laid(string list)
             => toSeq(Design.Steps.Filter(step => step.Place.StartsWith($"{list}[", StringComparison.Ordinal) && step.Place.IndexOf(']', list.Length) == step.Place.Length - 1)
                 .DistinctBy(static step => step.Place, StringComparer.Ordinal)).Map(Stage);
 
-        private static Command<MaterialDesign> Adding(string name, Func<MaterialRole, bool> fits, Func<string, MaterialRecord, Option<MaterialPreset>, MaterialEdit> added)
+        private static Command<MaterialDesign> Adding(string name, Func<MaterialRole, bool> fits, Func<string, (string Place, Option<string> Name)> position)
             => Row.Choose<MaterialDesign, (MaterialRecord Record, Option<MaterialPreset> Preset)>(name,
                 held => held.Library.Map(static library => library.Listing.Records).IfFail([]).Filter(record => record.Role.Exists(fits))
                     .Bind(static record => record.Presets.IsEmpty ? Seq((record, Option<MaterialPreset>.None)) : record.Presets.Map(preset => (record, Some(preset)))),
-                (held, choice) => held.Edit(added(held.Unused(choice.Record.Title), choice.Record, choice.Preset))) with {
+                (held, choice) => {
+                    (string place, Option<string> title) = position(held.Unused(choice.Record.Title));
+                    return held.Edit(MaterialEdit.Listed(place, choice.Record.Name, choice.Preset.Map(static preset => preset.Name), title));
+                }) with {
                 Face = static (_, choice) => new Item<(MaterialRecord Record, Option<MaterialPreset> Preset)>(choice.Preset.Map(static preset => preset.Title).IfNone(choice.Record.Title)) {
                     Section = choice.Record.Title, Note = choice.Record.Meaning, Terms = choice.Record.Synonyms + choice.Preset.Map(static preset => preset.Synonyms).IfNone([]),
                 },
@@ -89,7 +87,7 @@ public static class MaterialEditor {
                 Row.Of<MaterialDesign, string>("Name", held => held.Step(key).Map(static now => MaterialLibrary.Text(now.Name)), (held, name) => held.Edit(MaterialEdit.Rename(key, name)),
                     static _ => new Domain<string>.Text(new TextRules { Placeholder = "Lets edits, and stages that take this surface, refer to it" }), MaterialPath.KeyOf(key, "name")),
                 .. Preset(step, "", step.Stage).ToSeq(),
-                .. MaterialStep.Inputs.Take(step.Stage.Surfaces).Bind(input => Input(input.List(step.Place), input.Title, input.Source(step))),
+                .. step.SurfaceInputs.Bind(surface => Input(surface.List(step.Place), surface.Input.Title, surface.Source)),
                 .. Record(step, step.Stage, None, flat: false).Map(static held => held.Row),
             ]) {
                 Name = step.Title, Key = new Key.Named(key), Help = step.Stage.Meaning,
@@ -173,23 +171,24 @@ public static class MaterialEditor {
                     new MaterialRow(name.Map<Key>(static called => new Key.Named(called)).IfNone(() => new Key.Ordinal((uint)number)), held, number)).Strict()), Arranged, MaterialPath.KeyOf(key, path)) with {
                 Help = place.Parameter.Meaning,
                 Identity = Some<Func<MaterialRow, Key>>(static row => row.Id),
-                Face = (_, row) => row.Design.Step(key).Map(now => new Item<MaterialRow>(
-                    now.Entry(string.Create(CultureInfo.InvariantCulture, $"{path}[{row.Number}]")).Bind(static entry => entry.Name).IfNone(() => string.Create(CultureInfo.InvariantCulture, $"{record.Title} {row.Number + 1}"))) {
-                    Note = now.Entry(string.Create(CultureInfo.InvariantCulture, $"{path}[{row.Number}]")).Bind(static entry => entry.Base).Bind(record.Preset).Map(static preset => preset.Title),
-                    Body = [new Group<MaterialDesign>(Inside(now, row.Number)).Under<MaterialRow>(static held => Some(held.Design), static (held, next) => held with { Design = next })],
-                }).IfNone(() => new Item<MaterialRow>(title)),
+                Face = (_, row) => (from now in row.Design.Step(key)
+                                    let entry = now.Entry(MaterialPath.Indexed(path, row.Number))
+                                    select new Item<MaterialRow>(entry.Bind(static held => held.Name).IfNone(() => string.Create(CultureInfo.InvariantCulture, $"{record.Title} {row.Number + 1}"))) {
+                                        Note = entry.Bind(static held => held.Base).Bind(record.Preset).Map(static preset => preset.Title),
+                                        Body = [new Group<MaterialDesign>(Inside(now, row.Number)).Under<MaterialRow>(static held => Some(held.Design), static (held, next) => held with { Design = next })],
+                                    }).IfNone(() => new Item<MaterialRow>(title)),
                 Weight = rows.Weight.ToOption().Map<Func<MaterialDesign, MaterialRow, float>>(_ => (_, row) => rows.Weights.Read(row.Design).Bind(shares => shares.Rows.At(row.Number)).Map(static share => (float)share.Part).IfNone(0f)),
                 Added = Row.Choose<MaterialDesign, Option<MaterialPreset>>("Add", _ => record.Presets.IsEmpty ? [None] : record.Presets.Map(static preset => Some(preset)),
-                    (held, preset) => held.Edit(MaterialEdit.Stated($"{list}[]", ("base", MaterialEdit.Text(preset.Map(static chosen => chosen.Name)))))) with {
+                    (held, preset) => held.Edit(MaterialEdit.Listed($"{list}[]", None, preset.Map(static chosen => chosen.Name)))) with {
                     Face = (_, preset) => new Item<Option<MaterialPreset>>(preset.Map(static chosen => chosen.Title).IfNone(record.Title)) { Section = preset.Bind(static chosen => chosen.Family) },
                 },
             };
 
             Seq<Row<MaterialDesign>> Inside(MaterialStep now, int number) {
-                string entry = string.Create(CultureInfo.InvariantCulture, $"{path}[{number}]");
+                string entry = MaterialPath.Indexed(path, number);
                 return [
                     Row.Of<MaterialDesign, string>("Name", held => held.Step(key).Map(current => MaterialLibrary.Text(current.Entry(entry).Bind(static found => found.Name))),
-                        (held, name) => held.Edit(MaterialEdit.Rename(string.Create(CultureInfo.InvariantCulture, $"{list}[{number}]"), name)), key: MaterialPath.KeyOf(key, $"{entry}.name")),
+                        (held, name) => held.Edit(MaterialEdit.Rename(MaterialPath.Indexed(list, number), name)), key: MaterialPath.KeyOf(key, $"{entry}.name")),
                     .. Preset(now, entry, record).ToSeq(),
                     .. rows.Weight.ToOption().Map<Row<MaterialDesign>>(_ => Row.Of<MaterialDesign, double>("Share", held => rows.Weights.Read(held).Bind(shares => shares.Rows.At(number)).Map(static row => row.Part),
                         (held, part) => rows.Weights.Read(held).ToFin(Fault.Of(MaterialReason.Absent, new MaterialRefusal(list))).Bind(shares => shares.With(number, part)).Bind(shares => rows.Weights.Written(held, shares)),
@@ -199,12 +198,12 @@ public static class MaterialEditor {
             }
 
             Fin<MaterialDesign> Arranged(MaterialDesign held, Seq<MaterialRow> wanted) {
-                Seq<int> present = toSeq(Range(0, held.Step(key).Map(now => now.Count(path)).IfNone(0)));
-                Seq<int> kept = present.Filter(number => wanted.Exists(row => row.Number == number)).Strict();
-                MaterialEdit removals = present.Filter(number => !kept.Exists(other => other == number)).Rev().Fold(MaterialEdit.Empty, (edits, number) => edits + MaterialEdit.Remove(string.Create(CultureInfo.InvariantCulture, $"{list}[{number}]")));
+                HashSet<int> numbers = toHashSet(wanted.Map(static row => row.Number));
+                (Seq<int> kept, Seq<int> removed) = toSeq(Range(0, held.Step(key).Map(now => now.Count(path)).IfNone(0))).Partition(numbers.Contains);
+                MaterialEdit removals = removed.Rev().Fold(MaterialEdit.Empty, (edits, number) => edits + MaterialEdit.Remove(MaterialPath.Indexed(list, number)));
                 (MaterialEdit edits, _) = wanted.Map(static (row, at) => (row.Number, At: at)).Fold((Edits: removals, Order: kept), (state, row) =>
                     state.Order.Map(static (number, at) => (Number: number, At: at)).Find(entry => entry.Number == row.Number).Filter(entry => entry.At != row.At).Match(
-                        Some: entry => (state.Edits + MaterialEdit.Move(string.Create(CultureInfo.InvariantCulture, $"{list}[{entry.At}]"), string.Create(CultureInfo.InvariantCulture, $"{list}[{row.At}]")),
+                        Some: entry => (state.Edits + MaterialEdit.Move(MaterialPath.Indexed(list, entry.At), MaterialPath.Indexed(list, row.At)),
                             (state.Order.Take(row.At).Add(row.Number) + state.Order.Skip(row.At).Filter(number => number != row.Number)).Strict()),
                         None: () => state));
                 return wanted.Find(row => row.Design != held).Map(static row => row.Design).IfNone(held).Edit(edits);
@@ -294,7 +293,7 @@ public static class MaterialEditor {
         string at = $"{key}.{path}";
         return place.Parameter switch {
             MaterialParameter.Color color when place.Lane.IsNone && !step.Numbers(path).Exists(static held => held.Divided) => [
-                Driven(MaterialValue.Color(color.Lanes), new Domain<Unicolour>.Any(), None), .. toSeq(Range(3, int.Max(0, color.Lanes - 3))).Bind(Lane),
+                Driven(MaterialValue.Color(color.Lanes), new Domain<Unicolour>.Any(), None), .. Lanes(color, 3),
             ],
             MaterialParameter.Choice { Flags: true } choice => switches ? choice.Switches.Map(Flagged)
                 : [Driven(MaterialValue.Number, new Domain<double>.Measured(Scaled(choice, whole: true)), Some<Func<double, Item<double>>>(bits => new(choice.Named((long)bits))))],
@@ -306,7 +305,7 @@ public static class MaterialEditor {
             MaterialParameter.Field => [Choosing("None", static now => now.Fields.Map(static field => field.Name))],
             MaterialParameter.Word => [Own(Row.Of<MaterialDesign, string>(title, held => held.Word($"{step.Place}.{path}"), (held, word) => held.Edit(MaterialEdit.Set(at, word)),
                 held => new Domain<string>.Text(new TextRules { Suggestions = held.Step(key).Map(static now => now.Entries.Choose(static entry => entry.Name).Distinct().Strict()).IfNone([]) }), MaterialPath.KeyOf(key, path)))],
-            MaterialParameter.Valued { Lanes: > 1 } vector when place.Lane.IsNone => toSeq(Range(0, vector.Lanes)).Bind(Lane),
+            MaterialParameter.Valued { Lanes: > 1 } vector when place.Lane.IsNone => Lanes(vector, 0),
             MaterialParameter.Valued valued => [Driven(MaterialValue.Number, new Domain<double>.Measured(Scaled(valued, valued.Whole)), None)],
             MaterialParameter.Picture => [Own(Row.Of<MaterialDesign, string>(title, held => held.Images.Find(image => string.Equals(image.Place, $"{step.Place}.{path}", StringComparison.Ordinal)).Map(static image => image.Path),
                 (held, file) => held.Edit(MaterialEdit.Set(at, file)), static _ => new Domain<string>.File(new FileRules(FileChoice.Open) { Kinds = [("Pictures", toSeq(PictureFile.Extensions).Strict())] }), MaterialPath.KeyOf(key, path)))],
@@ -316,9 +315,9 @@ public static class MaterialEditor {
             MaterialParameter.Part or MaterialParameter.Rows => [],
         };
 
-        Seq<Field<MaterialDesign>> Lane(int lane)
-            => step.Placed(string.Create(CultureInfo.InvariantCulture, $"{path}[{lane}]")).ToSeq().Bind(found => Controls(step, found,
-                $"{title} {(place.Parameter is MaterialParameter.Valued valued ? valued.LaneNames.At(lane) : None).IfNone("XYZW"[lane].ToString())}", measures, switches));
+        Seq<Field<MaterialDesign>> Lanes(MaterialParameter.Valued vector, int first)
+            => toSeq(Range(first, int.Max(0, vector.Lanes - first))).Bind(lane => step.Placed(MaterialPath.Indexed(path, lane)).ToSeq().Bind(found =>
+                Controls(step, found, $"{title} {vector.LaneNames.At(lane).IfNone(() => ((FieldLane)lane).ToString())}", measures, switches)));
 
         Field<MaterialDesign, T> Own<T>(Field<MaterialDesign, T> field) where T : notnull => new(field.Member with { Section = step.Section(place), Help = place.Parameter.Meaning }) { Face = field.Face };
 
@@ -410,7 +409,7 @@ public static class MaterialEditor {
                     || read.Map(static property => property.Scale)).IfNone(Scale.Free),
             });
             return driver with {
-                Name = read.Exists(static property => property.Lanes > 1) && lane is not FieldLane.Each ? measured.Map(static measure => measure.Name).IfNone($"{field.Title} {"XYZW"[(int)lane]}") : field.Title,
+                Name = read.Exists(static property => property.Lanes > 1) && lane is not FieldLane.Each ? measured.Map(static measure => measure.Name).IfNone(() => $"{field.Title} {lane}") : field.Title,
                 Section = field.Stage.Title,
                 Help = field.Stage.Meaning,
             };
@@ -450,8 +449,9 @@ public static class MaterialEditor {
             parameter_unit.per_square_meter => UnitKey.ForUnit(ReciprocalAreaUnit.InverseSquareMeter),
             parameter_unit.radian => UnitKey.ForUnit(AngleUnit.Radian),
             parameter_unit.second => UnitKey.ForUnit(DurationUnit.Second),
-            parameter_unit.year => UnitKey.ForUnit(DurationUnit.Year365),
+            parameter_unit.year => UnitKey.ForUnit(DurationUnit.JulianYear),
             parameter_unit.hertz => UnitKey.ForUnit(FrequencyUnit.Hertz),
+            parameter_unit.per_second => UnitKey.ForUnit(FrequencyUnit.PerSecond),
             parameter_unit.meter_per_second => UnitKey.ForUnit(SpeedUnit.MeterPerSecond),
             parameter_unit.millimeter_per_hour => UnitKey.ForUnit(SpeedUnit.MillimeterPerHour),
             parameter_unit.meter_per_second_squared => UnitKey.ForUnit(AccelerationUnit.MeterPerSecondSquared),
@@ -465,13 +465,16 @@ public static class MaterialEditor {
             parameter_unit.pascal => UnitKey.ForUnit(PressureUnit.Pascal),
             parameter_unit.pascal_second => UnitKey.ForUnit(DynamicViscosityUnit.PascalSecond),
             parameter_unit.kelvin => UnitKey.ForUnit(TemperatureUnit.Kelvin),
+            parameter_unit.kelvin_difference => UnitKey.ForUnit(TemperatureDeltaUnit.Kelvin),
             parameter_unit.per_kelvin => UnitKey.ForUnit(CoefficientOfThermalExpansionUnit.PerKelvin),
             parameter_unit.joule => UnitKey.ForUnit(EnergyUnit.Joule),
             parameter_unit.joule_per_square_meter => UnitKey.ForUnit(IrradiationUnit.JoulePerSquareMeter),
             parameter_unit.joule_per_kilogram => UnitKey.ForUnit(SpecificEnergyUnit.JoulePerKilogram),
             parameter_unit.joule_per_kilogram_kelvin => UnitKey.ForUnit(SpecificEntropyUnit.JoulePerKilogramKelvin),
             parameter_unit.watt_per_square_meter => UnitKey.ForUnit(IrradianceUnit.WattPerSquareMeter),
+            parameter_unit.watt_per_cubic_meter => UnitKey.ForUnit(PowerDensityUnit.WattPerCubicMeter),
             parameter_unit.candela_per_square_meter => UnitKey.ForUnit(LuminanceUnit.CandelaPerSquareMeter),
+            parameter_unit.lux => UnitKey.ForUnit(IlluminanceUnit.Lux),
             _ => None,
         };
 }

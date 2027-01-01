@@ -121,20 +121,14 @@ file sealed class SwitchConverter : JsonConverter<bool> {
 file sealed class StockConverter<T>(Seq<Preset<T>> stock, JsonSerializerOptions members) : JsonConverter<T> where T : class {
     public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         => (JsonNode.Parse(ref reader) switch {
-            JsonObject own => Whole(own),
+            JsonObject own => new JsonObject(own.Where(static member => member.Key is not ("base" or "family" or "name" or "source" or "synonyms" or "title"))
+                .UnionBy(own["base"] is { } standing ? Stock(standing.GetValue<string>()) : [], static member => member.Key, StringComparer.Ordinal)
+                .Select(static member => KeyValuePair.Create(member.Key, member.Value?.DeepClone()))),
             null => [],
             var key => Stock(key.GetValue<string>()),
         }).Deserialize<T>(members) ?? throw new JsonException(typeof(T).Name);
 
     public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, members);
-
-    private JsonObject Whole(JsonObject own) {
-        JsonObject held = own["base"] is { } standing ? Stock(standing.GetValue<string>()) : [];
-        return own.Where(static member => member.Key is not ("base" or "family" or "name" or "source" or "synonyms" or "title")).Aggregate(held, static (sum, member) => {
-            sum[member.Key] = member.Value?.DeepClone();
-            return sum;
-        });
-    }
 
     private JsonObject Stock(string key)
         => (stock.Find(preset => string.Equals(preset.Key, key, StringComparison.Ordinal))
@@ -157,10 +151,10 @@ file static class Lamplight {
 file static class SetupJson {
     private const string Across = "_across";
 
-    private static readonly FrozenDictionary<Type, Func<object>> s_dark = new Dictionary<Type, Func<object>> {
-        [typeof(LightingSetup)] = static () => LightingSetup.Unlit with { },
-        [typeof(Studio)] = static () => LightingSetup.Unlit.Room with { },
-    }.ToFrozenDictionary();
+    private static readonly HashMap<Type, Func<object>> s_dark = [
+        (typeof(LightingSetup), static () => LightingSetup.Unlit with { }),
+        (typeof(Studio), static () => LightingSetup.Unlit.Room with { }),
+    ];
 
     private static readonly JsonSerializerOptions s_members = new(JsonSerializerOptions.Strict) {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -210,7 +204,7 @@ file static class SetupJson {
         });
 
     private static void Asked(JsonTypeInfo info) {
-        Option<Func<object>> dark = info.Kind is JsonTypeInfoKind.Object && s_dark.TryGetValue(info.Type, out Func<object>? stated) ? Some(stated) : None;
+        Option<Func<object>> dark = s_dark.Find(info.Type).Filter(_ => info.Kind is JsonTypeInfoKind.Object);
         toSeq(info.Properties).Filter(property => property.Set is not null && dark.IsNone).Iter(static property => property.IsRequired = true);
         dark.Iter(made => {
             object empty = made();

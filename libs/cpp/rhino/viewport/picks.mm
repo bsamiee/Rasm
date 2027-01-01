@@ -6,11 +6,11 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -30,6 +30,8 @@
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.h"
 #include "rhino/errors.hxx"
+#include "rhino/geometry.h"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
 #include "rhino/identities.hxx"
 #include "rhino/pixels.h"
@@ -66,36 +68,20 @@ constexpr values::Correspondence answers{
 struct Pick_rule {
     std::unique_ptr<CRhinoGetObject> attributes;
     rhino_object_type types;
-    std::uint32_t styles;
+    std::bitset<CRhinoPickContext::crossing_pick + 1UZ> styles;
     ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> ids;
 };
 
 }
 
-class Registered_pick_filter final : public values::Protected_region::Retire_node {
-public:
-    Registered_pick_filter(Pick_rule rule, rhino_pick_filter_callbacks callbacks, std::stop_token closing)
-        : rule_{std::move(rule)}, registration_{callbacks.on != nullptr ? std::optional{values::Registration{callbacks, closing}} : std::nullopt}, closing_{std::move(closing)} {}
+struct Registered_pick_filter final : values::Live_registration {
+    values::Registration<rhino_pick_filter_callbacks> callbacks;
+    Pick_rule rule;
 
-    auto adopt() noexcept -> void {
-        std::ranges::for_each(registration_, &values::Registration<rhino_pick_filter_callbacks>::adopt);
-        enabled_.store(true, std::memory_order_release);
-    }
-
-    auto disable() noexcept -> void {
-        enabled_.store(false, std::memory_order_release);
-        std::ranges::for_each(registration_, &values::Registration<rhino_pick_filter_callbacks>::retire);
-    }
+    Registered_pick_filter(Pick_rule filter, rhino_pick_filter_callbacks registered, std::stop_token closing)
+        : callbacks{registered.on != nullptr ? registered : rhino_pick_filter_callbacks{}, std::move(closing)}, rule{std::move(filter)} {}
 
     auto allows(const CRhinoObject& object, const rhino_pick_filter_event& event) const -> bool;
-
-    auto enabled() const noexcept -> bool { return enabled_.load(std::memory_order_acquire) && !closing_.stop_requested(); }
-
-private:
-    Pick_rule rule_;
-    std::optional<values::Registration<rhino_pick_filter_callbacks>> registration_;
-    const std::stop_token closing_;
-    std::atomic<bool> enabled_{};
 };
 
 namespace {
@@ -106,18 +92,26 @@ public:
 
     auto attach(const std::shared_ptr<Registered_pick_filter>& filter, values::Slot_map<std::shared_ptr<Registered_pick_filter>>& handles) -> std::expected<rhino_handle, values::Rhino_error> {
         return gate_.run([&] {
-            auto next = retained_besides(filter);
-            next->push_back(filter);
+            auto entries = std::make_shared<std::vector<std::weak_ptr<Registered_pick_filter>>>();
+            entries->reserve(current_->size() + 1UZ);
+            const auto alive = [](const auto& entry) static { return !entry.expired(); };
+            entries->append_range(*current_ | std::views::filter(alive));
+            entries->emplace_back(filter);
             return handles.emplace(filter).transform([&](rhino_handle handle) {
-                filter->adopt();
-                publish(std::move(next));
+                filter->callbacks.adopt();
+                current_ = std::move(entries);
+                attached_.store(true, std::memory_order_release);
                 return handle;
             });
         });
     }
 
     auto detach(const std::shared_ptr<Registered_pick_filter>& filter) -> void {
-        gate_.run([&] { publish(retained_besides(filter)); });
+        gate_.run([&] {
+            const auto active = [&filter](const auto& entry) { return !entry.expired() && (entry.owner_before(filter) || filter.owner_before(entry)); };
+            current_ = std::make_shared<const std::vector<std::weak_ptr<Registered_pick_filter>>>(std::from_range, *current_ | std::views::filter(active));
+            attached_.store(!current_->empty(), std::memory_order_release);
+        });
     }
 
     auto IsAcceptableCandidate(const CRhinoPickContext& context, const CRhinoObject* object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) -> bool override {
@@ -143,24 +137,12 @@ public:
             };
             return std::ranges::all_of(*filters, [&](const auto& entry) {
                 const auto filter = entry.lock();
-                return !filter || (object == nullptr ? !filter->enabled() : filter->allows(*object, event));
+                return !filter || !filter->active() || (object != nullptr && filter->allows(*object, event));
             });
         });
     }
 
 private:
-    auto retained_besides(const std::shared_ptr<Registered_pick_filter>& excluded) const -> std::shared_ptr<std::vector<std::weak_ptr<Registered_pick_filter>>> {
-        auto next = std::make_shared<std::vector<std::weak_ptr<Registered_pick_filter>>>();
-        next->reserve(current_->size() + 1U);
-        std::ranges::copy_if(*current_, std::back_inserter(*next), [&excluded](const auto& entry) { return !entry.expired() && (entry.owner_before(excluded) || excluded.owner_before(entry)); });
-        return next;
-    }
-
-    auto publish(std::shared_ptr<const std::vector<std::weak_ptr<Registered_pick_filter>>> next) noexcept -> void {
-        current_ = std::move(next);
-        attached_.store(!current_->empty(), std::memory_order_release);
-    }
-
     values::Unfair_lock gate_;
     std::shared_ptr<const std::vector<std::weak_ptr<Registered_pick_filter>>> current_{std::make_shared<const std::vector<std::weak_ptr<Registered_pick_filter>>>()};
     std::atomic<bool> attached_{};
@@ -169,14 +151,6 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FILTERS]
-
-constexpr auto style_bit(std::uint32_t style) noexcept -> std::uint32_t { return style <= std::uint32_t{CRhinoPickContext::crossing_pick} ? 1U << style : 0U; }
-
-auto decode_styles(std::span<const rhino_pick_style> styles) -> std::expected<std::uint32_t, values::Rhino_error> {
-    return require(std::ranges::all_of(styles, style_bit), values::Rhino_error::invalid).transform([&] {
-        return std::ranges::fold_left(styles | std::views::transform(style_bit), 0U, std::bit_or{});
-    });
-}
 
 auto decode_rule(const rhino_pick_filter& description) -> std::expected<Pick_rule, values::Rhino_error> {
     using enum CRhinoGetObject::GEOMETRY_ATTRIBUTE_FILTER;
@@ -195,19 +169,26 @@ auto decode_rule(const rhino_pick_filter& description) -> std::expected<Pick_rul
                                                 | closed_mesh
                                                 | open_mesh;
     const std::uint32_t attributes = description.attributes == accept_all_attributes ? 0U : description.attributes;
+    const auto selected = [](std::span<const rhino_pick_style> styles) static {
+        return data::outcomes::fold(styles, decltype(Pick_rule::styles){}, [](auto held, rhino_pick_style style) static {
+            const auto selected_style = decltype(Pick_rule::styles){1U} << style;
+            return require(selected_style.any(), values::Rhino_error::invalid).transform([&] { return held | selected_style; });
+        });
+    };
     return build_from(
-        [&](std::span<const rhino_uuid> ids, std::uint32_t styles) {
+        [&](std::span<const rhino_uuid> ids, decltype(Pick_rule::styles) styles) {
             auto getter = attributes == 0U ? nullptr : std::make_unique<CRhinoGetObject>();
+            const auto object_id = [](const rhino_uuid& id) static { return std::bit_cast<ON_UUID>(id); };
             std::ranges::for_each(borrowed(getter.get()), [&](CRhinoGetObject& target) { target.SetGeometryAttributeFilter(attributes); });
             return Pick_rule{
                 .attributes = std::move(getter),
                 .types = description.types,
                 .styles = styles,
-                .ids = ids | std::views::transform(&std::bit_cast<ON_UUID, rhino_uuid>) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>()
+                .ids = ids | std::views::transform(object_id) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>()
             };
         },
         require((attributes & ~parent_attributes) == 0U, values::Rhino_error::invalid).and_then([&] { return values::elements_of(description.ids, description.id_count); }),
-        values::elements_of(description.styles, description.style_count).and_then(decode_styles));
+        values::elements_of(description.styles, description.style_count).and_then(selected));
 }
 
 auto dispatcher() -> Pick_dispatcher& {
@@ -220,16 +201,15 @@ auto dispatcher() -> Pick_dispatcher& {
 auto Registered_pick_filter::allows(const CRhinoObject& object, const rhino_pick_filter_event& event) const -> bool {
     const auto attributes_match = [&] {
         const auto* const geometry = object.Geometry();
-        return geometry && rule_.attributes->PassesGeometryAttributeFilter(&object, geometry, ON_COMPONENT_INDEX::UnsetComponentIndex);
+        return geometry && rule.attributes->PassesGeometryAttributeFilter(&object, geometry, ON_COMPONENT_INDEX::UnsetComponentIndex);
     };
     const auto accepted = [&] {
         *event.accepted = 0U;
-        const auto response = registration_->ask(event);
-        return !enabled() || (response && *event.accepted != 0U);
+        const auto response = callbacks.ask(event);
+        return !active() || (response && *event.accepted != 0U);
     };
-    return !enabled()
-           || ((rule_.styles == 0U || (rule_.styles & style_bit(event.style)) != 0U) && (rule_.types == 0U || (rule_.types & event.object_type) != 0U)
-               && (rule_.ids.empty() || rule_.ids.contains(object.ModelObjectId())) && (!rule_.attributes || attributes_match()) && (!registration_ || accepted()));
+    return (rule.styles.none() || (event.style < rule.styles.size() && rule.styles[event.style])) && (rule.types == 0U || (rule.types & event.object_type) != 0U)
+           && (rule.ids.empty() || rule.ids.contains(object.ModelObjectId())) && (!rule.attributes || attributes_match()) && (!callbacks.has_handler() || accepted());
 }
 
 Pick_filters::Pick_filters(std::uint32_t serial, std::stop_token closing)
@@ -244,9 +224,8 @@ auto Pick_filters::add(const rhino_pick_filter& described, rhino_pick_filter_cal
 
 auto Pick_filters::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
     return filters_.take(handle).transform([](std::shared_ptr<Registered_pick_filter> filter) static noexcept {
-        filter->disable();
+        values::Live_registration::retire(filter);
         values::contain([&filter] { dispatcher().detach(filter); });
-        values::Protected_region::retire(std::move(filter));
     });
 }
 
@@ -319,24 +298,85 @@ extern "C" rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen
 auto set_clipping(CRhinoPickContext& context, const CRhinoViewport& viewport) -> void {
     const auto clip = [&] {
         CRhinoSnapContext snap;
+        snap.m_view = context.m_view;
         snap.UpdateClippingPlanes(&viewport);
-        const ON_ClippingRegion& source = snap.m_snap_region;
+        return snap.m_snap_region;
+    };
+    const auto clipping = context.m_bSetClippingPlanes ? std::optional{clip()} : std::nullopt;
+    std::ranges::for_each(clipping, [&](const ON_ClippingRegion& source) {
+        auto& aperture = context.m_pick_region;
         const auto planes = std::span{source.m_clip_plane}.first(static_cast<std::size_t>(source.m_clip_plane_count));
         const auto inverse = context.m_bModelXformIsIdentity || planes.empty() ? std::nullopt : std::optional{context.m_model_xform.Inverse()};
-        ON_ClippingRegion aperture = context.m_pick_region;
         std::ranges::transform(planes, std::ranges::begin(aperture.m_clip_plane), [&](ON_PlaneEquation plane) {
             std::ranges::for_each(inverse, [&](const ON_Xform& model) { plane.Transform(model); });
             return plane;
         });
         aperture.m_clip_plane_count = source.m_clip_plane_count;
         aperture.SetClipPlaneTolerance(source.ClipPlaneTolerance());
-        return aperture;
-    };
-    const auto clipped = context.m_bSetClippingPlanes ? std::optional{clip()} : std::nullopt;
-    std::ranges::for_each(clipped, [&context](const ON_ClippingRegion& region) {
-        context.m_pick_region = region;
         context.m_bSetClippingPlanes = false;
     });
+}
+
+// --- [PICK_LOCATIONS]
+
+namespace {
+
+auto location_of(const CRhinoObjRef& reference) -> rhino_pick_location {
+    enum class Parameter : std::uint8_t { absent, curve, surface, edge };
+    const auto& saved = reference.m_evp;
+    const auto type = reference.m_point.IsValid() && std::in_range<std::uint8_t>(saved.m_t_type) ? static_cast<Parameter>(saved.m_t_type) : Parameter::absent;
+    const bool edge = type == Parameter::edge;
+    const auto coordinates = [&] {
+        ON_2dPoint uv = ON_2dPoint::UnsetPoint;
+        return edge && reference.SurfaceParameter(&uv.x, &uv.y) != nullptr && uv.IsValid() ? uv : ON_2dPoint::UnsetPoint;
+    };
+    const auto uv = type == Parameter::surface ? ON_2dPoint{saved.m_t[0], saved.m_t[1]} : coordinates();
+    return {
+        .point = std::bit_cast<rhino_point>(reference.m_point.IsValid() ? reference.m_point : ON_3dPoint::UnsetPoint),
+        .curve_parameter = (type == Parameter::curve || edge) && ON_IsValid(saved.m_t[0]) ? saved.m_t[0] : ON_UNSET_VALUE,
+        .surface_parameter = std::bit_cast<rhino_point2d>(uv.IsValid() ? uv : ON_2dPoint::UnsetPoint),
+        .trim_index = edge && saved.m_t_ci.m_type == ON_COMPONENT_INDEX::brep_trim ? saved.m_t_ci.m_index : -1,
+        .reserved = 0U
+    };
+}
+
+auto set_location(CRhinoObjRef& reference, const rhino_pick_location& location, const rhino_uuid& viewport) -> std::expected<void, values::Rhino_error> {
+    const auto mark = [&](const ON_3dPoint& point) {
+        const auto parameter = location.curve_parameter;
+        const bool curve = ON_IsValid(parameter);
+        const auto uv = std::bit_cast<ON_2dPoint>(location.surface_parameter);
+        const auto edge_point = [&] {
+            return present(reference.Edge(true), values::Rhino_error::mismatched).and_then([&](const ON_BrepEdge& edge) {
+                const auto* const brep = edge.Brep();
+                const auto* const trim = brep != nullptr ? brep->Trim(location.trim_index) : nullptr;
+                return require(trim != nullptr && trim->Edge() == &edge, values::Rhino_error::mismatched).transform([&] { reference.SetEdgeSelectionPoint(parameter, point, edge, *trim); });
+            });
+        };
+        const auto plain = [&] {
+            curve ? reference.SetCurveSelectionPoint(parameter, point) : uv.IsValid() ? reference.SetSurfaceSelectionPoint(uv.x, uv.y, point) : reference.SetSelectionPoint(point);
+        };
+        return require(location.trim_index >= -1 && (curve || std::equal_to{}(parameter, ON_UNSET_VALUE)) && (uv.IsValid() || uv == ON_2dPoint::UnsetPoint), values::Rhino_error::invalid)
+            .and_then([&] { return curve && location.trim_index >= 0 ? edge_point() : build_from<values::Rhino_error>(plain); });
+    };
+    const auto located = [&](CRhinoViewport& port) {
+        const auto* const detail = CRhinoDetailViewObject::FromViewport(&port);
+        return present(detail != nullptr ? detail->ParentPageView() : port.ParentView(), values::Rhino_error::missing).and_then([&](CRhinoView& parent) {
+            return values::point_of(location.point).and_then(mark).transform([&] {
+                detail != nullptr ? reference.SetSelectionDetailView(&parent, detail->RuntimeSerialNumber()) : reference.SetSelectionView(&parent);
+            });
+        });
+    };
+    return ON_UuidIsNil(std::bit_cast<ON_UUID>(viewport)) ? values::point_of(location.point).and_then(mark) : viewport_in(reference.DocumentRuntimeSerialNumber(), viewport).and_then(located);
+}
+
+}
+
+extern "C" rhino_status rhino_pick_location_read(const CRhinoObjRef* reference, rhino_pick_location* location) noexcept {
+    return values::boundary(borrowed(location), values::main_thread_only(location_of), borrowed(reference));
+}
+
+extern "C" rhino_status rhino_pick_location_set(CRhinoObjRef* reference, const rhino_pick_location* location, rhino_uuid viewport) noexcept {
+    return values::boundary(values::main_thread_only(std::bind_back(set_location, viewport)), borrowed(reference), borrowed(location));
 }
 
 // --- [CHOICES]

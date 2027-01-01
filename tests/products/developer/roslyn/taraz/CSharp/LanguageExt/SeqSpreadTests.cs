@@ -8,39 +8,25 @@ namespace Taraz.Tests.CSharp.LanguageExt;
 public sealed class SeqSpreadTests : CSharpRuleTest<SeqSpreadRule> {
     [Fact]
     public Task AppendingPreservesSourceOrderAndPrependingPlacesTheItemFirst()
-        => VerifyCodeFixAsync(
-            """
-        using LanguageExt;
-        using static LanguageExt.Prelude;
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using LanguageExt;
+            using static LanguageExt.Prelude;
 
-        internal static class Accumulated {
-            internal static Seq<int> Folded(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TNET1001:[.. held, value * 2]|});
-            internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TNET1001:[value, .. held]|});
-            internal static Seq<int> Paired(Seq<int> values, System.Func<int> read) => values.Fold(Seq<int>(), (held, value) => {|TNET1001:[.. held, read(), value, read()]|});
-            internal static Seq<int> Looped(int[] values) {
-                Seq<int> held = [];
-                foreach (int value in values)
-                    held = {|TNET1001:[.. held, value]|};
-                return held;
+            internal static class Accumulated {
+                internal static Seq<int> Folded(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {{edit("{|TNET1001:[.. held, value * 2]|}", "held.Add(value * 2)")}});
+                internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {{edit("{|TNET1001:[value, .. held]|}", "value.Cons(held)")}});
+                internal static Seq<int> Paired(Seq<int> values, System.Func<int> read) => values.Fold(Seq<int>(), (held, value) => {{edit(
+                    "{|TNET1001:[.. held, read(), value, read()]|}", "held.Add(read()).Add(value).Add(read())")}});
+                internal static Seq<int> Looped(int[] values) {
+                    Seq<int> held = [];
+                    foreach (int value in values)
+                        held = {{edit("{|TNET1001:[.. held, value]|}", "held.Add(value)")}};
+                    return held;
+                }
             }
-        }
-        """,
-            """
-        using LanguageExt;
-        using static LanguageExt.Prelude;
-
-        internal static class Accumulated {
-            internal static Seq<int> Folded(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => held.Add(value * 2));
-            internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => value.Cons(held));
-            internal static Seq<int> Paired(Seq<int> values, System.Func<int> read) => values.Fold(Seq<int>(), (held, value) => held.Add(read()).Add(value).Add(read()));
-            internal static Seq<int> Looped(int[] values) {
-                Seq<int> held = [];
-                foreach (int value in values)
-                    held = held.Add(value);
-                return held;
-            }
-        }
-        """);
+            """,
+        });
 
     [Fact]
     public Task ReportsWithoutAFixASpreadHoldingACommentSeveralPrependedItemsOrAnArray()

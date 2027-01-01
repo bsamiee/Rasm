@@ -94,7 +94,7 @@ public sealed record PlantSymbol {
         double stemShare, bool stemMeasured = false, bool stemSolid = false)
         => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, nameof(Name)),
             Fault.Unless(forms.Head.Exists(static row => row.Above.IsNone), DraftingReason.Missing, nameof(Forms)),
-            Fault.Unless(forms.Zip(forms.Tail).ForAll(static pair => pair.First.Above.CompareTo(pair.Second.Above) < 0), DraftingReason.Order, name),
+            Fault.Unless(forms.Zip(forms.Tail).ForAll(static pair => pair.First.Above < pair.Second.Above), DraftingReason.Order, name),
             Fault.Unless(forms.ForAll(static row => !row.Rims.IsEmpty && (row.Rims + row.Limbs).ForAll(static line => line.Count > 1)), DraftingReason.Empty, nameof(Forms)),
             Fault.Unless(stemShare is > 0d and <= 1d
                 && forms.ForAll(static row => (row.Rims + row.Limbs).ForAll(static line => line.ForAll(static at => double.IsFinite(at.X) && double.IsFinite(at.Y)))),
@@ -138,22 +138,18 @@ public sealed record PlantSymbol {
         => ($"{kind.IfNone(Name)}, {status.Name}", Drawn(style.Swatch.Height, None, status, style).Moved(style.Swatch.Center.X, style.Swatch.Center.Y));
 
     internal (Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill) Form(StyleMetrics style)
-        => Forms.Filter(row => row.Above.ForAll(limit => style.Scale > limit)).Last.IfNone(Forms[0]);
+        => Forms.FindBack(row => row.Above < Some(style.Scale)).IfNone(Forms[0]);
 
     private DrawingMarks Drawn(UnitsNet.Length crown, Option<UnitsNet.Length> trunk, PlantStatus status, StyleMetrics style) {
-        (_, Seq<Seq<(double X, double Y)>> rims, Seq<Seq<(double X, double Y)>> limbs, Option<HatchFill> tint) =
-            Form(style);
+        (_, Seq<Seq<(double X, double Y)>> rims, Seq<Seq<(double X, double Y)>> limbs, Option<HatchFill> tint) = Form(style);
         (StrokeStyle rim, StrokeStyle limb, StrokeStyle stem) = (status.Stroke(style, status.Crown), status.Stroke(style, LineWeight.Narrow), status.Stroke(style, status.Stem));
         UnitsNet.Length across = trunk.Filter(_ => StemMeasured && !status.Crossed).IfNone(crown * StemShare);
-        bool solid = StemSolid || (!status.Crossed && across < stem.Width.MinimumGap + stem.Width.Width);
-        return SectionMaterial.Filled(tint.Map(fill => fill.At(style.Scale, style.Lines.Stroke(LineRole.Hatching).Width)), rim, [Sized(rims[0], crown)], style) + new DrawingMarks(
-            rims.Tail.Map(line => (Style: rim, Points: Sized(line, crown))) + limbs.Map(line => (Style: limb, Points: Sized(line, crown)))
-                + ((solid, status.Crossed) switch {
-                    (true, _) => [],
-                    (false, true) => Cross,
-                    (false, false) => [Circle],
-                }).Map(line => (Style: stem, Points: Sized(line, across))),
-            Fills: solid ? [(HatchFill.Tinted.Solid, [Sized(Circle, across)])] : []);
+        Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> branches =
+            rims.Tail.Map(line => (Style: rim, Points: Sized(line, crown))) + limbs.Map(line => (Style: limb, Points: Sized(line, crown)));
+        return SectionMaterial.Filled(tint.Map(fill => fill.At(style.Scale, style.Lines.Stroke(LineRole.Hatching).Width)), rim, [Sized(rims[0], crown)], style)
+            + (StemSolid || (!status.Crossed && across < stem.Width.MinimumGap + stem.Width.Width)
+                ? new DrawingMarks(branches, Fills: [(HatchFill.Tinted.Solid, [Sized(Circle, across)])])
+                : new DrawingMarks(branches + (status.Crossed ? Cross : [Circle]).Map(line => (Style: stem, Points: Sized(line, across)))));
     }
 
     private static Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Sized(Seq<(double X, double Y)> figure, UnitsNet.Length diameter)

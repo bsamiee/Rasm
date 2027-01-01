@@ -2,6 +2,7 @@ using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
+using NodaTime;
 using Rasm.Databases.Postgres;
 using Rasm.Databases.Tests.Postgres;
 using Rasm.Databases.TieredCache;
@@ -10,9 +11,19 @@ using Rasm.Storage.Documents;
 using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
 using Rasm.Testing;
+using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.Databases.Tests;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+internal static class Schemas {
+    extension(StoreAddress address) {
+        internal ValueTask<Store> ReconciledAsync(IO<Instant> now, SchemaMode mode = SchemaMode.ApplySafe)
+            => address.Open(now).Transferring(store => store.Run(StoreSchema.Reconcile(mode)).Map(_ => store)).RunTestAsync();
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -21,7 +32,7 @@ public sealed class HostingTests(PostgresCluster cluster) {
     [Fact]
     public async Task HostedValuesExpireExactlyWhenTheRegisteredClockReachesTheirDeadline() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync();
         FakeTimeProvider clock = new();
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(settings: null);
         builder.Services.AddSingleton<TimeProvider>(clock).AddStore(address);

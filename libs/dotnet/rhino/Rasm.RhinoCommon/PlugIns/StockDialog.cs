@@ -4,12 +4,13 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Events;
+using Rasm.RhinoCommon.Panels;
+using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.HostViews;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -40,8 +41,6 @@ public static class StockDialog {
                 .Map(static picked => toHashSet(picked)) is IO<T> typed ? typed : Form;
     }
 
-    public static IO<Unit> Attended => IO.lift(static () => guard(!RhinoApp.IsRunningUnattended, Errors.Cancelled).ToFin());
-
     internal static Window Parent(Option<RhinoDoc> owner) => owner.Bind(static doc => Optional(Rhino.UI.RhinoEtoApp.MainWindowForDocument(doc))).IfNone(static () => Rhino.UI.RhinoEtoApp.MainWindow);
     internal static IO<T> Answered<T>(Func<Option<T>> show) => IO.lift(() => show().ToFin(Errors.Cancelled));
 
@@ -63,7 +62,7 @@ public static class StockDialog {
                 IO.pure(suppressed)).As()),
             None: () => show(None)).Bracket();
 
-    private static IO<T> Asked<T>(IO<T> dialog) => (Attended >> dialog).OnMainThread;
+    private static IO<T> Asked<T>(IO<T> dialog) => (RhinoProcess.Interactive >> dialog).OnMainThread;
     private static string Local(string text) => LocalText.Of(text).Local;
     private static string Said(Option<string> message) => Conversions.Unset(message.Map(Local));
 
@@ -94,27 +93,10 @@ public static class StockDialog {
 
     private static IO<Seq<FilePath>> Browsed(
         string title, FileRules rules, Option<RhinoDoc> owner, Option<FilePath> initial, Option<FolderPath> folder, bool several)
-        => (from kinds in IO.lift(() => rules.Kinds.Traverse(static kind => kind.Extensions.Traverse(FileExtension.From).As()
-                .Map(extensions => new FileTypeRow(None, kind.Name, extensions))).As())
-            from dialog in use(() => rules.Choice.Switch(
-                (Title: Local(title), MultiSelect: several, Initial: Conversions.Unset(initial.Map(static path => path.To())), Folder: folder),
-                open: static CommonDialog (state) => new OpenFileDialog { Title = state.Title, MultiSelect = state.MultiSelect, FileName = state.Initial },
-                save: static CommonDialog (state) => new SaveFileDialog { Title = state.Title, FileName = state.Initial },
-                folder: static CommonDialog (state) => new SelectFolderDialog { Title = state.Title, Directory = state.Folder.Map(static path => path.To()).IfNone(state.Initial) }))
-            from configured in IO.lift(() => Optional(dialog as FileDialog).Iter(picker => {
-                folder.Iter(path => picker.Directory = new Uri(path.To()));
-                kinds.Iter(kind => picker.Filters.Add(new FileFilter(kind.Description, [.. kind.Extensions.Map(static extension => extension.To())])));
-            }))
-            from chosen in Answered(() => dialog.ShowDialog(Parent(owner)) is DialogResult.Ok ? dialog switch {
-                OpenFileDialog open => Some(toSeq(open.Filenames).Strict()),
-                SaveFileDialog save => Optional(save.FileName).Map(static path => Seq(path)),
-                SelectFolderDialog picked => Optional(picked.Directory).Map(static path => Seq(path)),
-                _ => None,
-            } : None)
-            from paths in IO.lift(() => chosen.Traverse(FilePath.From).As())
-            from accepted in IO.lift(() => paths.Traverse(path => Fault.Unless(
-                rules.Choice == FileChoice.Folder || kinds.IsEmpty || kinds.Exists(kind => kind.Accepts(path)), RhinoReason.Mismatched, path.To()).Map(_ => path)).As())
-            select accepted).Bracket();
+        => IO.lift(Fin<Seq<FilePath>> () => {
+            Seq<string> chosen = Parent(owner).Browse(rules, initial.Map(static path => path.To()), Local(title), folder.Map(static path => path.To()), several);
+            return chosen.IsEmpty ? Errors.Cancelled : chosen.Traverse(text => ScriptValue.Fits(rules, title, text).Bind(_ => FilePath.From(text))).As();
+        });
 
     // --- [VALUES]
 
@@ -176,7 +158,7 @@ public static class StockDialog {
         string title, Seq<T> items, Option<T> initial = default, Option<string> message = default, bool menu = false) where T : notnull
         => Asked(Answered(() => {
             Seq<Picked<T>> rows = Named(items);
-            return menu && toSeq(rows.DistinctBy(static row => row.Name, StringComparer.Ordinal)).Count == rows.Count
+            return menu && rows.Map(static row => row.Name).ToHashSet(StringComparer.Ordinal).Count == rows.Count
                 ? Optional(ShowComboListBox(Local(title), Said(message), rows.Map(static row => row.Name).ToArray()))
                     .Bind(name => rows.Find(row => StringComparer.Ordinal.Equals(row.Name, name))).Map(static row => row.Value)
                 : ShowListBox(Local(title), Said(message), rows.ToArray(), initial.Bind(value => rows.Find(row => System.Collections.Generic.EqualityComparer<T>.Default.Equals(row.Value, value)))
@@ -185,14 +167,16 @@ public static class StockDialog {
 
     public static IO<Seq<T>> Several<T>(
         string title, Seq<T> items, Seq<T> initial = default, Option<string> message = default, bool checkBoxes = false) where T : notnull
-        => Asked(IO.lift(() => Named(items)).Bind(rows => {
-            Seq<bool> held = rows.Map(row => initial.Exists(value => System.Collections.Generic.EqualityComparer<T>.Default.Equals(row.Value, value))).Strict();
+        => Asked(Answered(() => {
+            Seq<Picked<T>> rows = Named(items);
+            System.Collections.Generic.HashSet<T> held = [.. initial];
             string[] names = [.. rows.Map(static row => row.Name)];
-            IO<Seq<bool>> picks = checkBoxes || names.ToHashSet(StringComparer.Ordinal).Count != names.Length
-                ? Answered(() => Optional(ShowCheckListBox(Local(title), Said(message), names, [.. held]))).Map(static states => toSeq(states))
-                : Answered(() => Optional(ShowMultiListBox(Local(title), Said(message), names, [.. rows.Zip(held).Filter(static pair => pair.Second).Map(static pair => pair.First.Name)])))
-                    .Map(picked => rows.Map(row => picked.Contains(row.Name, StringComparer.Ordinal)));
-            return picks.Map(chosen => rows.Zip(chosen).Filter(static pair => pair.Second).Map(static pair => pair.First.Value).Strict());
+            return checkBoxes || names.ToHashSet(StringComparer.Ordinal).Count != names.Length
+                ? Optional(ShowCheckListBox(Local(title), Said(message), names, [.. items.Map(held.Contains)]))
+                    .Map(states => items.Zip(toSeq(states)).Filter(static pair => pair.Second).Map(static pair => pair.First).Strict())
+                : Optional(ShowMultiListBox(Local(title), Said(message), names, [.. rows.Filter(row => held.Contains(row.Value)).Map(static row => row.Name)]))
+                    .Map(static picked => picked.ToHashSet(StringComparer.Ordinal))
+                    .Map(picked => rows.Filter(row => picked.Contains(row.Name)).Map(static row => row.Value).Strict());
         }));
 
     public static IO<T> Fields<T>(string title, Seq<Property<T, string>> fields, T initial, Option<RhinoDoc> owner = default, Option<string> message = default) where T : notnull

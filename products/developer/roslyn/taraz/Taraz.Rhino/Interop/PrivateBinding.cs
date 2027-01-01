@@ -17,18 +17,17 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
         if (host.Type("T:Rhino.Runtime.Interop") is not { } interop) return [];
 
         INamedTypeSymbol? accessor = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorAttribute");
-        INamedTypeSymbol? accessorType = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorTypeAttribute");
+        AccessorSignatures signatures = new(host, exact: true);
         INamedTypeSymbol? library = host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
         INamedTypeSymbol? flags = host.Type(typeof(BindingFlags));
         INamedTypeSymbol? systemType = host.Type(typeof(Type));
         INamedTypeSymbol? commonObject = host.Type("T:Rhino.Runtime.CommonObject");
         INamedTypeSymbol? geometry = host.Type("T:Rhino.Geometry.GeometryBase");
         ImmutableArray<ISymbol> noTypes = host.Members($"F:{typeof(Type).FullName}.{nameof(Type.EmptyTypes)}");
-        object? fieldKind = host.Members("F:System.Runtime.CompilerServices.UnsafeAccessorKind.Field").OfType<IFieldSymbol>().SingleOrDefault()?.ConstantValue;
-        object? methodKind = host.Members("F:System.Runtime.CompilerServices.UnsafeAccessorKind.Method").OfType<IFieldSymbol>().SingleOrDefault()?.ConstantValue;
-        ISymbol? nameOption = accessor?.GetMembers("Name").SingleOrDefault();
-        ISymbol? entryOption = library?.GetMembers("EntryPoint").SingleOrDefault();
-        ISymbol? selections = host.Members("P:Rhino.RhinoDoc.NamedSelections").SingleOrDefault();
+        object? fieldKind = (host.Member("F:System.Runtime.CompilerServices.UnsafeAccessorKind.Field") as IFieldSymbol)?.ConstantValue;
+        object? methodKind = (host.Member("F:System.Runtime.CompilerServices.UnsafeAccessorKind.Method") as IFieldSymbol)?.ConstantValue;
+        ISymbol? entryOption = host.Member("P:System.Runtime.InteropServices.LibraryImportAttribute.EntryPoint");
+        ISymbol? selections = host.Member("P:Rhino.RhinoDoc.NamedSelections");
         ILookup<string, (IMethodSymbol Public, INamedTypeSymbol Receiver, bool Options)> pointers = (
             from row in new[] {
                 (Name: "ConstPointer", Options: false, Methods: GetMethods(interop, "NativeGeometryConstPointer", "RhinoObjectConstPointer")),
@@ -49,10 +48,11 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                 (Entry: "ON_Font_GetAppleFont2", Public: "M:Rhino.Runtime.Interop.NSFontFromFont(Rhino.DocObjects.Font,System.Double)"),
                 (Entry: "CRhinoDoc_GetFromId", Public: "M:Rhino.Runtime.Interop.NativeRhinoDocPointer(Rhino.RhinoDoc)"),
             }
-            from member in host.Members(row.Public)
+            let member = host.Member(row.Public)
+            where member is not null
             select (row.Entry, Public: member)
         ).ToImmutableDictionary(static row => row.Entry, static row => row.Public, StringComparer.Ordinal);
-        ISymbol? id = host.Members("P:Rhino.PlugIns.PlugIn.Id").SingleOrDefault();
+        ISymbol? id = host.Member("P:Rhino.PlugIns.PlugIn.Id");
         Lazy<ISymbol?> hiddenId = new(() => host.WithPrivateMembers(id?.ContainingType)?.GetMembers("m_id").OfType<IFieldSymbol>().FirstOrDefault());
         ImmutableDictionary<ISymbol, SymbolKind> lookups = (
             from row in new[] {
@@ -74,51 +74,37 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
             => selections is not null && TypeName.TryParse(typeName.AsSpan(), out TypeName? type)
                 && type is { IsSimple: true, FullName: "Commands.ViewModels.NamedSelectionsViewModel", AssemblyName: { } assembly }
                 && string.Equals(assembly.Name, "Commands", StringComparison.OrdinalIgnoreCase)
-                && !host.Compilation.ReferencedAssemblyNames.Prepend(host.Compilation.Assembly.Identity).Any(identity => MatchesAssembly(assembly, identity))
+                && !host.Compilation.ReferencedAssemblyNames.Prepend(host.Compilation.Assembly.Identity)
+                    .Any(identity => AssemblyIdentityComparer.Default.ReferenceMatchesDefinition(assembly.FullName, identity))
                 ? selections
                 : null;
 
-        ITypeSymbol? BoundType(IMethodSymbol method, ImmutableArray<AttributeData> attributes, ITypeSymbol declared)
-            => attributes.FirstOrDefault(attribute => IsSame(attribute.AttributeClass, accessorType)) is { } named
-                ? named.ConstructorArguments is [{ Value: string text }] && TypeName.TryParse(text.AsSpan(), out TypeName? type) ? host.Resolve(type, method) : null
-                : declared;
-
-        static bool MatchesAssembly(AssemblyNameInfo reference, AssemblyIdentity definition)
-            => AssemblyIdentityComparer.Default.ReferenceMatchesDefinition(reference.FullName, definition);
-
         (IMethodSymbol Public, Func<IInvocationOperation, bool>? When)? PointerReplacement(INamedTypeSymbol receiver, string name, ImmutableArray<IParameterSymbol> inputs)
-            => pointers[name].Where(row => InheritsFrom(receiver, row.Receiver)
+            => pointers[name].Where(row => BaseTypesAndSelf(receiver).Any(type => signatures.SameType(type, row.Receiver))
                     && (row.Options, inputs) is (false, []) or (true, [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean }]))
                 .Take(2).ToImmutableArray() is [var pointer]
                 ? (pointer.Public, pointer.Options ? static call => Argument(call, 1)?.ConstantValue.Value is true : null)
                 : null;
 
         (string Name, ISymbol? Public, Func<IInvocationOperation, bool>? When) Target(IMethodSymbol method)
-            => method is { IsExtern: true, IsStatic: true, Parameters: [var instance, ..] }
+            => method is { IsExtern: true, IsStatic: true }
                 && FindAttribute(method, accessor) is { ConstructorArguments: [{ Value: { } value }] } attribute
                 && (Equals(value, fieldKind) || Equals(value, methodKind))
-                && BoundType(method, instance.GetAttributes(), instance.Type) is INamedTypeSymbol receiver
+                && signatures.Parameters(method) is [{ Type: INamedTypeSymbol receiver }, ..] parameters
                 && IsRhinoType(receiver) && host.WithPrivateMembers(receiver) is { } declaring
-                && BoundType(method, method.GetReturnTypeAttributes(), method.ReturnType) is { } result
-                && (NamedArgument(attribute, nameOption) ?? method.Name) is var name
-                && declaring.GetMembers(name).Where(candidate
-                    => candidate.DeclaredAccessibility is not Accessibility.Public && !candidate.IsStatic
-                        && IsSameReference(MemberType(candidate), result) && candidate switch {
-                            IFieldSymbol => Equals(value, fieldKind) && method.Parameters.Length is 1 && (method.ReturnsByRef || method.ReturnsByRefReadonly),
-                            IMethodSymbol hidden => Equals(value, methodKind) && hidden.RefKind == method.RefKind && hidden.Arity == method.Arity
-                                && hidden.Parameters.Length == method.Parameters.Length - 1
-                                && hidden.Parameters.Zip(method.Parameters.Skip(1), (target, source) => target.RefKind == source.RefKind
-                                    && BoundType(method, source.GetAttributes(), source.Type) is { } type && IsSameReference(target.Type, type)).All(static same => same),
-                            _ => false,
-                        }).Take(2).ToImmutableArray() is [var target]
+                && signatures.TypeOf(method) is { } result
+                && signatures.Name(method, attribute) is var name
+                && declaring.GetMembers(name).Where(candidate => !candidate.IsStatic && candidate.DeclaredAccessibility is not Accessibility.Public
+                    && (Equals(value, fieldKind) ? candidate is IFieldSymbol : candidate is IMethodSymbol { MethodKind: not MethodKind.Constructor })
+                    && signatures.Matches(candidate, method, parameters, result)).Take(2).ToImmutableArray() is [var target]
                     ? target switch {
                         IFieldSymbol when IsSame(target, hiddenId.Value)
                             => (name, id, static call => !IsWrite(call) && call.Syntax.Parent is not RefExpressionSyntax && ExplicitParent(call) is not IAddressOfOperation),
                         IMethodSymbol { RefKind: RefKind.None, Parameters: var inputs }
                             when PointerReplacement(receiver, name, inputs) is (var publicMethod, var when)
                             => (name, publicMethod, when),
-                        IMethodSymbol { RefKind: RefKind.None, Parameters.IsEmpty: true } when IsSame(receiver, commonObject)
-                            && pointers[name].SingleOrDefault(row => !row.Options && IsSame(row.Receiver, geometry)) is { Public: { } geometryPointer }
+                        IMethodSymbol { RefKind: RefKind.None, Parameters.IsEmpty: true } when signatures.SameType(receiver, commonObject)
+                            && pointers[name].Where(row => !row.Options && IsSame(row.Receiver, geometry)).ToImmutableArray() is [{ Public: var geometryPointer }]
                             => (name, geometryPointer, call => Argument(call, 0) is { } argument && SkipConversions(argument) is { Type: { } type, SemanticModel: { } model } input
                                 && InheritsFrom(type, geometry) && model.GetTypeInfo(input.Syntax, token).Nullability.FlowState is NullableFlowState.NotNull),
                         _ => (name, null, null),
@@ -129,7 +115,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
             => lookup.Arguments.FirstOrDefault(argument => IsSame(argument.Parameter?.Type, flags))?.Value is { } options
                 && flow.ReachingDefinitions(options) is [{ ConstantValue.Value: int bits }]
                 && (BindingFlags)bits is var binding && binding.HasFlag(BindingFlags.NonPublic | BindingFlags.Instance)
-                && Argument(read, 0) is { } instance && InheritsFrom(SkipConversions(instance).Type, type) && IsRhinoType(type)
+                && Argument(read, 0) is { } instance && IsRhinoType(type) && BaseTypesAndSelf(SkipConversions(instance).Type).Any(owner => signatures.SameType(owner, type))
                 && host.WithPrivateMembers(type) is { } declaring
                 && (binding.HasFlag(BindingFlags.DeclaredOnly) ? [declaring] : BaseTypesAndSelf(declaring))
                     .SelectMany(owner => binding.HasFlag(BindingFlags.IgnoreCase)
@@ -152,8 +138,9 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                 { } types when flow.ReachingDefinitions(types) is [var source] => source switch {
                     _ when IsOneOf(TargetSymbol(source), noTypes) => method.Parameters.IsEmpty,
                     ICollectionExpressionOperation or IArrayCreationOperation { Initializer: not null } => InitializedElements(source)
-                        is var supplied && supplied.Length == method.Parameters.Length && supplied.Zip(method.Parameters, (value, parameter)
-                            => flow.ReachingDefinitions(value) is [ITypeOfOperation { TypeOperand: { } type }] && IsSameReference(type, parameter.Type)).All(static same => same),
+                        is var supplied && supplied.Length == method.Parameters.Length && method.Parameters.All(parameter
+                            => parameter.RefKind is RefKind.None && flow.ReachingDefinitions(supplied[parameter.Ordinal]) is [ITypeOfOperation { TypeOperand: { } type }]
+                                && signatures.SameType(parameter.Type, type)),
                     _ => false,
                 },
                 _ => false,
@@ -175,12 +162,12 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
             };
 
         bool IsRhinoType(INamedTypeSymbol type)
-            => !IsInSource(type) && type.ContainingAssembly.Identity.Equals(interop.ContainingAssembly.Identity);
+            => type.TypeKind is not TypeKind.Error && !IsInSource(type) && type.ContainingAssembly.Identity.Equals(interop.ContainingAssembly.Identity);
 
         (string? Library, string? Entry) Import(IMethodSymbol method)
             => !method.IsStatic ? default
                 : method.GetDllImportData() is { } native ? (native.ModuleName, native.EntryPointName)
-                : FindAttribute(method, library) is { ConstructorArguments: [{ Value: string file }] } attribute ? (file, NamedArgument(attribute, entryOption))
+                : FindAttribute(method, library) is { ConstructorArguments: [{ Value: string file }] } attribute ? (file, attribute.Option(entryOption).Value as string)
                 : default;
 
         static Diagnostic Finding(Location site, string name, ISymbol counterpart) => Diagnostic.Create(Descriptors.PrivatePointer, site, name, DisplayName(counterpart));
@@ -196,7 +183,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                     && imports.TryGetValue(entry ?? method.Name, out ISymbol? wrapper)
                     ? [Finding(method.Locations[0], entry ?? method.Name, wrapper)] : Array.Empty<Diagnostic>(),
                 .. from attribute in method.Parameters.SelectMany(static parameter => parameter.GetAttributes()).Concat(method.GetReturnTypeAttributes())
-                   where IsSame(attribute.AttributeClass, accessorType)
+                   where IsSame(attribute.AttributeClass, signatures.TypeAttribute)
                    from name in attribute.ConstructorArguments.Select(static argument => argument.Value).OfType<string>()
                    from replacement in SelectionTable(name) is { } table ? [table] : Array.Empty<ISymbol>()
                    from argument in (attribute.ApplicationSyntaxReference?.GetSyntax(cancellation) as AttributeSyntax)?.ArgumentList?.Arguments.Take(1) ?? []
@@ -218,7 +205,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                     : []),
             new AnalyzerAction.MemberReference(reflectedReads, (operation, analysis)
                 => operation is IInvocationOperation { Instance: { } member } read && !IsCapturedAsSyntax(read, host)
-                    && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     && flow.ReachingDefinitions(member) is [IInvocationOperation { Instance: { } owner } lookup]
                     && lookups.TryGetValue(OriginalDeclaration(lookup.TargetMethod), out SymbolKind kind)
                     && ReflectedType(owner, analysis.ContainingSymbol, flow) is { } type
@@ -228,23 +215,4 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                     : []),
         ];
     }
-
-    private static string? NamedArgument(AttributeData attribute, ISymbol? option)
-        => attribute.NamedArguments.FirstOrDefault(argument => string.Equals(argument.Key, option?.Name, StringComparison.Ordinal)).Value.Value as string;
-
-    private static bool IsSameReference(ITypeSymbol? left, ITypeSymbol right)
-        => SymbolEqualityComparer.Default.Equals(left, right) || (left, right) switch {
-            (IArrayTypeSymbol a, IArrayTypeSymbol b) => a.Rank == b.Rank && a.IsSZArray == b.IsSZArray && IsSameReference(a.ElementType, b.ElementType),
-            (IPointerTypeSymbol a, IPointerTypeSymbol b) => IsSameReference(a.PointedAtType, b.PointedAtType),
-            (ITypeParameterSymbol a, ITypeParameterSymbol b) => a.TypeParameterKind == b.TypeParameterKind && a.Ordinal == b.Ordinal,
-            (INamedTypeSymbol a, INamedTypeSymbol b) => a.ContainingAssembly.Identity.Equals(b.ContainingAssembly.Identity)
-                && string.Equals(a.OriginalDefinition.GetDocumentationCommentId(), b.OriginalDefinition.GetDocumentationCommentId(), StringComparison.Ordinal)
-                && a.TypeArguments.Zip(b.TypeArguments, IsSameReference).All(static same => same)
-                && (a.ContainingType, b.ContainingType) switch {
-                    (null, null) => true,
-                    ( { } owner, { } other) => IsSameReference(owner, other),
-                    _ => false,
-                },
-            _ => false,
-        };
 }

@@ -1,7 +1,5 @@
 using System.ComponentModel.DataAnnotations;
-using System.IO.Hashing;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
@@ -59,7 +57,7 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
     }
 
     private int Moments(PixelExtent extent, double seconds) {
-        double radius = (Vector2.Max(Pivot.Vector, Vector2.One - Pivot.Vector) * new Vector2(extent.Width, extent.Height)).Length();
+        double radius = extent.Point(Vector2.Max(Pivot.Vector, Vector2.One - Pivot.Vector)).Length();
         double bends = (double.Abs((double)Turn.Radians) + double.Abs(double.Log(Zoom))) * double.Sqrt(radius / 2d);
         double strays = Shake.Amplitude.Length() * extent.ShortSide + radius * (double.Abs((double)Shake.Rotation.Radians) + double.Abs(double.Log(Shake.Zoom)));
         double turns = double.Tau * float.Max(Shake.Sway, Shake.Tremor is 0f ? 0f : Shake.Rate) * seconds;
@@ -95,7 +93,7 @@ public sealed record Shake(
     internal Matrix4x4 At(double seconds, HashSeed seed, PixelExtent extent)
         => WarpPoses.imaging_warp_shake_at(new imaging_warp_shake {
             amplitude = Amplitude, rotation = float.Abs((float)Rotation.Radians), zoom = float.Abs(float.Log2(Zoom)), sway = Sway, tremor = Rate, tremble = Tremor,
-            coupling = Coupling, roughness = Roughness, lacunarity = Lacunarity, octaves = (uint)Layers, seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes([seed])),
+            coupling = Coupling, roughness = Roughness, lacunarity = Lacunarity, octaves = (uint)Layers, seed = seed.Hashed,
         }, seconds, extent.Point(Vector2.One));
 }
 

@@ -8,31 +8,20 @@ namespace Taraz.Tests.CSharp.Projections;
 public sealed class CoalescedStreamTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task RewritesACopyOfTheEntirePooledPayload()
-        => VerifyCodeFixAsync(
-            """
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
             using System.Buffers;
             using Microsoft.IO;
 
             internal sealed class Payload(RecyclableMemoryStream input) {
                 private readonly RecyclableMemoryStream _stream = input;
 
-                internal static byte[] Copy(RecyclableMemoryStream stream) => {|TNET0209:stream.GetBuffer()|}[..(int)stream.Length];
+                internal static byte[] Copy(RecyclableMemoryStream stream) => {{edit("{|TNET0209:stream.GetBuffer()|}[..(int)stream.Length]", "stream.GetReadOnlySequence().ToArray()")}};
 
-                internal byte[] Snapshot() => {|TNET0209:_stream.GetBuffer()|}[0..(int)_stream.Length];
+                internal byte[] Snapshot() => {{edit("{|TNET0209:_stream.GetBuffer()|}[0..(int)_stream.Length]", "_stream.GetReadOnlySequence().ToArray()")}};
             }
             """,
-            """
-            using System.Buffers;
-            using Microsoft.IO;
-
-            internal sealed class Payload(RecyclableMemoryStream input) {
-                private readonly RecyclableMemoryStream _stream = input;
-
-                internal static byte[] Copy(RecyclableMemoryStream stream) => stream.GetReadOnlySequence().ToArray();
-
-                internal byte[] Snapshot() => _stream.GetReadOnlySequence().ToArray();
-            }
-            """);
+        });
 
     [Fact]
     public Task ReportsAHashAndACopyWhoseFileLacksTheExtensionWithoutAFix()

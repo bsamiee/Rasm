@@ -3,6 +3,7 @@ using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
+using Grasshopper2.Eto.Forms;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
@@ -28,15 +29,14 @@ namespace Rasm.Grasshopper.Canvases;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObject owner, Func<Fin<StateSource<TState>>> source, Interface<TState> declaration)
-    : Responses, IResponsive, IDisposable where TState : notnull {
+    : Responses, IResponsive, INestedNavigation, IDisposable where TState : notnull {
     private sealed record Opened(EnvIO Scope, CanvasHost Host, InterfaceSession<TState> Session, RasterSurface Raster);
 
-    private readonly FontCatalog _fonts = CanvasAppearance.Typography();
     private RectangleF _box;
-    private (SKPoint Offset, SizeF Size) _seen;
+    private (SKPoint Offset, SizeF Size, float Scale) _seen;
     private Option<PointerButton> _pressed;
     private HashSet<Keys> _struck;
-    private Option<EtoTextInput> _text;
+    private EtoTextInput? _text;
     private Canvas? _canvas;
     private Context? _drawing;
     private ObjectSolutionState? _openedAt;
@@ -52,40 +52,35 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
 
     // --- [LIFECYCLE]
 
-    private IO<HostAppearance> Styled(Canvas canvas, ShadeState state)
-        => EtoAppearance.Read(canvas, _fonts).Map(platform => CanvasAppearance.Of(platform, canvas.Skin, state));
+    private static IO<HostAppearance> Styled(Canvas canvas, FontCatalog fonts, ShadeState state)
+        => EtoAppearance.Read(canvas, fonts).Map(platform => CanvasAppearance.Of(platform, canvas.Skin, state));
 
-    private IO<Unit> Watch(Canvas canvas, CanvasHost host) {
-        return from watched in Scopes.Acquired(EtoAppearance.Watch(canvas, IO.lift(() => ShadeState.Of(owner, canvas)).Bind(Restyled)))
-               from themed in CanvasAppearance.Watch(canvas, owner).Within(Restyled)
+    private IO<Unit> Watch(Canvas canvas, CanvasHost host, FontCatalog fonts) {
+        return from themed in CanvasAppearance.Watch(canvas, owner).Within(Restyled)
+               from ended in Scopes.Released(Ended)
                from gained in HostEvent.Of(handler => GotFocus += handler, handler => GotFocus -= handler).Within(_ => IO.lift(Typing))
                from resumed in when(HasFocus, IO.lift(Typing)).As()
                from lost in HostEvent.Of(handler => LostFocus += handler, handler => LostFocus -= handler).Within(_ => IO.lift(Cleared))
-               from swapped in CanvasOperations.DocumentChanged(canvas).Within(_ => IO.lift(() =>
-                   ReferenceEquals(canvas, _canvas) && canvas.Document != owner.Document ? Close() : unit), Delivery.Posted)
+               from swapped in CanvasOperations.Leaving(canvas).Subscribe(_ => ignore(ReferenceEquals(canvas, _canvas) ? Close() : unit))
                select unit;
 
-        IO<Unit> Restyled(ShadeState state) => Styled(canvas, state).Bind(appearance => host.Send(appearance)).Map(static _ => unit);
+        IO<Unit> Restyled(ShadeState state) => Styled(canvas, fonts, state).Bind(appearance => host.Send(appearance)).Map(unit);
 
         void Typing() {
             Ended();
-            _text = new EtoTextInput(canvas, () => Shown.Entering, Sent, (pane, area) => Shown.Find(pane).Map(shown => canvas.Map(
+            _text = new EtoTextInput(canvas, () => host.Shown.Entering, Sent, (pane, area) => host.Shown.Find(pane).Map(shown => canvas.Map(
                 new RectangleF(_box.Left + shown.Frame.Left + area.Left, _box.Top + shown.Frame.Top + area.Top, area.Width, area.Height), CoordinateSystem.Content, CoordinateSystem.Control)));
-            _ = _text.Iter(static text => ignore(text.Follow()));
+            _ = _text.Follow();
         }
     }
 
-    private Unit Close() {
-        EnvIO? scope = _opened?.Scope;
+    private Unit Close(bool disposing = false) {
         try {
             Cleared();
         } finally {
-            _opened = null;
-            try {
-                scope?.Dispose();
-            } finally {
-                (_pressed, _canvas, _openedAt, _error, _dirty) = (None, null, null, None, true);
-            }
+            (_pressed, _canvas, _openedAt, _error, _dirty) = (None, null, null, None, true);
+            _disposed |= disposing;
+            Interlocked.Exchange(ref _opened, value: null)?.Scope.Dispose();
         }
 
         return unit;
@@ -98,43 +93,43 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
             static () => EnvIO.New(token: CancellationToken.None),
             scope => (
                 from state in IO.lift(source)
-                from appearance in Styled(canvas, ShadeState.Of(owner, canvas))
+                from fonts in CanvasAppearance.Fonts
+                from appearance in Styled(canvas, fonts, ShadeState.Of(owner, canvas))
                 from host in Scopes.Acquired(IO.lift(() => new CanvasHost(appearance, clock) {
                     Invalidated = Redraw,
-                    Presented = _ => ignore(_text.Iter(static text => ignore(text.Follow()))),
-                    Requested = Requested,
+                    Presented = _ => _text?.Follow(),
+                    Requested = request => Requested(request, scope),
                 }))
                 from sized in host.Send(stage)
                 let start = declaration.Start.IfNone(() => new Key.Named(owner.Nomen.Name))
                 from session in Scopes.Acquired(declaration.Open(host, state, clock, StateSource.Held(new SessionLayout(start))))
                 from raster in Scopes.Acquired(IO.lift(static () => new RasterSurface()))
-                from watched in Watch(canvas, host)
+                from watched in Watch(canvas, host, fonts)
                 select new Opened(scope, host, session, raster)).Scoped(Some(scope))))
             .Match(Succ: opened => ignore(_opened = opened), Fail: error => ignore(_error = Some(error)));
         return unit;
     }
 
-    private IO<Unit> Requested(HostRequest request)
-        => request switch {
+    private IO<Unit> Requested(HostRequest request, EnvIO scope) {
+        bool Active() => Attached && ReferenceEquals(_opened?.Scope, scope);
+        return request switch {
             HostRequest.Copy copy => IO.lift(() => EtoTransfer.Copy(copy.Transfer)),
             HostRequest.Paste paste => IO.lift(static () => EtoTransfer.Copied).Bind(read => read.Map(paste.Answer).IfNone(unitIO)),
-            HostRequest.Browse browse => IO.lift(() => Application.Instance.AsyncInvoke(() => Optional(_canvas).Filter(_ => Attached)
-                .Bind(canvas => canvas.Browse(browse.Rules, browse.Current)).Iter(path => ignore(Session.Run(browse.Answer(path)))))),
+            HostRequest.Browse browse => IO.lift(() => Application.Instance.AsyncInvoke(() => Optional(_canvas).Filter(_ => Active())
+                .Bind(canvas => canvas.Browse(browse.Rules, browse.Current)).Filter(_ => Active()).Iter(path => ignore(Session.Run(browse.Answer(path)))))),
             HostRequest.Drag or HostRequest.Announce or HostRequest.Haptic => unitIO,
         };
-
-    private void Ended() {
-        Option<EtoTextInput> text = _text;
-        _text = None;
-        _ = text.Iter(static held => held.Dispose());
     }
+
+    private void Ended() => Interlocked.Exchange(ref _text, value: null)?.Dispose();
 
     private void Cleared() {
         Ended();
         _struck = [];
-        _ = _pressed.Iter(button => Sent(new InputEvent.Pointer(EditPhase.Cancel, SKPoint.Empty, button, 0)));
-        _ = Shown.KeyboardOwner.Iter(_ => Sent(new InputEvent.Unfocused()));
+        Option<PointerButton> held = _pressed;
         _pressed = None;
+        _ = held.Iter(button => Sent(new InputEvent.Pointer(EditPhase.Cancel, SKPoint.Empty, button, 0)));
+        _ = Shown.KeyboardOwner.Iter(_ => Sent(new InputEvent.Unfocused()));
         MouseLeave();
     }
 
@@ -164,7 +159,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     private Fin<Unit> Painted(Opened live, Context context, RectangleF box, Stage stage) {
         RectangleF view = _canvas?.VisibleFrame ?? box;
         RectangleF shown = box.Width > view.Width || box.Height > view.Height ? RectangleF.Intersect(box, view) : box;
-        (SKPoint Offset, SizeF Size) seen = (Local(shown.Location), shown.Size);
+        (SKPoint Offset, SizeF Size, float Scale) seen = (Local(shown.Location), shown.Size, stage.Scale);
         (_seen, _dirty, _drawing) = (seen, _dirty || seen != _seen, context);
         try {
             return Session.Run(live.Host.Send(stage)).Bind(_ => _dirty ? Repainted() : live.Raster.Drawn(context.Graphics, shown));
@@ -216,14 +211,15 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
 
     private Response Pressed(ResponseMouseArgs args, int clicks) {
         if (_pressed.IsSome) return Response.Handled;
-        _pressed = args.Buttons.Button.Filter(button => Sent(Pointer(EditPhase.Begin, args, button, clicks)));
+        Opened? live = _opened;
+        _pressed = args.Buttons.Button.Filter(button => Sent(Pointer(EditPhase.Begin, args, button, clicks)) && ReferenceEquals(live, _opened));
         return _pressed.IsSome ? Response.Capture : Response.Ignored;
     }
 
     private Response Moved(EditPhase phase, ResponseMouseArgs args) {
         Option<PointerButton> held = _pressed;
+        if (phase == EditPhase.Commit) _pressed = None;
         _ = held.Iter(button => Sent(Pointer(phase, args, button, 0)));
-        _pressed = phase == EditPhase.Commit ? None : held;
         return held.IsNone ? Response.Ignored : phase == EditPhase.Commit && Shown.KeyboardOwner.IsNone ? Response.Release : Response.Handled;
     }
 
@@ -247,16 +243,44 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         }) ? Response.Handled : Response.Ignored;
 
     public override Response Rotation(ResponseRotationArgs e)
-        => Sent(new InputEvent.Rotate(e.IsNewGesture ? EditPhase.Begin : EditPhase.Step, Local(e.ContentLocation), float.DegreesToRadians(e.Rotation)))
+        => Sent(new InputEvent.Rotate(EditPhase.Step, Local(e.ContentLocation), float.DegreesToRadians(e.Rotation)))
             ? Response.Handled : Response.Ignored;
 
-    public override Response TextInput(TextInputEventArgs e) => Owns && _text.Exists(text => text.Insert(e.Text)) ? Response.Handled : Response.Ignored;
+    RectangleF INestedNavigation.MotionBoundary => _box;
+    MotionType INestedNavigation.MotionTypes => Shown.Panes.Fold(MotionType.None, static (motions, pane) => !pane.Visible ? motions
+        : pane.Touches.Fold(motions, static (types, shape) => types
+            | (shape.Takes.HasFlag(Touches.Scroll) ? MotionType.Pan : MotionType.None)
+            | (shape.Takes.HasFlag(Touches.Magnify) ? MotionType.Zoom : MotionType.None)));
+
+    bool INestedNavigation.BeginPan(PointF from, out object state) => Begin(from, Touches.Scroll, out state);
+    bool INestedNavigation.BeginZoom(PointF from, out object state) => Begin(from, Touches.Magnify, out state);
+
+    private bool Begin(PointF from, Touches needed, out object state) {
+        SKPoint at = Local(from);
+        Opened? live = _opened;
+        Vector2 prior = Vector2.Zero;
+        state = (Func<Vector2, bool>)Moved;
+        return Attached && Shown.Hit(at, needed).IsSome;
+
+        bool Moved(Vector2 current) {
+            Vector2 delta = current - prior;
+            prior = current;
+            return ReferenceEquals(_opened, live) && delta != Vector2.Zero && Sent(needed is Touches.Scroll
+                ? new InputEvent.Scroll(EditPhase.Step, at, delta) { Precise = true }
+                : new InputEvent.Magnify(EditPhase.Step, at, (float)new DomainF(0f, 1f, 0d, 1d).Zoom(0f, -delta.Y).Max - 1f));
+        }
+    }
+
+    bool INestedNavigation.ContinuePan(PointF from, float dx, float dy, object state) => state is Func<Vector2, bool> moved && moved(new(dx, dy));
+    bool INestedNavigation.ContinueZoom(PointF from, float factor, object state) => state is Func<Vector2, bool> moved && moved(new(0f, factor));
+
+    public override Response TextInput(TextInputEventArgs e) => Owns && _text?.Insert(e.Text) is true ? Response.Handled : Response.Ignored;
 
     public override Response KeyDown(KeyEventArgs e) {
         bool keyed = Shown.KeyboardOwner.IsSome;
-        bool taken = e.Stroke.Exists(held => (Owns || (HasFocus && held.Key is ConsoleKey.Tab))
-            && Sent(new InputEvent.Pressed(held.Key) { Modifiers = held.Modifiers, Repeated = _struck.Contains(e.Key) }));
-        _struck = taken && !e.Application ? _struck.TryAdd(e.Key) : _struck;
+        bool taken = (Owns || (HasFocus && e.Key is Keys.Tab)) && e.Stroke.Exists(held =>
+            Sent(new InputEvent.Pressed(held.Key) { Modifiers = held.Modifiers, Repeated = _struck.Contains(e.Key) }));
+        _struck = taken && HasFocus && !e.Application ? _struck.TryAdd(e.Key) : _struck;
         return !taken ? Response.Ignored : keyed && Shown.KeyboardOwner.IsNone ? Response.Release : Response.Handled;
     }
 
@@ -268,12 +292,5 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
 
     // --- [CLEANUP]
 
-    public void Dispose() {
-        try {
-            _ = Close();
-        } finally {
-            _disposed = true;
-            _fonts.Dispose();
-        }
-    }
+    public void Dispose() => _ = Close(disposing: true);
 }

@@ -32,7 +32,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private readonly List<(IMTLCommandBuffer Buffer, Task<Fin<Unit>> Ended)> _segments = [];
     private readonly List<(NativeHandle Source, Seq<KernelResource> Asked, IMTLBuffer Shared, Func<IMTLBuffer, Func<KernelResource, Fin<object>>> Opened)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly System.Collections.Generic.HashSet<(IMTLResource Resource, bool Written)[]> _touched = [];
+    private readonly List<(IMTLResource Resource, bool Written)[]> _touched = [];
     private IMTLComputeCommandEncoder? _dispatching;
     private Action? _onDrop;
     private IO<Unit>? _copyOutput;
@@ -47,16 +47,17 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private double _added;
     private Option<(double Gpu, double Schedule)> _started;
 
-    internal CommandResources Resources { get; }
+    internal CommandResources Resources { get; } = new();
+    internal CommandCache Cache { get; }
     internal PipelineCache Pipelines { get; }
     internal WorkPace Pace { get; }
     internal CommandPurpose Purpose { get; }
     internal (double Gpu, double Schedule) Took { get; private set; }
 
     internal CommandStream(
-        IMTLCommandBuffer first, CommandResources resources, PipelineCache pipelines, PacedQueue queue, WorkPace pace, CommandPurpose purpose, CancellationToken cancellation)
+        IMTLCommandBuffer first, TexturePool textures, Action finished, PipelineCache pipelines, PacedQueue queue, WorkPace pace, CommandPurpose purpose, CancellationToken cancellation)
         : base(first) {
-        (Resources, Pipelines, Purpose) = (resources, pipelines, purpose);
+        (Cache, Pipelines, Purpose) = (new CommandCache(textures, Resources, finished), pipelines, purpose);
         (_queue, Pace, _cancellation) = (queue, pace, cancellation);
         ignore(purpose is CommandPurpose.Lent ? WorkEnd.Follow(first, done => done.Match(Some: Completed, None: () => _ = PublishAsync(Errors.Closed, default))) : unit);
     }
@@ -89,9 +90,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
            let type = source.TextureType
            let device = RootCommandBuffer.Device
            from supported in Fault.Unless(type is MTLTextureType.k2D or MTLTextureType.k2DArray
-               && source.Supports(device, blit ? MTLTextureUsage.Unknown : MTLTextureUsage.ShaderRead, type)
-               && target.Supports(device, blit ? MTLTextureUsage.Unknown : target.Drawn ? MTLTextureUsage.RenderTarget : MTLTextureUsage.ShaderWrite, type)
-               && (blit || (PresentationFormat(source.PixelFormat) && (target.Drawn || PresentationFormat(target.PixelFormat))))
+               && (blit ? source.Supports(device, MTLTextureUsage.Unknown, type) && target.Supports(device, MTLTextureUsage.Unknown, type)
+                   : source.Presentable && source.Supports(device, MTLTextureUsage.ShaderRead, type) && target.Writable(device, type))
                && ((blit && source.Handle == target.Handle) || !source.SharesMemory(target)),
                ImagingReason.Unsupported, (source.PixelFormat, target.PixelFormat, type, target.Usage))
            let bounds = new Rectangle(0, 0, (int)nuint.Min(source.Width, target.Width), (int)nuint.Min(source.Height, target.Height))
@@ -115,9 +115,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
         return IO.lift(() => target.Dimensions.Bind(size => GraphicsSession.Record(renderer, this, operation, size,
             [new PlannedResource(operation.Read[0].Role, Some<IMTLResource>(source))], [new PlannedResource(operation.Written[0], Some<IMTLResource>(target))]))).Map(static _ => unit);
     }
-
-    internal static bool PresentationFormat(MTLPixelFormat format)
-        => format is MTLPixelFormat.RGBA32Float or MTLPixelFormat.RGBA16Float or MTLPixelFormat.RGBA8Unorm or MTLPixelFormat.BGRA8Unorm;
 
     // --- [READINGS]
 
@@ -163,17 +160,17 @@ internal sealed class CommandStream : MPSCommandBuffer {
            from copied in Blit(blit => blit.CopyFromTexture(source, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, 0))
            select (shared, extent);
 
-    internal Fin<T> Measured<T>(Reading<T> reading)
-        => Outcome(this).Bind(_ => {
-            HashMap<KernelResource, Fin<object>> found = toHashMap(
-                from row in toSeq(_readings)
-                let asked = row.Asked.Filter(held => reading.Reads.Exists(wanted => ReferenceEquals(wanted, held))).Strict()
-                where !asked.IsEmpty
-                let read = row.Opened(row.Shared)
-                from resource in asked
-                select (resource, read(resource)));
-            return reading.From(asked => found.Find(asked).IfNone(() => Fault.Of(MetalReason.Missing, asked.GetType())));
-        });
+    internal Fin<T> Measured<T>(Reading<T> reading) {
+        System.Collections.Generic.HashSet<KernelResource> wanted = new(reading.Reads, ReferenceEqualityComparer.Instance);
+        HashMap<KernelResource, Fin<object>> found = toHashMap(
+            from row in toSeq(_readings)
+            let asked = row.Asked.Filter(wanted.Contains)
+            where !asked.IsEmpty
+            let read = row.Opened(row.Shared)
+            from resource in asked
+            select (resource, read(resource)));
+        return reading.From(asked => found.Find(asked).IfNone(() => Fault.Of(MetalReason.Missing, asked.GetType())));
+    }
 
     internal static IO<IMTLBuffer> Shared(IMTLDevice device, nuint bytes)
         => use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes))));
@@ -200,12 +197,14 @@ internal sealed class CommandStream : MPSCommandBuffer {
         ignore(Spent(work, threads));
         return Optional(_dispatching ??= RootCommandBuffer.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent)).ToFin(Fault.Of(MetalReason.Refused, work.Function))
             .Map(pass => {
-                if (_touched.Add(touched) && _touched.Any(prior => !ReferenceEquals(prior, touched) && Conflicts(prior, touched))) {
+                if (_touched.Count > 0 && ReferenceEquals(_touched[^1], touched))
+                    return pass;
+                if (_touched.Exists(prior => Conflicts(prior, touched))) {
                     pass.MemoryBarrier(MTLBarrierScope.Textures | MTLBarrierScope.Buffers);
                     _touched.Clear();
-                    _ = _touched.Add(touched);
                 }
 
+                _touched.Add(touched);
                 return pass;
             });
     }
@@ -302,21 +301,24 @@ internal sealed class CommandStream : MPSCommandBuffer {
         _completion.TrySetResult((
             outcome,
             Try.lift(() => Interlocked.Exchange(ref _onComplete, value: null)?.Invoke(outcome)).Run(),
-            Try.lift(() => Resources.Release(published: outcome.IsSucc && _submission is Submission.Submitted)).Run())
+            Try.lift(() => Cache.Release(published: outcome.IsSucc && _submission is Submission.Submitted)).Run())
             .Apply(static (_, _, _) => unit).As());
     }
 
-    internal static Task<Fin<Unit>> EndAsync(IMTLCommandBuffer command)
-        => command switch {
+    internal static Task<Fin<Unit>> EndAsync(IMTLCommandBuffer command) {
+        return command switch {
             CommandStream stream => stream._completion.Task,
             { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } => Observed(command).Ended,
             { Status: MTLCommandBufferStatus.Completed or MTLCommandBufferStatus.Error } => Task.FromResult(Outcome(command)),
-            _ => Task.Run(() => {
-                using NSAutoreleasePool pool = new();
-                command.WaitUntilCompleted();
-                return Outcome(command);
-            }, CancellationToken.None),
+            _ => WaitAsync(Optional(Runtime.GetINativeObject<IMTLCommandBuffer>(command.Handle, owns: false)).IfNone(command)),
         };
+
+        static Task<Fin<Unit>> WaitAsync(IMTLCommandBuffer running) => Task.Run(() => {
+            using NSAutoreleasePool pool = new();
+            running.WaitUntilCompleted();
+            return Outcome(running);
+        }, CancellationToken.None);
+    }
 
     private static (IMTLCommandBuffer Buffer, Task<Fin<Unit>> Ended) Observed(IMTLCommandBuffer command) {
         TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -324,7 +326,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         return (command, completion.Task);
     }
 
-    internal static Fin<Unit> Outcome(IMTLCommandBuffer buffer)
+    private static Fin<Unit> Outcome(IMTLCommandBuffer buffer)
         => buffer.Status is MTLCommandBufferStatus.Completed
             ? unit
             : Optional(buffer.Error).Match(
@@ -351,7 +353,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     }
 
     internal Unit Spent(WorkKey work, double threads) {
-        double seconds = _queue.Timings.Predicted(work, threads);
+        double seconds = _queue.Predicted(work, threads);
         ignore(Purpose is CommandPurpose.Own && _seconds > 0d && _seconds + seconds > Pace.Slice.TotalSeconds ? Continued(0d) : this);
         _work = _work.AddOrUpdate(work, held => held + threads, threads);
         _seconds += seconds;
@@ -371,7 +373,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     }
 
     internal Seq<MTLRegion> Regions(WorkKey work, nuint width, nuint height, MTLSize step, double threads = 1d) {
-        double cells = (Purpose is CommandPurpose.Own ? Pace.Slice.TotalSeconds : double.PositiveInfinity) / _queue.Timings.Predicted(work, threads);
+        double cells = (Purpose is CommandPurpose.Own ? Pace.Slice.TotalSeconds : double.PositiveInfinity) / _queue.Predicted(work, threads);
         nint rows = nint.Min((nint)height, step.Height);
         return (width, height) switch {
             (0, _) or (_, 0) => [],
@@ -391,7 +393,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     }
 
     internal Fin<Unit> Fits(WorkKey work, double threads)
-        => Fault.Unless(_queue.Timings.Predicted(work, threads) <= Pace.Timeout.TotalSeconds, MetalReason.Timeout, (work.Function, threads));
+        => Fault.Unless(_queue.Predicted(work, threads) <= Pace.Timeout.TotalSeconds, MetalReason.Timeout, (work.Function, threads));
 
     internal IO<Unit> Joined()
         => _segments.Count is 0 ? IO.pure(unit)
@@ -430,11 +432,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
         using NSAutoreleasePool pool = new();
         try {
             _ = Interlocked.Exchange(ref _onComplete, value: null);
-            toSeq(_readings).Iter(static reading => reading.Shared.Dispose());
-            _readings.Clear();
-            Interlocked.Exchange(ref _onDrop, value: null)?.Invoke();
+            ignore(CommandResources.Released(toSeq(_readings).Map<IDisposable>(static reading => reading.Shared),
+                [_readings.Clear, () => Interlocked.Exchange(ref _onDrop, value: null)?.Invoke()]));
         } finally {
-            ignore(Purpose is CommandPurpose.Lent ? unit : Resources?.Release(published: false));
+            ignore(Purpose is CommandPurpose.Lent ? unit : Cache?.Release(published: false));
         }
     }
 

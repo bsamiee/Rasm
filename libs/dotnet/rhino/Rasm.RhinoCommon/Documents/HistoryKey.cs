@@ -6,6 +6,7 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Runtime;
+using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Documents;
 
@@ -209,8 +210,7 @@ public static unsafe class HistoryKey {
             }),
             segments => Native.Pinned(edges.Bind(static edge => edge.Parameters), parameters => Written(
                 record, slot, rhino_history_value_kind.poly_edges,
-                edges.Zip(
-                    edges.Scan((Segments: 0, Parameters: 0), static (at, edge) => (at.Segments + edge.Segments.Count, at.Parameters + edge.Parameters.Count)),
+                edges.Offsets((Segments: 0, Parameters: 0), static (at, edge) => (at.Segments + edge.Segments.Count, at.Parameters + edge.Parameters.Count),
                     (edge, at) => new rhino_poly_edge {
                         segments = segments + at.Segments,
                         parameters = parameters + at.Parameters,
@@ -222,8 +222,7 @@ public static unsafe class HistoryKey {
     private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<(Guid SubD, Seq<(uint Edge, bool Reversed)> Edges)> chains)
         => Native.Pinned(chains.Bind(static chain => chain.Edges).Map(static row => (row.Reversed ? -1 : 1) * checked((int)row.Edge)), edges => Written(
             record, slot, rhino_history_value_kind.subd_edge_chains,
-            chains.Zip(
-                chains.Scan(0, static (at, chain) => at + chain.Edges.Count),
+            chains.Offsets(0, static (at, chain) => at + chain.Edges.Count,
                 (chain, at) => new rhino_subd_edge_chain {
                     subd = Native.Address(doc, chain.SubD),
                     edges = edges + at,
@@ -232,59 +231,52 @@ public static unsafe class HistoryKey {
 
     // --- [REFERENCES]
 
-    public static HistoryKey<PickCapture> ObjRef { get; }
-        = new(1, static (id, doc, record, target) => Referenced(doc, target, reference => Calls.Accepted(() => record.SetObjRef(id, reference))),
-            static (id, data) => Captured(data, id));
-
-    public static HistoryKey<Seq<PickCapture>> ObjRefs { get; }
-        = new(
-            1,
-            static (id, doc, record, targets) => IO.lift(() => WriteObjRefs(doc, record, id, targets)),
-            static (id, data) => ReadObjects(id, data, PickCapture.Of));
+    public static HistoryKey<PickCapture> ObjRef { get; } = Reference<PickCapture>(identity, static reference => PickCapture.Read(reference));
+    public static HistoryKey<Seq<PickCapture>> ObjRefs { get; } = References<PickCapture>(identity, static reference => PickCapture.Read(reference));
 
     public static HistoryKey<(PickCapture Target, Point3d Point)> Point3dOnObject { get; } = new(
         1,
-        static (id, doc, record, value) => Referenced(doc, value.Target, reference => Calls.Accepted(() => record.SetPoint3dOnObject(id, reference, value.Point))),
-        static (id, data) => from target in Captured(data, id)
+        static (id, doc, record, value) => value.Target.WithReference(doc, reference => Calls.Accepted(() => record.SetPoint3dOnObject(id, reference, value.Point))),
+        static (id, data) => from target in use(Calls.Of(() => data.GetRhinoObjRef(id))).Bind(PickCapture.Of).Bracket()
                              from point in IO.lift(() => data.TryGetPoint3dOnObject(id, out Point3d value) ? Fin.Succ(value) : Fault.Of(RhinoReason.Missing, typeof(Point3d), id))
                              select (target, point));
 
     public static HistoryKey<(PickCapture Target, T Held)> Object<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
-        => new(
-            1,
-            static (id, doc, record, value) => Referenced(doc, value.Target, reference => Calls.Accepted(() => record.SetObjRef(id, reference))),
-            (id, data) => use(Calls.Of(() => data.GetRhinoObjRef(id))).Bind(reference => HeldObject(reference, read)).Bracket());
+        => Reference(static value => value.Target, reference => HeldObject(reference, read));
 
     public static HistoryKey<Seq<(PickCapture Target, T Held)>> Objects<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
-        => new(
-            1,
-            static (id, doc, record, values) => IO.lift(() => WriteObjRefs(doc, record, id, values.Map(static value => value.Target).Strict())),
-            (id, data) => ReadObjects(id, data, reference => HeldObject(reference, read)));
+        => References(static value => value.Target, reference => HeldObject(reference, read));
 
-    private static IO<Seq<T>> ReadObjects<T>(int slot, ReplayHistoryData data, Func<ObjRef, IO<T>> read)
-        => from doc in IO.lift(Fin<RhinoDoc> () => Conversions.Required(data.Document, subject: data.RecordId))
-           from rows in IO.lift(Fin<Seq<rhino_object_component>> () =>
-               Values<rhino_object_component, rhino_object_component>(data, rhino_history_value_kind.obj_refs, slot, static row => row))
-           from objects in rows.MapM(row => use(() => new ObjRef(doc, row.@object.id, row.component)).Bind(read).Bracket())
-           select objects.Strict();
+    private static HistoryKey<T> Reference<T>(Func<T, PickCapture> target, Func<ObjRef, Fin<T>> read) where T : notnull
+        => new(1, (id, doc, record, value) => target(value).WithReference(doc, reference => Calls.Accepted(() => record.SetObjRef(id, reference))),
+            (id, data) => use(Calls.Of(() => data.GetRhinoObjRef(id))).Bind(reference => IO.lift(() => read(reference))).Bracket());
 
-    private static IO<(PickCapture Target, T Held)> HeldObject<T>(ObjRef reference, Func<RhinoObject, Fin<T>> read) where T : notnull
-        => from target in PickCapture.Of(reference)
-           from found in IO.lift(Fin<RhinoObject> () => Conversions.Required(reference.Object(), subject: target.ObjectId))
-           from held in IO.lift(() => read(found))
+    private static HistoryKey<Seq<T>> References<T>(Func<T, PickCapture> target, Func<ObjRef, Fin<T>> read) where T : notnull
+        => new(1, (id, doc, record, values) => (from refs in use(static () => new ClassArrayObjRef())
+                                                from added in values.IterM(value => target(value).WithReference(doc, reference => IO.lift(() => refs.Add(reference))))
+                                                from written in IO.lift(() => {
+                                                    bool accepted = UnsafeNativeMethods.CRhinoHistory_SetObjRefs(record.Handle, id, refs.ConstPointer());
+                                                    GC.KeepAlive(record);
+                                                    GC.KeepAlive(refs);
+                                                    return Fault.Unless(accepted, RhinoReason.Declined, typeof(ObjRef), id);
+                                                })
+                                                select written).Bracket(),
+            (id, data) => IO.lift(() => Conversions.Required(data.Document, subject: data.RecordId).Bind(doc => Native.One<nint, Seq<T>>(
+                id, address => Copied(address, read), rows => NativeMethods.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, rhino_history_value_kind.obj_refs, id, *rows), data))));
+
+    private static Fin<Seq<T>> Copied<T>(nint address, Func<ObjRef, Fin<T>> read) {
+        using ClassArrayObjRef borrowed = new(address, deleteOnDispose: false);
+        Seq<ObjRef> references = toSeq(borrowed.ToNonConstArray());
+        try {
+            return Calls.Each(references, (reference, index) => Conversions.Required(reference, index).Bind(read)).Map(static values => values.Strict());
+        } finally {
+            Calls.Disposed(references);
+        }
+    }
+
+    private static Fin<(PickCapture Target, T Held)> HeldObject<T>(ObjRef reference, Func<RhinoObject, Fin<T>> read) where T : notnull
+        => from found in Conversions.Required(reference.Object(), subject: reference.ObjectId)
+           let target = PickCapture.Read(reference)
+           from held in read(found)
            select (target, held);
-
-    private static Fin<Unit> WriteObjRefs(RhinoDoc doc, HistoryRecord record, int slot, Seq<PickCapture> targets)
-        => Written(record, slot, rhino_history_value_kind.obj_refs, targets.Map(target => new rhino_object_component {
-            @object = Native.Address(doc, target.ObjectId),
-            component = Conversions.Unset(target.GeometryComponentIndex),
-        }));
-
-    private static IO<Unit> Referenced(RhinoDoc doc, PickCapture target, Func<ObjRef, IO<Unit>> write)
-        => (from reference in use(() => new ObjRef(doc, target.ObjectId, Conversions.Unset(target.GeometryComponentIndex)))
-            from owner in IO.lift(() => Conversions.Required(reference.Object(), subject: target.ObjectId))
-            from written in write(reference)
-            select written).Bracket();
-
-    private static IO<PickCapture> Captured(ReplayHistoryData data, int slot) => use(Calls.Of(() => data.GetRhinoObjRef(slot))).Bind(PickCapture.Of).Bracket();
 }

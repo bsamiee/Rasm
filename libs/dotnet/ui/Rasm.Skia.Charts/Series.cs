@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Numerics;
-using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -16,15 +15,7 @@ namespace Rasm.Skia.Charts;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union AxisFit(Axis, Scale, Func<DataExtent, Fin<Axis>>) {
-    internal Fin<Axis> Over(DataExtent extent)
-        => this switch {
-            null => Axis.Over(Scale.Free)(extent),
-            Axis axis => axis,
-            Scale scale => Axis.Over(scale)(extent),
-            Func<DataExtent, Fin<Axis>> fit => fit(extent),
-        };
-}
+public readonly union AxisFit(Axis, Scale, Func<DataExtent, Fin<Axis>>);
 
 public readonly union ObservationFace(Figure, Func<View>);
 
@@ -72,27 +63,14 @@ public sealed record Observation(Key Key, ObservationFace Face) {
 internal readonly union Marks(Figure, Seq<Observation>, Placement) {
     internal Option<Figure> Traced => this is Figure figure ? Some(figure) : None;
     internal Seq<Observation> Observations => this is Seq<Observation> held ? held : [];
-
-    internal DataExtent Extent(PhysicalAxis along)
-        => this switch {
-            null => DataExtent.Empty,
-            Figure figure => figure.Extent(along),
-            Seq<Observation> observations => observations.Fold(DataExtent.Empty, (extent, held) => extent.Joined(held.Extent(along))),
-            Placement placement => DataExtent.Of([.. placement.Points.Map(along.Of)]),
-        };
 }
 
-internal abstract record Placement {
-    internal Seq<Vector2> Points { get; init; }
-    internal bool Measured { get; init; } = true;
-
+internal abstract record Placement(Option<Seq<Vector2>> Points) {
     internal abstract Fin<Marks> In(PlotFrame frame);
 }
 
-internal sealed record Placement<T>(T Inputs, Func<T, PlotFrame, Fin<Marks>> Place) : Placement where T : notnull {
-    private static readonly FastConcurrentLru<(Placement<T> Placement, PlotFrame Frame), Fin<Marks>> s_placed = new(capacity: 128);
-
-    internal override Fin<Marks> In(PlotFrame frame) => s_placed.GetOrAdd((this, frame), static key => key.Placement.Place(key.Placement.Inputs, key.Frame));
+internal sealed record Placement<T>(T Inputs, Func<T, PlotFrame, Fin<Marks>> Place, Option<Seq<Vector2>> Points) : Placement(Points) where T : notnull {
+    internal override Fin<Marks> In(PlotFrame frame) => Place(Inputs, frame);
 }
 
 public sealed record Series {
@@ -142,22 +120,30 @@ public sealed record Series {
 
     private static Series Of(string name, Fin<Series> series) => Of(name, (Content<Series>)series, static made => made);
 
-    private static Series Of<T>(string name, T inputs, Func<T, PlotFrame, Fin<Marks>> place, Seq<Vector2> points = default, bool measured = true) where T : notnull
-        => new(name, new Placement<T>(inputs, place) { Points = points, Measured = measured });
+    private static Series Of<T>(string name, T inputs, Func<T, PlotFrame, Fin<Marks>> place, Option<Seq<Vector2>> points = default) where T : notnull
+        => new(name, new Placement<T>(inputs, place, points));
 
     // --- [CONTENT]
 
     public Fin<Seq<Observation>> Observations(PlotFrame frame) => In(frame).Map(static marks => marks.Observations);
 
-    internal Fin<Marks> In(PlotFrame frame)
+    internal Fin<Marks> In(PlotFrame frame, Option<BuildContext> context = default)
         => Failure.Match(
             Some: static error => error,
-            None: () => Placement.Map(placement => placement.In(frame)).IfNone(() => Marks.Current.IfNone(static () => Seq<Observation>())));
+            None: () => Placement.Map(placement => context.Map(scope => scope.Remembered((placement, frame), static input => input.placement.In(input.frame)))
+                .IfNone(() => placement.In(frame))).IfNone(() => Marks.Current.IfNone(static () => Seq<Observation>())));
 
     internal Series Replotted(Figure figure)
         => this with { Marks = Marks is Content<Marks>.Pending pending ? pending with { Prior = Some<Marks>(figure) } : new Content<Marks>.Ready(figure) };
 
-    internal DataExtent Extent(PhysicalAxis along) => Marks.Current.Map(marks => marks.Extent(along)).IfNone(DataExtent.Empty);
+    internal DataExtent Extent(PhysicalAxis along, Chart chart)
+        => Marks.Current.Map(marks => marks switch {
+            null => DataExtent.Empty,
+            Figure figure => figure.Extent(along),
+            Seq<Observation> observations => observations.Filter(row => chart.WhenHidden.ReservesLayout || chart.Shows(row.Key, Key, row.Value))
+                .Fold(DataExtent.Empty, (extent, held) => extent.Joined(held.Extent(along))),
+            Placement placement => DataExtent.Of([.. placement.Points.IfNone([]).Map(along.Of)]),
+        }).IfNone(DataExtent.Empty);
 
     // --- [VALUES]
 
@@ -218,7 +204,7 @@ public sealed record Series {
 
     public static Series Contours(string name, Figure.Field field, Option<Seq<Tick>> levels = default, bool lines = false, float least = 0f)
         => Of(name, (field, levels: levels.IfNone(() => field.Intensity.IfNone(() => Axis.Over(Scale.Free)(field.Values.Extent).IfFail(AxisRange.Unit)).Ticks(0.4f)), lines, least),
-            static (held, frame) => (Marks)Distributions.Contours(frame, held.field, held.levels, held.lines, held.least));
+            static (held, frame) => (Marks)Distributions.Contours(frame, held.field, held.levels, held.lines, held.least), Some(Seq<Vector2>()));
 
     public static Series Triangulation(string name, Seq<Vector2> sites, Option<TriangulationPart> part = default)
         => Of(name, (sites, part: part.IfNone(TriangulationPart.Triangles)), static (held, frame) => (Marks)held.part.Placed(frame, held.sites), sites);
@@ -230,16 +216,16 @@ public sealed record Series {
     // --- [NETWORKS]
 
     public static Series Treemap(string name, Hierarchy root, float inner = 0f, float outer = 0f)
-        => Of(name, (root, inner, outer), static (held, frame) => held.root.Treemap(frame, held.inner, held.outer), measured: false);
+        => Of(name, (root, inner, outer), static (held, frame) => held.root.Treemap(frame, held.inner, held.outer));
 
     public static Series Tree(string name, Hierarchy root, Option<PhysicalAxis> along = default)
-        => Of(name, (root, along: along.IfNone(PhysicalAxis.Vertical)), static (held, frame) => (Marks)held.root.Tree(frame, held.along), measured: false);
+        => Of(name, (root, along: along.IfNone(PhysicalAxis.Vertical)), static (held, frame) => (Marks)held.root.Tree(frame, held.along));
 
     public static Series Sankey(string name, Seq<Flow> flows, Option<Fraction> width = default, Option<Fraction> gap = default)
         => Of(name, (flows, width: width.IfNone(Fraction.Clamped(0.1f)), gap: gap.IfNone(Fraction.Clamped(0.1f))),
-            static (held, frame) => Flows.Sankey(frame, held.flows, (float)held.width, (float)held.gap), measured: false);
+            static (held, frame) => Flows.Sankey(frame, held.flows, (float)held.width, (float)held.gap));
 
     public static Series Chord(string name, Seq<Flow> flows, Option<Seq<Key>> groups = default, Option<Fraction> gap = default, Option<Fraction> inner = default)
         => Of(name, (flows, groups, gap, inner: inner.IfNone(Fraction.Clamped(0.9f))),
-            static (held, frame) => Flows.Chord(frame, held.flows, held.groups, held.gap, held.inner), measured: false) with { Plane = PlotPlane.Polar.Unit };
+            static (held, frame) => Flows.Chord(frame, held.flows, held.groups, held.gap, held.inner)) with { Plane = PlotPlane.Polar.Unit };
 }

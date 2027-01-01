@@ -119,12 +119,12 @@ public sealed record AccessibilityProperties : Monoid<AccessibilityProperties> {
 
     // --- [WORDS]
 
-    internal Option<string> Refusal => Refused.Bind(static error => Optional(error.Message.TrimOrNullify()));
-    public Option<string> Description => Refusal || Help || Chart.Bind(static chart => chart.Summary);
-    public Option<string> Status => Joined(Refusal.ToSeq() + StatusText.ToSeq(), distinct: true);
+    internal Option<string> Refusal => Secret ? None : Refused.Bind(static error => Optional(error.Message.TrimOrNullify()));
+    public Option<string> Description => Secret ? Help : Refusal || Help || Chart.Bind(static chart => chart.Summary);
+    public Option<string> Status => Secret ? None : Joined(Refusal.ToSeq() + StatusText.ToSeq(), distinct: true);
 
-    public Option<string> Text(QuantityFormat format) => Value || Range.Map(range => range.Share(format));
-    public Option<string> Spoken(QuantityFormat format) => Joined(Seq(Label, Secret ? None : Text(format), StatusText, Refusal).Somes(), distinct: true);
+    public Option<string> Text(QuantityFormat format) => Secret ? None : Value || Range.Map(range => range.Share(format));
+    public Option<string> Spoken(QuantityFormat format) => Secret ? Label : Joined(Seq(Label, Text(format), StatusText, Refusal).Somes(), distinct: true);
 
     public static Option<string> Joined(Seq<string> parts, bool distinct = false) {
         Seq<string> words = parts.Filter(static part => !string.IsNullOrWhiteSpace(part));

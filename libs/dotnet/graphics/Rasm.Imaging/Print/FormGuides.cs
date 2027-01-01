@@ -30,10 +30,11 @@ public sealed record FormGuides : IDomains<FormGuides> {
     public bool Outlines { get; init; }
     public bool Carried { get; init; }
 
-    internal EffectNeeds Needs
-        => new() {
-            Guides = Surface || Outlines ? [PlaneRole.Depth] : [], OptionalGuides = Outlines ? [PlaneRole.ObjectId] : [], Images = Normals.ToSeq(), Time = Carried, Shot = Carried,
-        };
+    internal static EffectNeeds Needs(Option<FormGuides> form)
+        => form.Map(static guides => new EffectNeeds {
+            Guides = guides.Surface || guides.Outlines ? [PlaneRole.Depth] : [], OptionalGuides = guides.Outlines ? [PlaneRole.ObjectId] : [],
+            Images = guides.Normals.ToSeq(), Time = guides.Carried, Shot = guides.Carried,
+        }).IfNone(EffectNeeds.None);
 
     // --- [LEADING]
 
@@ -46,10 +47,13 @@ public sealed record FormGuides : IDomains<FormGuides> {
             Motion = read.Motion,
         });
 
-    internal Fin<FormLead> Led(Picture seen, ColorEncoding encoding, float smoothing, EffectContext context)
-        => Read(seen, encoding, smoothing, context).Map(read => new FormLead {
-            Form = Strokes.IsEmpty && !Surface && Normals.IsNone ? None : Some(context.Generated(read.Form)), Outlines = read.Form.Outlines, Motion = read.Motion,
-        });
+    internal static Fin<FormLead> Led(Option<FormGuides> form, Picture seen, ColorEncoding encoding, float smoothing, EffectContext context)
+        => form.Match(
+            Some: guides => guides.Read(seen, encoding, smoothing, context).Map(read => new FormLead {
+                Form = read.Form is { Strokes.IsEmpty: true, Positions.IsNone: true, Normals.IsNone: true } ? None : Some(context.Generated(read.Form)),
+                Outlines = read.Form.Outlines, Motion = read.Motion,
+            }),
+            None: static () => new FormLead());
 
     private Fin<(Printing.Form Form, Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion)> Read(Picture seen, ColorEncoding encoding, float smoothing, EffectContext context)
         => from normals in Normals.Traverse(context.Image).As()
@@ -71,8 +75,7 @@ public sealed record FormGuides : IDomains<FormGuides> {
 
     // --- [PLACES]
 
-    internal static Picture Whole(PixelFrame frame, EffectContext context)
-        => frame.Extent == context.Canvas ? Picture.Of(frame) : new Picture.Filtered(Picture.Of(frame), new ImageFilter.Scale(context.Canvas, Resampling.Linear));
+    internal static Picture Whole(PixelFrame frame, EffectContext context) => Picture.Of(frame).Scaled(frame.Extent, context.Canvas);
 
     internal static Picture Laid(PixelFrame frame, EffectContext context) {
         Picture whole = Whole(frame, context);

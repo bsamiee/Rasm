@@ -55,12 +55,12 @@ public sealed class TemporalHistory : IDisposable {
         return last.Iter(static held => held.Commands.Dispose()).Return(begun);
     }
 
-    internal Fin<(Lifetime<T> State, bool Kept)> Step<TKey, T>(int index, TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable {
+    internal Fin<(Lifetime<T> State, bool Kept)> Step<TKey, T>(int index, TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable {
         lock (_gate)
             return _steps.ToFin(Error.New(new ObjectDisposedException(nameof(TemporalHistory)))).Bind(steps =>
                 index < steps.Count && steps[index] is { State: Scoped<T> held } step && key.Equals(step.Key)
                     ? (held.CreateLifetime(), true)
-                    : create(key).Map(made => {
+                    : create().Map(made => {
                         Scoped<T> state = new(made);
                         toSeq(steps.Skip(index)).Iter(static replaced => replaced.State.Dispose());
                         _steps = Some(steps.GetRange(0, index).Add((key, state)));
@@ -92,9 +92,7 @@ public sealed class TemporalHistory : IDisposable {
 internal sealed class TemporalFrame(TemporalHistory history, uint number, bool continues) {
     private int _step;
 
-    internal bool Continues => continues;
-
-    internal Fin<(Lifetime<T> State, bool Continues)> Step<TKey, T>(TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
+    internal Fin<(Lifetime<T> State, bool Continues)> Step<TKey, T>(TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable
         => history.Step(_step++, key, create).Map(found => (found.State, found.Kept && continues));
 
     internal Unit Ended(bool completed) => history.Ended(number, completed);
@@ -118,13 +116,7 @@ internal static unsafe class ReconstructedPicture {
         => pass.Method switch {
             ViewReconstruction.Accumulated layer => AccumulatedPicture.Encode(scope, pass, layer, source, destination),
             ViewReconstruction.Refined view => AccumulatedPicture.Refined(scope, pass, view, source, destination),
-            ViewReconstruction.Spatial { ColorMode: var mode } => Scaled(scope, pass, destination, _ => new reconstruction_frame {
-                color_mode = mode switch {
-                    UpscaleColorMode.Perceptual => reconstruction_color_mode.perceptual,
-                    UpscaleColorMode.Linear => reconstruction_color_mode.linear,
-                    UpscaleColorMode.Hdr => reconstruction_color_mode.hdr,
-                },
-            }),
+            ViewReconstruction.Spatial { ColorMode: var mode } => Scaled(scope, pass, destination, _ => new reconstruction_frame { color_mode = mode.Code() }),
             ViewReconstruction.Temporal frame => Scaled(scope, pass, destination, at => Moving(frame, at), frame.Guides, exposure: frame.Exposure),
             ViewReconstruction.Interpolated { Frame: var frame } between => Scaled(scope, pass, destination, at => Moving(frame, at), between: Some(between), exposure: frame.Exposure),
         };
@@ -148,7 +140,7 @@ internal static unsafe class ReconstructedPicture {
                IMTLTexture output = destination.Texture;
                CommandStream stream = scope.Stream.Settled();
                ignore(stream.Spent(new WorkKey(pass.Method.GetType()), (double)pass.Extent.Width * pass.Extent.Height));
-               ignore(stream.Resources.Lent(read.Map(static row => row.Texture).Add(output)));
+               ignore(stream.Cache.Lent(read.Map(static row => row.Texture).Add(output)));
                return held.State.Retained(scaler => {
                    reconstruction_guides surfaces = guides.Map(stated => new reconstruction_guides {
                        diffuse_albedo = (void*)At(stated.DiffuseAlbedo), specular_albedo = (void*)At(stated.SpecularAlbedo), normal = (void*)At(stated.Normal),

@@ -69,8 +69,7 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
         => Source.Match(Some: IO.pure, None: () => (
             from finish in IO.lift(() => Finish)
             from surface in IO.lift(Binding.Read)
-            from material in Contents.Pending(finish.Create(doc, Some(Name)))
-            from design in IO.lift(() => Conversions.Cast<DesignMaterial>(material, surface.Design))
+            from design in Contents.Pending(finish.Created(doc, Some(Name)))
             from named in IO.lift(() => design.Id = surface.Design)
             from attached in Commits.Commit(doc, Name, Contents.Attach(doc, design))
             select design).Bracket().OnMainThread);
@@ -78,10 +77,7 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
     // --- [APPEARANCE]
 
     internal static IO<FormedMaterial> Create(RhinoDoc doc, FormedSurface surface, MaterialFinish finish, MaterialBake bake, string name)
-        => Scopes.Transfer(Contents.Create(doc, new ContentSource.Type(typeof(FormedMaterial).GUID), Some(name)), content =>
-            from material in IO.lift(() => Conversions.Cast<FormedMaterial>(content, surface.Design))
-            from written in material.Write(surface, finish, bake)
-            select material).OnMainThread;
+        => Contents.Create<FormedMaterial>(doc, new ContentSource.Type(typeof(FormedMaterial).GUID), Some(name), material => material.Write(surface, finish, bake));
 
     internal IO<Unit> Write(FormedSurface surface, MaterialFinish finish, MaterialBake bake)
         => Binding.Change(_ => surface).Map(unit) >> Contents.Edit(this, DesignMaterial.Remember(finish)).Map(unit) >> Kept(bake);

@@ -2,8 +2,8 @@ using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Views;
 using Rhino;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
 
@@ -76,13 +76,8 @@ public sealed record ResolvedStyle(Color DrawColor, Color PlotColor, PlotWeight 
             new ResolvedStyle(drawn, plotted, weight, linetype, piece.Object.GetMaterial(ComponentIndex.Unset, Utilities.DefaultRenderPlugInId, own), section) {
                 LinetypeScale = stated.LinetypePatternScale,
                 Hatch = piece.Object is HatchObject { HatchGeometry: { } hatch } ? Some(Filled(hatch)) : None,
-                Visible = piece.Shows(viewport) && viewport.ForAll(Active),
+                Visible = piece.Shows(viewport) && viewport.ForAll(id => Viewports.Read(doc, id, row => Some(piece.Owner.IsActiveInViewport(row.Viewport))).IfNone(noneValue: true)),
             });
-
-        bool Active(Guid id) {
-            using RhinoViewport? seen = RhinoViewport.FromId(id);
-            return seen is null || piece.Owner.IsActiveInViewport(seen);
-        }
 
         ObjectAttributes Worn(bool byParent) => byParent ? around.IfNone(own) : own;
 

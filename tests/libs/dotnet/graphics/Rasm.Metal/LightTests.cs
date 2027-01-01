@@ -2,9 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
-using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Masks;
@@ -26,7 +24,7 @@ public sealed class LightTests {
 
     private static PixelFrame Starred(Starfield field, PixelExtent extent, float alpha = 1f, int seconds = 0) {
         Picture dark = extent.Solid(Vector4.UnitW * alpha);
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Time = Some(NodaTime.Duration.FromSeconds(seconds)) };
+        EffectContext context = EffectSamples.Context with { Extent = extent, Time = Some(NodaTime.Duration.FromSeconds(seconds)) };
         EffectChain chain = EffectChain.Validated([EffectSamples.Entry(field with { SkyExposure = 0f }) with { Where = Coverage.Whole }]).ThrowIfFail();
         return TestHost.Rendered(dark, context, chain).Run();
     }
@@ -104,19 +102,19 @@ public sealed class LightTests {
         Assert.All(BehindMask(bloom with { Where = new CoverageSource.Subject() }), static pixel => Assert.Equal(Vector4.UnitW, pixel));
 
         Vector4[] BehindMask(Effect effect) {
-            EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(matte) };
+            EffectContext context = EffectSamples.Context with { Extent = extent, Subject = Some(matte) };
             return [.. TestHost.Rendered(lamp, context, EffectChain.Validated([effect]).ThrowIfFail()).Run().View.Span.Slice(0, Split, extent.Height, Split)];
         }
     }
 
     [Fact]
     public void AFlareOverAPlaceOfThePictureGlowsThereWithoutTheDepthOfTheScene() {
-        PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
+        PixelExtent extent = EffectSamples.Context.Extent;
         FlareScene glow = new() { Lamps = [new FlareSource(new LampPlace.Seen(new Vector2(0.25f, 0.75f)))], Elements = [FlareElement.Glow] };
         EffectChain chain = EffectSamples.Chain(glow);
         Picture dark = extent.Solid(Vector4.UnitW);
 
-        Vector4[] light = [.. TestHost.Rendered(dark, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), chain).Run().View.Span];
+        Vector4[] light = [.. TestHost.Rendered(dark, EffectSamples.Context, chain).Run().View.Span];
         (int row, int column) = int.DivRem(Enumerable.Range(0, light.Length).MaxBy(at => light[at].Y), extent.Width);
 
         Assert.Empty(chain.Needs.Guides);
@@ -131,7 +129,7 @@ public sealed class LightTests {
     public void HeatHazeBendsAStraightHorizonWithoutDoublingItOrPullingBlackIntoTheFrame(int width, int height) {
         PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
         Picture halves = extent.Sampled(p => new Vector4(new Vector3(p.Y < height / 2 ? 0.25f : 0.75f), 1f));
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
+        EffectContext context = EffectSamples.Context with { Extent = extent };
         PixelFrame image = TestHost.Rendered(halves, context, EffectChain.Validated([EffectSamples.Entry(Turbulence.Default)]).ThrowIfFail()).Run();
 
         int[] horizon = [.. Enumerable.Range(0, width).Select(x => {
@@ -149,7 +147,8 @@ public sealed class LightTests {
         Picture density = Picture.Table([Vector4.One, Vector4.One, Vector4.One, Vector4.One, new(0.5f, 0.5f, 0.5f, 1f), Vector4.UnitW]).ThrowIfFail();
         Picture source = extent.Solid(new Vector4(new Vector3(0.5f), 1f));
         Camera camera = new(Matrix4x4.Identity, new LensProjection.Orthographic(extent, ViewWindow.Centered(2f, extent).ThrowIfFail()), None);
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) {
+        EffectContext context = EffectSamples.Context with {
+            Extent = extent,
             Camera = Some(camera),
             Subject = Some(density),
             Guides = HashMap((PlaneRole.Depth, depth)),
@@ -164,8 +163,7 @@ public sealed class LightTests {
             EffectSamples.Entry(new SceneExposure(1f)),
             EffectSamples.Entry<Fog>(fog),
         ]).ThrowIfFail();
-        CancellationToken token = TestContext.Current.CancellationToken;
-        PixelFrame frame = await TestHost.Rendered(source, context, chain).RunAsync(token);
+        PixelFrame frame = await TestHost.Rendered(source, context, chain).RunTestAsync();
 
         float[] light = [1f, 1f, 0.625f, 0.4375f, 0.625f, 1f];
         Expect.Close(light.Select(static value => new Vector4(new Vector3(value), 1f)).ToArray(), frame.View.Span.GetRowSpan(0), 0.002f);
@@ -212,7 +210,7 @@ public sealed class LightTests {
         PixelExtent extent = PixelExtent.Validated(96, 32).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static p => p.X is 16 or 80 ? Vector4.One : Vector4.UnitW);
         Picture subject = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(subject) };
+        EffectContext context = EffectSamples.Context with { Extent = extent, Subject = Some(subject) };
         AxialAberration lens = new() {
             Aperture = Iris.Round with { Blades = 16 },
             Radius = new Varying<ShortSideLength>(ShortSideLength.Of(8d, extent).ThrowIfFail()) { Follows = Some<Coverage>(new CoverageSource.Subject()) },
@@ -234,12 +232,12 @@ public sealed class LightTests {
 
     [Fact]
     public void FieldCurvatureKeepsAnAreaSharpAsWideAsItsAspectSays() {
-        PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
+        PixelExtent extent = EffectSamples.Context.Extent;
         (int X, int Y)[] points = [(210, 90), (160, 114), (240, 90), (160, 140)];
         Picture stars = extent.Sampled(p => points.Contains((p.X, p.Y)) ? Vector4.One : Vector4.UnitW);
         Defocus lens = new Defocus.Curvature(2f) { Radius = ShortSideLength.Create(0.1f), Extent = ShortSideLength.Create(0.15f), Feather = ShortSideLength.Create(0.25f) };
 
-        PixelFrame image = TestHost.Rendered(stars, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectSamples.Chain(lens)).Run();
+        PixelFrame image = TestHost.Rendered(stars, EffectSamples.Context, EffectSamples.Chain(lens)).Run();
         float[] light = [.. points.Select(point => image.View.Span[point.Y, point.X].Y)];
 
         Assert.All(light[..2], static value => Assert.InRange(value, 0.9f, 1f));
@@ -254,7 +252,7 @@ public sealed class LightTests {
         PixelExtent extent = PixelExtent.Validated(512, 256).ThrowIfFail();
         PixelExtent detail = PixelExtent.Validated(23, 17).ThrowIfFail();
         Point origin = new(247, 27);
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
+        EffectContext context = EffectSamples.Context with { Extent = extent };
         Effect grain = EffectSamples.Entry(FilmGrain.Default);
         EffectChain noisy = EffectChain.Validated([grain, EffectSamples.Entry(SensorCapture.Default)]).ThrowIfFail();
 
@@ -285,7 +283,7 @@ public sealed class LightTests {
         PixelExtent extent = PixelExtent.Validated(64, 32).ThrowIfFail();
         Vector4[] input = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4((p.X + 1) / 65f, 0.375f, 0.25f, 1f));
         Picture subject = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(subject) };
+        EffectContext context = EffectSamples.Context with { Extent = extent, Subject = Some(subject) };
         Glitch broken = Glitch.Default with {
             BlockShift = Optional(blockShift).Traverse(shift => ShortSideLength.Of(shift * extent.ShortSide, extent)).As().ThrowIfFail(),
             LumaCorruption = lumaCorruption,

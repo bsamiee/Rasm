@@ -33,12 +33,11 @@ internal sealed class SumStage : IDefined<ObjectDefinition> {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Canvases")]
-public class ObjectPlacementBenchmarks {
+public class ObjectPlacementBenchmarks : RhinoBenchmark {
     private sealed record PlacementCase(IO<Seq<(IDocumentObject Object, PointF Pivot)>> Arrange, HashMap<Guid, PointF> Expected);
 
     private const int Rows = 10;
 
-    private RhinoBenchHost.Scope? _scope;
     private PlacementCase? _case;
     private Seq<(IDocumentObject Object, PointF Pivot)> _moves;
 
@@ -48,9 +47,6 @@ public class ObjectPlacementBenchmarks {
     [ParamsAllValues]
     public PlacementRegime Layout { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare() {
         _moves = [];
@@ -58,7 +54,7 @@ public class ObjectPlacementBenchmarks {
             PlacementRegime.Tidy => [new ObjectPlacement.Tidy()],
             PlacementRegime.Layered => [new ObjectPlacement.Layered()],
         };
-        (_case, _scope) = RhinoBenchHost.OpenSession(
+        _case = Open(
             from document in GrasshopperHost.Loaded >> GrasshopperHost.Inert
             let head = Hosting.Create<AffineStage, Component>().ThrowIfFail()
             let tail = Hosting.Create<SumStage, Component>().ThrowIfFail()
@@ -86,13 +82,12 @@ public class ObjectPlacementBenchmarks {
             let edges = links.Map(static link => (link.Source.InstanceId, link.Target.InstanceId)).Strict()
             let arrange = IO.lift(() => ObjectPlacement.Arranged(document, objects, placements, SnappingSettings.Default)).OnMainThread
             from baseline in arrange
-            select new PlacementCase(arrange, Validated(initial, edges, baseline)),
-            cancellationToken: Cancellation);
+            select new PlacementCase(arrange, Validated(initial, edges, baseline)));
     }
 
     [Benchmark]
     public Seq<(IDocumentObject Object, PointF Pivot)> Arranged()
-        => _moves = DigestValidator.Required(_scope).Run(DigestValidator.Required(_case).Arrange);
+        => _moves = RunScoped(DigestValidator.Required(_case).Arrange);
 
     private static (Component Source, Component Target, int Input) Link(Component source, Component target, int input) => (source, target, input);
 
@@ -116,7 +111,7 @@ public class ObjectPlacementBenchmarks {
 
     [GlobalCleanup]
     public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => {
+        => CloseSession(IO.lift(() => {
             HashMap<Guid, PointF> expected = DigestValidator.Required(_case).Expected;
             HashMap<Guid, PointF> actual = Pivots(_moves);
             DigestValidator.Require("Measured placement retained the validated object-to-pivot correspondence",

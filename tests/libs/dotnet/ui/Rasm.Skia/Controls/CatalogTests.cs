@@ -48,8 +48,7 @@ public sealed class CatalogTests(RasterFixture raster) {
 
     [Fact]
     public void EveryControlAPersonCanActOnSaysItsName() {
-        Snapshot<Settings> state = new([s_settings], static (_, _) => unitIO);
-        Catalog catalog = new(Exhibits(state)) { Tiers = [Tier.Panel], States = [StyleState.Rest], Headers = false };
+        Catalog catalog = new(Exhibits(Held(s_settings))) { Tiers = [Tier.Panel], States = [StyleState.Rest], Headers = false };
         Seq<AccessibilityNode> acted = raster.Open(catalog, new SKSize(1200f, 2400f)).Accessibility[Pane].Flattened.Filter(static node => node.Focusable).Strict();
 
         Assert.NotEmpty(acted);

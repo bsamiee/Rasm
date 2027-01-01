@@ -2,6 +2,7 @@
 
 #include <array>
 #include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <expected>
@@ -48,6 +49,8 @@ struct Geometric {
     double offset{};
     int wire_density{-1};
     int face{-1};
+
+    auto plain() const -> bool { return !std::islessgreater(offset, 0.0) && face < 0 && wire_density < 0; }
 };
 
 struct Construction_plane {};
@@ -164,6 +167,8 @@ private:
         Pointer pointer;
         unsigned int viewport;
         std::optional<std::expected<std::optional<Movement>, values::Rhino_error>> motion{};
+
+        auto matches(const Sampled& next) const -> bool { return viewport == next.viewport && pointer.same_input(next.pointer); }
     };
 
     static thread_local const Defined_drag* active;

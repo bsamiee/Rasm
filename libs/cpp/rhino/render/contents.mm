@@ -7,6 +7,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -118,11 +119,16 @@ auto key_of(const rhino_content_data_key& key) -> std::expected<Data_key, values
     });
 }
 
-auto with_data(const CRhRdkContent& target, const rhino_content_data_key& key, auto use) {
-    return key_of(key).and_then([&](const Data_key& asked) {
-        const auto prior = borrowed(target.CustomUserData(asked.id));
-        return require(!prior || prior->PlugInId() == asked.plugin, values::Rhino_error::mismatched).and_then([&] { return std::invoke(use, asked, prior); });
-    });
+auto with_data(std::optional<const CRhRdkContent&> content, const rhino_content_data_key& key, auto use, auto... inputs) noexcept -> rhino_status {
+    return values::boundary(
+        [&](const CRhRdkContent& target, const auto&... arguments) {
+            return key_of(key).and_then([&](const Data_key& asked) {
+                const auto prior = borrowed(target.CustomUserData(asked.id));
+                return require(!prior || prior->PlugInId() == asked.plugin, values::Rhino_error::mismatched).and_then([&] { return std::invoke(use, target, asked, prior, arguments...); });
+            });
+        },
+        content,
+        inputs...);
 }
 
 }
@@ -136,53 +142,44 @@ extern "C" rhino_status rhino_content_data_register(rhino_content_data_key key) 
 }
 
 extern "C" rhino_status rhino_content_data_read(const CRhRdkContent* content, rhino_content_data_key key, rhino_rows bytes) noexcept {
-    return values::boundary(
-        [&key](const rhino_rows& receiver, const CRhRdkContent& target) {
-            return with_data(target, key, [&receiver](const Data_key&, auto prior) {
-                return present(prior, values::Rhino_error::missing).and_then([&receiver](const CRhRdkContent::ICustomUserData& data) {
-                    CRhRdkVariant held;
-                    data.Write(held);
-                    const ON_String text{held.AsString()};
-                    return values::answer(receiver, borrowed(text.Array(), text.UnsignedLength()));
-                });
+    return with_data(
+        borrowed(content),
+        key,
+        [](const CRhRdkContent&, const Data_key&, auto prior, const rhino_rows& receiver) static {
+            return present(prior, values::Rhino_error::missing).and_then([&receiver](const CRhRdkContent::ICustomUserData& data) {
+                CRhRdkVariant held;
+                data.Write(held);
+                const ON_String text{held.AsString()};
+                return values::answer(receiver, borrowed(text.Array(), text.UnsignedLength()));
             });
         },
-        values::receiver_of(bytes),
-        borrowed(content));
+        values::receiver_of(bytes));
 }
 
 extern "C" rhino_status rhino_content_data_write(const CRhRdkContent* content, rhino_content_data_key key, const uint8_t* _Nullable data, size_t count) noexcept {
-    return values::boundary(
-        [&](const CRhRdkContent& target) {
-            return with_data(target, key, [&](const Data_key& asked, auto) {
-                return build_from(
-                    [&](int size, std::span<const std::uint8_t> text) {
-                        auto supplied = std::make_unique<Content_data>(asked, text.empty() ? ON_wString{} : ON_wString{text.data(), size});
-                        return edit_content(target, [&supplied](CRhRdkContent& edited) {
-                            return require(edited.AttachCustomUserData(supplied.get()), values::Rhino_error::declined).transform([&supplied] { static_cast<void>(supplied.release()); });
-                        });
-                    },
-                    values::bounded_count<int>(count),
-                    values::elements_of(data, count));
-            });
-        },
-        borrowed(content));
+    return with_data(borrowed(content), key, [=](const CRhRdkContent& target, const Data_key& asked, auto) {
+        return build_from(
+            [&](int size, std::span<const std::uint8_t> text) {
+                auto supplied = std::make_unique<Content_data>(asked, text.empty() ? ON_wString{} : ON_wString{text.data(), size});
+                return edit_content(target, [&supplied](CRhRdkContent& edited) {
+                    return require(edited.AttachCustomUserData(supplied.get()), values::Rhino_error::declined).transform([&supplied] { static_cast<void>(supplied.release()); });
+                });
+            },
+            values::bounded_count<int>(count),
+            values::elements_of(data, count));
+    });
 }
 
 extern "C" rhino_status rhino_content_data_remove(const CRhRdkContent* content, rhino_content_data_key key) noexcept {
-    return values::boundary(
-        [&key](const CRhRdkContent& target) {
-            return with_data(target, key, [&target](const Data_key&, auto prior) {
-                const auto detach = [prior](CRhRdkContent& edited) {
-                    const auto* const data = &*prior;
-                    return require(edited.DetachCustomUserData(const_cast<CRhRdkContent::ICustomUserData*>(data)), values::Rhino_error::declined).transform([data] {
-                        return std::unique_ptr<const CRhRdkContent::ICustomUserData>{data};
-                    });
-                };
-                return prior ? edit_content(target, detach) : all<values::Rhino_error>();
+    return with_data(borrowed(content), key, [](const CRhRdkContent& target, const Data_key&, auto prior) static {
+        const auto detach = [prior](CRhRdkContent& edited) {
+            const auto* const data = &*prior;
+            return require(edited.DetachCustomUserData(const_cast<CRhRdkContent::ICustomUserData*>(data)), values::Rhino_error::declined).transform([data] {
+                return std::unique_ptr<const CRhRdkContent::ICustomUserData>{data};
             });
-        },
-        borrowed(content));
+        };
+        return prior ? edit_content(target, detach) : all<values::Rhino_error>();
+    });
 }
 
 // --- [SERIALIZERS]

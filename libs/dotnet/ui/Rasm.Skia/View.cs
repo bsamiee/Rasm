@@ -45,6 +45,7 @@ public closed record View {
         public Option<Func<Key, float>> ExactExtent { get; init; }
         public bool VariableExtent { get; init; }
         public Option<Key> Anchor { get; init; }
+        public uint Overscan { get; init; } = 1;
 
         internal bool UsesVariableExtent => VariableExtent || Estimate.IsSome || ExactExtent.IsSome;
     }
@@ -241,13 +242,13 @@ public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier,
             = Atom(HashMap<MethodInfo, (object Build, Seq<object> Held, Seq<object> Prior)>());
 
         internal TValue Recalled<TInputs, TValue>(object current, TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull {
-            Kept<TInputs, TValue> fresh = new(inputs, new(() => build(inputs)));
-            return _slots.Swap(slots => {
+            return Found(_slots.Swap(slots => {
                 (Seq<object> held, Seq<object> prior) = slots.Find(build.Method).Match(
                     Some: slot => ReferenceEquals(slot.Build, current) ? (slot.Held, slot.Prior) : (Seq<object>(), slot.Held),
                     None: static () => (Seq<object>(), Seq<object>()));
-                return Found(held).IsSome ? slots : slots.AddOrUpdate(build.Method, (current, held.Add(Found(prior).IfNone(fresh)), prior));
-            }).Find(build.Method).Bind(slot => Found(slot.Held)).IfNone(fresh).Built.Value;
+                return Found(held).IsSome ? slots : slots.AddOrUpdate(build.Method,
+                    (current, held.Add(Found(prior).IfNone(() => new Kept<TInputs, TValue>(inputs, new(() => build(inputs))))), prior));
+            })[build.Method].Held).IfNone(static () => throw new InvalidOperationException()).Built.Value;
 
             Option<Kept<TInputs, TValue>> Found(Seq<object> values)
                 => values.Choose(static value => value is Kept<TInputs, TValue> kept ? Some(kept) : None).Find(kept => EqDefault<TInputs>.Equals(kept.Inputs, inputs));
@@ -269,7 +270,7 @@ public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier,
             try {
                 return component.Build(context with { Scope = Some(this) });
             } finally {
-                Pass = Pass with { Prior = [] };
+                Pass = Pass.Retained();
             }
         }
 
@@ -302,8 +303,7 @@ public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier,
     private Cascade Cascade => Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
 
     public bool IsHovered(Key key)
-        => Hovered.Exists(path => new Key.Path([key]).Segments is { IsEmpty: false } run
-            && new Key.Path(path).Segments.AsSpan().IndexOf(run.AsSpan()) >= 0);
+        => Hovered.Exists(path => key.Segments is { IsEmpty: false } run && path.Flattened.AsSpan().IndexOf(run.AsSpan()) >= 0);
 
     public T Style<T>() where T : Monoid<T> => Cascade.Sheet.Of<T>();
 
@@ -327,7 +327,7 @@ public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier,
         LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Fonts, Format, Tier, Width) { Hovered = Hovered, Layout = Layout })
             with { Width = float.MinNumber(room.Width, Width), Height = room.Height };
         Seq<Key> path = Scope.Map(static held => held.Path).IfNone([]).Add(view.Key.IfNone(static () => new Key.Position(0)));
-        return Layouts.Preferred(pass, Layouts.Built(pass, Cascade, path, view, pass.Prior.Find(path), Some(room)), room);
+        return Layouts.Preferred(pass, Layouts.Built(pass, Cascade, path, view, pass.Prior.Find(path), Some(room)), room).Size;
     }
 }
 
@@ -382,7 +382,7 @@ public sealed record Behavior : Monoid<Behavior> {
                 Help = rhs.Help | Help,
                 Link = rhs.Link | Link,
                 Lift = rhs.Lift | Lift,
-                Drop = rhs.Drop | Drop,
+                Drop = Interactions.Drop.Combine(rhs.Drop, Drop),
                 Expires = rhs.Expires | Expires,
             };
 }

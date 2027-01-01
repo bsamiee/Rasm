@@ -40,33 +40,34 @@ public sealed record MeshField {
 
     [MethodShape]
     public static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<double> values)
-        => Validated(mesh, space, values, static _ => true);
+        => Validated(mesh, space, values, space.Count(mesh));
 
     public static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<Option<double>> samples)
-        => Validated(mesh, space, samples.Map(static sample => sample.IfNone(double.NaN)).Strict(), index => samples[index].IsSome);
+        => Validated(mesh, space, samples.Map(static sample => sample.IfNone(double.NaN)).Strict(), space.Count(mesh), index => samples[index].IsSome);
 
-    private static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<double> values, Func<int, bool> present) {
-        int expected = space.Count(mesh);
-        return (Fault.Unless(values.Count == expected, RhinoReason.Mismatched, (values.Count, expected)), Finite(values, present))
+    private static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<double> values, int expected, Func<int, bool>? present = null)
+        => (Fault.Unless(values.Count == expected, RhinoReason.Mismatched, (values.Count, expected)), Finite(values, present))
             .Apply((_, _) => new MeshField(mesh, space, values)).As();
-    }
 
     public static IO<MeshField> Of(Mesh mesh, MeshVertexSpace space, ScalarField field)
-        => Operations.Detached(Seq(mesh), held =>
-            cancelToken.Bind(token => IO.lift(() => {
-                Point3d[] points = held[0].Vertices.ToPoint3dArray();
-                MeshTopologyVertexList places = held[0].TopologyVertices;
-                double[] values = [.. ParallelEnumerable.Range(0, space.Count(held[0])).AsOrdered().WithCancellation(token)
-                    .Select(index => field.Distance(points[space == MeshVertexSpace.Vertex ? index : places.MeshVertexIndices(index)[0]].ToVector3D()))];
-                return Validated(mesh, space, toSeq(values));
-            })));
+        => Measured(mesh, space, held => cancelToken.Map(token => {
+            Point3d[] points = held.Vertices.ToPoint3dArray();
+            MeshTopologyVertexList places = held.TopologyVertices;
+            return toSeq(ParallelEnumerable.Range(0, space.Count(held)).AsOrdered().WithCancellation(token)
+                .Select(index => field.Distance(points[space == MeshVertexSpace.Vertex ? index : places.MeshVertexIndices(index)[0]].ToVector3D())).ToArray());
+        }));
 
     public static IO<MeshField> Areas(Mesh mesh, MeshVertexSpace space)
-        => Operations.Detached(Seq(mesh), held =>
-            from body in IO.lift(() => Body(held[0]))
+        => Measured(mesh, space, held =>
+            from body in IO.lift(() => Body(held))
             from parts in Scopes.Acquired(MeshShape.Prepared([body])).Bind(static shapes => shapes[0].Areas()).Bracket()
-            from field in IO.lift(() => Validated(mesh, space, Summed(held[0], space, body.Triangles.Span, parts.Span)))
-            select field);
+            select Summed(held, space, body.Triangles.Span, parts.Span));
+
+    private static IO<MeshField> Measured(Mesh mesh, MeshVertexSpace space, Func<Mesh, IO<Seq<double>>> measure)
+        => from values in Operations.Detached(Seq(mesh), held => measure(held[0]))
+           from count in Calls.OnGeometry([mesh], IO.lift(() => space.Count(mesh)))
+           from field in IO.lift(() => Validated(mesh, space, values, count))
+           select field;
 
     public static MeshBody Body(Mesh mesh) {
         Point3d middle = mesh.GetBoundingBox(accurate: false).Center;
@@ -162,7 +163,7 @@ public sealed record MeshField {
             let contours = Contours(mesh, tolerances, levels, weld, token)
             from curves in Scopes.Transfer(levels.Map(level => Calls.Many<Curve>(() =>
                 contours[level].Select(static points => new PolylineCurve(points)), minimum: 0)))
-            select Shapes<Curve>.Sourced(curves, static chains => new Shapes<Curve>(chains)));
+            select Shapes<Curve>.Sourced(curves));
 
     private ILookup<double, Seq<Point3d>> Contours(Mesh mesh, Tolerances tolerances, Seq<double> levels, bool weld, CancellationToken token) {
         ImmutableArray<double> cuts = [.. levels.Distinct().Order()];

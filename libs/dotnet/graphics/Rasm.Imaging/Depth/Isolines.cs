@@ -4,6 +4,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Wacton.Unicolour;
@@ -59,7 +60,7 @@ public sealed record Isolines(
 
     private DrawnIsolines Luminance(Picture input, EffectContext context)
         => new(this, new Picture.Positional(
-            new Picture.Transformed(context.Decoded(input), new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(rgb, context.Working.Luminance))))),
+            CoverageSource.ProjectedLevel(context.Decoded(input), context.Working.Luminance),
             new PositionalOperation.AlphaConversion(AlphaConvention.Straight)), ChannelSource.InputRed);
 
     private DrawnIsolines Elevation(ViewSurface surface)

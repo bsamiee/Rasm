@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
+using Rasm.Traversals;
 using Rhino.Collections;
 using Rhino.DocObjects;
 
@@ -20,15 +21,15 @@ namespace Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
+internal sealed record ArchStone(Arch Bay, int Row, MasonryUnit Unit) {
     internal const double Drawn = 3e-5;
 
-    public static Fin<Seq<ArchStone>> Of(Arch bay, double tolerance)
-        => bay.Stonework.Map(section => section.Units(tolerance / bay.Length, bay.Floor).Map(unit => new ArchStone(bay, unit)).Strict());
+    public static Fin<Seq<ArchStone>> Of(Arch bay, int row, double tolerance)
+        => bay.Ring.IsNone ? Seq<ArchStone>() : bay.Stonework.Map(section =>
+            section.Units(tolerance / bay.Length, bay.Floor).Map(unit => new ArchStone(bay, row, unit)).Strict());
 
-    public static Seq<ArchStone> Shown(Arch bay) => Of(bay, Drawn * bay.Length).ToOption().IfNone([]);
+    public static Seq<ArchStone> Shown(Arch bay, int row = 0) => Of(bay, row, Drawn * bay.Length).ToOption().IfNone([]);
 
-    public bool IsCrown => Unit.Address is { Place: 0, Course: 0, Layer: 0 };
     public Interval Through => Unit.Through(Bay.Depth, Bay.Length) switch { var (front, back) => new(front, back) };
 
     // --- [OUTLINES]
@@ -50,21 +51,22 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
     public Seq<double> Measures
         => Seq(Through.T0, Through.T1).Bind(depth => {
             Func<Complex, Point3d> project = Bay.Projected(depth);
-            return Unit.Face.Shell.Bind(corner => project(corner.Position) switch { var at => Seq(at.X, at.Y, at.Z, corner.Bulge) });
+            return Unit.Face.Shell.Cons(Unit.Face.Holes).Bind(ring => ((double)ring.Count).Cons(
+                ring.Bind(corner => project(corner.Position) switch { var at => Seq(at.X, at.Y, at.Z, corner.Bulge) })));
         }).Strict();
 
     // --- [DATA]
 
-    public Key Identity(int row)
-        => new Key.Path([new Key.Ordinal((uint)row), new Key.Ordinal(unchecked((uint)Unit.Address.Course)), new Key.Ordinal(unchecked((uint)Unit.Address.Place)),
+    public Key Identity
+        => new Key.Path([new Key.Ordinal((uint)Row), new Key.Ordinal(unchecked((uint)Unit.Address.Course)), new Key.Ordinal(unchecked((uint)Unit.Address.Place)),
             .. Unit.Address.Layer is 0 ? Seq<Key>() : Seq<Key>(new Key.Ordinal(unchecked((uint)Unit.Address.Layer)))]);
 
-    public Fin<Unit> Describe(ObjectAttributes attributes, int row, Option<double> volume = default) {
+    public Fin<Unit> Describe(ObjectAttributes attributes, Option<double> volume = default) {
         ArchivableDictionary data = new();
         string role = !Unit.Kind.Is(UnitKind.Jamb) ? Unit.Kind.Name : Unit.Address.Place < 0 ? "Left jamb" : "Right jamb";
-        return Fault.Unless(data.Set("Bay", row + 1) && data.Set(nameof(UnitAddress.Layer), Unit.Address.Layer) && data.Set(nameof(UnitAddress.Course), Unit.Address.Course) && data.Set(nameof(UnitAddress.Place), Unit.Address.Place)
-            && data.Set("Role", role) && volume.ForAll(held => data.Set(nameof(VolumeMassProperties.Volume), held)) && (Unit.Beds is not [var start, var end] || Measured(start, end))
-            && attributes.UserDictionary.Set("Stone", data), RhinoReason.Unwritable, (row, Unit.Address));
+        return Fault.Unless(data.Set(nameof(Bay), Row + 1) && data.Set("Role", role) && volume.ForAll(held => data.Set(nameof(VolumeMassProperties.Volume), held))
+            && data.Set(nameof(UnitAddress.Layer), Unit.Address.Layer) && data.Set(nameof(UnitAddress.Course), Unit.Address.Course) && data.Set(nameof(UnitAddress.Place), Unit.Address.Place)
+            && (Unit.Beds is not [var start, var end] || Measured(start, end)) && attributes.UserDictionary.Set("Stone", data), RhinoReason.Unwritable, (Row, Unit.Address));
 
         bool Measured(Joint start, Joint end)
             => data.Set("IntradosLength", Unit.Lengths.Intrados * Bay.Length) && data.Set("ExtradosLength", Unit.Lengths.Extrados * Bay.Length)
@@ -95,77 +97,64 @@ internal static class ArchGeometry {
 
     // --- [PARTS]
 
-    public static Fin<Seq<ObjectPart>> Parts(Conditions conditions, Arch arch)
-        => arch.Ring.IsSome
-            ? Laid(conditions, arch).Map(rows => {
-                (Seq<(int Row, ArchStone Stone)> crown, Seq<(int Row, ArchStone Stone)> others) = rows.Partition(static row => row is { Row: 0, Stone.IsCrown: true });
-                return (crown + others).Map(row => new ObjectPart(row.Stone.Identity(row.Row), row.Stone.Measures, Solid(conditions, row.Stone).Map(static GeometryBase (solid) => solid)) {
-                    Dress = Some<Func<ObjectAttributes, Fin<Unit>>>(attributes => row.Stone.Describe(attributes, row.Row)),
-                }).Strict();
-            })
-            : Bays(arch).Map(bays => bays.Map((bay, row) => new ObjectPart(new Key.Ordinal((uint)row),
-                bay.Contour.Bind(static at => Seq(at.X, at.Y, at.Z)).Strict(), SoffitOf(conditions, bay).Map(static GeometryBase (curve) => curve))).Strict());
+    public static Fin<Seq<ObjectPart>> Parts(Conditions conditions, Arch arch) {
+        return from bays in arch.Bays
+               from rows in Rows(bays, conditions.Tolerances.Absolute)
+               select bays.Map((bay, row) => bay.Ring.IsNone
+                   ? Seq(new ObjectPart(new Key.Ordinal((uint)row), bay.Contour.Bind(static at => Seq(at.X, at.Y, at.Z)).Strict(),
+                       SoffitOf(conditions, bay).Map(static GeometryBase (curve) => curve)))
+                   : (row is 0 ? CrownFirst(rows[row]) : rows[row]).Map(stone => new ObjectPart(stone.Identity, stone.Measures,
+                       Solid(conditions, stone).Map(static GeometryBase (solid) => solid)) {
+                       Dress = Some<Func<ObjectAttributes, Fin<Unit>>>(attributes => stone.Describe(attributes)),
+                   })).Flatten().Strict();
+
+        static Seq<ArchStone> CrownFirst(Seq<ArchStone> stones) => stones.Partition(static stone => stone.Unit.Address is { Place: 0, Course: 0, Layer: 0 })
+            switch { var (crown, others) => crown + others };
+    }
 
     public static IO<GeometryBase> Run(Conditions conditions, Arch arch)
-        => arch.Ring.IsSome
+        => !arch.HasLines
             ? Scopes.Acquired(Stones(conditions, arch)).Bind(stones => BrepCombination.Appended.Single(conditions, stones.Values)).Map(static GeometryBase (solid) => solid).Bracket()
-            : IO.lift(() => Bays(arch).Bind(static bays => bays is [var only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Mismatched, bays.Count)))
+            : IO.lift(() => arch.Bays.Bind(static bays => bays is [var only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Mismatched, bays.Count)))
                 .Bind(bay => SoffitOf(conditions, bay)).Map(static GeometryBase (curve) => curve);
-
-    internal static Fin<Seq<Arch>> Bays(Arch arch) => arch.Bays.Bind(bays => Fault.Unless(!bays.IsEmpty, ArchReason.NoArch, arch.Row.Bays).Map(_ => bays));
 
     // --- [SOFFITS]
 
     private static IO<Curve> SoffitOf(Conditions conditions, Arch arch) {
-        IO<Curve> profile = Soffit(conditions, arch);
+        ProfileLine line = arch.Shape.Profile.Line;
+        Rhino.Geometry.Plane frame = arch.Facing;
+        IO<Curve> profile = line switch {
+            ProfileLine.Struck struck => struck.Whole.Match(whole => Placed(whole), () =>
+                IO.lift(struck.Half.Mirrored(Complex.Zero, Complex.ImaginaryOne)).Bind(opposite =>
+                    Scopes.Acquired(Scopes.Transfer(Seq(Placed(struck.Half), Placed(opposite.Reversed()))))
+                        .Bind(halves => new CurveCombination.Chained { PreserveDirection = true }.Single(conditions, halves)).Bracket())),
+            ProfileLine.Camber { Rise: 0d } or ProfileLine.Ramp { Level: ProfileLine.Camber { Rise: 0d } }
+                => Calls.Of<Curve>(() => new LineCurve(arch.Foot(left: true), arch.Foot(left: false))),
+            ProfileLine.Catenary or ProfileLine.Ramp { Level: ProfileLine.Catenary } => Hung(),
+            ProfileLine.Camber or ProfileLine.Parabola or ProfileLine.Ellipse or ProfileLine.Ramp => IO.lift(line.Curve()).Bind(curve => Placed(curve)),
+        };
         return arch.Springing > 0d
             ? Scopes.Acquired(profile).Bind(curve =>
                 new CurveCombination.Chained { From = arch.Span.Start, To = arch.Span.End, PreserveDirection = true }.Single(conditions, [curve])).Bracket()
             : profile;
-    }
 
-    private static IO<Curve> Soffit(Conditions conditions, Arch arch) {
-        (Rhino.Geometry.Plane frame, double span) = (arch.Facing, arch.Length);
-        Point3d At(Complex at) => frame.PointAt(at.Real * span, at.Imaginary * span);
-        return arch.Shape.Profile.Line switch {
-            ProfileLine.Ramp ramp => Scopes.Acquired(Soffit(conditions, arch with { Shape = arch.Shape with { Slope = 0d }, Stilt = arch.Springing }))
-                .Bind(curve => Scopes.Transfer(Calls.Of<Curve>(() => curve.ToNurbsCurve()), spline => {
-                    Transform shear = Transform.PlaneToPlane(Rhino.Geometry.Plane.WorldXY, frame) * (Transform.Identity with { M10 = ramp.Slope })
-                        * Transform.PlaneToPlane(frame, Rhino.Geometry.Plane.WorldXY);
-                    return Calls.Accepted(() => spline.Transform(shear)).Map(_ => spline);
-                })).Bracket(),
-            ProfileLine.Struck struck => struck.Whole.Match(
-                Some: whole => new CurveForm.Placed(whole) { Scale = span }.Run(conditions, frame),
-                None: () => IO.lift(struck.Half.Mirrored(Complex.Zero, Complex.ImaginaryOne)).Bind(opposite => Joined(
-                    new CurveForm.Placed(struck.Half) { Scale = span }.Run(conditions, frame), new CurveForm.Placed(opposite.Reversed()) { Scale = span }.Run(conditions, frame)))),
-            ProfileLine.Camber { Rise: 0d } => Calls.Of<Curve>(() => new LineCurve(At(ArchProfile.Foot), At(-ArchProfile.Foot))),
-            ProfileLine.Camber { Rise: var rise } => IO.lift(ParametricCurve.Spline.Conic(
-                    new(ArchProfile.Foot.Real * span, 0d, 0d), new(0d, 2d * rise / (1d - 4d * rise * rise) * span, 0d), new(-ArchProfile.Foot.Real * span, 0d, 0d),
-                    (1d - 4d * rise * rise) / 2d))
-                .Bind(segment => new CurveForm.Placed(segment).Run(conditions, frame)),
-            ProfileLine.Catenary { Rise: var rise } => new Catenary.Through(frame.YAxis, At(new(0d, rise)))
-                .Single(conditions, (At(ArchProfile.Foot), At(-ArchProfile.Foot))),
-            ProfileLine.Parabola { Rise: var rise } => CurveFit.ParabolaFromVertex
-                .Run(conditions, [At(ArchProfile.Foot), At(new(0d, rise)), At(-ArchProfile.Foot)]),
-            ProfileLine.Ellipse { Center: 0d } round => Elliptic(round, 0d, new Interval(0d, double.Pi)),
-            ProfileLine.Ellipse pointed => Joined(Elliptic(pointed, pointed.Center, new Interval(0d, pointed.Turn)),
-                Elliptic(pointed, -pointed.Center, new Interval(double.Pi - pointed.Turn, double.Pi))),
-        };
+        IO<Curve> Placed(CurveShape shape) => new CurveForm.Placed(shape) { Scale = arch.Length }.Run(conditions, frame);
 
-        IO<Curve> Joined(IO<Curve> near, IO<Curve> far)
-            => Scopes.Acquired(Scopes.Transfer(Seq(near, far))).Bind(halves => new CurveCombination.Chained { PreserveDirection = true }.Single(conditions, halves)).Bracket();
-
-        IO<Curve> Elliptic(ProfileLine.Ellipse line, double center, Interval turn)
-            => new CurveForm.Placed(new CurveShape.EllipticArc(
-                new Ellipse(Rhino.Geometry.Plane.WorldXY with { Origin = new(center, 0d, 0d) }, -line.HalfWidth, line.HalfHeight), turn)) { Scale = span }.Run(conditions, frame);
+        IO<Curve> Hung() {
+            IO<Curve> level = new Catenary.Through(arch.Up, arch.Top).Single(conditions, (arch.At(ArchProfile.Foot), arch.At(-ArchProfile.Foot)));
+            return line.Slope is 0d ? level : level.Using(
+                Step.Transformed<Curve>(Transform.Shear(frame, frame.XAxis + line.Slope * frame.YAxis, frame.YAxis, frame.ZAxis)).Run,
+                static (curve, result) => result.Exists(next => ReferenceEquals(curve, next)) ? unitIO : IO.lift(curve.Dispose));
+        }
     }
 
     // --- [STONES]
 
-    public static Fin<Seq<(int Row, ArchStone Stone)>> Laid(Conditions conditions, Arch arch)
-        => from bays in Bays(arch)
-           from laid in bays.Traverse(bay => ArchStone.Of(bay, conditions.Tolerances.Absolute)).As()
-           select Sprung(laid.Strict(), conditions.Tolerances.Absolute).Map(static (stones, row) => stones.Map(stone => (Row: row, Stone: stone))).Flatten().Strict();
+    public static Fin<Seq<ArchStone>> Laid(Conditions conditions, Arch arch)
+        => arch.Bays.Bind(bays => Rows(bays, conditions.Tolerances.Absolute)).Map(static rows => rows.Flatten().Strict());
+
+    internal static Fin<Seq<Seq<ArchStone>>> Rows(Seq<Arch> bays, double tolerance)
+        => bays.Map((bay, row) => ArchStone.Of(bay, row, tolerance)).Traverse(identity).As().Map(rows => Sprung(rows.Strict(), tolerance));
 
     internal static Seq<(Arch Bay, Seq<ArchStone> Stones)> Shown(Arch arch) {
         Seq<Arch> bays = arch.Stood;
@@ -173,7 +162,7 @@ internal static class ArchGeometry {
     }
 
     public static IO<Shapes<Brep>> Stones(Conditions conditions, Arch arch)
-        => IO.lift(() => Laid(conditions, arch)).Bind(rows => Scopes.Transfer(rows.Map(row => Solid(conditions, row.Stone)))).Map(static solids => new Shapes<Brep>(solids));
+        => IO.lift(() => Laid(conditions, arch)).Bind(stones => Scopes.Transfer(stones.Map(stone => Solid(conditions, stone)))).Map(static solids => new Shapes<Brep>(solids));
 
     internal static IO<Brep> Solid(Conditions conditions, ArchStone stone) => Solid(conditions, stone.Bay, stone.Unit.Face, stone.Through);
 
@@ -189,12 +178,17 @@ internal static class ArchGeometry {
     }
 
     private static Seq<Seq<ArchStone>> Sprung(Seq<Seq<ArchStone>> bays, double tolerance) {
-        return !bays.Exists(static row => row.Head.Exists(static stone => stone.Bay.Ends.Shared)) ? bays : toSeq(Range(0, int.Max(0, bays.Count - 1))).Fold(bays, (held, bay) => (
-            from near in Foot(held[bay], left: false)
-            from far in Foot(held[bay + 1], left: true)
-            from one in Joined(near, far, tolerance)
-            select held.Map((row, index) => index == bay ? row.Map(stone => ReferenceEquals(stone, near) ? one : stone).Strict()
-                : index == bay + 1 ? row.Filter(stone => !ReferenceEquals(stone, far)).Strict() : row).Strict()).IfNone(held));
+        return bays.Exists(static row => row.Head.Exists(static stone => stone.Bay.Ends.Shared)) ? Shared() : bays;
+
+        Seq<Seq<ArchStone>> Shared() {
+            Seq<(Seq<ArchStone> Left, Seq<ArchStone> Right)> joins = bays.Tail.Scan((Left: Seq<ArchStone>(), Right: bays[0]), (pair, row) => (
+                from near in Foot(pair.Right, left: false)
+                from far in Foot(row, left: true)
+                from one in Joined(near, far, tolerance)
+                select (pair.Right.Map(stone => ReferenceEquals(stone, near) ? one : stone).Strict(),
+                    row.Filter(stone => !ReferenceEquals(stone, far)).Strict())).IfNone((pair.Right, row))).Strict();
+            return joins.Tail.Map(static pair => pair.Left).Add(joins[^1].Right);
+        }
 
         static Option<ArchStone> Foot(Seq<ArchStone> row, bool left)
             => row.Head.Map(static stone => stone.Bay).Filter(bay => bay.Ends.Shared && (left ? bay.Ends.Left : bay.Ends.Right).IsSome)
@@ -218,7 +212,7 @@ internal static class ArchGeometry {
     // --- [VOIDS]
 
     public static IO<Shapes<Brep>> Voids(Conditions conditions, Arch arch, Seq<(int Bay, Interval Depth)> through)
-        => from bays in IO.lift(() => Bays(arch))
+        => from bays in IO.lift(() => arch.Bays)
            from voids in Scopes.Transfer(through.Map(cut =>
                from bay in IO.lift(() => bays.At(cut.Bay).ToFin(Fault.Of(ArchReason.NoArch, cut.Bay)))
                from face in IO.lift(() => Opening(conditions.Tolerances.Absolute / bay.Length, bay, bay.Floor - 2d * conditions.Tolerances.Absolute / bay.Length))

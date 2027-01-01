@@ -1,4 +1,5 @@
 using System.Drawing;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Events;
 using Rasm.Storage.Files;
@@ -16,6 +17,7 @@ public sealed record VideoRecording {
         private readonly Lock _gate = new();
         private Option<(VideoWriter Writer, SKImageInfo Input, SKImageInfo Output, byte[] Capture, byte[] Frame)> _buffer;
         private Seq<Error> _errors;
+        private bool _closed;
 
         internal IO<(int Frames, NodaTime.Duration Elapsed)> Progress
             => IO.lift(() => {
@@ -28,6 +30,7 @@ public sealed record VideoRecording {
         internal IO<Unit> Finish
             => IO.lift(() => {
                 lock (_gate) {
+                    _closed = true;
                     Fin<Unit> written = _buffer.Match(
                         Some: static frame => Finished(frame.Writer),
                         None: () => Fault.Of(RhinoReason.Missing, nameof(Frames)));
@@ -38,11 +41,12 @@ public sealed record VideoRecording {
 
         internal void Append(PostProcessFrameBufferEventArgs args) {
             lock (_gate) {
+                if (_closed) return;
                 Size size = args.FrameBufferSize;
                 _errors = Try.lift(() =>
                     from frame in _buffer.Match(Some: static held => held, None: () => Allocate(size))
                     from matched in Fault.Unless(size == new Size(frame.Input.Width, frame.Input.Height), RhinoReason.Mismatched, size)
-                    from copied in Fault.Unless(args.TryCopyFrameBuffer(frame.Capture, frame.Input.RowBytes), RhinoReason.Declined, nameof(args.TryCopyFrameBuffer))
+                    from copied in Fault.Unless(args.TryCopyFrameBuffer(frame.Capture, frame.Input.RowBytes, preserveAlpha: true), RhinoReason.Declined, nameof(args.TryCopyFrameBuffer))
                     from scaled in Fault.Unless(ReferenceEquals(frame.Capture, frame.Frame)
                         || Scale(frame.Capture, frame.Input, frame.Frame, frame.Output, sampling), RhinoReason.Declined, frame.Output)
                     from added in frame.Writer.AddFrame(frame.Frame, frame.Output.RowBytes) ? Fin.Succ(unit) : Refused(nameof(VideoWriter), frame.Writer.ErrorMessage)
@@ -57,7 +61,7 @@ public sealed record VideoRecording {
                     let surface = input.WithSize(output.Width, output.Height)
                     let capture = GC.AllocateUninitializedArray<byte>(input.BytesSize)
                     let frame = size == output ? capture : GC.AllocateUninitializedArray<byte>(surface.BytesSize)
-                    from writer in Open((Writer(staged, settings, output, out string message), message))
+                    from writer in Writer(staged, settings, output)
                     select (writer, input, surface, capture, frame)).Map(held => {
                         _buffer = Some(held);
                         return held;
@@ -76,8 +80,11 @@ public sealed record VideoRecording {
         }
 
         public void Dispose() {
-            lock (_gate)
+            lock (_gate) {
+                _closed = true;
                 _buffer.Iter(static frame => frame.Writer.Dispose());
+                _buffer = None;
+            }
         }
     }
 
@@ -102,41 +109,47 @@ public sealed record VideoRecording {
                RhinoReason.OutOfRange, (settings.PlaybackSpeed, Region)))
            >> _viewport.Match(
                Some: viewport => Viewports.With(doc, viewport, row => Drawn.Match(
-                   Some: sampling => Framed(row, staged, settings, sampling, _during),
-                   None: () => Watched(() => (ViewRecorder.Start(row.View, Region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message), _during))),
-               None: () => Watched(() => (ViewRecorder.StartScreenRegion(Region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message), _during));
+                   Some: sampling => Framed(doc, row, staged, settings, sampling),
+                   None: () => Watched(() => (ViewRecorder.Start(row.View, Region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message)))),
+               None: () => Watched(() => (ViewRecorder.StartScreenRegion(Region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message)));
 
-    private static IO<Unit> Watched(Func<(ViewRecorder? Product, string Message)> start, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during)
-        => IO.lift(() => Open(start())).OnMainThread.Using(
-            recorder => during(IO.lift(() => (recorder.FrameCount, recorder.Duration.ToDuration())).OnMainThread),
+    private IO<Unit> Watched(Func<(ViewRecorder? Product, string Message)> start)
+        => IO.lift(() => Open(start)).OnMainThread.Using(
+            recorder => _during(IO.lift(() => (recorder.FrameCount, recorder.Duration.ToDuration())).OnMainThread),
             static recorder => IO.lift(() => recorder.Stop() ? Fin.Succ(unit) : Refused(nameof(ViewRecorder), recorder.ErrorMessage))
                 .Ensuring(IO.lift(recorder.Dispose)).OnMainThread);
 
-    private static IO<Unit> Framed(ViewportRef row, FilePath staged, VideoSettings settings, SKSamplingOptions sampling, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during)
+    private IO<Unit> Framed(RhinoDoc doc, ViewportRef row, FilePath staged, VideoSettings settings, SKSamplingOptions sampling)
         => use(() => new Frames(staged, settings, sampling)).Bind(frames =>
-            (from linked in HostEvent.Of<PostProcessFrameBufferEventArgs>(
+            (from target in IO.lift(() => (Document: doc.RuntimeSerialNumber, View: row.View.RuntimeSerialNumber, row.Id)).OnMainThread
+             from linked in HostEvent.Of<PostProcessFrameBufferEventArgs>(
                        static handler => DisplayPipeline.PostProcessFrameBuffer += handler,
                        static handler => DisplayPipeline.PostProcessFrameBuffer -= handler)
-                   .Choose(args => Conversions.Present(args.Viewport?.Id == row.Id, args)).Subscribe(frames.Append).OnMainThread
+                   .Choose(args => Conversions.Present(args.Viewport is { Id: var id, ParentView: { } view } && id == target.Id && view.RuntimeSerialNumber == target.View
+                       && (args.RhinoDoc ?? view.Document)?.RuntimeSerialNumber == target.Document && !args.Display.IsCapturing, args))
+                   .Subscribe(frames.Append).OnMainThread
              from redrawn in IO.lift(row.View.Redraw).OnMainThread
-             from ran in during(frames.Progress)
+             from ran in _during(frames.Progress)
              select ran).Bracket().Ensuring(frames.Finish));
 
     private static IO<Unit> Filmed(RhinoDoc doc, FilePath staged, VideoSettings settings, Seq<CaptureSource> sources)
         => from shots in sources.MapM(source => source.Shots(doc)).Map(static rows => rows.Flatten())
            from first in IO.lift(Conversions.Required(shots.Head, subject: nameof(sources)))
-           from opening in first
-           let size = VideoSize(settings, opening.Bitmap.Size)
-           from writer in use(IO.lift(() => Open((Writer(staged, settings, size, out string message), message))).OnMainThread)
-           from recorded in (Appended(writer, opening.Bitmap).Bracket()
+           from opening in Scopes.Owned(first)
+           from writer in use(IO.lift(() => Writer(staged, settings, VideoSize(settings, opening.Value.Bitmap.Size))).OnMainThread)
+           from recorded in (Appended(writer, opening.Value.Bitmap).Bracket().Ensuring(opening.Release)
                >> shots.Tail.IterM(shot => shot.Bind(picture => Appended(writer, picture.Bitmap)).Bracket())).Ensuring(IO.lift(() => Finished(writer)))
            select recorded;
 
     // --- [WRITING]
 
-    private static Fin<T> Open<T>((T? Product, string Message) opened) where T : class => opened.Product is { } product ? product : Refused(typeof(T).Name, opened.Message);
+    private static Fin<T> Open<T>(Func<(T? Product, string Message)> start) where T : class {
+        (T? product, string message) = start();
+        return product is null ? Refused(typeof(T).Name, message) : product;
+    }
 
-    private static VideoWriter? Writer(FilePath staged, VideoSettings settings, Size size, out string message) => VideoWriter.Create(staged.To(), size.Width, size.Height, settings, out message);
+    private static Fin<VideoWriter> Writer(FilePath staged, VideoSettings settings, Size size)
+        => Open(() => (VideoWriter.Create(staged.To(), size.Width, size.Height, settings, out string message), message));
 
     private static Size VideoSize(VideoSettings settings, Size source)
         => new(settings.Width is 0 ? source.Width : settings.Width, settings.Height is 0 ? source.Height : settings.Height);

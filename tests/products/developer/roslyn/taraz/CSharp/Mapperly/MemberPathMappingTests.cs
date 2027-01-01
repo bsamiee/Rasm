@@ -8,10 +8,25 @@ namespace Taraz.Tests.CSharp.Mapperly;
 
 public sealed class MemberPathMappingTests : CSharpRuleTest<MappingDeclarationRule> {
     [Fact]
-    public Task OnlyTheSelectedUnmodifiedProjectionCanBecomeAMemberPath()
-        => VerifyGeneratedAsync(
-            [typeof(MapperGenerator)],
-            """
+    public Task OnlyTheSelectedUnmodifiedProjectionCanBecomeAMemberPath() {
+        const string Projection = """
+                [MapPropertyFromSource(target: nameof(Row.Text), Use = "label")]
+                internal static partial Row Map(Entry source);
+
+                [NamedMapping("label")]
+                private static string Project(Entry source) {
+                    Name label = source.Label;
+                    return {|TNET1201:label.Value|};
+                }
+            """;
+        const string MemberPath = """
+                [MapProperty(nameof(@Entry.Label.Value), target: nameof(Row.Text))]
+                internal static partial Row Map(Entry source);
+            """;
+
+        return VerifyAsync(new() {
+            Generators = [typeof(MapperGenerator)],
+            Rewrite = static edit => $$"""
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Name(string Value);
@@ -21,14 +36,7 @@ public sealed class MemberPathMappingTests : CSharpRuleTest<MappingDeclarationRu
 
             [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]
             internal static partial class Listing {
-                [MapPropertyFromSource(target: nameof(Row.Text), Use = "label")]
-                internal static partial Row Map(Entry source);
-
-                [NamedMapping("label")]
-                private static string Project(Entry source) {
-                    Name label = source.Label;
-                    return {|TNET1201:label.Value|};
-                }
+            {{edit(Projection, MemberPath)}}
 
                 internal static string Read(Entry source) => source.Label.Value;
 
@@ -38,27 +46,8 @@ public sealed class MemberPathMappingTests : CSharpRuleTest<MappingDeclarationRu
                 private static string Trimmed(Entry source) => source.Label.Value.Trim();
             }
             """,
-            """
-            using Riok.Mapperly.Abstractions;
-
-            internal sealed record Name(string Value);
-            internal sealed record Entry(Name Label);
-            internal sealed record Row(string Text);
-            internal sealed record Caption(string Text);
-
-            [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]
-            internal static partial class Listing {
-                [MapProperty(nameof(@Entry.Label.Value), target: nameof(Row.Text))]
-                internal static partial Row Map(Entry source);
-
-                internal static string Read(Entry source) => source.Label.Value;
-
-                [MapPropertyFromSource(nameof(Caption.Text), Use = nameof(Trimmed))]
-                internal static partial Caption Clean(Entry source);
-
-                private static string Trimmed(Entry source) => source.Label.Value.Trim();
-            }
-            """);
+        });
+    }
 
     [Fact]
     public Task KeepsDifferentNullAndConversionPolicies()

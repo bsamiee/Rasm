@@ -60,8 +60,6 @@ public:
     auto resource(const scheduling_resource& content, const scheduling::Shape& shape, const std::shared_ptr<Lease>& lease) -> std::expected<id<MTLResource>, scheduling::Failure>;
     auto trim(std::uint64_t rest) -> void;
 
-    auto lease(id<MTLAllocation> named) const -> std::optional<std::weak_ptr<const Lease>>;
-
 private:
     struct Kind {
         std::array<std::size_t, 5> extent{};

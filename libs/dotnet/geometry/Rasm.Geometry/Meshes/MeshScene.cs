@@ -33,11 +33,12 @@ public sealed unsafe class MeshScene : IDisposable {
 
     public static IO<MeshScene> Of(Seq<MeshPlacement> placements, Option<IProgress<double>> progress = default)
         => (from token in cancelToken
-            from shapes in placements.MapM(static placed => placed.Shape.Held)
+            from held in placements.Map(static placed => placed.Shape).Distinct().MapM(static shape => shape.Held.Map(address => (shape, address)))
+            let shapes = held.ToDictionary(static pair => pair.shape, static pair => pair.address)
             let origin = placements.Head.Map(static placed => placed.Origin).IfNone(default((double X, double Y, double Z)))
             from scene in IO.lift(() => {
-                mesh_placement[] stated = Rows(placements.Map((placed, index) => new mesh_placement {
-                    shape = (mesh_shape*)shapes[index], identity = placed.Identity, shelters = placed.Shelters ? 1u : 0u,
+                mesh_placement[] stated = Rows(placements.Map(placed => new mesh_placement {
+                    shape = (mesh_shape*)shapes[placed.Shape], identity = placed.Identity, shelters = placed.Shelters ? 1u : 0u,
                     frame = PinnedMesh.FrameOf(placed.Frame with { Translation = placed.Frame.Translation + From(origin, placed.Origin) }),
                 }));
                 nuint refused = 0;

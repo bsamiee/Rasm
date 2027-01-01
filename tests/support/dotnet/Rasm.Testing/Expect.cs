@@ -36,6 +36,7 @@ public static class Expect {
     }
 
     extension<T>(IO<T> effect) {
+        public ValueTask<T> RunTestAsync() => effect.RunAsync(TestContext.Current.CancellationToken);
         public async Task<Error> RequireFailureAsync() => (await RunSafeAsync(effect).ConfigureAwait(false)).RequireFailure();
     }
 
@@ -60,11 +61,6 @@ public static class Expect {
 
     // --- [CLOSENESS]
 
-    public static void Coverage(float expected, ReadOnlySpan<Vector4> pixels, float tolerance) {
-        foreach (Vector4 pixel in pixels)
-            Assert.Equal(expected, pixel.W, tolerance);
-    }
-
     public static void Close<T>(T expected, T actual, double tolerance, Func<T, T, double> distance, [CallerArgumentExpression(nameof(actual))] string context = "") {
         double error = distance(expected, actual);
         _ = error >= 0d && error <= tolerance && double.IsFinite(tolerance) ? unit : throw FailException.ForFailure(
@@ -88,6 +84,13 @@ public static class Expect {
 
     public static void Close(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, float tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
         => CloseChannels(expected, actual, tolerance, 1, context);
+
+    public static void Coverage(float expected, ReadOnlySpan<Vector4> actual, float tolerance, [CallerArgumentExpression(nameof(actual))] string context = "") {
+        int index = actual.IndexOfAnyExcept(new Vector4(expected), EqualityComparer<Vector4>.Create((left, right) =>
+            double.Abs((double)left.W - right.W) <= tolerance && float.IsFinite(tolerance)));
+        _ = index < 0 ? unit : throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture,
+            $"{context}[{index}] expected coverage {expected}, got {actual[index].W}, tolerance {tolerance}"));
+    }
 
     private static double Distance(Vector4 left, Vector4 right)
         => double.Hypot(double.Hypot((double)left.X - right.X, (double)left.Y - right.Y), double.Hypot((double)left.Z - right.Z, (double)left.W - right.W));

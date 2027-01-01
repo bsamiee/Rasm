@@ -40,9 +40,9 @@ public sealed record RendererDefinition : PlugInDefinition {
     public Option<PreviewProvider> Preview { get; init; }
     public Seq<ContentSerializer> Serializers { get; init; }
     public Option<(Seq<NamedValue> Defaults, Func<Seq<NamedValue>, IO<Seq<NamedValue>>> Edit)> Decals { get; init; }
-    public Option<Func<RhinoDoc, Material, IO<Material>>> AssignMaterial { get; init; }
-    public Option<Func<RhinoDoc, Material, IO<Material>>> EditMaterial { get; init; }
-    public Option<Func<RhinoDoc, Material, IO<Material>>> CreateMaterial { get; init; }
+    public Option<Func<nint, RhinoDoc, Material, IO<Material>>> AssignMaterial { get; init; }
+    public Option<Func<nint, RhinoDoc, Material, IO<Material>>> EditMaterial { get; init; }
+    public Option<Func<nint, RhinoDoc, Material, IO<Material>>> CreateMaterial { get; init; }
     public IO<Unit> Entered { get; init; } = IO.pure(unit);
     public IO<Unit> Left { get; init; } = IO.pure(unit);
     public Func<Seq<FileType>, Seq<FileType>> OutputTypes { get; init; } = identity;
@@ -118,20 +118,21 @@ public sealed class RenderBody {
             .Match<(bool, List<NamedValue>)>(Some: static edited => (true, [.. edited]), None: () => (false, [.. original]));
     }
 
-    public void InitializeDecalProperties(ICollection<NamedValue> properties) => ignore(_definition.Decals.Iter(decals => decals.Defaults.Iter(properties.Add)));
+    public Func<IEnumerable<NamedValue>?, List<NamedValue>> InitializeDecalProperties
+        => properties => [.. properties ?? [], .. _definition.Decals.Map(static decals => decals.Defaults).IfNone([])];
 
     // --- [MATERIALS]
 
     public bool EnableAssignMaterialButton => _definition.AssignMaterial.IsSome;
     public bool EnableCreateMaterialButton => _definition.CreateMaterial.IsSome;
 
-    public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => Pressed(_definition.AssignMaterial, doc, material);
     public bool EnableEditMaterialButton(RhinoDoc _, Material _1) => _definition.EditMaterial.IsSome;
-    public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => Pressed(_definition.EditMaterial, doc, material);
-    public (bool Pressed, Material Material) OnCreateMaterial(RhinoDoc doc, Material material) => Pressed(_definition.CreateMaterial, doc, material);
+    public (bool Pressed, Material Material) OnAssignMaterial(nint parent, RhinoDoc doc, Material material) => Pressed(_definition.AssignMaterial, parent, doc, material);
+    public (bool Pressed, Material Material) OnEditMaterial(nint parent, RhinoDoc doc, Material material) => Pressed(_definition.EditMaterial, parent, doc, material);
+    public (bool Pressed, Material Material) OnCreateMaterial(nint parent, RhinoDoc doc, Material material) => Pressed(_definition.CreateMaterial, parent, doc, material);
 
-    private (bool Pressed, Material Material) Pressed(Option<Func<RhinoDoc, Material, IO<Material>>> button, RhinoDoc doc, Material material)
-        => _owner.Run(button.Traverse(press => press(doc, material)).As())
+    private (bool Pressed, Material Material) Pressed(Option<Func<nint, RhinoDoc, Material, IO<Material>>> button, nint parent, RhinoDoc doc, Material material)
+        => _owner.Run(button.Traverse(press => press(parent, doc, material)).As())
             .IfFail(Option<Material>.None)
             .Match(Some: static held => (true, held), None: () => (false, material));
 

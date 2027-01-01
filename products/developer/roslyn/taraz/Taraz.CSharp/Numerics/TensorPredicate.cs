@@ -73,7 +73,7 @@ public sealed class TensorPredicateRule() : CompilationStartAnalyzer(Descriptors
         return [
             new AnalyzerAction.MemberReference([.. all, .. any], (operation, analysis)
                 => operation is IInvocationOperation call && Receiver(call) is { } receiver
-                    && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate) is { Value: var callback }
+                    && call.FirstCallback is { } callback
                     && Predicate(callback) is { } predicate && !IsInSource(predicate)
                     && OverriddenOrImplementedMembers(predicate).Select(OriginalDeclaration).FirstOrDefault(predicates.ContainsKey) is { } contract
                     && IsOneOf(call.TargetMethod, all) is var isAll

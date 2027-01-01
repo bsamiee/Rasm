@@ -43,9 +43,7 @@ public closed record ColorRamp {
         Seq<RampStop> inner = s_sampled.GetValue(mapped.Map, static map => new(() => Fraction.Sampled(at => Some(map.Map(at)),
                     static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true))
                 .IfNone([]).Map(static stop => new RampStop(stop.Value, stop.At)).Strict())).Value
-            .Map(stop => (stop.Color, Share: Fraction.Progress(stop.At, from, to)))
-            .Filter(static stop => stop.Share is > 0d and < 1d)
-            .Map(static stop => new RampStop(stop.Color, Fraction.Clamped((float)stop.Share)));
+            .Choose(stop => Fraction.Progress(stop.At, from, to) is > 0d and < 1d and var share ? Some(stop with { At = Fraction.Clamped((float)share) }) : None);
         return (new RampStop(mapped.Map.Map(from), Fraction.MinValue).Cons(from > to ? inner.Rev() : inner)
             + Seq(new RampStop(mapped.Map.Map(to), Fraction.MaxValue))).Strict();
     }
@@ -104,25 +102,20 @@ public closed record ColorRamp {
     public Option<Unicolour> At(double value) {
         return double.IsNaN(value) ? None : value switch { < 0d => Under, > 1d => Over, _ => None } || Within();
 
-        Option<Unicolour> Within() => Opacity.Match(
-            Some: curve => Sample().Map(color => color.WithAlpha(color.Alpha.A * (float)curve.Level(double.Clamp(value, 0d, 1d)))),
-            None: Sample);
-
-        Option<Unicolour> Sample() => this switch {
-            Mapped mapped => Some(mapped.Map.Map(double.Lerp(mapped.Section.From, mapped.Section.To, double.Clamp(value, 0d, 1d)))),
-            Smooth or Stepped => Authored(Stops),
-        };
+        Option<Unicolour> Within() {
+            double at = double.Clamp(value, 0d, 1d);
+            Option<Unicolour> sample = this is Mapped mapped ? Some(mapped.Map.Map(double.Lerp(mapped.Section.From, mapped.Section.To, at))) : Authored(Stops);
+            return Opacity.Fold(sample, (held, curve) => held.Map(color => color.WithAlpha(color.Alpha.A * (float)curve.Level(at))));
+        }
 
         Option<Unicolour> Authored(Seq<RampStop> stops) {
             int after = stops.Reached(value, static stop => stop.At);
             return stops.IsEmpty ? None : stops[int.Max(0, after - 1)] switch {
-                var low when this is Smooth smooth && after < stops.Count && value > low.At => Mixed(smooth, low, stops[after]),
+                var low when this is Smooth smooth && after < stops.Count && value > low.At && stops[after] is var high
+                    => Between(smooth.Easing, value, (low.At, low.Color), (high.At, high.Color),
+                        amount => low.Color.Mix(Matched(low.Color, high.Color), smooth.Space, amount, smooth.Turn)),
                 var low => Some(low.Color),
             };
-
-            Option<Unicolour> Mixed(Smooth smooth, RampStop low, RampStop high)
-                => Between(smooth.Easing, value, (low.At, low.Color), (high.At, high.Color),
-                    amount => low.Color.Mix(Matched(low.Color, high.Color), smooth.Space, amount, smooth.Turn));
         }
     }
 
@@ -141,20 +134,18 @@ public closed record ColorRamp {
             Seq<Fraction> levels = curve.Knots.Map(static knot => knot.X);
             Seq<Fraction> edges = toSeq((colors + levels + Seq(Fraction.MinValue, Fraction.MaxValue)).Distinct().Order()).Strict();
             HashSet<Fraction> jumps = toHashSet(Changes(colors, this is Stepped) + Changes(levels, curve.Blend == ResponseBlend.Step));
-            return from first in At(Fraction.MinValue)
-                   from spans in edges.Zip(edges.Tail).Traverse(pair => Blended(pair.First, pair.Second)).As()
-                   select (At: Fraction.MinValue, Color: encode(first)).Cons(spans.Flatten()).Strict();
+            return from samples in edges.Traverse(at => At(at).Map(color => (At: at, Color: encode(color)))).As()
+                   from spans in samples.Zip(samples.Tail).Traverse(pair => Blended(pair.First, pair.Second)).As()
+                   select samples[0].Cons(spans.Flatten()).Strict();
 
             static Seq<Fraction> Changes(Seq<Fraction> places, bool stepped)
                 => stepped ? places : places.Zip(places.Tail).Filter(static pair => pair.First == pair.Second).Map(static pair => pair.First);
 
-            Option<Seq<(Fraction At, TColor Color)>> Blended(Fraction low, Fraction to)
-                => from start in At(low).Map(encode)
-                   from end in At(to).Map(encode)
-                   from left in jumps.Contains(to) ? At(double.BitDecrement((float)to)).Map(encode) : Some(end)
-                   let convert = this is Smooth ? between?.Invoke(start, left) ?? encode : encode
-                   from body in Fraction.Subdivide(at => At(at).Map(convert), fits, (low, start), (to, left), maximumDepth)
-                   select EqDefault<TColor>.Equals(left, end) ? body : body.Add((to, end));
+            Option<Seq<(Fraction At, TColor Color)>> Blended((Fraction At, TColor Color) low, (Fraction At, TColor Color) high)
+                => from left in jumps.Contains(high.At) ? At(double.BitDecrement((float)high.At)).Map(encode) : Some(high.Color)
+                   let convert = this is Smooth ? between?.Invoke(low.Color, left) ?? encode : encode
+                   from body in Fraction.Subdivide(at => At(at).Map(convert), fits, low, (high.At, left), maximumDepth)
+                   select EqDefault<TColor>.Equals(left, high.Color) ? body : body.Add(high);
         }
 
         Option<Seq<(Fraction At, TColor Color)>> Plain() {
@@ -173,7 +164,7 @@ public closed record ColorRamp {
 
         Option<Seq<(Fraction At, TColor Color)>> Span(Smooth smooth, (Fraction At, Unicolour Source, TColor Color) low, (Fraction At, Unicolour Source, TColor Color) high) {
             (double start, double end) = (low.Source.Alpha.Clipped.A, high.Source.Alpha.Clipped.A);
-            return low.At == high.At || (smooth.Easing == Easing.Linear && smooth.Turn is HueSpan.Shorter && start.Equals(end)
+            return low.At == high.At || (smooth.Easing.IsLinear && smooth.Turn is HueSpan.Shorter && start.Equals(end)
                     && low.Source.Configuration == high.Source.Configuration && linear?.Invoke(low.Source, smooth.Space) is true)
                 ? Some(Seq((high.At, high.Color)))
                 : Interpolated();
@@ -193,11 +184,10 @@ public closed record ColorRamp {
     }
 
     public Option<Smooth> Flattened(int maximumDepth = Fraction.SubdivisionDepth)
-        => this is Smooth { Space: TableSpace, Opacity.IsNone: true } smooth
-            && smooth.Easing.X1.Equals(smooth.Easing.Y1) && smooth.Easing.X2.Equals(smooth.Easing.Y2)
-                ? Some(smooth)
-                : Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true), maximumDepth: maximumDepth)
-                    .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = TableSpace, Under = Under, Over = Over });
+        => this is Smooth { Space: TableSpace, Opacity.IsNone: true, Easing.IsLinear: true } smooth
+            ? Some(smooth)
+            : Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true), maximumDepth: maximumDepth)
+                .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = TableSpace, Under = Under, Over = Over });
 }
 
 public sealed record RampStop(Unicolour Color, Fraction At);

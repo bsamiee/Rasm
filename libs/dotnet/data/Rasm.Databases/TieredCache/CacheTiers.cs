@@ -37,9 +37,7 @@ internal sealed class CacheTiers(
     private readonly FrozenDictionary<(string Region, Type ValueType), RegisteredCodec> _registered =
         address.Codecs.ToFrozenDictionary(static codec => (codec.Region, codec.ValueType));
 
-    private readonly FrozenDictionary<string, ImmutableArray<string>> _regionCodecIds =
-        address.Codecs.AsEnumerable().GroupBy(static codec => codec.Region, StringComparer.Ordinal)
-            .ToFrozenDictionary(static group => group.Key, static group => group.Select(static codec => codec.Identity).ToImmutableArray(), StringComparer.Ordinal);
+    private readonly ILookup<string, string> _regionCodecIds = address.Codecs.ToLookup(static codec => codec.Region, static codec => codec.Identity, StringComparer.Ordinal);
 
     private int _disposed;
 
@@ -152,35 +150,33 @@ internal sealed class CacheTiers(
     // --- [CODECS]
 
     internal Option<RegisteredCodec<TValue>> FindCodec<TValue>(string region)
-        => _registered.TryGetValue((region, typeof(TValue)), out RegisteredCodec? held) && held is RegisteredCodec<TValue> typed
+        => Valkey.IsNone && _registered.TryGetValue((region, typeof(TValue)), out RegisteredCodec? held) && held is RegisteredCodec<TValue> typed
             ? Some(typed)
             : None;
-
-    internal bool AcceptsUnregistered(CodecKind kind) => !Cache.HasDistributedCache || kind == CodecKind.Json || address.AllowAdHocCodecs;
 
     // --- [KEYS]
 
     internal Seq<string> KeysForRemoval(string region, string key)
         => Seq(Scoped(region, key))
-            + (_regionCodecIds.TryGetValue(region, out ImmutableArray<string> registrations)
-                ? toSeq(registrations).Map(codecId => RegisteredKey(region, codecId, key))
-                : [])
-            + (Valkey.IsNone
-                ? toSeq(CodecKind.Items).Filter(AcceptsUnregistered).Map(kind => AdHocKey(region, kind, key))
-                : []);
+            + toSeq(_regionCodecIds[region]).Map(codecId => RegisteredKey(region, codecId, key))
+            + (Valkey.IsNone ? toSeq(CodecKind.Items).Choose(kind => AdHocKey(region, kind, key)) : []);
 
     internal static string Scoped(Option<string> region, string name) => $"{region.Map(Uri.EscapeDataString).IfNone("")}:{name}";
 
     internal static string Unscope(string region, string tag) {
-        string prefix = $"{Uri.EscapeDataString(region)}:";
+        string prefix = Scoped(region, "");
         return tag.StartsWith(prefix, StringComparison.Ordinal) ? tag[prefix.Length..] : tag;
     }
 
     internal static string RegisteredKey(string region, string codecId, string key)
         => $"{nameof(RegisteredCodec)}:{Uri.EscapeDataString(region)}:{Uri.EscapeDataString(codecId)}:{key}";
 
-    internal static string AdHocKey(string region, CodecKind kind, string key)
-        => $"v2:raw:{Uri.EscapeDataString(region)}:{Uri.EscapeDataString(kind.Key)}:{key}";
+    internal Option<string> AdHocKey(string region, CodecKind kind, string key)
+        => Valkey.IsSome
+            ? Some(Scoped(region, key))
+            : !Cache.HasDistributedCache || kind == CodecKind.Json || address.AllowAdHocCodecs
+                ? Some($"v2:raw:{Uri.EscapeDataString(region)}:{Uri.EscapeDataString(kind.Key)}:{key}")
+                : None;
 
     // --- [POLICIES]
 
@@ -204,30 +200,16 @@ internal sealed class CacheTiers(
             };
     }
 
-    internal static FusionCacheEntryOptions Entry(FusionCacheEntryOptions defaults, CacheEntryPolicy policy) {
-        FusionCacheEntryOptions entry = defaults.Duplicate();
-        ApplyPolicy(entry, policy);
-        return entry;
-    }
+    internal static FusionCacheEntryOptions Entry(FusionCacheEntryOptions defaults, CacheEntryPolicy policy) => ApplyPolicy(defaults.Duplicate(), policy);
 
-    internal static void ApplyPolicy(FusionCacheEntryOptions target, CacheEntryPolicy policy) {
-        if (policy.SoftTimeout.IsSome || policy.HardTimeout.IsSome) {
-            _ = target.SetFactoryTimeouts(
-                policy.SoftTimeout.Map(Clamped).ToNullable(),
-                policy.HardTimeout.Map(Clamped).ToNullable());
-        }
-
+    internal static FusionCacheEntryOptions ApplyPolicy(FusionCacheEntryOptions target, CacheEntryPolicy policy) {
         _ = policy.Expiry.Iter(span => target.SetDuration(Clamped(span)));
-        if (policy.FailSafeMax.IsSome || policy.FailSafeThrottle.IsSome) {
-            _ = target.SetFailSafe(
-                isEnabled: true,
-                maxDuration: policy.FailSafeMax.Map(Clamped).ToNullable(),
-                throttleDuration: policy.FailSafeThrottle.Map(Clamped).ToNullable());
-        }
-
         _ = policy.Jitter.Iter(span => target.SetJittering(Clamped(span)));
         _ = policy.EagerRefresh.Iter(ratio => target.SetEagerRefresh(ratio));
         _ = policy.Size.Iter(size => target.SetSize(size));
+        return target.SetFactoryTimeouts(policy.SoftTimeout.Map(Clamped).ToNullable(), policy.HardTimeout.Map(Clamped).ToNullable())
+            .SetFailSafe(target.IsFailSafeEnabled || policy.FailSafeMax.IsSome || policy.FailSafeThrottle.IsSome,
+                maxDuration: policy.FailSafeMax.Map(Clamped).ToNullable(), throttleDuration: policy.FailSafeThrottle.Map(Clamped).ToNullable());
     }
 
     internal static TimeSpan Clamped(NodaTime.Duration span) => span >= s_maxSpan ? TimeSpan.MaxValue : span.ToTimeSpan();

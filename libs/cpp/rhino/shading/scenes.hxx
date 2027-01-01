@@ -1,13 +1,15 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <flat_map>
+#include <flat_set>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <vector>
 
@@ -47,6 +49,11 @@ struct Surface {
     auto whole_object() const -> std::optional<ON_UUID> { return path.size() == 1UZ && faces.empty() ? std::optional{path.front()} : std::nullopt; }
 };
 
+struct Surfaces {
+    std::vector<Surface> rows;
+    std::flat_set<std::uint32_t> slots{std::from_range, rows | std::views::transform(&Surface::slot)};
+};
+
 // --- [MESHES]
 
 class Mesh_cache {
@@ -67,19 +74,18 @@ private:
 // --- [SCENES]
 
 struct Ball {
-    ON_3dPoint middle;
+    ON_3dPoint middle{ON_3dPoint::Origin};
     double radius{};
 };
 
 struct Layout {
     struct Source {
-        std::shared_ptr<const std::vector<Surface>> surfaces;
+        std::shared_ptr<const Surfaces> surfaces;
+        ON_Xform projection;
         std::uint64_t changes{};
         std::uint64_t formed{};
         ON_UUID mode;
         id<MTLDevice> _Nonnull device;
-
-        auto operator==(const Source&) const -> bool = default;
     };
 
     struct Piece {
@@ -95,27 +101,20 @@ struct Layout {
         std::uint32_t surface{};
     };
 
-    struct Retained {
-        std::vector<std::shared_ptr<const Mesh_entry>> meshes{};
-        std::vector<std::shared_ptr<const Mapped_coordinates>> coordinates{};
-    };
-
     Source source;
-    ON_Xform seen_through;
     double meters{};
     bool turns{};
     bool whole{true};
-    std::flat_map<std::uint32_t, rhino_status> slots{};
-    Retained retained{};
+    bool retry{};
+    std::vector<rhino_status> statuses = std::vector(source.surfaces->slots.size(), rhino_status_done);
+    std::vector<std::shared_ptr<const Mesh_entry>> retained_meshes{};
+    std::vector<std::shared_ptr<const Mapped_coordinates>> retained_coordinates{};
     std::vector<id<MTLResource>> resources{};
     std::vector<Piece> parts{};
     std::vector<Placed> instances{};
-    std::vector<std::vector<std::reference_wrapper<const CRhinoObject>>> paths{};
     ankerl::unordered_dense::map<std::uint64_t, std::uint32_t> numbers{};
-    ankerl::unordered_dense::map<ON_UUID, std::uint32_t, ON_UuidHasher> objects{};
     ankerl::unordered_dense::map<ON_UUID, std::vector<std::uint32_t>, ON_UuidHasher> placed{};
     std::vector<Ball> balls{};
-    std::vector<Instance> rows{};
     id<MTLBuffer> _Nullable part_rows{};
     id<MTLBuffer> _Nullable instance_rows{};
 
@@ -123,7 +122,7 @@ struct Layout {
         const CRhinoDoc& document, const CRhinoDisplayPipeline& pipeline, const graphics::scheduling::Memory& memory, Source source, Mesh_cache& meshes, std::optional<std::chrono::nanoseconds> wait)
         -> std::expected<std::shared_ptr<const Layout>, values::Rhino_error>;
 
-    auto serves(Source wanted, const CRhinoDisplayPipeline& pipeline) const -> bool;
+    auto serves(const Source& wanted) const -> bool;
 };
 
 struct Scene {
@@ -142,24 +141,25 @@ struct Scene {
 
 // --- [VIEWS]
 
-struct Run {
-    std::uint32_t part;
-    rhino_range rows;
-    bool clipped;
-    bool shown;
-};
-
 struct Shaded_view {
+    struct Participation {
+        std::vector<ON_UUID> planes;
+        std::vector<std::uint32_t> masks{};
+        std::vector<Visible> instances{};
+    };
+
     Camera camera;
+    std::vector<Plane> equations;
     ON_Xform world_to_clip;
     std::shared_ptr<const Scene> scene;
-    std::shared_ptr<const std::vector<Visible>> instances;
-    std::vector<ON_UUID> planes;
+    std::shared_ptr<const Participation> participation;
     std::vector<Visible> rows{};
+    id<MTLBuffer> _Nullable lens{};
     viewport::Pass::Format format;
     ON_UUID viewport_id;
     ON_2iSize size;
     int stereo_eye{};
+    bool output{};
     std::uint64_t generation{};
 
     static auto of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, std::shared_ptr<const Scene> scene, std::optional<const Shaded_view&> before)
@@ -167,11 +167,7 @@ struct Shaded_view {
 
     auto shows_same(const Shaded_view& other) const -> bool;
 
-    auto in_frustum(const ON_3dPoint& eye) const -> std::vector<Visible>;
+    auto prepare(const graphics::scheduling::Memory& memory, const ON_3dPoint& eye) -> std::expected<void, values::Rhino_error>;
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto runs_of(const Layout& layout, std::span<const Visible> rows) -> std::vector<Run>;
 
 }

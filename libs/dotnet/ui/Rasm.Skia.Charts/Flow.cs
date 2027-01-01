@@ -45,9 +45,9 @@ internal static class Flows {
         return flows.IsEmpty
             ? (Marks)Seq<Observation>()
             : from distinct in Fault.Unless(!(flows.Map(static flow => flow.Key) + toSeq(graph.Vertices)).HasDuplicates(), ChartReason.Repeated, flows.Count)
-              from layers in graph.Layers(static cycle => Fault.Of(ChartReason.Cyclic, cycle))
-              let ranks = toHashMap(layers.Map(static (layer, rank) => layer.Map(key => (key, rank))).Flatten())
-              select (Marks)Ranked(frame, flows, graph, [.. graph.Vertices.GroupBy(key => ranks[key]).OrderBy(static rank => rank.Key).Select(static rank => rank.ToArray())], width, gap);
+              from layers in graph.Layers(static cycle => Fault.Of(ChartReason.Cyclic, cycle), CancellationToken.None)
+              let order = graph.Vertices.Index().ToDictionary(static vertex => vertex.Item, static vertex => vertex.Index)
+              select (Marks)Ranked(frame, flows, graph, [.. layers.Map(layer => layer.OrderBy(key => order[key]).ToArray())], width, gap);
     }
 
     private static Seq<Observation> Ranked(PlotFrame frame, Seq<Flow> flows, BidirectionalGraph<Key, TaggedEdge<Key, Flow>> graph, Key[][] ranks, float width, float gap) {
@@ -60,9 +60,9 @@ internal static class Flows {
         double[] totals = System.Array.ConvertAll(ranks, rank => rank.Sum(key => weights[key]));
         double scale = totals.Select((mass, rank) => mass > 0d ? (box.Height - (ranks[rank].Length - 1) * spacing) / mass : double.PositiveInfinity)
             .Min() is < double.PositiveInfinity and var fitted ? fitted : 0d;
-        Dictionary<Key, SKRect> placed = [with(nodes.Length)];
-        for (int rank = 0; rank < ranks.Length; rank++) Place(rank, outgoing: false);
-        for (int rank = ranks.Length - 1; rank >= 0; rank--) Place(rank, outgoing: true);
+        Seq<int> order = toSeq(Range(0, ranks.Length)).Strict();
+        HashMap<Key, SKRect> placed = order.FoldBack(order.Fold(HashMap<Key, SKRect>(), (known, rank) => Place(known, rank, outgoing: false)),
+            (known, rank) => Place(known, rank, outgoing: true));
 
         (HashMap<Key, SKPoint> leaving, HashMap<Key, SKPoint> entering) = (Ends(outgoing: true), Ends(outgoing: false));
         return flows.Map(flow => (Flow: flow, From: leaving[flow.Key], To: entering[flow.Key], Thickness: new SKPoint(0f, (float)(flow.Weight * scale))))
@@ -75,20 +75,16 @@ internal static class Flows {
         IEnumerable<(Flow Flow, Key Other)> Linked(Key key, bool outgoing) => outgoing
             ? graph.OutEdges(key).Select(static edge => (edge.Tag, edge.Target)) : graph.InEdges(key).Select(static edge => (edge.Tag, edge.Source));
 
-        void Place(int rank, bool outgoing) {
+        HashMap<Key, SKRect> Place(HashMap<Key, SKRect> known, int rank, bool outgoing) {
             double used = totals[rank] * scale + (ranks[rank].Length - 1) * spacing;
             float left = float.Lerp(box.Left, box.Right - node, ranks.Length is 1 ? 0.5f : rank / (ranks.Length - 1f));
-            Key[] ordered = [.. ranks[rank].OrderBy(key => {
+            Seq<Key> ordered = toSeq(ranks[rank].OrderBy(key => {
                 (double moment, double mass) = Linked(key, outgoing).Aggregate((Moment: 0d, Mass: 0d), (sum, link) =>
-                    placed.TryGetValue(link.Other, out SKRect peer) ? (sum.Moment + (double)peer.MidY * link.Flow.Weight, sum.Mass + link.Flow.Weight) : sum);
-                return mass > 0d ? moment / mass : placed.TryGetValue(key, out SKRect own) ? own.MidY : box.MidY;
-            })];
-            double top = box.MidY - used / 2d;
-            foreach (Key key in ordered) {
-                double bottom = top + weights[key] * scale;
-                placed[key] = new(left, (float)top, left + node, (float)bottom);
-                top = bottom + spacing;
-            }
+                    (sum.Moment + (double)known[link.Other].MidY * link.Flow.Weight, sum.Mass + link.Flow.Weight));
+                return mass > 0d ? moment / mass : known.Find(key).IfNone(box).MidY;
+            })).Strict();
+            return known.AddOrUpdateRange(ordered.Offsets(box.MidY - used / 2d, (top, key) => top + weights[key] * scale + spacing,
+                (key, top) => (key, new SKRect(left, (float)top, left + node, (float)(top + weights[key] * scale)))));
         }
 
         HashMap<Key, SKPoint> Ends(bool outgoing) => toHashMap(nodes.SelectMany(key => {
@@ -110,8 +106,8 @@ internal static class Flows {
                   .Apply((row, column) => (Row: row, Column: column, flow.Weight)).As().ToFin(Fault.Of(ChartReason.Missing, flow.Key.Identifier))).As()
               let rows = edges.Filter(static edge => edge.Weight > 0f)
                   .Bind(static edge => edge.Row == edge.Column ? Seq(edge) : Seq(edge, (Row: edge.Column, Column: edge.Row, Weight: 0f)))
-                  .GroupBy(static cell => (cell.Row, cell.Column)).OrderBy(static cells => cells.Key.Column)
-                  .ToLookup(static cells => cells.Key.Row, static cells => (cells.Key.Column, Weight: cells.Sum(static cell => (double)cell.Weight)))
+                  .AggregateBy(static cell => (cell.Row, cell.Column), 0d, static (weight, cell) => weight + cell.Weight).OrderBy(static cell => cell.Key.Column)
+                  .ToLookup(static cell => cell.Key.Row, static cell => (cell.Key.Column, Weight: cell.Value))
               let totals = keys.Map((_, row) => rows[row].Sum(static cell => cell.Weight)).Strict()
               let total = totals.Sum(static row => row)
               let thickness = (float)inner.Complement

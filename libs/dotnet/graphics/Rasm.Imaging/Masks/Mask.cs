@@ -8,9 +8,9 @@ namespace Rasm.Imaging.Masks;
 
 [SmartEnum<string>]
 public sealed partial class MaskOperation {
-    public static readonly MaskOperation Add = new("add");
-    public static readonly MaskOperation Subtract = new("subtract");
-    public static readonly MaskOperation Multiply = new("multiply");
+    public static readonly MaskOperation Add = new(Preset.Key());
+    public static readonly MaskOperation Subtract = new(Preset.Key());
+    public static readonly MaskOperation Multiply = new(Preset.Key());
 }
 
 public sealed record MaskKey(PixelMeasure Measure) {

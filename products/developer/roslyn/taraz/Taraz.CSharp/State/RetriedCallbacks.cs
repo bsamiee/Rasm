@@ -51,6 +51,9 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
         private readonly ImmutableArray<ISymbol> _checks = host.Members(
             $"O:{typeof(GC).FullName}.{nameof(GC.KeepAlive)}", "O:System.Threading.CancellationToken.ThrowIfCancellationRequested");
 
+        private readonly ImmutableArray<ISymbol> _lazyReads = host.Members(
+            $"P:{typeof(Lazy<>).FullName}.{nameof(Lazy<>.Value)}", "O:Microsoft.VisualStudio.Threading.AsyncLazy`1.GetValue", "O:Microsoft.VisualStudio.Threading.AsyncLazy`1.GetValueAsync");
+
         private readonly ImmutableArray<ISymbol> _weakCaches = host.Members(
             "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.GetValue",
             "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.GetOrCreateValue",
@@ -60,9 +63,17 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
         internal override ImmutableArray<OperationKind> Kinds => s_kinds;
 
         protected override IEnumerable<RetryFact> Facts(IOperation operation, OperationAnalysisContext analysis)
-            => CallGraph.Edges(host, operation, analysis).Select(static RetryFact (edge) => new RetryFact.Call(edge))
+            => Calls(operation, analysis).Select(static RetryFact (edge) => new RetryFact.Call(edge))
                 .Concat(_mutations.RetriedArguments(operation).Select(argument => Retry(argument, analysis))
                     .Append(TransactionRetry(operation, analysis)).Append(EffectOf(operation, analysis)).OfType<RetryFact>());
+
+        private IEnumerable<CallGraph.Edge> Calls(IOperation operation, OperationAnalysisContext analysis)
+            => CallGraph.Instance(operation) is { } receiver && IsOneOf(TargetSymbol(operation), _lazyReads) && !IsInside<INameOfOperation>(operation)
+                ? from creation in host.Flow(analysis, operation).LocalOrigins(receiver).OfType<IObjectCreationOperation>()
+                  from edge in CallGraph.Edges(host, creation, analysis)
+                  where edge.Taker is IMethodSymbol constructor && _mutations.IsLazyConstructor(constructor) && Mutations.TakesDelegate(constructor)
+                  select edge with { Caller = CallGraph.Caller(operation, analysis), Taker = null }
+                : CallGraph.Edges(host, operation, analysis);
 
         protected override IEnumerable<Diagnostic> Find(ImmutableArray<RetryFact> facts, CompilationAnalysisContext end) {
             Repetitions repetitions = new(
@@ -93,7 +104,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
                 && _package.EvaluatesHere(transaction) && Lambda(argument.Value) is { Symbol: { IsAsync: false } callback, Body: var body }
                 && body.Descendants(InSameFunction).ToImmutableArray() is var steps
                 && steps.Where(_mutations.IsTransactionalWrite).ToImmutableArray() is { IsEmpty: false } writes
-                && host.Flow(body, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis, body) is var flow
                 && steps.FirstOrDefault(step => !_mutations.IsTransactionalWrite(step) && EffectOf(step, analysis) is { } effect && effect.Leaves(callback, callback)
                     && writes.Any(write => (flow.Reaches(step, write, static _ => false) && flow.ExitsNormally(write))
                         || (flow.Reaches(write, step, static _ => false) && flow.ExitsNormally(step)))) is { } misplaced
@@ -180,7 +191,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
                 IDeclarationExpressionOperation { Expression: var declaration } => Variable(declaration) is { } variable ? [variable] : [],
                 var source when Variable(source) is { } variable
                     && (source is ILocalReferenceOperation
-                        ? host.Flow(source, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(source)
+                        ? host.Flow(analysis, source).ReachingDefinitions(source)
                         : []) is var origins
                     && !origins.Any(static origin => origin is IFieldReferenceOperation or IPropertyReferenceOperation) => [variable, .. origins.Select(Variable).OfType<ISymbol>()],
                 _ => [],

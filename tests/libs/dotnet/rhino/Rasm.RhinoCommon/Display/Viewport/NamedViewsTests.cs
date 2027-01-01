@@ -18,30 +18,27 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
     private static readonly Size s_tall = new(320, 480);
 
     [Fact]
-    public async Task AWideViewFitsInsideTheTallPortAndAFailureAfterItGivesThePortItsSizeBack() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Native(
+    public Task AWideViewFitsInsideTheTallPortAndAFailureAfterItGivesThePortItsSizeBack()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
             from saved in Saved(doc)
             let port = saved.View.MainViewport
             let rejected = new NamedViewState("Rejected") {
                 Source = ViewportTarget.Of(saved.View),
                 Stage = _ => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, (port.Size, port.FrustumAspect))),
             }
-            from attempt in IO.liftVAsync(env => Commits.Write(doc, saved.State.Restore(doc) >> rejected.Save(doc)).RunSafeAsync(env))
+            from attempt in Commits.Write(doc, saved.State.Restore(doc) >> rejected.Save(doc)).Try().Run().As()
             from compared in IO.lift(() => {
                 (Size fitted, double aspect) = Assert.IsType<(Size, double)>(Expect.FailedReason(attempt, RhinoReason.Declined).Subject);
                 Assert.Equal(new Size(320, 160), fitted);
                 Assert.Equal(2d, aspect, RhinoMath.SqrtEpsilon);
                 Assert.Equal(s_tall, port.Size);
             })
-            select unit));
-    }
+            select unit, RhinoProcess.Native);
 
     [Fact]
     public async Task APlacedCameraSavesItsLocationAndTargetWithoutMovingTheSourceViewport() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (CameraView before, CameraView after, CameraView placed, CameraView saved) = await RhinoHost.RunAsync(RhinoHost.Native(
-            from view in RhinoHost.View(doc, "Camera source", DefinedViewportProjection.Perspective, s_wide)
+        (CameraView before, CameraView after, CameraView placed, CameraView saved) = await RhinoHost.InDocumentAsync(fixtures, static doc =>
+            from view in RhinoProcess.Floating(doc, "Camera source", DefinedViewportProjection.Perspective, s_wide)
             let source = ViewportTarget.Of(view)
             from shown in CameraView.Read(doc, source)
             from moved in IO.lift(shown.Aimed(shown.Frame.Origin + shown.Window.Near * shown.Frame.XAxis, shown.Target, Vector3d.ZAxis))
@@ -49,7 +46,7 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
             from written in state.Save(doc)
             from stored in CameraView.Read(doc, state)
             from left in CameraView.Read(doc, source)
-            select (shown, left, moved, stored)));
+            select (shown, left, moved, stored), RhinoProcess.Native);
 
         Assert.Equal((before.Frame, before.Target, before.Lens), (after.Frame, after.Target, after.Lens));
         RhinoHost.PointsClose(placed.Frame.Origin, saved.Frame.Origin, RhinoMath.SqrtEpsilon);
@@ -59,9 +56,8 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ARestoreDisablingTheConstructionPlaneKeepsTheTargetPlaneAndTheApplicationSetting() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Plane tilted = new(new Point3d(5d, 5d, 5d), Vector3d.XAxis, Vector3d.ZAxis);
-        await RhinoHost.RunAsync(RhinoHost.Native(
+        await RhinoHost.InDocumentAsync(fixtures, doc =>
             from saved in Saved(doc)
             from setting in IO.lift(static () => ViewSettings.DefinedViewSetCPlane)
             from placed in IO.lift(() => saved.View.MainViewport.SetConstructionPlane(tilted))
@@ -70,13 +66,13 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
                 Assert.True(saved.View.MainViewport.ConstructionPlane().EpsilonEquals(tilted, RhinoMath.SqrtEpsilon));
                 Assert.Equal(setting, ViewSettings.DefinedViewSetCPlane);
             })
-            select unit));
+            select unit, RhinoProcess.Native);
     }
 
     private static IO<(RhinoView View, NamedViewState State)> Saved(RhinoDoc doc)
-        => from stored in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, s_wide)
+        => from stored in RhinoProcess.Floating(doc, "Wide", DefinedViewportProjection.Perspective, s_wide)
                .Bind(wide => new NamedViewState(nameof(NamedViewsTests)) { Source = ViewportTarget.Of(wide) }.Save(doc)).Bracket()
-           from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, s_tall)
+           from tall in RhinoProcess.Floating(doc, "Tall", DefinedViewportProjection.Perspective, s_tall)
            select (tall, new NamedViewState(nameof(NamedViewsTests)) {
                Targets = ViewportTarget.Of(tall),
                MatchAspect = true,

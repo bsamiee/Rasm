@@ -33,7 +33,7 @@ public sealed class TypeParameterTestRule() : CompilationStartAnalyzer(Descripto
                         (var other, ITypeOfOperation { TypeOperand: INamedTypeSymbol type }) => (type, other),
                         _ => default,
                     }) is ( { } target, { } compared) && IsInSource(target)
-                    => (operation, Parameter(compared) ?? (host.Flow(compared, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(compared)
+                    => (operation, Parameter(compared) ?? (host.Flow(analysis, compared).ReachingDefinitions(compared)
                         .Select(Parameter).Distinct(SymbolEqualityComparer.Default).Take(2).ToArray() is [ITypeParameterSymbol single] ? single : null), target),
                 _ => (operation, null, null),
             };

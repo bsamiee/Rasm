@@ -10,22 +10,20 @@ using Xunit;
 
 namespace Rasm.Metal.Tests.Frames;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class PresentationTarget(TestHost host) {
-    private readonly FramePresenter _presenter = TestHost.Renderer.Presenter;
+public sealed class FramePresenterTests(TestHost host) {
+    private static readonly Vector4 s_green = new(0f, 1f, 0f, 1f);
+    private static readonly PixelExtent s_extent = PixelExtent.Validated(8, 8).ThrowIfFail();
+    private static readonly Camera s_camera = new(Matrix4x4.Identity, new LensProjection.Orthographic(s_extent, ViewWindow.Centered(2f, s_extent).ThrowIfFail()), None);
 
-    public PixelExtent Extent { get; } = PixelExtent.Validated(8, 8).ThrowIfFail();
+    private static PictureView Standing(double meters) => new(Matrix4x4.CreateScale(1f, 1f, -1f), s_camera, UnitsNet.Length.FromMeters(meters));
 
-    public PictureView Standing(double meters) => new(Matrix4x4.CreateScale(1f, 1f, -1f),
-        new Camera(Matrix4x4.Identity, new LensProjection.Orthographic(Extent, ViewWindow.Centered(2f, Extent).ThrowIfFail()), None), UnitsNet.Length.FromMeters(meters));
-
-    public IMTLTexture Sheet(Vector4 color) => TextureSamples.Texture(host.Device, Extent, PixelSamples.Create(Extent.Width, Extent.Height, _ => color));
-
-    public async Task<Vector4[]> RenderAsync(bool metal4, Vector4 clear, Option<double> sceneDepth, params PresentedPicture[] pictures) {
-        using IMTLTexture color = TextureSamples.Allocate(host.Device, Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.RenderTarget);
+    private async Task<Vector4[]> RenderAsync(bool metal4, Vector4 clear, Option<double> sceneDepth, params PresentedPicture[] pictures) {
+        FramePresenter presenter = TestHost.Renderer.Presenter;
+        using IMTLTexture color = TextureSamples.Allocate(host.Device, s_extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.RenderTarget);
         using IMTLTexture? depth = sceneDepth.IsSome
-            ? TextureSamples.Allocate(host.Device, Extent, MTLPixelFormat.Depth32Float, MTLTextureUsage.RenderTarget, MTLStorageMode.Private)
+            ? TextureSamples.Allocate(host.Device, s_extent, MTLPixelFormat.Depth32Float, MTLTextureUsage.RenderTarget, MTLStorageMode.Private)
             : null;
         await (metal4 ? WithMetal4Async() : WithMetal3Async());
         return TextureSamples.Read(color);
@@ -45,7 +43,8 @@ public sealed class PresentationTarget(TestHost host) {
             using IMTLCommandQueue queue = Assert.IsType<IMTLCommandQueue>(host.Device.CreateCommandQueue(), exactMatch: false);
             using IMTLCommandBuffer commands = Assert.IsType<IMTLCommandBuffer>(queue.CommandBuffer(), exactMatch: false);
             using IMTLRenderCommandEncoder encoder = Assert.IsType<IMTLRenderCommandEncoder>(commands.CreateRenderCommandEncoder(pass), exactMatch: false);
-            toSeq(pictures).Iter(picture => _presenter.Draw(encoder, PassAttachments.Of(pass), picture).ThrowIfFail());
+            PassAttachments target = PassAttachments.Of(pass);
+            toSeq(pictures).Iter(picture => presenter.Draw(encoder, target, picture).ThrowIfFail());
             encoder.EndEncoding();
             commands.Commit();
             await Task.Run(commands.WaitUntilCompleted, TestContext.Current.CancellationToken);
@@ -66,7 +65,9 @@ public sealed class PresentationTarget(TestHost host) {
             commands.UseResidencySet(attachments);
             using IMTL4RenderCommandEncoder encoder = Assert.IsType<IMTL4RenderCommandEncoder>(commands.CreateRenderCommandEncoder(pass), exactMatch: false);
             using MTL4CommitOptions commit = new();
-            toSeq(pictures).Iter(picture => _presenter.Draw(encoder, new GpuCommands(commit), PassAttachments.Of(pass), picture).ThrowIfFail());
+            GpuCommands recording = new(commit);
+            PassAttachments target = PassAttachments.Of(pass);
+            toSeq(pictures).Iter(picture => presenter.Draw(encoder, recording, target, picture).ThrowIfFail());
             encoder.EndEncoding();
             commands.EndCommandBuffer();
             TaskCompletionSource<string?> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -75,12 +76,6 @@ public sealed class PresentationTarget(TestHost host) {
             Assert.Null(await ended.Task.WaitAsync(TestContext.Current.CancellationToken));
         }
     }
-}
-
-// --- [TESTS] ---------------------------------------------------------------------------
-
-public sealed class FramePresenterTests(TestHost host, PresentationTarget target) : IClassFixture<PresentationTarget> {
-    private static readonly Vector4 s_green = new(0f, 1f, 0f, 1f);
 
     // --- [PICTURES]
 
@@ -88,16 +83,15 @@ public sealed class FramePresenterTests(TestHost host, PresentationTarget target
     [InlineData(false)]
     [InlineData(true)]
     public async Task ATextureStoredBottomUpTurnsOverWithinItsCropAndShowsWhatLiesToTheLeftOfItsEdge(bool metal4) {
-        PixelExtent extent = target.Extent;
-        using IMTLTexture source = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, sample =>
-            sample.Y < extent.Height / 2 ? new(1f, 0f, 0f, 1f) : new(0f, 0f, 1f, 1f)));
+        using IMTLTexture source = TextureSamples.Texture(host.Device, s_extent, PixelSamples.Create(s_extent.Width, s_extent.Height, static sample =>
+            sample.Y < s_extent.Height / 2 ? new(1f, 0f, 0f, 1f) : new(0f, 0f, 1f, 1f)));
 
-        Vector4[] actual = await target.RenderAsync(metal4, s_green, None, new PresentedPicture(source, PresentedPicture.Whole) {
+        Vector4[] actual = await RenderAsync(metal4, s_green, None, new PresentedPicture(source, PresentedPicture.Whole) {
             Opacity = 0.5f, BottomUp = true, Crop = Some(new UnitRect(UnitPoint.Start, UnitPoint.Trailing)), Edge = Some(new UnitLine(UnitPoint.Top, UnitPoint.Bottom)),
         });
 
-        Expect.Close(PixelSamples.Create(extent.Width, extent.Height, sample =>
-            sample.Y < extent.Height / 2 && sample.X >= extent.Width / 2 ? new(0f, 0.5f, 0.5f, 1f) : s_green), actual, 0.005f);
+        Expect.Close(PixelSamples.Create(s_extent.Width, s_extent.Height, static sample =>
+            sample.Y < s_extent.Height / 2 && sample.X >= s_extent.Width / 2 ? new(0f, 0.5f, 0.5f, 1f) : s_green), actual, 0.005f);
     }
 
     // --- [DEPTH]
@@ -109,10 +103,10 @@ public sealed class FramePresenterTests(TestHost host, PresentationTarget target
     [InlineData(false, MTLCompareFunction.GreaterEqual, 0.25d, false)]
     [InlineData(true, MTLCompareFunction.LessEqual, 0.75d, false)]
     public async Task TheSceneDepthComparisonDecidesWhetherASheetIsVisible(bool metal4, MTLCompareFunction comparison, double distance, bool visible) {
-        using IMTLTexture sheet = target.Sheet(Vector4.One);
+        using IMTLTexture sheet = host.Texture(s_extent, Vector4.One);
 
-        Vector4[] actual = await target.RenderAsync(metal4, Vector4.Zero, Some(0.5d),
-            new PresentedPicture(sheet, target.Standing(distance) with { DepthCompare = comparison }) { Blends = false });
+        Vector4[] actual = await RenderAsync(metal4, Vector4.Zero, Some(0.5d),
+            new PresentedPicture(sheet, Standing(distance) with { DepthCompare = comparison }) { Blends = false });
 
         Assert.All(actual, pixel => Assert.Equal(visible ? Vector4.One : Vector4.Zero, pixel));
     }
@@ -121,14 +115,13 @@ public sealed class FramePresenterTests(TestHost host, PresentationTarget target
     [InlineData(false)]
     [InlineData(true)]
     public async Task ProjectedSheetsInFrontOfTheSceneBlendInDrawingOrder(bool metal4) {
-        PixelExtent extent = target.Extent;
-        using IMTLTexture first = target.Sheet(new(1f, 0f, 0f, 1f));
-        using IMTLTexture second = target.Sheet(new(0f, 0f, 1f, 1f));
+        using IMTLTexture first = host.Texture(s_extent, new(1f, 0f, 0f, 1f));
+        using IMTLTexture second = host.Texture(s_extent, new(0f, 0f, 1f, 1f));
 
-        Vector4[] actual = await target.RenderAsync(metal4, Vector4.Zero, Some(0.75d),
-            new PresentedPicture(first, target.Standing(0.25d)) { Opacity = 0.5f }, new PresentedPicture(second, target.Standing(0.5d)) { Opacity = 0.5f });
+        Vector4[] actual = await RenderAsync(metal4, Vector4.Zero, Some(0.75d),
+            new PresentedPicture(first, Standing(0.25d)) { Opacity = 0.5f }, new PresentedPicture(second, Standing(0.5d)) { Opacity = 0.5f });
 
-        Expect.Close(PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.25f, 0f, 0.5f, 0.75f)), actual, 0.005f);
+        Expect.Close(PixelSamples.Create(s_extent.Width, s_extent.Height, new Vector4(0.25f, 0f, 0.5f, 0.75f)), actual, 0.005f);
     }
 
     [Theory]
@@ -137,13 +130,12 @@ public sealed class FramePresenterTests(TestHost host, PresentationTarget target
     [InlineData(false, 0.5f, false)]
     [InlineData(true, 0.25f, true)]
     public async Task AProjectedCellIsDrawnOnlyAcrossContinuousPositiveDepth(bool metal4, float lowerDepth, bool visible) {
-        PixelExtent extent = target.Extent;
-        using IMTLTexture sheet = target.Sheet(Vector4.One);
-        using IMTLTexture depths = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height,
-            sample => new Vector4(sample.Y < extent.Height / 2 ? 0.25f : lowerDepth)));
+        using IMTLTexture sheet = host.Texture(s_extent, Vector4.One);
+        using IMTLTexture depths = TextureSamples.Texture(host.Device, s_extent, PixelSamples.Create(s_extent.Width, s_extent.Height,
+            sample => new Vector4(sample.Y < s_extent.Height / 2 ? 0.25f : lowerDepth)));
 
-        Vector4[] actual = await target.RenderAsync(metal4, Vector4.Zero, Some(0.75d),
-            new PresentedPicture(sheet, target.Standing(0.25d) with { Surface = (depths, 1, 1, UnitsNet.Length.FromMeters(0.1d)) }) { Blends = false });
+        Vector4[] actual = await RenderAsync(metal4, Vector4.Zero, Some(0.75d),
+            new PresentedPicture(sheet, Standing(0.25d) with { Surface = (depths, 1, 1, UnitsNet.Length.FromMeters(0.1d)) }) { Blends = false });
 
         Assert.All(actual, pixel => Assert.Equal(visible ? Vector4.One : Vector4.Zero, pixel));
     }

@@ -174,15 +174,17 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
 
     internal ILookup<CheckPhase, string> Checks(Instant at, string database, ISchemaObject[] declared) {
         string feed = address.Channel;
+        Seq<SqlCheck> adjustments = Tables.Bind(static table => table.Checks);
+        HashSet<string> owned = toHashSet(toSeq(declared.OfType<Table>()).Map(static table => table.Identifier.ToString())
+            + adjustments.Filter(static check => check.Phase is CheckPhase.Retire).Map(static check => check.Target.ToString()));
         Seq<SqlCheck> checks = [
             .. Tables.Bind(table => table.Periods(at).Ahead),
-            .. Tables.Bind(static table => table.Checks),
-            .. retired.Map(name => {
-                PostgresqlObjectName target = PostgresqlIdentifierRules.General.SplitQualifiedName(name) is [var schema, var table]
-                    ? new(schema, table, SchemaUtils.IdentifierUsage.General)
-                    : new(address.DatabaseSchema, name, SchemaUtils.IdentifierUsage.General);
-                return SqlCheck.Unless(CheckPhase.Retire, target, $"{SqlCheck.Regclass(target.ToString())} IS NULL", [$"DROP TABLE {target}"]);
-            }),
+            .. adjustments,
+            .. retired.Map(name => PostgresqlIdentifierRules.General.SplitQualifiedName(name) is [var schema, var table]
+                    ? new PostgresqlObjectName(schema, table, SchemaUtils.IdentifierUsage.General)
+                    : new PostgresqlObjectName(address.DatabaseSchema, name, SchemaUtils.IdentifierUsage.General))
+                .Distinct().Filter(target => !owned.Contains(target.ToString()))
+                .Map(static target => SqlCheck.Unless(CheckPhase.Retire, target, $"{SqlCheck.Regclass(target.ToString())} IS NULL", [$"DROP TABLE {target}"])),
             SqlCheck.Unless(CheckPhase.Reference, new PostgresqlObjectName(address.DatabaseSchema, feed, SchemaUtils.IdentifierUsage.General),
                 $"EXISTS (SELECT 1 FROM pg_publication WHERE pubname = {SqlCheck.Literal(feed)})", [$"CREATE PUBLICATION {PostgresSources.Quote(feed)}"]),
             .. address.ApplicationRole.Map(role => Granted(address, database, role, toSeq(declared))).ToSeq(),

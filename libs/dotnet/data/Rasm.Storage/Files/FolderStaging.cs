@@ -41,7 +41,7 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
                    .Bind(staged => files.WithHeaders(path, BlobSource.Copy(() => IO.lift(staged.OpenRead)), headers))),
                BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.PathWriter
                    => headers == new BlobHeaders() ? FilePublication.Together([(path, source)], FileWriteMode.Overwrite, files.Contained)
-                       : IO.lift(source.Encoder).Bind(encode => files.WithHeaders(path, encode, headers)),
+                       : IO.lift(source.Encoder()).Bind(encode => files.WithHeaders(path, encode, headers)),
            }
            select written;
 
@@ -71,7 +71,7 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
 
     private IO<T> Acquire<T>(StageFiles stage, IO<T> body)
         => from scope in IO.env
-           from created in NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Folder)))
+           from created in IO.lift(() => Directory.CreateDirectory(stage.Folder)).OffUi
            from result in (
                from gate in stage.Acquire
                from tracked in IO.lift(() => stages.AddOrUpdate(stage.Lock, gate))
@@ -83,15 +83,14 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
     private IO<T> Held<T>(StageFiles stage, IO<T> body)
         => iff(IO.lift(() => stages.ContainsKey(stage.Lock)),
             body,
-            NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire.RetryWhile(files.Address.StageRetry, StorageReason.Contended.IsCauseOf))
+            IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder)).OffUi.Bind(_ => stage.Acquire.RetryWhile(files.Address.StageRetry, StorageReason.Contended.IsCauseOf))
                 .Using(_ => body, static (held, result) => FolderLocks.Released(IO.lift(held.Dispose), result))).As();
 
     private IO<Unit> Unlocked(StageFiles stage)
-        => NativeFiles.OffUi(
-            from held in IO.lift(() => stages.Find(stage.Lock))
+        => (from held in IO.lift(() => stages.Find(stage.Lock))
             from removed in IO.lift(() => stages.Remove(stage.Lock))
             from disposed in held.Traverse(gate => IO.lift(gate.Dispose)).As()
-            select unit);
+            select unit).OffUi;
 
     // --- [MANIFESTS]
 
@@ -121,24 +120,18 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
            from distinct in NoAncestorCollision(entries.Map(static entry => entry.DestinationKey).Add(pointer.Key), EntryComparer)
            select unit;
 
-    protected override IO<Option<StagedSet>> Read(Guid stageId, string prefix)
-        => from stage in IO.lift(Stage(stageId, prefix))
-           from confined in IO.lift(() => Confined(stage))
-           from complete in FilePublication.Read(stage.Complete, StagedSet.Codec)
-           from found in complete.Match(Some: held => IO.pure(Some(held)), None: () => FilePublication.Read(stage.Manifest, StagedSet.Codec))
-           from valid in IO.lift(found.Traverse(manifest => Validated(stageId, prefix, manifest)).As())
-           select valid;
+    protected override IO<Option<StagedSet>> Read(Guid stageId, string prefix) {
+        return from stage in IO.lift(Stage(stageId, prefix))
+               from confined in IO.lift(() => Confined(stage))
+               from found in Seq(stage.Complete, stage.Manifest).PickM(path => FilePublication.Read(path, StagedSet.Codec)
+                   .Bind(record => IO.lift(record.Traverse(set => Valid(set, path, stage.Complete)).As())))
+               select found;
 
-    private Fin<StagedSet> Validated(Guid stageId, string prefix, StagedSet manifest)
-        => from entries in Entries(stageId, prefix, manifest.Entries.Map(static row => (row.RelativeName, row.DestinationKey)))
-               .MapFail(error => Fault.Of(StorageReason.Corrupt, manifest, inner: error))
-           from allowed in ValidateCondition(manifest.State.Condition)
-               .MapFail(error => Fault.Of(StorageReason.Corrupt, manifest, inner: error))
-           from pointer in manifest.Pointer.Traverse(held => ValidatePointer(held, entries)).As()
-               .MapFail(error => Fault.Of(StorageReason.Corrupt, manifest, inner: error))
-           from valid in Fault.Unless(manifest.StageId == stageId && string.Equals(manifest.StagePrefix, prefix, StringComparison.Ordinal)
-               && entries.AsEnumerable().SequenceEqual(manifest.Entries), StorageReason.Corrupt, manifest)
-           select manifest;
+        Fin<StagedSet> Valid(StagedSet set, FilePath path, FilePath complete)
+            => Fault.Unless(set.StageId == stageId && string.Equals(set.StagePrefix, prefix, StringComparison.Ordinal)
+                && (path == complete ? set.State.Phase is StagePhase.Published : set.State.Phase is StagePhase.Prepared or StagePhase.Sealed or StagePhase.Committed),
+                StorageReason.Corrupt, path).Bind(_ => Manifest(set));
+    }
 
     protected override IO<StagedSet> Write(StagedSet set)
         => from stage in IO.lift(Stage(set.StageId, set.StagePrefix))
@@ -153,7 +146,7 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
 
     private IO<Unit> Noted(StageFiles stage, StagedSet set, FileWriteMode mode)
         => FilePublication.Write(stage.Manifest, set, StagedSet.Codec, mode, files.Address.Durability)
-            >> NativeFiles.OffUi(IO.lift(() => Directory.SetLastWriteTimeUtc(stage.Folder, File.GetLastWriteTimeUtc(stage.Manifest))));
+            >> IO.lift(() => Directory.SetLastWriteTimeUtc(stage.Folder, File.GetLastWriteTimeUtc(stage.Manifest))).OffUi;
 
     private IO<Unit> Claimed(StageFiles stage, StagedSet decision)
         => from targets in IO.lift(decision.Entries.Map(static entry => entry.DestinationKey).Concat(decision.Pointer.Map(static pointer => pointer.Key).ToSeq())
@@ -273,7 +266,7 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
     protected override IO<Unit> Cleanup(Guid stageId, string prefix)
         => from stage in IO.lift(Stage(stageId, prefix))
            from removed in FileStage.Removed(stage.Folder)
-           from deleted in NativeFiles.OffUi(IO.lift(() => File.Delete(stage.Manifest)) | @catch(NativeFiles.Missing, static _ => IO.pure(unit)))
+           from deleted in (IO.lift(() => File.Delete(stage.Manifest)) | @catch(NativeFiles.Missing, static _ => IO.pure(unit))).OffUi
            from forgotten in Forgotten(stage)
            from flushed in files.Address.Durability.Flush(stage.Manifest.Folder)
            select unit;
@@ -281,18 +274,18 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
     private IO<Unit> Forgotten(StageFiles stage)
         => files.Address.Owner switch {
             FolderOwner.Store => unitIO,
-            FolderOwner.Caller => NativeFiles.OffUi(IO.lift(() => File.Delete(stage.Complete)) | @catch(NativeFiles.Missing, static _ => IO.pure(unit))),
+            FolderOwner.Caller => (IO.lift(() => File.Delete(stage.Complete)) | @catch(NativeFiles.Missing, static _ => IO.pure(unit))).OffUi,
         };
 
     protected override IO<Seq<Guid>> DiscoverStale(string prefix, Option<Instant> cutoff)
         => from folder in IO.lift(files.Address.Staged<FolderPath>(prefix))
            from confined in IO.lift(() => files.Address.Confined(folder))
-           from candidates in NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder))
+           from candidates in NativeFiles.Answered(folder, IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder))
                    .Choose(static entry => !string.Equals(Path.GetExtension(entry), FolderAddress.Complete, StringComparison.Ordinal)
                        && Guid.TryParseExact(Path.GetFileNameWithoutExtension(entry), "N", out Guid id) ? Some(id) : None)
                    .Distinct()
                    .Strict())
-               | @catch(NativeFiles.Missing, static _ => IO.pure(Seq<Guid>()))))
+               | @catch(NativeFiles.Missing, static _ => IO.pure(Seq<Guid>()))).OffUi
            select candidates;
 
     protected override IO<Seq<StagedSet>> Recovering(Guid stageId, string prefix, Option<Instant> cutoff, IO<Seq<StagedSet>> body)

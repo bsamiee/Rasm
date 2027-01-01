@@ -62,7 +62,7 @@ public sealed class InvalidatedValueRule() : CompilationStartAnalyzer(Descriptor
 
         return new(projections, (operation, analysis)
             => operation is IInvocationOperation { Instance: { } camera } projection
-                && DiscardsLocation(projection, camera, host.Flow(projection, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                && DiscardsLocation(projection, camera, host.Flow(analysis))
                 ? [Diagnostic.Create(Descriptors.LocationBeforeTwoPoint, projection.Syntax.GetLocation(), camera.Syntax)]
                 : []);
     }
@@ -88,7 +88,7 @@ public sealed class InvalidatedValueRule() : CompilationStartAnalyzer(Descriptor
 
         return new(writes, (operation, analysis)
             => operation is IInvocationOperation { Instance: { } handle } write
-            && host.Flow(write, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+            && host.Flow(analysis) is var flow
             && Slot(handle, flow) is (var array, var owner, var index)
             && flow.Copies(array).All(copy => ExplicitParent(copy) switch {
                 IArrayElementReferenceOperation access when access.ArrayReference == copy => !IsWrite(access),
@@ -167,7 +167,7 @@ public sealed class InvalidatedValueRule() : CompilationStartAnalyzer(Descriptor
         return new([.. renumbering.Keys], (index, analysis)
             => (index is IPropertyReferenceOperation || (index is IInvocationOperation call && !IsResultDiscarded(call)))
                 && TargetSymbol(index) is { } member && renumbering.TryGetValue(member, out (ImmutableHashSet<ISymbol> Always, ImmutableHashSet<ISymbol> Optional) edits)
-                && host.Flow(index, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis) is var flow
                 && IndexedCollection(index, flow) is { } collection && CollectionOwner(collection, flow) is { } owner && flow.Identity(owner) is { IsEmpty: false } identity
                 ? Reuse(index, collection, identity, flow, edits)
                 : []);

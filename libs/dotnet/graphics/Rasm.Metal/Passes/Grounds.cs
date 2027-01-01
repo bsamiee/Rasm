@@ -20,9 +20,10 @@ internal static class Grounds {
 
     private static effect_ground_weather_scene Settled(GroundWeatherView weather) {
         GroundWeather stated = weather.Settings;
+        shading_camera_view view = Atmospheres.Upright(weather.Camera);
         return new() {
-            time = weather.Time, surroundings = Atmospheres.Around(weather.Surroundings.Map(static around => around.Environment)), storm = stated.Storm.Parameters(), ground = stated.Ground.Parameters(working: Gamut.StandardRgb),
-            view = Atmospheres.Upright(weather.Camera), whole = Atmospheres.Whole(weather.Camera, weather.Window), level = (float)stated.Level.Meters, steps = (uint)stated.Steps,
+            time = weather.Time, surroundings = Atmospheres.Around(weather.Surroundings), storm = stated.Storm.Parameters(), ground = stated.Ground.Parameters(working: Gamut.StandardRgb),
+            view = view, whole = weather.Window.Whole(view), level = (float)stated.Level.Meters, steps = (uint)stated.Steps,
             light = Lit(stated.Sun, stated.Sky), shelter = weather.Shelter.Map(static above => Atmospheres.Upright(above.Camera)).IfNone(default(shading_camera_view)),
         };
     }
@@ -30,6 +31,6 @@ internal static class Grounds {
     internal static effect_ground_light Lit(Option<EffectLamp.Distant> sun, Vector3 sky)
         => new() {
             direction = sun.Map(static held => Vector3.Normalize(Atmospheres.Upright(held.Direction))).IfNone(Vector3.UnitY),
-            sun = sun.Map(static held => held.Radiance * (float)double.Pow(double.Sin((double)held.Radius.Radians), 2d)).IfNone(Vector3.Zero), sky = sky,
+            sun = sun.Map(static held => held.OnWhite).IfNone(Vector3.Zero), sky = sky,
         };
 }

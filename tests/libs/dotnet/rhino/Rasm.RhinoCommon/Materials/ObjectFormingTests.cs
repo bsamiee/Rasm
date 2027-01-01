@@ -19,10 +19,9 @@ namespace Rasm.RhinoCommon.Tests.Materials;
 public sealed class ObjectFormingTests(Fixtures fixtures) {
     [Fact]
     public async Task AWallThatShowsTheSharedMapsAgainLeavesNoMaterialBehindUntilUndoReturnsIt() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         ObjectForming forming = new(new SurfaceMeasurement(UnitsNet.Length.FromCentimeters(5), new SurfaceMeasures(MaterialProperty.Visibility)));
 
-        (Guid shared, Guid own, (int Released, int Kept) released, int left, Seq<Seq<Guid>> worn) = await RhinoHost.RunAsync(RhinoHost.Native(
+        (Guid shared, Guid own, (int Released, int Kept) released, int left, Seq<Seq<Guid>> worn) = await RhinoHost.InDocumentAsync(fixtures, doc =>
             from plugIn in IO.lift(static () => Session.PlugIn)
             from registered in Registration.Register(plugIn, DesignMaterial.Registered(TimeProvider.System, Some<DesignForming>(new MetalDesignForming(TimeProvider.System))))
             from walls in IO.lift(() => {
@@ -38,7 +37,7 @@ public sealed class ObjectFormingTests(Fixtures fixtures) {
             from after in Worn(doc, walls)
             from undone in Calls.Accepted(doc.Undo)
             from back in Worn(doc, walls)
-            select (assigned.Id, Assert.Single(formed).Id, release, remaining, Seq(after, back))));
+            select (assigned.Id, Assert.Single(formed).Id, release, remaining, Seq(after, back)), Host.RhinoProcess.Native);
 
         Assert.Equal(((1, 0), 0), (released, left));
         Assert.Equal<Seq<Guid>>([[shared, shared], [own, shared]], worn);

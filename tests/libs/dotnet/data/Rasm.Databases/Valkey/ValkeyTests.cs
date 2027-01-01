@@ -104,24 +104,22 @@ public sealed class ValkeyTests(DurableValkey durable, EvictingValkey evicting) 
 
     [Fact]
     public async Task AKeyAfterTheCursorInUtf8OrderIsListedEvenWhenItsUtf16FormSortsFirst() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await Durable().Open(s_now).RunAsync(token);
+        await using Store store = await Durable().Open(s_now).RunTestAsync();
         string space = $"runes:{{{Guid.NewGuid():N}}}";
-        _ = await store.Run(KeyValue.Set(space, "\uE000", 1, s_number)).RunAsync(token);
-        _ = await store.Run(KeyValue.Set(space, "\U00010000", 2, s_number)).RunAsync(token);
-        Seq<string> page = await store.Run(KeyValue.Scan(space, new Page(After: "\uE000", Limit: 1))).RunAsync(token);
+        _ = await store.Run(KeyValue.Set(space, "\uE000", 1, s_number)).RunTestAsync();
+        _ = await store.Run(KeyValue.Set(space, "\U00010000", 2, s_number)).RunTestAsync();
+        Seq<string> page = await store.Run(KeyValue.Scan(space, new Page(After: "\uE000", Limit: 1))).RunTestAsync();
         Assert.Equal(["\U00010000"], page.AsEnumerable(), StringComparer.Ordinal);
     }
 
     [Fact(Timeout = 30_000)]
     public async Task OnlySuccessfulBatchedWritesPublishAndNoOtherKeyPrefixLeaksThroughTheSubscription() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         ValkeyAddress address = Durable();
-        await using Store reader = await address.Open(s_now).RunAsync(token);
-        await using Store writer = await address.Open(s_now).RunAsync(token);
-        await using Store neighbor = await Durable().Open(s_now).RunAsync(token);
-        _ = await writer.Run(KeyValue.Set("orders", "taken", 1, s_number)).RunAsync(token);
-        Source<ChangeNotice> watch = await reader.Run(ChangeNotice.Watch("orders")).RunAsync(token);
+        await using Store reader = await address.Open(s_now).RunTestAsync();
+        await using Store writer = await address.Open(s_now).RunTestAsync();
+        await using Store neighbor = await Durable().Open(s_now).RunTestAsync();
+        _ = await writer.Run(KeyValue.Set("orders", "taken", 1, s_number)).RunTestAsync();
+        Source<ChangeNotice> watch = await reader.Run(ChangeNotice.Watch("orders")).RunTestAsync();
         IO<Unit> publish = IO.liftAsync(async env => {
             _ = await neighbor.Run(KeyValue.Set("orders", "unrelated", 2, s_number)).RunAsync(env.Token);
             await Expect.FailReasonAsync(writer.Run(KeyValue.Set("orders", "taken", 3, s_number, new Precondition.Absent()).In(new Scope.Batch())), StorageReason.Taken);
@@ -134,9 +132,9 @@ public sealed class ValkeyTests(DurableValkey durable, EvictingValkey evicting) 
             ChangeKind.Invalidated => publish.Map(_ => Reduced.Continue(seen)),
             ChangeKind.Channel => Reduced.DoneIO(seen),
             _ => Reduced.ContinueIO(seen.Add(notice.Key)),
-        }).RunAsync(token);
+        }).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(Seq("accepted"), keys);
-        Assert.Equal(Some(0L), await writer.Run(ChangeNotice.Publish("orders", "after")).RunAsync(token));
+        Assert.Equal(Some(0L), await writer.Run(ChangeNotice.Publish("orders", "after")).RunTestAsync());
     }
 
     // --- [CACHE]
@@ -173,33 +171,31 @@ public sealed class ValkeyTests(DurableValkey durable, EvictingValkey evicting) 
 
     [Fact]
     public async Task CachePrefixesThatDifferOnlyWhereARegionBeginsKeepSeparateValues() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         ValkeyAddress isolated = Evicting();
         ValkeyAddress shorter = isolated with { KeyPrefix = $"{isolated.KeyPrefix}a" };
         ValkeyAddress longer = shorter with { KeyPrefix = $"{shorter.KeyPrefix}b" };
-        await using Store first = await shorter.Open(s_now).RunAsync(token);
-        await using Store second = await longer.Open(s_now).RunAsync(token);
-        Assert.Equal(1, await first.Run(Cache.Entry("bc", "x", s_number).GetOrAdd(static () => IO.pure(1))).RunAsync(token));
-        Assert.Equal(2, await second.Run(Cache.Entry("c", "x", s_number).GetOrAdd(static () => IO.pure(2))).RunAsync(token));
+        await using Store first = await shorter.Open(s_now).RunTestAsync();
+        await using Store second = await longer.Open(s_now).RunTestAsync();
+        Assert.Equal(1, await first.Run(Cache.Entry("bc", "x", s_number).GetOrAdd(static () => IO.pure(1))).RunTestAsync());
+        Assert.Equal(2, await second.Run(Cache.Entry("c", "x", s_number).GetOrAdd(static () => IO.pure(2))).RunTestAsync());
     }
 
     [Fact]
     public async Task EvictingADefaultTagCannotResurrectAValueOrInvalidateAnotherPrefix() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         ValkeyAddress address = Evicting() with { Mode = new ValkeyMode.Cache(new CacheEntryPolicy(Tags: ["default"])) };
         ValkeyAddress other = address with { KeyPrefix = Evicting().KeyPrefix };
         Atom<int> loads = Atom(0);
         Operation<int> read = Cache.Entry("part:one", "cost", s_number).GetOrAdd(() => loads.SwapIO(static n => n + 1), new CacheEntryPolicy(Tags: ["manual"]));
-        await using (Store first = await address.Open(s_now).RunAsync(token))
-        await using (Store neighbor = await other.Open(s_now).RunAsync(token)) {
-            _ = await first.Run(read).RunAsync(token);
-            _ = await neighbor.Run(read).RunAsync(token);
-            _ = await first.Run(Cache.EvictTags("part:one", "default")).RunAsync(token);
+        await using (Store first = await address.Open(s_now).RunTestAsync())
+        await using (Store neighbor = await other.Open(s_now).RunTestAsync()) {
+            _ = await first.Run(read).RunTestAsync();
+            _ = await neighbor.Run(read).RunTestAsync();
+            _ = await first.Run(Cache.EvictTags("part:one", "default")).RunTestAsync();
         }
 
-        await using Store reopened = await address.Open(s_now).RunAsync(token);
-        await using Store untouched = await other.Open(s_now).RunAsync(token);
-        Assert.Equal(2, await untouched.Run(read).RunAsync(token));
-        Assert.Equal(3, await reopened.Run(read).RunAsync(token));
+        await using Store reopened = await address.Open(s_now).RunTestAsync();
+        await using Store untouched = await other.Open(s_now).RunTestAsync();
+        Assert.Equal(2, await untouched.Run(read).RunTestAsync());
+        Assert.Equal(3, await reopened.Run(read).RunTestAsync());
     }
 }

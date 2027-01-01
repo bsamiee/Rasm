@@ -20,6 +20,7 @@ using Rasm.Skia.Motion;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using SuperLinq;
 
 namespace Arches.Viewport.Drawing;
 
@@ -111,7 +112,7 @@ internal static class ArchPreview {
     internal static Widget Preview(Arch arch, bool settled = false) => Preview(arch, s_live, s_beds, s_rear, Relief, settled);
 
     internal static Widget Preview(Arch arch, WidgetStyle contour, WidgetStyle seams, WidgetStyle rear, WireframePreview? relief = null, bool settled = false)
-        => Optional(relief).Filter(_ => arch.Ring.IsSome).Map(style => Shaded(arch, style, settled)).IfNone(Widget.Empty)
+        => Optional(relief).Map(style => Shaded(arch, style, settled)).IfNone(Widget.Empty)
             + new Widget(ArchGeometry.Shown(arch).Bind(row => OutlineStones(row.Stones, seams, rear)
                 .Add(Linework(contour, GuideDrawing.Path(row.Bay.Contour, row.Bay.Ring.IsSome)))).Strict());
 
@@ -121,7 +122,7 @@ internal static class ArchPreview {
     private static WidgetPart Linework(WidgetStyle style, params Seq<Primitive> paths) => new(paths) { Role = WidgetRole.Line, Style = style };
 
     private static Widget Shaded(Arch arch, WireframePreview style, bool settled)
-        => Monoid.combine((arch.Row.SharesSpringers && arch.RingsMeet ? Seq(arch) : arch.Stood)
+        => Monoid.combine((arch.Row.SharesSpringers && arch.RingsMeet && arch.StoneBay.IsSome ? Seq(arch) : arch.Stood.Filter(static bay => bay.Ring.IsSome))
             .Map(placed => ReliefFor(placed, style, settled).In(new PartFrame.Model(placed.Span.Frame))));
 
     private static Widget ReliefFor(Arch arch, WireframePreview style, bool settled) {
@@ -188,7 +189,7 @@ internal static class ArchPreview {
     private static Widget ProfileTrace(Arch before, Arch after, Scalar share, WidgetStyle style) {
         Seq<(System.Numerics.Complex From, System.Numerics.Complex To)> profiles = s_correspondence.GetOrAdd((before.Shape, after.Shape), static shapes => {
             (ProfileLine from, ProfileLine to) = (shapes.From.Profile.Line, shapes.To.Profile.Line);
-            return ProfileLine.Sampling(0d, 2d, from, to).Map(station => (from.At(station), to.At(station))).Strict();
+            return ProfileLine.Sampling(0d, 2d, ArchStone.Drawn, from, to).Map(station => (from.At(station), to.At(station))).Strict();
         });
         Scalar trace = 4d * share * (1d - share);
         return GuideDrawing.Trace(Primitive.Path.Between(profiles.Map(pair => (before.At(pair.From), after.At(pair.To))), share),
@@ -288,7 +289,7 @@ internal static class ArchPreview {
         static Point3d Bearing(Arch arch, bool right)
             => arch.Section.Map(section => arch.Facing.PointAt(section.Outer(right ? 2d : 0d).Real * arch.Length, -arch.Springing))
                 .IfNone(() => right ? arch.Span.End : arch.Span.Start);
-        return moved.Stood.Bind(bay => neighbors.Choose(other => {
+        return toSeq(moved.Stood.Bind(bay => neighbors.Choose(other => {
             Plane frame = bay.Span.Frame;
             Plane nearby = other.Span.Frame;
             Vector3d delta = nearby.Origin - frame.Origin;
@@ -296,7 +297,7 @@ internal static class ArchPreview {
             return double.Abs(alignment) < parallel || double.Abs(nearby.YAxis * frame.YAxis) < parallel
                 || double.Abs(delta * frame.YAxis) > tolerances.Absolute || double.Abs(delta * frame.ZAxis) > tolerances.Absolute
                 ? None : Gap(bay, other, frame, delta * frame.XAxis >= 0d, alignment > 0d);
-        })).Map(Some).DefaultIfEmpty(None).MinBy(static pair => pair.Map(static gap => gap.Distance).IfNone(double.PositiveInfinity)).Map(pair => {
+        })).MinByWithTies(static gap => gap.Distance)).Head.Map(pair => {
             bool overlap = pair.Distance < -tolerances.Absolute;
             WidgetStyle style = overlap ? s_ink with { Stroke = Some<WidgetPaint>(GuideDrawing.Fault) } : s_ink;
             Readout apart = Readout.Length(double.Abs(pair.Distance));

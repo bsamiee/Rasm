@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Documents.Lifetimes;
@@ -32,17 +31,15 @@ file sealed class ConduitState(CompilationStart host, INamedTypeSymbol conduit, 
     private IEnumerable<DrawFact> Facts(IMethodSymbol method, IOperation body, bool before, OperationBlockAnalysisContext block) {
         DataFlow? flow = null;
         DataFlow Paths() => flow ??= host.Flow(body, block.GetControlFlowGraph(body), block.CancellationToken);
-        IEnumerable<IInvocationOperation> calls = body.Descendants(InSameFunction)
-            .OfType<IInvocationOperation>().Where(call => (before ? pairs.Close(call.TargetMethod) is not null : pairs.Closings.Contains(call.TargetMethod))
-                && pairs.IsDrawCall(call, method, Paths(), before ? pairs.BeforeDraw : pairs.AfterDraw));
+        IEnumerable<IInvocationOperation> calls = body.Descendants(InSameFunction).OfType<IInvocationOperation>();
         return before
             ? from call in calls
               let close = pairs.Close(call.TargetMethod)
-              where close is not null && pairs.Leaks(Paths(), call, close)
-              select (DrawFact)new DrawFact.Push(close, ClosingPairs.Finding(call, call.TargetMethod, close))
-            : from pops in calls.GroupBy(static call => OriginalDeclaration(call.TargetMethod), DeclarationComparer.s_shared)
-              let sites = pops.Select(static pop => pop.Syntax).ToImmutableHashSet()
-              select (DrawFact)new DrawFact.Pop(pops.Key, MinimumPops(Paths(), Root(body), sites));
+              where close is not null && pairs.IsDrawCall(call, method, Paths()) && pairs.Leaks(Paths(), call, close)
+              select (DrawFact)new DrawFact.Push(close, ClosingPairs.Finding(call.Syntax, call.TargetMethod, close))
+            : from pops in calls.Where(call => pairs.Closings.Contains(call.TargetMethod) && pairs.IsDrawCall(call, method, Paths()))
+                  .GroupBy(static call => OriginalDeclaration(call.TargetMethod), static call => call.Syntax, DeclarationComparer.s_shared)
+              select (DrawFact)new DrawFact.Pop(pops.Key, MinimumPops(Paths(), Root(body), [.. pops]));
     }
 
     private static int MinimumPops(DataFlow flow, IOperation exit, ImmutableHashSet<SyntaxNode> pops)
@@ -70,38 +67,31 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
                     && OverridesOrImplements(method, member => IsSame(member, pairs.EndEncoding)) && IsEncoder(ended))
                 || IsPassedOn(step, read => Variable(read) is not null && IsEncoder(read));
 
-            bool ProvesNull(IOperation condition, bool outcome)
-                => SkipConversions(condition) switch {
-                    IIsNullOperation { Operand: var tested } => outcome && IsEncoder(tested),
-                    IPatternOperation pattern => RhinoCommonSymbols.NullPatternPolarity(pattern) == outcome && MatchedValue(pattern) is { } tested && IsEncoder(tested),
-                    var test => DataFlow.Compared(test, sdk.Equalities) is (var left, var right, var equal) && outcome == equal
-                        && ((IsNullConstant(left) && IsEncoder(right)) || (IsNullConstant(right) && IsEncoder(left))),
-                };
-
-            return !IsPassedOn(encoder, static _ => true) && flow.Escapes(encoder, IsEnded, rejected: ProvesNull);
+            return !IsPassedOn(encoder, static _ => true) && flow.Escapes(encoder, IsEnded,
+                rejected: (condition, outcome) => sdk.NullTest(condition) is (var tested, var whenNull) && whenNull == outcome && IsEncoder(tested));
         }
 
         return [
             new AnalyzerAction.MemberReference([.. pairs.ClosingMembers.Keys], (operation, analysis)
-                => (operation is IInvocationOperation || (operation is IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } && write.Target == operation))
-                    && TargetSymbol(operation) is { } member && pairs.Close(member) is { } close
-                    && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && pairs.OpenedState(operation, analysis.ContainingSymbol, flow) is { } open && !pairs.IsClosedByCallee(flow, operation, close, effects, analysis.CancellationToken)
-                    && ((IsOneOf(member, sdk.UndoRecords) && open is IInvocationOperation call && IsResultDiscarded(call)) || pairs.Leaks(flow, open, close))
-                    ? [ClosingPairs.Finding(open, member, close)]
+                => (operation is IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } && write.Target == operation ? write : operation)
+                    is (IInvocationOperation or ISimpleAssignmentOperation) and var open
+                    && TargetSymbol(operation) is { } member && pairs.Close(member) is { } close && host.Flow(analysis) is var flow
+                    && pairs.OpensState(open, analysis.ContainingSymbol, flow)
+                    && !pairs.IsClosedByCallee(flow, operation, close, effects, analysis.CancellationToken) && pairs.Leaks(flow, open, close)
+                    ? [ClosingPairs.Finding(open.Syntax, member, close)]
                     : []),
             .. sdk.Conduit is { } conduit
                 ? [new AnalyzerAction.NamedType(type => InheritsFrom(type, conduit) ? new ConduitState(host, type, pairs) : null)]
                 : Array.Empty<AnalyzerAction>(),
             new AnalyzerAction.Operation(pairs.ClosingMembers.IsEmpty || effects.EffectLifts.IsEmpty ? [] : [OperationKind.Binary, OperationKind.Invocation], (operation, analysis)
                 => effects.Sequence(operation) is (var earlier, var later)
-                    ? new EffectSteps(effects, pairs, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                    ? new EffectSteps(effects, pairs, host.Flow(analysis))
                         .UnprotectedPairs(earlier, later, FirstAncestor<IInvocationOperation>(operation, call => IsOneOf(call.TargetMethod, effects.UninterruptibleScopes)) is not null)
                     : []),
             new AnalyzerAction.MemberReference(pairs.Encoders, (operation, analysis)
                 => operation is IInvocationOperation or IPropertyReferenceOperation && TargetSymbol(operation) is { } member && pairs.EndEncoding is { } end
-                    && IsUnended(operation, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
-                    ? [ClosingPairs.Finding(operation, member, end)]
+                    && IsUnended(operation, host.Flow(analysis))
+                    ? [ClosingPairs.Finding(operation.Syntax, member, end)]
                     : []),
         ];
     }

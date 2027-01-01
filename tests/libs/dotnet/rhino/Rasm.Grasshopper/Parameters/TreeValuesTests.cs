@@ -40,6 +40,47 @@ public sealed class TreeValuesTests {
     }
 
     [Fact]
+    public Task CancellationAtASparseSiteStopsMappingBeforeTheNextPieceAndAllowsARetry()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            Paths paths = Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(5, 7), 1);
+            Tree<int> source = Garden.TreeFromArrays(paths, [[], [2, 0, 3, 5], [7]], nulls: [[], [false, true, false, false], [false]]);
+            Site interrupted = new(paths[1], 2);
+            Atom<Seq<Site>> visited = Atom(Seq<Site>());
+            Fin<Tree<int>> cancelled = source.MapPears((site, pear) => {
+                _ = visited.Swap(items => items.Add(site));
+                _ = when(site.Equals(interrupted), IO.lift(stop.Cancel)).As().Run();
+                return Fin.Succ(pear);
+            }, stop.Token);
+            Assert.True(cancelled.RequireFailure().Is(Errors.Cancelled));
+            Assert.Equal([new Site(paths[1], 0), interrupted], visited.Value);
+            Tree<int> retry = source.MapItems(static value => Fin.Succ(value * 2), TestContext.Current.CancellationToken).ThrowIfFail();
+            Assert.Equal(paths, retry.Paths);
+            Assert.Equal([0, 4, 1], retry.AllTwigs.Select(static twig => twig.LeafCount));
+            Assert.True(retry.Twigs[1].NullAt(1));
+            Assert.Equal([4, 6, 10, 14], retry.NonNullItems);
+        }));
+
+    [Fact]
+    public Task InsertingPiecesOutOfOrderSortsTheirPathsAndKeepsHolesAndMarksAtTheirSites()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Paths paths = Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(2, 5), 1);
+            MetaData mark = new(("Piece", 17));
+            Tree<int> source = Garden.TreeFromList(paths[1], [7, 11], [mark, MetaData.Empty]);
+            Site first = new(paths[0], 1);
+            Site last = new(paths[2], 2);
+            Site cleared = new(paths[1], 1);
+            Assert.Equal(first, Expect.FailedReason(source.EditSites([(cleared, null), (first, Garden.Pear(5))]), RhinoReason.Missing).Subject);
+            Tree<int> revised = source.UpsertSites([(last, Garden.Pear(13)), (cleared, null), (first, Garden.Pear(5))]).ThrowIfFail();
+            Assert.Equal(paths, revised.Paths);
+            Assert.Equal([2, 2, 3], revised.AllTwigs.Select(static twig => twig.LeafCount));
+            Assert.Equal([true, false, false, true, true, true, false], revised.AllTwigs.SelectMany(static twig => twig.Pears.Select(static pear => pear is null)));
+            Assert.Equal([5, 7, 13], revised.NonNullItems);
+            Assert.Equal(mark, revised.Twigs[1].MetaAt(0));
+            Assert.Equal([7, 11], source.AllItems);
+        }));
+
+    [Fact]
     public Task SelectingASiteUsesItsPathAndOriginalIndexAcrossNulls()
         => RhinoHost.RunAsync(
             from source in IO.lift(static () => Garden.TreeFromArrays(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(5), 0),

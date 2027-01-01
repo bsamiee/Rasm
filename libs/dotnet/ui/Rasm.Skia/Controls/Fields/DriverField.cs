@@ -22,13 +22,14 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
     public Option<Bound<Selection>> Chosen { get; init; }
 
     public override View Build(BuildContext context) {
+        QuantityFormat format = Value.Formatted(context.Format);
         Option<Following<T>> following = Value.Value.Bind(static held => held.Following);
         Seq<Driver> offered = Value.Domain.Drivers;
         Seq<Driver> drivers = offered + following.Map(static held => held.Driver).Filter(key => !offered.Exists(driver => driver.Key == key))
             .Map(static key => new Driver(key, key is Key.Named { Name: var name } ? name : key.Identifier)).ToSeq();
-        View body = (from held in following from driver in drivers.Find(driver => driver.Key == held.Driver) select Answering(held, driver, Value.Formatted(context.Format)))
+        View body = (from held in following from driver in drivers.Find(driver => driver.Key == held.Driver) select Answering(held, driver, format))
             .IfNone(() => Editor(Value.Number));
-        return new Flex(PhysicalAxis.Horizontal, Seq(body.Stretched(PhysicalAxis.Horizontal)) + (Value.Settable && !drivers.IsEmpty ? Seq<View>(Source(drivers, context)) : [])) {
+        return new Flex(PhysicalAxis.Horizontal, Seq(body.Stretched(PhysicalAxis.Horizontal)) + (Value.Settable && !drivers.IsEmpty ? Seq<View>(Source(drivers, format)) : [])) {
             Gap = Gap.Row,
             Align = UnitPoint.Leading,
             Width = Sizing.Fill,
@@ -36,14 +37,14 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
         }.Showing(Value);
     }
 
-    private ChoiceField<Option<Key>> Source(Seq<Driver> drivers, BuildContext context) {
+    private ChoiceField<Option<Key>> Source(Seq<Driver> drivers, QuantityFormat format) {
         Domain<T> domain = Value.Domain.Inner;
         Bound<Option<Key>> source = Value.Focused(static held => Some(held.Following.Map(static following => following.Driver)), (held, chosen) => chosen.Match(
             Some: key => drivers.Find(driver => driver.Key == key).Map(driver => held.Follow(driver, domain)).IfNone(() => held.Follow(key)),
             None: () => held.Hold())) with {
             Key = new Key.Named(nameof(Driver)).Under(Value.Key),
         };
-        string number = Readout.Words.Write(context.Format.Culture, "Driver.Number");
+        string number = Readout.Words.Write(format.Culture, "Driver.Number");
         return new(source) {
             Kind = ControlKind.Menu,
             Offered = Option<Key>.None.Cons(drivers.Map(static driver => Some(driver.Key))),
@@ -89,7 +90,7 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
                 .Speaking(key => held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), new Domain<T>.Any().Written(format, knot.Value)])));
             return (drag with {
                 Face = (key, at) => Value.Stopped(key, drag.Face(key, at), static (response, stop) => response.Knots.At(stop).Map(static knot => knot.Value),
-                    static (response, stop, value) => response with { Knots = response.Knots.Map((knot, index) => Grips.Keyed(index) == stop ? knot with { Value = value } : knot) }, Editor),
+                    static (response, stop, value) => response with { Knots = response.Knots.Map((knot, index) => index == stop ? knot with { Value = value } : knot) }, Editor),
             }).Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(held, along));
         }).IfNone(Bound.Blank);
         Seq<ResponseBlend> blends = ResponseBlend.Of<T>();

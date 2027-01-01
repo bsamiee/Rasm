@@ -16,7 +16,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon;
-using Rhino;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -26,13 +25,12 @@ namespace Darkroom.Tests;
 public sealed class GradingTests(Fixtures fixtures) {
     [Fact]
     public async Task DraggingAPrintFilmBelowImageFormationIsRefusedWithoutMovingTheHiddenBase() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Effect light = EffectSamples.Entry(SceneExposure.Default);
         Effect masked = light with { Id = Guid.NewGuid(), Where = Coverage.Highlights };
         Effect extra = light with { Id = Guid.NewGuid(), Where = Coverage.Shadows };
         Effect formation = EffectSamples.Entry(ImageFormation.Default);
         Effect print = EffectSamples.Entry(Posterize.Default);
-        Workspace room = Studio.Room(doc) with { Stack = EffectChain.Validated([masked, light, extra, formation, print]).ThrowIfFail() };
+        Workspace room = (await Studio.RoomAsync(fixtures)) with { Stack = EffectChain.Validated([masked, light, extra, formation, print]).ThrowIfFail() };
         Snapshot<Workspace> snapshot = await RhinoHost.RunAsync(use(StateSource.Held(room).Open(new(CultureInfo.InvariantCulture)))
             .Bind(static store => store.Now).Bracket());
         Property<Workspace, Seq<Effect>> films = EffectRows.List(snapshot).Member;
@@ -44,12 +42,11 @@ public sealed class GradingTests(Fixtures fixtures) {
 
     [Fact]
     public async Task CancellingTheFirstWarmthDragRemovesTheNewBaseAndLeavesTheLocalCorrectionAlone() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Effect local = EffectSamples.Entry(WhiteBalance.Default) with { Where = Coverage.Shadows };
         EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local)).ThrowIfFail();
-        Workspace room = Studio.Room(doc) with { Stack = stack, View = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Light()) } };
+        Workspace room = (await Studio.RoomAsync(fixtures)) with { Stack = stack, View = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Light()) } };
 
-        (EffectChain dragged, EffectChain released) = await RhinoHost.RunAsync((
+        (EffectChain dragged, EffectChain released) = await RhinoHost.RunOnMainThreadAsync(
             from store in use(StateSource.Held(room).Open(new(CultureInfo.InvariantCulture)))
             from before in store.Now
             let hand = BaseAdjustments.Warmth.In(before)
@@ -58,7 +55,7 @@ public sealed class GradingTests(Fixtures fixtures) {
             from preview in store.Now
             from escaped in hand.Write(EditPhase.Cancel, new(3200d))
             from after in store.Now
-            select (Assert.Single(preview.Targets).Stack, Assert.Single(after.Targets).Stack)).Bracket().OnMainThread);
+            select (Assert.Single(preview.Targets).Stack, Assert.Single(after.Targets).Stack));
 
         Assert.Contains(local, dragged.Effects);
         Assert.Equal(3200d, Assert.Single(dragged.Effects.OfType<Effect<WhiteBalance>>(), static effect => effect.Where == Coverage.Whole).State.White.Cct);
@@ -69,22 +66,20 @@ public sealed class GradingTests(Fixtures fixtures) {
     [InlineData(0f, true)]
     [InlineData(0.23f, false)]
     public async Task GlowChangesTheMixAndRevivesOnlyAZeroStrength(float share, bool revived) {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Effect<GlareScene> whole = EffectSamples.Entry(GlareScene.Bloom with { Causes = [new GlareCause { Kind = new GlareHalo { Share = new Vector3(share) } }] }) with { Mix = 0f };
         Effect<GlareScene> local = whole with { Id = Guid.NewGuid(), Where = Coverage.Shadows, Mix = 0.8f };
         EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local), new EffectEdit.Insert(whole)).ThrowIfFail();
 
-        Workspace changed = BaseAdjustments.Glow.Written(Studio.Room(doc) with { Stack = stack }, Fraction.Half).ThrowIfFail();
+        Workspace changed = BaseAdjustments.Glow.Written((await Studio.RoomAsync(fixtures)) with { Stack = stack }, Fraction.Half).ThrowIfFail();
 
         Assert.Equal(Seq(local, whole with { Mix = 0.5f, State = revived ? GlareScene.Bloom : whole.State }), toSeq(changed.Stack.Effects.OfType<Effect<GlareScene>>()));
     }
 
     [Fact]
     public async Task EditingOneFilmByIdReplacesItInPlacePassesTheEditsRefusalAndRefusesAnIdTheStackLacks() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Effect first = EffectSamples.Entry(new SceneExposure(-1.5f));
         Effect second = EffectSamples.Entry(new SceneExposure(0.75f));
-        Workspace room = Studio.Room(doc) with { Stack = EffectChain.Validated([first, second]).ThrowIfFail() };
+        Workspace room = (await Studio.RoomAsync(fixtures)) with { Stack = EffectChain.Validated([first, second]).ThrowIfFail() };
 
         Workspace edited = room.Edited(second.Id, static effect => effect with { Mix = 0.25f }).ThrowIfFail();
 
@@ -130,10 +125,9 @@ public sealed class GradingTests(Fixtures fixtures) {
 
     [Fact]
     public async Task FinerHalvesTheSpacingOfTheFiveBandsWithoutEditingTheOtherExposure() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Effect<SceneExposure> other = EffectSamples.Entry(new SceneExposure(-2f));
         Effect<SceneExposure> picked = EffectSamples.Entry(new SceneExposure(0.125f));
-        Workspace room = Studio.Room(doc) with { Stack = EffectChain.Validated([other, picked]).ThrowIfFail() };
+        Workspace room = (await Studio.RoomAsync(fixtures)) with { Stack = EffectChain.Validated([other, picked]).ThrowIfFail() };
         Property<Effect, float> stops = Effect.Setting(static (SceneExposure state) => state.Stops);
         TestStrip strip = new(new StripSource.Strengths(picked.Id, stops.Key));
         TestStrip finer = strip.Zoom(Assert.IsType<Domain<float>.Measured>(stops.Domain(picked)).Scale, -1).ThrowIfFail();

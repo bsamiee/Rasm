@@ -3,11 +3,11 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stop_token>
-#include <vector>
 
 #include <ankerl/unordered_dense.h>
 
@@ -55,7 +55,7 @@ struct Enabler_slot final : CRhinoGripsEnabler {
 
     auto TurnOnGrips(CRhinoObject* object) const -> void override;
 
-    std::vector<Grip_owner> owners{};
+    std::list<Grip_owner> owners{};
     std::uint64_t next_token{};
     std::once_flag registration{};
     bool registered{};
@@ -75,9 +75,7 @@ struct Grips {
 
     auto allocate_token() noexcept -> std::uint64_t { return ++slot_.next_token; }
 
-    auto reserve_owner() -> void;
-
-    auto add(Grip_owner owner) -> void;
+    auto attach(const CRhinoObject& object, Grip_owner owner, Clock::time_point now) -> std::expected<std::shared_ptr<Host>, values::Rhino_error>;
 
     auto release(const Grip_owner& owner) noexcept -> void;
 

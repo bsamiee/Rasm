@@ -19,9 +19,8 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
 
         internal Seq<SKFontVariationPositionCoordinate> Position { get; }
         internal Seq<SKFontVariationAxis> Axes { get; }
-        internal Lazy<Font> Font { get; }
+        internal ThreadLocal<OpenTypeFont> Fonts { get; }
         internal Lazy<int> DarkPalette { get; }
-        internal Lazy<bool> HasColorBitmaps { get; }
 
         internal Instanced(SKTypeface typeface, Option<Instanced> origin) {
             (_ownsFace, Position, Axes) = (origin.IsNone, toSeq(typeface.VariationDesignPosition).Strict(), toSeq(typeface.VariationDesignParameters).Strict());
@@ -31,19 +30,20 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
                 face.MakeImmutable();
                 return face;
             }));
-            Font = new(() => {
-                Font font = new OpenTypeFont(_face.Value);
+            Fonts = new(() => {
+                OpenTypeFont font = new(_face.Value);
+                font.SetScale(font.Scale, font.Scale);
                 font.SetVariations([.. Position.Map(static at => new Variation { Tag = (uint)at.Axis, Value = at.Value })]);
                 return font;
-            });
+            }, trackAllValues: true);
             DarkPalette = new(() => Range(0, _face.Value.PaletteCount)
                 .Find(index => _face.Value.GetPaletteFlags(index).HasFlag(OpenTypeColorPaletteFlags.UsableWithDarkBackground)).IfNone(0));
-            HasColorBitmaps = new(() => _face.Value.HasColorPng);
         }
 
         public void Dispose() {
-            if (Font.IsValueCreated)
-                Font.Value.Dispose();
+            foreach (Font font in Fonts.Values)
+                font.Dispose();
+            Fonts.Dispose();
             if (_ownsFace && _face.IsValueCreated)
                 _face.Value.Dispose();
         }
@@ -53,7 +53,18 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
         protected override void Dispose(bool disposing) => base.Dispose(disposing: true);
     }
 
-    private sealed class OpenTypeFont(Face face) : Font(face) {
+    internal sealed class OpenTypeFont(Face face) : Font(face) {
+        private (float Size, SKFontMetrics Metrics) _measured;
+        internal int Scale { get; } = face.UnitsPerEm << 6;
+        internal bool HasColorBitmaps { get; } = face.HasColorPng;
+
+        internal SKFontMetrics Metrics(SKTypeface typeface, float size) {
+            if (_measured.Size.CompareTo(size) is 0)
+                return _measured.Metrics;
+            using SKFont font = TextRuns.FontAt(typeface, size);
+            return (_measured = (size, font.Metrics)).Metrics;
+        }
+
         protected override void Dispose(bool disposing) => base.Dispose(disposing: true);
     }
 
@@ -86,8 +97,7 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
 
     private readonly ConditionalWeakTable<SKTypeface, Instanced> _instances = [];
 
-    private readonly WeakValueDictionary<(Instanced Origin, Seq<SKFontVariationPositionCoordinate> Position, int Palette, HashMap<ushort, SKColor> Colors), SKTypeface> _clones =
-        [];
+    private readonly WeakValueDictionary<(Instanced, Seq<SKFontVariationPositionCoordinate>, int, HashMap<ushort, SKColor>), SKTypeface> _clones = [];
 
     private readonly WeakValueDictionary<(Seq<TextRun> Runs, TextStyle TextStyle, CultureInfo Culture, ParagraphStyle Style), Paragraph> _paragraphs = [];
     private readonly ThreadLocal<ShapeBuffer> _buffers = new(static () => new ShapeBuffer(), trackAllValues: true);
@@ -99,15 +109,13 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
     private readonly ConcurrentDictionary<string, Lazy<Language>> _languages = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
-    public SKFontManager Manager => manager ?? SKFontManager.Default;
+    public SKFontManager Manager { get; } = manager ?? SKFontManager.Default;
     internal HarfBuzzSharp.Buffer Buffer => _buffers.Value!;
 
     public TextLayout Layout(Seq<TextRun> runs, TextStyle textStyle, CultureInfo culture, ParagraphStyle? style = null, float width = float.PositiveInfinity) {
         using Scope scope = Borrow();
         (Seq<TextRun> Runs, TextStyle TextStyle, CultureInfo Culture, ParagraphStyle Style) written = (runs.Strict(), textStyle, culture, style ?? s_plain);
-        Paragraph paragraph = _paragraphs.TryGetValue(written, out Paragraph? kept) ? kept
-            : _paragraphs[written] = new Paragraph(this, written.Runs, written.TextStyle, written.Culture, written.Style);
-        return paragraph.At(width);
+        return (_paragraphs.TryGetValue(written, out Paragraph? kept) ? kept : _paragraphs[written] = new(this, written.Runs, textStyle, culture, written.Style)).At(width);
     }
 
     // --- [TYPEFACES]
@@ -115,7 +123,7 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
     public SKFont Font(TextStyle textStyle) {
         using Scope scope = Borrow();
         ResolvedStyle style = new(textStyle);
-        return TextRuns.FontAt(Instance(Typeface(style), style), style.FontSize);
+        return TextRuns.FontAt(Typeface(style), style.FontSize);
     }
 
     public Option<SKTypeface> Match(string? family, SKFontStyleWeight weight, SKFontStyleWidth width, SKFontStyleSlant slant) {
@@ -133,8 +141,8 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
     internal Language LanguageOf(CultureInfo culture) => _languages.GetOrAdd(culture.IetfLanguageTag, static tag => new Lazy<Language>(() => new Language(tag))).Value;
 
     internal SKTypeface Typeface(ResolvedStyle style)
-        => (Match(style.FontFamily, style.Weight, style.Width, style.Slant)
-            || Match(family: null, style.Weight, style.Width, style.Slant)).IfNone(static () => SKTypeface.Default);
+        => Instance((Match(style.FontFamily, style.Weight, style.Width, style.Slant)
+            || Match(family: null, style.Weight, style.Width, style.Slant)).IfNone(static () => SKTypeface.Default), style);
 
     internal Option<SKTypeface> Covering(ResolvedStyle style, string tag, int point)
         => _fallbacks.GetOrAdd((style.FontFamily, style.Weight, style.Width, style.Slant, tag, point), key => {
@@ -142,8 +150,7 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
             return Optional(Manager.MatchCharacter(key.Family, matched, [key.Tag], key.Point));
         });
 
-    internal Font HarfBuzzFont(SKTypeface typeface) => Held(typeface).Font.Value;
-    internal bool HasColorBitmaps(SKTypeface typeface) => Held(typeface).HasColorBitmaps.Value;
+    internal OpenTypeFont HarfBuzzFont(SKTypeface typeface) => Held(typeface).Fonts.Value!;
 
     internal SKTypeface Instance(SKTypeface based, ResolvedStyle style) {
         Instanced origin = Held(based);
@@ -206,6 +213,9 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
             _clones.Dispose();
             _fallbacks.Clear();
             _mapped.Clear();
+            foreach (Lazy<Language> language in _languages.Values)
+                if (language.IsValueCreated)
+                    language.Value.Dispose();
             _languages.Clear();
             _instances.Clear();
             _buffers.Dispose();

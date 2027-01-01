@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Events;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -28,7 +29,8 @@ public sealed record PositionState(string Name) : NamedState(Table, Name) {
             { IsEmpty: true } => IO.pure(DocumentHold.Empty),
             var held => from name in IO.lift(Aside)
                         from id in IO.lift(() => Conversions.Present(doc.NamedPositions.Save(name, held)).ToFin(Fault.Of(RhinoReason.Declined, name)))
-                        select new DocumentHold(Calls.Accepted(() => doc.NamedPositions.Restore(id)), when(IO.lift(() => doc.IsLive), Deleted(doc, id)).As()),
+                        select DocumentHold.Temporary(IO.lift(() => doc.IsLive && doc.NamedPositions.Id(name) == id),
+                            Calls.Accepted(() => doc.NamedPositions.Restore(id)), Deleted(doc, id)),
         };
 
     // --- [STATES]
@@ -81,7 +83,13 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
         Marks = HostEvent.Empty<uint>(),
         RecordsRename = true,
         Accepts = static name => !name.Contains("::", StringComparison.Ordinal),
-        Hold = static (doc, _) => SelectionSet.Read(doc).Map(held => new DocumentHold(held.Select(doc, SelectionChange.Replace))),
+        Hold = static (doc, _) =>
+            from held in SelectionSet.Read(doc)
+            from grips in Enabled(doc)
+            select new DocumentHold(Enabled(doc).Bind(current => (grips + current).Keys
+                .Where(id => grips.Find(id) != current.Find(id))
+                .Select(id => ObjectGrips.Show(doc, new ObjectTarget.Ids([id]), grips.Find(id).IfNone(static () => new GripSet.Off())).Map(unit))
+                .RunEvery()).Ensuring(held.Select(doc, SelectionChange.Replace))),
     };
 
     public Option<SelectionSet> Members { get; init; }
@@ -90,19 +98,19 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
     private static Seq<string> Names(RhinoDoc doc) => Conversions.Rows(doc.NamedSelections.Names);
     private Option<string> Listed(RhinoDoc doc) => Names(doc).Find(held => Table.Names.Equals(held, Name));
 
+    private static IO<HashMap<Guid, GripSet>> Enabled(RhinoDoc doc)
+        => new ObjectTarget.Where(ObjectTarget.All.InSpace(ActiveSpace.None), static owner => owner.GripsOn)
+            .In(doc).Map(static owners => toHashMap(owners.Map(static owner => (owner.Id, GripSet.Of(owner))))).OnMainThread;
+
     private IO<Seq<ObjRef>> Stored(RhinoDoc doc)
-        => Scopes.Acquired(IO.lift(() => Listed(doc).ToFin(Fault.Of(RhinoReason.Missing, Name)).Map(held => Conversions.Rows(doc.NamedSelections.Objects(held)))));
+        => Scopes.Acquired(IO.lift(() => Conversions.Rows(doc.NamedSelections.Objects(Name)) switch {
+            { IsEmpty: true } when Listed(doc).IsNone => Fin.Fail<Seq<ObjRef>>(Fault.Of(RhinoReason.Missing, Name)),
+            var rows => rows,
+        }));
 
     // --- [READS]
 
-    public IO<SelectionSet> Read(RhinoDoc doc)
-        => Stored(doc)
-            .Map(static references => references.Fold(SelectionSet.Empty, static (held, row) => row.Object() switch {
-                GripObject grip => held with { Grips = held.Grips + GripReference.Of(grip).Map(static found => (Grip: found, State: ObjectSelection.Persistent)).ToSeq() },
-                _ when row.GeometryComponentIndex is var part && !part.IsUnset() => held with { SubObjects = held.SubObjects.Add((row.ObjectId, part, ObjectSelection.Persistent)) },
-                _ => held with { Objects = held.Objects.Add((row.ObjectId, ObjectSelection.Persistent)) },
-            }))
-            .Bracket().OnMainThread;
+    public IO<SelectionSet> Read(RhinoDoc doc) => Table.Held(doc, Stored(doc).Bind(SelectionSet.Of).Bracket());
 
     public override IO<Seq<Guid>> ObjectIds(RhinoDoc doc)
         => Read(doc).Map(static held => (held.Objects.Map(static row => row.Id) + held.SubObjects.Map(static row => row.ObjectId)
@@ -110,21 +118,25 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
 
     // --- [STATES]
 
-    protected override IO<Unit> SaveCore(RhinoDoc doc)
-        => Wanted(doc).Bind(members => EditTransaction.Held(Kept(doc), Change.Map(
-            replace: members.Referenced(doc, rows => Calls.Accepted(() => doc.NamedSelections.Save(Name, rows))),
+    protected override IO<Unit> SaveCore(RhinoDoc doc) {
+        return Wanted(doc).Bind(members => EditTransaction.Held(Kept(doc), Change.Map(
+            replace: members.Referenced(doc, Save),
             include: members.Referenced(doc, rows => Calls.Accepted(() => doc.NamedSelections.Append(Name, rows))),
-            exclude: Stored(doc).Bind(stored => Calls.Accepted(() => doc.NamedSelections.Save(Name, Beyond(members, stored)))).Bracket(),
-            toggle: Read(doc).Bind(held => members.Referenced(doc, rows => Stored(doc).Bind(stored =>
-                Calls.Accepted(() => doc.NamedSelections.Save(Name, Beyond(members, stored) + Beyond(held, rows)))))))));
+            exclude: Stored(doc).Bind(stored => Save(Beyond(members, stored))).Bracket(),
+            toggle: Stored(doc).Bind(stored => SelectionSet.Of(stored).Bind(held =>
+                members.Referenced(doc, rows => Save(Beyond(members, stored) + Beyond(held, rows))))).Bracket())));
+
+        IO<Unit> Save(Seq<ObjRef> rows) => Calls.Accepted(() => doc.NamedSelections.Save(Name, rows));
+    }
 
     protected override IO<Unit> RestoreCore(RhinoDoc doc)
         => Change == SelectionChange.Replace
-            ? IO.lift(() => doc.NamedSelections.Select(Name) is 0 ? ignore(doc.Objects.UnselectAll()) : unit)
-            : Read(doc).Bind(members => members.Select(doc, Change));
+            ? IO.lift(() => Fault.Unless(doc.NamedSelections.Select(Name) > 0, RhinoReason.Missing, Name))
+            : Stored(doc).Bind(SelectionSet.Of).Bind(members => members.Select(doc, Change)).Bracket();
 
     protected override IO<Unit> RenameCore(RhinoDoc doc, string from, string to) => Calls.Accepted(() => doc.NamedSelections.Rename(from, to));
-    protected override IO<Unit> DeleteCore(RhinoDoc doc) => EditTransaction.Held(Kept(doc), Calls.Accepted(() => doc.NamedSelections.Delete(Name)));
+    protected override IO<Unit> DeleteCore(RhinoDoc doc)
+        => SetAside(doc, name => Names(doc).Exists(held => Table.Names.Equals(held, name)), name => Calls.Accepted(() => doc.NamedSelections.Delete(name)));
 
     protected internal override IO<bool> Matches(RhinoDoc doc)
         => Change != SelectionChange.Replace

@@ -42,8 +42,11 @@ public sealed record TrackMotion {
     public (TrackPartition Value, Option<double> PointExtent, Seq<double> Velocities, bool Settled) Sample(NodaTime.Duration now) {
         (double before, double after) = _extents.IfNone((1d, 1d));
         NodaTime.Duration elapsed = NodaTime.Duration.Max(NodaTime.Duration.Zero, now - Start);
+        Option<(double Progress, double Rate)> shared = _curves.IsEmpty ? Curve.At(elapsed) : None;
+        if (_curves.IsEmpty && shared.IsNone)
+            return (Value, PointExtent, Value.Edges.Map(static _ => 0d), true);
         Seq<(double Edge, double Velocity, bool Moving)> samples = From.Edges.Zip(Value.Edges, (start, end) => (Start: start * before, End: end * after))
-            .Map((edges, index) => (edges.Start.CompareTo(edges.End) is 0 ? None : _curves.At(index).IfNone(Curve).At(elapsed))
+            .Map((edges, index) => (edges.Start.CompareTo(edges.End) is 0 ? None : _curves.IsEmpty ? shared : _curves[index].At(elapsed))
                 .Map(at => (Edge: double.Lerp(edges.Start, edges.End, at.Progress), Velocity: double.IsFinite(at.Rate) ? at.Rate * (edges.End - edges.Start) : 0d, Moving: true))
                 .IfNone((Edge: edges.End, Velocity: 0d, Moving: false))).Strict();
         double extent = double.Max(0d, samples.Last.Map(static sample => sample.Edge).IfNone(after));

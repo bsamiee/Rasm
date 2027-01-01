@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#include "graphics/imaging/presentation.h"
 #include "rhino/errors.hxx"
 #include "rhino/geometry.hxx"
 #include "rhino/identities.h"
@@ -27,13 +28,14 @@ struct Capture;
 struct Draw_pass;
 struct List;
 class Reader;
-
-struct Render_form {
-    std::shared_ptr<const ON_Brep> form;
-    ON_SHA1_Hash parameters;
-};
+struct View;
 
 struct Solid {
+    struct Render_mesh {
+        ON_SHA1_Hash key;
+        std::unique_ptr<const ON_Brep> form;
+    };
+
     std::unique_ptr<ON_Annotation, std::default_delete<ON_Object>> annotation{};
     std::shared_ptr<const ON_Brep> form{};
     std::vector<ON_NurbsCurve> edges{};
@@ -41,7 +43,15 @@ struct Solid {
     CRhinoSubDDisplay subd{};
     CRhinoCacheHandle wires{};
     std::optional<CDisplayPipelineMaterial> material{};
-    std::optional<Render_form> rendered{};
+    std::optional<Render_mesh> rendered{};
+};
+
+struct Picture_crop {
+    ON_Xform source;
+    packed_float4 bounds;
+    imaging_present_half_plane edge;
+
+    auto contains(const ON_2dPoint& point) const -> bool;
 };
 
 struct Primitive_cache {
@@ -58,7 +68,15 @@ struct Primitive_cache {
     ON_BoundingBox bounds{};
     ON_3dPoint anchor{ON_3dPoint::UnsetPoint};
     std::optional<ON_2dVector> image_half{};
-    std::optional<ON_Xform> pictured{};
+    std::optional<Picture_crop> pictured{};
+
+    auto traced(rhino_geometry_display display) const noexcept -> bool;
+
+    auto render_form(const View& view) [[clang::lifetimebound]] -> std::optional<const ON_Brep&>;
+
+    auto material_for(const ON_Color& fill_color, const ON_Xform& model) const [[clang::lifetimebound]] -> std::optional<CDisplayPipelineMaterial&>;
+
+    auto outline(const Resolved_style& style) const [[clang::lifetimebound]] -> Layer;
 
     auto image_box(const ON_Xform& screen, double dpi) const -> ON_BoundingBox;
 };
@@ -79,13 +97,9 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
 
 auto snaps_of(const rhino_shape& shape) noexcept -> eRhSnapGeom;
 
-auto render_form(Solid& solid [[clang::lifetimebound]], CRhinoCacheHandle& filled, std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&>;
-
 auto object_of(std::optional<const CRhinoDoc&> document, const rhino_uuid& id) -> std::optional<const CRhinoObject&>;
 
 // --- [FILLS]
-
-auto ramp_of(const Primitive_cache& built [[clang::lifetimebound]], const Resolved_style& style) -> std::optional<const Gradient&>;
 
 auto fills(const Primitive_cache& built, const Resolved_style& style) -> bool;
 
@@ -101,7 +115,7 @@ inline auto corners_of(const rhino_field& field) {
     return std::array{plane.PointAt(field.left, field.bottom), plane.PointAt(field.right, field.bottom), plane.PointAt(field.right, field.top), plane.PointAt(field.left, field.top)};
 }
 
-auto panel_box_of(const rhino_path& path, const Primitive_cache& built, const Resolved_style& style, const ON_Xform& device) -> std::optional<ON_BoundingBox>;
+auto panel_box_of(const rhino_path& path, const Primitive_cache& built, const ON_Xform& device) -> std::optional<ON_BoundingBox>;
 
 auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox;
 

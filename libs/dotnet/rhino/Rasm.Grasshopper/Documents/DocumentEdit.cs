@@ -24,6 +24,7 @@ using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon;
+using static Rasm.Traversals.GraphSearch;
 
 namespace Rasm.Grasshopper.Documents;
 
@@ -47,11 +48,9 @@ public readonly union ObjectSource(IDocumentObject, Guid, (Guid Id, string Init)
 }
 
 public sealed class DocumentEdit {
-    private readonly Func<Document, ActionList, IO<Option<HashMap<Guid, Guid>>>> _perform;
+    internal Func<Document, ActionList, IO<Option<HashMap<Guid, Guid>>>> Perform { get; }
 
-    private DocumentEdit(Func<Document, ActionList, IO<Option<HashMap<Guid, Guid>>>> perform) => _perform = perform;
-
-    internal IO<Option<HashMap<Guid, Guid>>> Perform(Document document, ActionList actions) => _perform(document, actions);
+    private DocumentEdit(Func<Document, ActionList, IO<Option<HashMap<Guid, Guid>>>> perform) => Perform = perform;
 
     public static DocumentEdit Of(Func<Document, ActionList, IO<Unit>> perform)
         => new((document, actions) => perform(document, actions).Map(static _ => Option<HashMap<Guid, Guid>>.None));
@@ -67,11 +66,12 @@ public sealed class DocumentEdit {
     public static DocumentEdit Merge(DefinitionSource source, PointF at, PasteBehaviour connections = default)
         => new((document, actions) => IO.lift(() => Located(at)).Bind(_ => Merged(document, source, at, connections, actions)).Map(static mapping => Some(mapping)));
 
-    public static DocumentEdit Delete(ObjectQuery objects)
-        => Over(objects, static (document, found, actions) => Fault.Unless(found.ForAll(member => ReferenceEquals(member.FoundingObject, member)
-                && document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Invalid, found)
+    public static DocumentEdit Delete(ObjectQuery objects) => Over(objects, Deleted);
+
+    private static Fin<Unit> Deleted(Document document, Seq<IDocumentObject> found, ActionList actions)
+        => Fault.Unless(found.ForAll(member => document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Invalid, found)
             .Bind(_ => Fault.Unless(document.Methods.DeleteObjects([.. found], wires: null, actions) == found.Count
-                && found.ForAll(member => !document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Declined, found)));
+                && found.ForAll(member => !document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Declined, found));
 
     public static DocumentEdit Rename(ObjectQuery objects, string name)
         => Each(objects, (member, actions) => string.Equals(member.UserName, name, StringComparison.Ordinal)
@@ -109,14 +109,15 @@ public sealed class DocumentEdit {
             : Acting((_, _) => Fault.Of(RhinoReason.Unsupported, property));
 
     public static DocumentEdit SetCustomValue(
-        ObjectQuery objects, string key, Action<KeyedValues> write, Effects response = Effects.ExpireSolution, Guid gesture = default) {
-        Guid extending = Gesture(gesture);
-        return Each(objects, (member, actions) => Recorded(actions, () => write(member.CustomValues),
-            new GestureAction(new CustomValueAction(member, key, response), extending)));
-    }
+        ObjectQuery objects, string key, Action<KeyedValues> write, Effects response = Effects.ExpireSolution, Guid gesture = default)
+        => Custom(objects, key, write, response, Gesture(gesture));
 
     public static Fin<DocumentEdit> SetValue<T>(ObjectQuery objects, StoredValueKey<T> key, T value, Guid gesture = default) where T : notnull
-        => key.Print(value).Map(text => SetCustomValue(objects, key.Name, values => values.Set(key.Name, text), gesture: gesture));
+        => key.Print(value).Map(text => Custom(objects, key.Name, values => values.Set(key.Name, text), Effects.ExpireSolution, Gesture(gesture), key.Replaceable));
+
+    private static DocumentEdit Custom(ObjectQuery objects, string key, Action<KeyedValues> write, Effects response, Guid gesture, Func<KeyedValues, Fin<Unit>>? allowed = null)
+        => Each(objects, (member, actions) => (allowed?.Invoke(member.CustomValues) ?? unit)
+            .Bind(_ => Recorded(actions, () => write(member.CustomValues), new GestureAction(new CustomValueAction(member, key, response), gesture))));
 
     // --- [ARRANGEMENT]
 
@@ -124,11 +125,18 @@ public sealed class DocumentEdit {
         => Over(objects, (document, found, actions) => Fault.Unless(float.IsFinite(by.Width) && float.IsFinite(by.Height), RhinoReason.Invalid, by)
             .Map(_ => Landed(by == SizeF.Empty ? [] : ObjectPlacement.Movable(document, found).Map(member => (member, member.Attributes.Pivot + by)), actions)));
 
-    public static DocumentEdit Resize(ObjectQuery objects, SizeF to)
-        => Over(objects, (_, found, actions) => Fault.Unless(
+    public static DocumentEdit Resize(ObjectQuery objects, SizeF to, bool makeRoom = false)
+        => Over(objects, (document, found, actions) => Fault.Unless(
                 to is { Width: >= 0f and < float.PositiveInfinity, Height: >= 0f and < float.PositiveInfinity }, RhinoReason.Invalid, to)
             .Bind(_ => found.FoldM(unit, (_, member) => Conversions.Cast<IResizableAttributes>(member.Attributes, member.InstanceId)
-                .Bind(resizable => resizable.Size.Equals(to) ? unit : Recorded(actions, () => resizable.Size = to, new ResizeAction(member)))).As()));
+                .Bind(resizable => resizable.Size.Equals(to) ? unit : Recorded(actions, () => {
+                    RectangleF before = member.Attributes.Bounds;
+                    resizable.Size = to;
+                    if (makeRoom) {
+                        member.Attributes.Layout(Shape.Default);
+                        document.Methods.MakeRoom(before, member.Attributes.Bounds, actions);
+                    }
+                }, new ResizeAction(member)))).As()));
 
     public static DocumentEdit Arrange(ObjectQuery objects, params Seq<ObjectPlacement> placements)
         => Over(objects, (document, found, actions) => Landed(ObjectPlacement.Arranged(document, found, placements, SnappingSettings.Current), actions));
@@ -150,13 +158,27 @@ public sealed class DocumentEdit {
             : Fault.Of(RhinoReason.Declined, whyNot));
 
     public static DocumentEdit Chain(ObjectQuery objects)
-        => Over(objects, static (document, found, actions) => document.Methods.CanCreateChain(found, out string whyNot)
-            ? Conversions.Required(document.Methods.ChainObjects([.. found], actions), subject: found).Map(static _ => unit)
-            : Fault.Of(RhinoReason.Declined, whyNot));
+        => Over(objects, static (document, found, actions) =>
+            from eligible in Fault.Unless(found.Count >= 2 && found.ForAll(static member => member.ParentObject is null
+                && member is not (IPin or IPinCushion { Pins.Count: > 0 }) && Grasshopper2.Components.Standard.Chain.IsChainObject(member)), RhinoReason.Declined, found)
+            let graph = new Connectivity(found)
+            from first in toSeq(graph.ObjectNodes).Find(node => !graph.FindImmediateInputs(node).Any()).ToFin(Fault.Of(RhinoReason.Declined, found))
+            let links = first.Cons(toSeq(graph.FindAllOutputs(first))).Strict()
+            from connected in Fault.Unless(links.Count == found.Count && !graph.FindImmediateOutputs(links[^1]).Any()
+                && links.Zip(links.Tail).ForAll(static pair => pair.First.Out.SequenceEqual([pair.Second.Id]) && pair.Second.In.SequenceEqual([pair.First.Id])),
+                RhinoReason.Declined, found)
+            let ordered = links.Map(link => document.Objects.Find(link.Id)).ToArray()
+            let chain = new Grasshopper2.Components.Standard.Chain(first.Id, links[^1].Id, ordered)
+            from complete in Fault.Unless(chain.InnerDocument.Objects.Count == ordered.Length, RhinoReason.Declined, found)
+            from placed in Placed(document, chain, ordered.Select(static link => link.Attributes.Bounds).Aggregate(RectangleF.Union).Center, actions)
+            from inputs in Transferred(document, chain, ordered[0], Side.Input, actions)
+            from outputs in Transferred(document, chain, ordered[^1], Side.Output, actions)
+            from deleted in Deleted(document, found, actions)
+            select unit);
 
     public static DocumentEdit Pin(IPin pin, IDocumentObject to, Option<int> at = default)
         => Acting((document, actions) =>
-            from attached in Conversions.Cast<IPin>(document.Objects.Find(pin.InstanceId), pin.InstanceId)
+            from attached in Local(document, pin)
             from located in Member(document, to)
             from cushion in Conversions.Cast<IPinCushion>(to, to.InstanceId)
             from fits in Fault.Unless(Pins.CanBeAttachedTo(attached, to), RhinoReason.Mismatched, (to.InstanceId, pin.InstanceId))
@@ -165,8 +187,13 @@ public sealed class DocumentEdit {
             select unit);
 
     public static DocumentEdit Unpin(IPin pin)
-        => Acting((document, actions) => Conversions.Cast<IPin>(document.Objects.Find(pin.InstanceId), pin.InstanceId)
+        => Acting((document, actions) => Local(document, pin)
             .Bind(attached => Fault.Unless(Pins.Unpin(attached, actions), RhinoReason.Declined, pin.InstanceId)));
+
+    private static Fin<IPin> Local(Document document, IPin pin)
+        => Conversions.Cast<IPin>(document.Objects.Find(pin.InstanceId), pin.InstanceId)
+            .Bind(held => Fault.Unless((pin.Document is null || pin.Document == document) && (held.PinningTarget == Guid.Empty || Pins.BothAgree(held, Pins.FindObject(held, document))),
+                RhinoReason.Invalid, pin.InstanceId).Map(_ => held));
 
     // --- [DATA]
 
@@ -249,7 +276,7 @@ public sealed class DocumentEdit {
             from left in Member(document, source)
             from right in Member(document, target)
             from distinct in Fault.Unless(source != target, RhinoReason.Invalid, source.InstanceId)
-            from linked in Linked(source, target, atSource, atTarget, actions)
+            from linked in Linked(source, target, actions, atSource, atTarget)
             select unit);
 
     public static DocumentEdit Disconnect(params Seq<WireEnds> wires)
@@ -257,14 +284,12 @@ public sealed class DocumentEdit {
 
     public static DocumentEdit Isolate(ObjectQuery objects, bool pins, bool inputs, bool outputs)
         => Over(objects, (_, found, actions) => {
-            Seq<IDocumentObject> members = found + Reachability.From(found, static current => current.Bind(static member => toSeq(member.ChildrenObjects))).Strict();
+            Seq<IDocumentObject> members = found + Reach(found, static current => current.Bind(static member => toSeq(member.ChildrenObjects))).Strict();
             System.Collections.Generic.HashSet<Guid> omit = [.. members.Map(static member => member.InstanceId)];
-            Seq<IParameter> parameters = members.Choose(static member => Optional(member as IParameter)).Strict();
+            Seq<IParameter> parameters = toSeq(members.OfType<IParameter>()).Strict();
             return (pins
-                ? toSeq((members.Choose(static member => Optional(member as IPinCushion)).Bind(static cushion => toSeq(cushion.Pins.AboveAndBelow))
-                        .Filter(pin => !omit.Contains(pin.InstanceId))
-                    + members.Choose(static member => Optional(member as IPin))
-                        .Filter(pin => pin.PinningTarget != Guid.Empty && !omit.Contains(pin.PinningTarget)))
+                ? toSeq(members.OfType<IPinCushion>().SelectMany(static cushion => cushion.Pins.AboveAndBelow).Where(pin => !omit.Contains(pin.InstanceId))
+                    .Concat(members.OfType<IPin>().Where(pin => pin.PinningTarget != Guid.Empty && !omit.Contains(pin.PinningTarget)))
                     .DistinctBy(static pin => pin.InstanceId)).Strict()
                 : []).Iter(pin => ignore(Pins.Unpin(pin, actions)))
                 .Return(inputs ? parameters : []).Iter(target => ignore(Connections.DisconnectAllInputsExcept(target, omit, actions)))
@@ -272,14 +297,27 @@ public sealed class DocumentEdit {
         });
 
     public static DocumentEdit Insert(IParameter inserted, WireEnds wire, Option<PointF> at = default)
+        => Insert(wire, at, _ => (inserted, inserted));
+
+    public static DocumentEdit Split(WireEnds wire, string? name = null, Option<PointF> at = default)
+        => Insert(wire, at, source => {
+            Shout shout = new() { UserName = (Conversions.Present(name) || Conversions.Present(source.DisplayName)).IfNone(source.Nomen.Name) };
+            return (shout, new Listen { UserName = shout.InstanceId.ToString() });
+        });
+
+    private static DocumentEdit Insert(WireEnds wire, Option<PointF> at, Func<IParameter, (IParameter Inlet, IParameter Outlet)> via)
         => Acting((document, actions) =>
             from held in Existing(document, wire)
-            from free in Unwired(inserted)
+            let pair = via(held.Source)
+            from free in Unwired(pair.Inlet)
             from position in at.Match(Some: static point => point, None: () => Midpoint(held.Source, held.Target))
-            from placed in Placed(document, inserted, position, actions)
+            from placed in pair.Inlet == pair.Outlet
+                ? Placed(document, pair.Inlet, position, actions)
+                : Placed(document, pair.Inlet, Beside(pair.Inlet, position, Side.Input), actions)
+                    .Bind(_ => Placed(document, pair.Outlet, Beside(pair.Outlet, position, Side.Output), actions))
             from removed in Cut(document, held.Wire, actions)
-            from first in Linked(held.Source, inserted, held.Wire.SourceIndex, 0, actions)
-            from second in Linked(inserted, held.Target, 0, held.Wire.TargetIndex, actions)
+            from first in Linked(held.Source, pair.Inlet, actions, held.Wire.SourceIndex, 0)
+            from second in Linked(pair.Outlet, held.Target, actions, 0, held.Wire.TargetIndex)
             select unit);
 
     public static DocumentEdit Insert(IParameter inserted, IParameter beside, Side side)
@@ -289,42 +327,31 @@ public sealed class DocumentEdit {
             from ends in Conversions.Required(beside.Attributes as IParameterAttributes, subject: beside.Nomen.Name)
             from free in Unwired(inserted)
             from peers in Peers(document, beside, known)
-            from placed in Placed(document, inserted, Beside(inserted, ends, known), actions)
+            from placed in Placed(document, inserted, Beside(inserted, known is Side.Input ? ends.Inlet : ends.Outlet, known), actions)
             from moved in Transferred(peers, beside, inserted, known, actions)
             let pair = known is Side.Input ? (Source: inserted, Target: beside) : (Source: beside, Target: inserted)
-            from linked in Fault.Unless(Connections.Connect(pair.Source, pair.Target, actions), RhinoReason.Declined, (pair.Source.InstanceId, pair.Target.InstanceId))
+            from linked in Linked(pair.Source, pair.Target, actions)
             select unit);
 
     public static DocumentEdit Splice(IParameter middle)
-        => Acting((document, actions) =>
-            from located in Floating(document, middle)
-            from sources in Peers(document, middle, Side.Input)
-            from targets in Peers(document, middle, Side.Output)
-            let sourceIds = toHashSet(sources.Map(static source => source.InstanceId))
-            from paired in Fault.Unless(sources.Count > 0 && targets.Count > 0 && !targets.Exists(target => sourceIds.Contains(target.InstanceId)),
+        => Replacing(middle, (_, sources, targets, actions) =>
+            from paired in Fault.Unless(!sources.IsEmpty && !targets.IsEmpty
+                && !sources.IntersectBy(targets.Map(static target => target.InstanceId), static source => source.InstanceId).Any(),
                 RhinoReason.Invalid, middle.InstanceId)
             from wired in (from right in targets from left in sources select (Left: left, Right: right))
-                .FoldM(unit, (_, pair) => Linked(pair.Left, pair.Right,
-                    pair.Left.Outputs.IndexOf(pair.Right.InstanceId) >= 0 ? int.MaxValue : pair.Left.Outputs.IndexOf(middle.InstanceId),
-                    pair.Right.Inputs.IndexOf(pair.Left.InstanceId) >= 0 ? int.MaxValue : pair.Right.Inputs.IndexOf(middle.InstanceId), actions)).As()
-            from deleted in Dropped(document, middle, actions)
+                .FoldM(unit, (_, pair) => Linked(pair.Left, pair.Right, actions, replacing: middle)).As()
             select unit);
 
     public static DocumentEdit Retype(IParameter relay, StateAspects aspects = StateAspects.Revertable)
-        => Acting((document, actions) =>
-            from located in Floating(document, relay)
-            from sources in Peers(document, relay, Side.Input)
-            from targets in Peers(document, relay, Side.Output)
+        => Replacing(relay, (document, sources, targets, actions) =>
             from typed in Conversions.Required(ObjectProxies.CreateOverlappingParameter(sources.IsEmpty ? targets : sources), subject: relay.InstanceId)
             from copied in Try.lift(() => {
                 typed.UserName = relay.UserName;
                 AbstractParameter.SiphonProperties(relay, typed, aspects);
-                return unit;
             }).Run()
             from placed in Placed(document, typed, relay.Attributes.Bounds.Center, actions)
             from migrated in Transferred(sources, relay, typed, Side.Input, actions)
             from forwarded in Transferred(targets, relay, typed, Side.Output, actions)
-            from deleted in Dropped(document, relay, actions)
             select unit);
 
     // --- [RECORDING]
@@ -342,8 +369,7 @@ public sealed class DocumentEdit {
 
     private static Fin<Unit> Recorded(ActionList actions, System.Action change, params Seq<Grasshopper2.Undo.Action> undo) {
         undo.Iter(actions.Add);
-        change();
-        return unit;
+        return Try.lift(change).Run();
     }
 
     private static Guid Gesture(Guid gesture) => Conversions.Present(gesture).IfNone(Guid.NewGuid);
@@ -371,59 +397,73 @@ public sealed class DocumentEdit {
                 || (member is IPin pin && document.Objects.Pins.Any(held => ReferenceEquals(held, pin)))),
             RhinoReason.Invalid, (document.Identity, member.InstanceId, member.Document?.Identity));
 
-    internal static IO<T> Added<T>(Document document, T target) where T : IDocumentObject
-        => IO.lift(() => Fault.Unless(document.Objects.Add(target), RhinoReason.Declined, target.Nomen.Name).Map(_ => target))
-            | @catch(static error => error.HasException<LoggedException>(), error => IO.fail<T>(Fault.Of(RhinoReason.Declined, target.Nomen.Name, inner: error)));
-
     private static Fin<Unit> Located(PointF at) => Fault.Unless(float.IsFinite(at.X) && float.IsFinite(at.Y), RhinoReason.Invalid, at);
 
-    private static Fin<Unit> Placed(Document document, IDocumentObject member, PointF at, ActionList actions) {
-        Fin<Unit> PlaceAt(IDocumentObject target, PointF point) {
-            CreateObjectAction undo = new(GrasshopperIO.IO.GetIoId(target.GetType()), target.InstanceId, point);
-            Fin<bool> added = Try.lift(() => document.Objects.Add(target, point)).Run();
-            _ = Optional(document.Objects.Find(target.InstanceId)).Filter(item => ReferenceEquals(item, target)).Iter(_ => actions.Add(undo));
-            return added.Bind(success => Fault.Unless(success, RhinoReason.Declined, target.Nomen.Name)).Map(_ => {
-                target.SetCreationInfo();
-                return unit;
-            });
-        }
+    internal static Fin<T> Added<T>(Document document, T target, PointF? point = null) where T : IDocumentObject
+        => Try.lift(() => point is { } at ? document.Objects.Add(target, at) : document.Objects.Add(target)).Run()
+            .MapFail(error => error.HasException<LoggedException>() ? Fault.Of(RhinoReason.Declined, target.Nomen.Name, inner: error) : error)
+            .Bind(success => Fault.Unless(success, RhinoReason.Declined, target.Nomen.Name)).Map(_ => target);
 
+    private static Fin<Unit> Added(Document document, IDocumentObject target, ActionList actions, PointF? point = null) {
+        CreateObjectAction undo = new(GrasshopperIO.IO.GetIoId(target.GetType()), target.InstanceId, point ?? target.Attributes.Bounds.Center);
+        Fin<IDocumentObject> added = Added(document, target, point);
+        Optional(document.Objects.Find(target.InstanceId)).Filter(item => ReferenceEquals(item, target)).Iter(_ => actions.Add(undo));
+        return added.Map(static member => fun(member.SetCreationInfo)());
+    }
+
+    private static Fin<Unit> Placed(Document document, IDocumentObject member, PointF at, ActionList actions) {
         Fin<Unit> Paired(JumpObject jump) {
             jump.Attributes.Layout(Shape.Default);
             float offset = (jump.Attributes.Bounds.Width + SnappingSettings.Current.HorizontalGapSize) / 2f;
             JumpObject twin = new() { Colour = jump.Colour, Family = Guid.NewGuid(), Order = 1 };
             (jump.Family, jump.Order) = (twin.Family, 0);
-            return PlaceAt(jump, at.Move(-offset, 0f)).Bind(_ => PlaceAt(twin, at.Move(offset, 0f)));
+            return Added(document, jump, actions, at.Move(-offset, 0f)).Bind(_ => Added(document, twin, actions, at.Move(offset, 0f)));
         }
 
-        return Located(at).Bind(_ => Try.lift(() => member switch {
-            _ when member.Document is not null || member.ParentObject is not null => Fault.Of(RhinoReason.Declined, member.InstanceId),
+        return Located(at).Bind(_ => member switch { { Document: not null } or { ParentObject: not null } => Fault.Of(RhinoReason.Declined, member.InstanceId),
             _ when member.EntireFamily.Any(item => document.Objects.Contains(item.InstanceId, ObjectLevel.Both))
                 => Fault.Of(RhinoReason.Repeated, member.InstanceId),
             JumpObject jump when jump.Family == Guid.Empty => Paired(jump),
-            _ => PlaceAt(member, at),
-        }).Run()).MapFail(error => error.HasException<LoggedException>() ? Fault.Of(RhinoReason.Declined, member.Nomen.Name, inner: error) : error);
+            _ => Added(document, member, actions, at),
+        });
     }
 
-    private static IO<HashMap<Guid, Guid>> Merged(Document document, DefinitionSource content, PointF point, PasteBehaviour connections, ActionList actions)
-        => Document.Open(content).Bind(merged => IO.lift(() => {
+    private static IO<HashMap<Guid, Guid>> Merged(Document document, DefinitionSource content, PointF point, PasteBehaviour connections, ActionList actions) {
+        IO<HashMap<Guid, Guid>> Transfer(Document merged) => IO.lift(() => {
             ObjectList source = merged.Objects;
-            int count = source.Count;
+            Fin<Unit> Move(IDocumentObject member)
+                => Fault.Unless(source.Remove(member), RhinoReason.Declined, member.InstanceId).Bind(_ => {
+                    member.Document = null;
+                    return Added(document, member, actions);
+                });
+
+            Seq<IDocumentObject> members = toSeq(source.Forwards).Strict();
             HashMap<Guid, Guid> mapping = toHashMap(source.ChangeAllIds().Select(static pair => (pair.Key, pair.Value)));
-            toSeq(source.Forwards).Iter(static member => {
-                member.SetCreationInfo();
-                member.Attributes.Layout(Shape.Default);
-            });
+            toSeq(source.ForwardsOfT<Listen>()).Filter(Relationship.Local).Iter(listen => mapping.Find(listen.ShoutId)
+                .Filter(id => source.Find(id) is Shout).Iter(id => listen.UserName = id.ToString()));
+            JumpObject.AppendToLoops(document.Objects, source);
+            members.Iter(static member => member.Attributes.Layout(Shape.Default));
             PointF offset = point - source.AttributeBounds.Center;
             toSeq(source.Attributes).Iter(attributes => attributes.Move(offset.X, offset.Y));
-            return Fault.Unless(count > 0 && document.Objects.Absorb(source, connections.HasFlag(PasteBehaviour.ReinstateInputs),
-                connections.HasFlag(PasteBehaviour.ReinstateOutputs), actions) == count, RhinoReason.Declined, (document.Identity, count)).Map(_ => mapping);
-        }).OnMainThread).Bracket();
+            return Fault.Unless(!members.IsEmpty, RhinoReason.Declined, document.Identity)
+                .Bind(_ => members.FoldM(unit, (_, member) => Move(member)).As()).Map(_ => {
+                    members.Bind(static member => toSeq(member.EntireFamily.OfType<IParameter>())).Iter(parameter => {
+                        document.Objects.RepairInputs(parameter, connections.HasFlag(PasteBehaviour.ReinstateInputs), actions);
+                        document.Objects.RepairOutputs(parameter, connections.HasFlag(PasteBehaviour.ReinstateOutputs), actions);
+                    });
+                    document.Objects.RepairPins();
+                    return mapping;
+                });
+        }).OnMainThread;
 
-    private static PointF Beside(IParameter added, IParameterAttributes ends, Side side) {
+        return Document.Open(content, content.Borrowed ? new Opening { Blocking = [document] } : null)
+            .Bind(original => content.Borrowed ? DefinitionFiles.Snapshot(original, FileContents.Minimal, document).Bind(Transfer) : Transfer(original)).Bracket();
+    }
+
+    private static PointF Beside(IParameter added, PointF anchor, Side side) {
         added.Attributes.Layout(Shape.Default);
         SizeF offset = new(SnappingSettings.Current.HorizontalGapSize + added.Attributes.Bounds.Width / 2f, 0f);
-        return side is Side.Input ? ends.Inlet - offset : ends.Outlet + offset;
+        return side is Side.Input ? anchor - offset : anchor + offset;
     }
 
     private static Fin<PointF> Midpoint(IParameter source, IParameter target)
@@ -442,28 +482,33 @@ public sealed class DocumentEdit {
 
     private static Fin<Unit> Cut(Document document, WireData wire, ActionList actions) => Fault.Unless(wire.TryDisconnect(document, actions), RhinoReason.Declined, wire);
 
-    private static Fin<Unit> Dropped(Document document, IParameter parameter, ActionList actions)
-        => Fault.Unless(document.Methods.DeleteObjects([parameter], wires: null, actions) is 1, RhinoReason.Declined, parameter.InstanceId);
-
-    private static Fin<Unit> Floating(Document document, IParameter parameter)
-        => Member(document, parameter).Bind(_ => Fault.Unless(parameter.Kind is Kind.Floating, RhinoReason.Invalid, (parameter.InstanceId, parameter.Kind)));
+    private static DocumentEdit Replacing(IParameter relay, Func<Document, Seq<IParameter>, Seq<IParameter>, ActionList, Fin<Unit>> replace)
+        => Acting((document, actions) =>
+            from located in Member(document, relay)
+            from floating in Fault.Unless(relay.Kind is Kind.Floating, RhinoReason.Invalid, (relay.InstanceId, relay.Kind))
+            from sources in Peers(document, relay, Side.Input)
+            from targets in Peers(document, relay, Side.Output)
+            from replaced in replace(document, sources, targets, actions)
+            from deleted in Deleted(document, [relay], actions)
+            select unit);
 
     private static Fin<Unit> Unwired(IParameter parameter)
         => Fault.Unless(parameter.Document is null && parameter.ParentObject is null && parameter.Kind is Kind.Floating
             && parameter.Inputs.Count is 0 && parameter.Outputs.Count is 0, RhinoReason.Invalid, parameter.InstanceId);
 
-    private static Fin<Unit> Linked(IParameter source, IParameter target, int atSource, int atTarget, ActionList actions) {
-        static int Position(int requested, int current, int count)
-            => (requested, current) switch {
-                (int.MaxValue, >= 0) => current,
-                (_, >= 0) => int.Clamp(requested, 0, count - 1),
-                _ => int.Clamp(requested, 0, count),
-            };
+    private static Fin<Unit> Linked(IParameter source, IParameter target, ActionList actions,
+        int atSource = int.MaxValue, int atTarget = int.MaxValue, IParameter? replacing = null) {
+        (int Current, int Desired) Position(Connections links, Guid id, int requested) {
+            int current = links.IndexOf(id);
+            return (current, current switch {
+                >= 0 when requested is int.MaxValue => current,
+                >= 0 => int.Clamp(requested, 0, links.Count - 1),
+                _ => replacing is null ? requested : links.IndexOf(replacing.InstanceId),
+            });
+        }
 
-        int output = source.Outputs.IndexOf(target.InstanceId);
-        int input = target.Inputs.IndexOf(source.InstanceId);
-        int left = Position(atSource, output, source.Outputs.Count);
-        int right = Position(atTarget, input, target.Inputs.Count);
+        (int output, int left) = Position(source.Outputs, target.InstanceId, atSource);
+        (int input, int right) = Position(target.Inputs, source.InstanceId, atTarget);
         bool connected = output >= 0;
         return (connected, input >= 0) switch {
             (true, true) when output == left && input == right => unit,
@@ -484,6 +529,19 @@ public sealed class DocumentEdit {
         => peers.FoldM(unit, (_, peer) => Fault.Unless(side is Side.Input
             ? Connections.ReplaceTarget(peer, original, replacement, actions)
             : Connections.ReplaceSource(original, replacement, peer, actions), RhinoReason.Declined, (original.InstanceId, peer.InstanceId))).As();
+
+    private static Fin<Unit> Transferred(Document document, Grasshopper2.Components.Standard.Chain chain, IDocumentObject end, Side side, ActionList actions) {
+        Func<IDocumentObject, IParameter[]> ports = side is Side.Input
+            ? Grasshopper2.Components.Standard.Chain.ObjectInputs : Grasshopper2.Components.Standard.Chain.ObjectOutputs;
+        IParameter[] originals = ports(end);
+        IParameter[] replacements = ports(chain);
+        return from copy in Conversions.Required(chain.InnerDocument.Objects.Find(end.InstanceId), subject: end.InstanceId)
+               from matched in Fault.Unless(originals.Length == replacements.Length, RhinoReason.Mismatched, (end.InstanceId, side))
+               let cleared = toSeq(ports(copy)).Iter(port => (side is Side.Input ? port.Inputs : port.Outputs).Mimic([]))
+               from moved in toSeq(originals.Zip(replacements)).FoldM(unit, (_, pair) =>
+                   Peers(document, pair.First, side).Bind(peers => Transferred(peers, pair.First, pair.Second, side, actions))).As()
+               select unit;
+    }
 
     // --- [SIDES]
 
@@ -506,7 +564,10 @@ internal sealed class GestureAction : ObjectAction {
     private ObjectAction Inner { get; }
     private Guid Gesture { get; }
 
-    internal GestureAction(ObjectAction inner, Guid gesture) : base(inner.Id, inner.Response) => (Inner, Gesture) = (inner, gesture);
+    internal GestureAction(ObjectAction inner, Guid gesture) : base(inner.Id, inner.Response) => (Inner, Gesture) = (inner is GestureAction wrapped ? wrapped.Inner : inner, gesture);
+
+    internal static Grasshopper2.Undo.Action Original(Grasshopper2.Undo.Action action)
+        => action is GestureAction wrapped ? Original(wrapped.Inner) : action;
 
     public GestureAction(GrasshopperIO.IReader reader) : base(reader) => (Inner, Gesture) = (reader.Storable<ObjectAction>(nameof(Inner)), reader.Guid128(nameof(Gesture)));
 

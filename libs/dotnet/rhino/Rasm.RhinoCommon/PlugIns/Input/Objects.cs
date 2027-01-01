@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.Collections;
 using Rhino.DocObjects;
@@ -13,16 +14,6 @@ namespace Rasm.RhinoCommon.PlugIns.Input;
 public enum SelectionScope { None = 0, SubObjects = 1, Groups = 1 << 1, References = 1 << 2, Locked = 1 << 3, Grips = 1 << 4, InactiveDetails = 1 << 5, BottomObject = 1 << 6 }
 
 public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
-    private static readonly Seq<(SelectionScope Scope, Action<GetObject, bool> Set)> s_scopes = [
-        (SelectionScope.SubObjects, static (getter, on) => getter.SubObjectSelect = on),
-        (SelectionScope.Groups, static (getter, on) => getter.GroupSelect = on),
-        (SelectionScope.References, static (getter, on) => getter.ReferenceObjectSelect = on),
-        (SelectionScope.Locked, static (getter, on) => getter.LockedObjectSelect = on),
-        (SelectionScope.Grips, static (getter, on) => getter.EnableIgnoreGrips(!on)),
-        (SelectionScope.InactiveDetails, static (getter, on) => getter.InactiveDetailPickEnabled = on),
-        (SelectionScope.BottomObject, static (getter, on) => getter.BottomObjectPreference = on),
-    ];
-
     public GeometryAttributeFilter Attributes { get; init; }
     public Option<GetObjectGeometryFilter> Filter { get; init; }
     public int Minimum { get; init; } = 1;
@@ -43,45 +34,56 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     public Option<bool> AlreadySelectedObjectSelect { get; init; }
     public Option<bool> ClearObjectsOnEntry { get; init; }
     public Option<bool> ChooseOneQuestion { get; init; }
+    public bool ChooseFirstCandidateWithoutAsking { get; init; }
     public bool HoldsPreselectedObjects { get; init; }
     public bool IgnoresHistoryDependents { get; init; }
     public bool TimesOutAtOnce { get; init; }
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Seq<ObjRef>, IO<T>> answered)
-        => IO.env.Bind(scope => Selected(doc, prompt, getter =>
-            Scopes.Acquired(Calls.Many(getter.Objects, minimum: Minimum)).Scoped(Some(scope)).Bind(answered)));
+        => Selected(doc, prompt, getter => Scopes.Acquired(Calls.Many(getter.Objects, minimum: Minimum)).Bind(answered));
 
-    public Request<TransformObjectList> AsTransformList(bool grips = false, bool feedback = true) => new TransformListRequest(this, grips, feedback);
+    public Request<Seq<PickCapture>> Captured() => new Selection<Seq<PickCapture>>(this, static getter => IO.lift(() => Picks.Captured(getter)));
+
+    public Request<TransformObjectList> AsTransformList(bool grips = false, bool feedback = true)
+        => new Selection<TransformObjectList>(this, getter =>
+            from list in Scopes.Acquired(IO.lift(() => new TransformObjectList { DisplayFeedbackEnabled = feedback }))
+            from added in Calls.Accepted(() => list.AddObjects(getter, grips) > 0)
+            select list);
 
     internal IO<T> Selected<T>(RhinoDoc doc, Prompt<T> prompt, Func<GetObject, IO<T>> selected)
         => IO.lift(() => Fault.Unless(Minimum >= 0 && (EndsAtMinimum || Maximum.ForAll(most => most > 0 && most >= Minimum)), RhinoReason.OutOfRange, (Minimum, Maximum)))
-            .Bind(_ => prompt.Run(doc, static () => new GetObject(), (getter, _) => Read(getter, reopened: prompt.Reopened), getter => [(GetResult.Object, selected(getter))]));
+            .Bind(_ => prompt.Run(doc, static () => new GetObject(), (getter, fail) => Read(getter, prompt.Reopened, fail), getter => [(GetResult.Object, selected(getter))]));
 
-    private IO<GetResult> Read(GetObject getter, bool reopened)
-        => from configured in IO.lift(() => Configure(getter, reopened))
+    private IO<GetResult> Read(GetObject getter, bool reopened, Func<Error, IO<Unit>> fail)
+        => from configured in IO.lift(() => Configure(getter, reopened, fail))
            let flags = (IgnoresHistoryDependents ? rhino_getter_flags.ignores_history_dependents : rhino_getter_flags.none)
                | (TimesOutAtOnce ? rhino_getter_flags.immediate_timeout : rhino_getter_flags.none)
            let most = EndsAtMinimum ? -1 : Maximum.IfNone(0)
            from timed in when(flags is not rhino_getter_flags.none, IO.lift(() => Guide.Configured(getter, new rhino_getter_settings { flags = flags }))).As()
-           from result in IO.lift(() => getter.GetMultiple(Minimum, most) switch {
-               GetResult.Object when HoldsPreselectedObjects && getter.ObjectsWerePreselected => Held(getter, Minimum, most),
-               var got => got,
+           from result in IO.lift(() => {
+               using IDisposable? choice = ChooseFirstCandidateWithoutAsking ? GetObject.ChooseFirstCandidateWithoutAsking() : null;
+               return getter.GetMultiple(Minimum, most) switch {
+                   GetResult.Object when HoldsPreselectedObjects && getter.ObjectsWerePreselected => Held(),
+                   var got => got,
+               };
+
+               GetResult Held() {
+                   getter.EnablePreSelect(enable: false, ignoreUnacceptablePreselectedObjects: true);
+                   getter.EnableClearObjectsOnEntry(enable: false);
+                   getter.EnableUnselectObjectsOnExit(enable: false);
+                   getter.DeselectAllBeforePostSelect = false;
+                   return getter.GetMultiple(Minimum, most);
+               }
            })
            select result;
 
-    private static GetResult Held(GetObject getter, int minimum, int maximum) {
-        getter.EnablePreSelect(enable: false, ignoreUnacceptablePreselectedObjects: true);
-        getter.EnableClearObjectsOnEntry(enable: false);
-        getter.EnableUnselectObjectsOnExit(enable: false);
-        getter.DeselectAllBeforePostSelect = false;
-        return getter.GetMultiple(minimum, maximum);
-    }
-
-    private void Configure(GetObject getter, bool reopened) {
+    private void Configure(GetObject getter, bool reopened, Func<Error, IO<Unit>> fail) {
         getter.GeometryFilter = Geometry;
         getter.GeometryAttributeFilter = Attributes;
         getter.AcceptEnterWhenDone(!EndsAtMinimum && Maximum.IsNone);
-        Filter.Iter(getter.SetCustomGeometryFilter);
+        Filter.Iter(filter => getter.SetCustomGeometryFilter((item, geometry, part) =>
+            Try.lift(() => filter(item, geometry, part)).Run().IfFail(error =>
+                Session.Joined(fail(error)).IfFail(static fault => Session.Failed(fault)).Return(anything: false))));
         Conversions.Present(reopened || PreSelect.IsSome || IgnoreUnacceptablePreselectedObjects.IsSome, unit)
             .Iter(_ => getter.EnablePreSelect(enable: !reopened && PreSelect.IfNone(noneValue: true),
                 ignoreUnacceptablePreselectedObjects: IgnoreUnacceptablePreselectedObjects.IfNone(noneValue: true)));
@@ -91,7 +93,15 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
         SelPrevious.Iter(getter.EnableSelPrevious);
         EnterPrompt.Iter(prompt => getter.SetPressEnterWhenDonePrompt(LocalText.Of(prompt).Local));
         PressEnterWhenDonePrompt.Iter(getter.EnablePressEnterWhenDonePrompt);
-        Scope.Iter(scope => s_scopes.Iter(row => row.Set(getter, scope.HasFlag(row.Scope))));
+        Scope.Iter(scope => {
+            getter.SubObjectSelect = scope.HasFlag(SelectionScope.SubObjects);
+            getter.GroupSelect = scope.HasFlag(SelectionScope.Groups);
+            getter.ReferenceObjectSelect = scope.HasFlag(SelectionScope.References);
+            getter.LockedObjectSelect = scope.HasFlag(SelectionScope.Locked);
+            getter.EnableIgnoreGrips(!scope.HasFlag(SelectionScope.Grips));
+            getter.InactiveDetailPickEnabled = scope.HasFlag(SelectionScope.InactiveDetails);
+            getter.BottomObjectPreference = scope.HasFlag(SelectionScope.BottomObject);
+        });
         Highlight.Iter(getter.EnableHighlight);
         UnselectObjectsOnExit.Iter(getter.EnableUnselectObjectsOnExit);
         ProxyBrepFromSubD.Iter(held => getter.ProxyBrepFromSubD = held);
@@ -101,10 +111,7 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     }
 }
 
-internal sealed record TransformListRequest(ObjectRequest Objects, bool Grips, bool Feedback) : Request<TransformObjectList> {
-    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TransformObjectList, IO<T>> answered)
-        => IO.env.Bind(scope => Objects.Selected(doc, prompt, getter =>
-            (from list in Scopes.Acquired(IO.lift(() => new TransformObjectList { DisplayFeedbackEnabled = Feedback })).Scoped(Some(scope))
-             from added in Calls.Accepted(() => list.AddObjects(getter, Grips) > 0)
-             select list).Bind(answered)));
+file sealed record Selection<TValue>(ObjectRequest Objects, Func<GetObject, IO<TValue>> Read) : Request<TValue> {
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TValue, IO<T>> answered)
+        => Objects.Selected(doc, prompt, getter => Read(getter).Bind(answered));
 }

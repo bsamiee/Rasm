@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
+using LanguageExt.ClassInstances;
 using MathNet.Numerics;
 using Rasm.Drafting.Sheets;
 using UnitsNet;
@@ -36,7 +37,7 @@ public sealed partial class DrawingScale {
     public DrawingScale RelativeTo(DrawingScale other) => new(QuantityValue.Reduce(_value / other._value));
 
     public QuantityValue RelativeError(DrawingScale other)
-        => QuantityValue.Abs(_value - other._value) / (_value <= other._value ? _value : other._value);
+        => QuantityValue.Abs(_value - other._value) / QuantityValue.MinMagnitude(_value, other._value);
 
     [MethodShape]
     public static Fin<DrawingScale> Validated(QuantityValue ratio) => TryCreate(ratio, out DrawingScale? scale, out Fault<DraftingReason>? fault) ? scale : fault;
@@ -105,27 +106,26 @@ public sealed partial record ScaleSeries {
         Seq(60, 50, 40, 30, 20, 10).Map(static feet => DrawingScale.Create(UnitsNet.Length.FromInches(1) / UnitsNet.Length.FromFeet(feet))),
         static scale => (UnitsNet.Length.FromInches(1), scale.ToModel(UnitsNet.Length.FromInches(1))));
 
-    private readonly DrawingScale[] _ordered;
-    private readonly FrozenDictionary<string, DrawingScale> _names;
-    private readonly int _hashCode;
+    private readonly Map<DrawingScale, Option<string>> _labels;
+    private readonly HashMap<EqStringOrdinalIgnoreCase, string, DrawingScale> _names;
 
     public Seq<DrawingScale> Members { get; }
     public Option<Clause> Source { get; private init; }
     public Func<DrawingScale, Option<string>> Notation { get; }
 
-    private ScaleSeries(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation, Seq<(string Key, DrawingScale Scale)> aliases = default) {
+    private ScaleSeries(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation, HashMap<EqStringOrdinalIgnoreCase, string, DrawingScale> aliases = default) {
         Members = members.Distinct().Strict();
-        _ordered = [.. Members.Order()];
-        FrozenDictionary<DrawingScale, Option<string>> labels = Members.ToFrozenDictionary(identity, notation);
-        Notation = scale => labels.TryGetValue(scale, out Option<string> label) ? label : notation(scale);
-        _names = (Members.Choose(scale => labels[scale].Map(text => (Key: Compact(text), Scale: scale))) + aliases)
-            .DistinctBy(static entry => entry.Key, StringComparer.OrdinalIgnoreCase)
-            .ToFrozenDictionary(static entry => entry.Key, static entry => entry.Scale, StringComparer.OrdinalIgnoreCase);
-        _hashCode = _ordered.Aggregate(0, static (hash, scale) => HashCode.Combine(hash, scale));
+        _labels = toMap(Members.Map(scale => (scale, notation(scale))));
+        Notation = scale => _labels.Find(scale).IfNone(() => notation(scale));
+        Smallest = _labels.Min.Map(static pair => pair.Key).IfNone(Members[0]);
+        Largest = _labels.Max.Map(static pair => pair.Key).IfNone(Members[0]);
+        _names = HashMap<EqStringOrdinalIgnoreCase, string, DrawingScale>()
+            .TryAddRange(Members.Choose(scale => _labels[scale].Map(text => (Compact(text), scale))))
+            .Union(aliases, static (_, label, _) => label);
     }
 
-    public DrawingScale Smallest => _ordered[0];
-    public DrawingScale Largest => _ordered[^1];
+    public DrawingScale Smallest { get; }
+    public DrawingScale Largest { get; }
 
     [MethodShape]
     public static Fin<ScaleSeries> Validated(Seq<DrawingScale> members, Func<DrawingScale, Option<string>>? notation = null)
@@ -133,21 +133,23 @@ public sealed partial record ScaleSeries {
 
     public ScaleSeries Combine(ScaleSeries other)
         => new(Members + other.Members,
-            scale => (_ordered.AsSpan().BinarySearch(scale) >= 0 ? Notation(scale) : None) || other.Notation(scale) || Notation(scale),
-            toSeq(_names.Concat(other._names).Select(static entry => (entry.Key, entry.Value))));
+            scale => _labels.Find(scale).Flatten() || other.Notation(scale) || Notation(scale),
+            _names.Union(other._names, static (_, first, _) => first));
+
+    public Fin<ScaleSeries> LimitedTo(DrawingScale maximum)
+        => maximum >= Largest ? this
+            : maximum < Smallest ? Fault.Of(DraftingReason.Empty, nameof(Members))
+            : new ScaleSeries(Members.Filter(scale => scale <= maximum), Notation, _names.Filter(scale => scale <= maximum)) { Source = Source };
 
     public Option<DrawingScale> Read(string text)
-        => _names.TryGetValue(Compact(text), out DrawingScale? scale)
-            ? scale
-            : DrawingScale.Parse(text).ToOption().Filter(candidate => _ordered.AsSpan().BinarySearch(candidate) >= 0);
+        => _names.Find(Compact(text)) || DrawingScale.Parse(text).ToOption().Filter(_labels.ContainsKey);
 
     private static string Compact(string text) => Spacing.Replace(text, static match => match.Groups["gap"].Success ? " " : "");
 
     [GeneratedRegex(@"(?<=\d)(?<gap>\s+)(?=\d)|\s+", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex Spacing { get; }
 
-    public Option<DrawingScale> Fit(DrawingScale maximum)
-        => Bracket(maximum).Below is >= 0 and var index ? _ordered[index] : None;
+    public Option<DrawingScale> Fit(DrawingScale maximum) => _labels.FindExactOrPredecessor(maximum).Map(static pair => pair.Key);
 
     public Option<DrawingScale> Fit(UnitsNet.Length paper, UnitsNet.Length model) => DrawingScale.Between(paper, model).ToOption().Bind(Fit);
 
@@ -159,29 +161,17 @@ public sealed partial record ScaleSeries {
                     .Bind(limits => Fit(limits.Min(Largest)))
                 : None;
 
-    public Option<DrawingScale> Ceiling(DrawingScale minimum)
-        => Bracket(minimum).Above is var index && index < _ordered.Length ? _ordered[index] : None;
+    public Option<DrawingScale> Ceiling(DrawingScale minimum) => _labels.FindExactOrSuccessor(minimum).Map(static pair => pair.Key);
 
     public Option<DrawingScale> Nearest(DrawingScale target, QuantityValue tolerance)
         => QuantityValue.IsFinite(tolerance) && tolerance >= QuantityValue.Zero
-            ? Some(Bracket(target) switch {
-                ( < 0, _) => Smallest,
-                (_, var above) when above == _ordered.Length => Largest,
-                (var below, var above) => target.RelativeTo(_ordered[below]) <= _ordered[above].RelativeTo(target) ? _ordered[below] : _ordered[above],
-            }).Filter(scale => target.RelativeError(scale) <= tolerance)
+            ? Optional((Fit(target).ToSeq() + Ceiling(target).ToSeq()).MinBy(target.RelativeError)).Filter(scale => target.RelativeError(scale) <= tolerance)
             : None;
 
-    private (int Below, int Above) Bracket(DrawingScale target) => _ordered.AsSpan().BinarySearch(target) switch {
-        >= 0 and var exact => (exact, exact),
-        var insertion => (~insertion - 1, ~insertion),
-    };
-
     public bool Equals([NotNullWhen(true)] ScaleSeries? other)
-        => other is not null && (ReferenceEquals(this, other)
-            || (_ordered.AsSpan().SequenceEqual(other._ordered) && Members.ForAll(scale => Notation(scale) == other.Notation(scale))
-                && _names.Count == other._names.Count && _names.All(entry => other._names.TryGetValue(entry.Key, out DrawingScale? scale) && scale == entry.Value)));
+        => other is not null && (ReferenceEquals(this, other) || (_labels.Equals(other._labels) && _names.Equals(other._names)));
 
-    public override int GetHashCode() => _hashCode;
+    public override int GetHashCode() => _labels.GetHashCode();
 
     private static ScaleSeries Imperial(Seq<DrawingScale> members, Func<DrawingScale, (UnitsNet.Length Paper, UnitsNet.Length Model)> measure) {
         Seq<DrawingScale> sorted = toSeq(members.Order()).Strict();

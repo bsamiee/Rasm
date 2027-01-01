@@ -52,8 +52,7 @@ internal static class QueueSession {
         RunTimeline timeline = run.Timeline(entries, now, results ? TimelinePhase.Finished : TimelinePhase.Run);
         HashSet<Guid> available = results ? toHashSet(workspace.FinishedPrints.Map(static entry => entry.Id)) : [];
         HashSet<Guid> selected = available.Except(workspace.View.LeftOut);
-        int saved = entries.Count(entry => results ? available.Contains(entry.Id)
-            : run.JobOf(entry.Id).Exists(static job => job.Job.Saved >= job.Job.Frames));
+        int saved = results ? available.Count : entries.Count(entry => run.JobOf(entry.Id).Exists(static job => job.FullyRendered));
         string title = Wording.Write(LocalText.Culture, results ? "Results.Title" : run.Paused ? "Run.Paused" : scheduled ? "Run.Queued" : "Queue.Title");
         string summary = Wording.Write(LocalText.Culture, results ? "Results.Ready" : run.Delivering ? "Run.Publishing" : "Run.Saved",
             ("done", saved), ("total", entries.Count));
@@ -79,15 +78,16 @@ internal static class QueueSession {
                     LeftOut = clear ? view.LeftOut.Union(available) : view.LeftOut.Except(available),
                 })).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Results.Unfinished")))]) : list;
         View heading = new Heading(title) { Summary = summary, Actions = figure.Map<View>(value => new View.Text(value) { Role = results ? TypeRole.Title : TypeRole.Figure }).ToSeq() };
+        Seq<QueuedRender> failed = results ? run.Failed : [];
         Seq<View> controls = results ? [
             PanelLayout.Button(selected.IsEmpty ? Wording.Write(LocalText.Culture, "Files.Choose")
                 : Wording.Write(LocalText.Culture, "Results.Deliver", ("count", selected.Count)),
                 Conversions.Present(!selected.IsEmpty, FinishingPanel.Page(workspace, PanelInterface.Files, view => view with { DeliveryRun = run.Work.Map(static work => work.Id) })).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Results.Unchosen"))),
-            .. Conversions.Present(!run.Failed.IsEmpty, PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.RetryCount", ("count", run.Failed.Count)),
-                QueueRun.Retry(workspace.Document, run.Failed.Map(static entry => entry.Id)))).ToSeq(),
+            .. Conversions.Present(!failed.IsEmpty, PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.RetryCount", ("count", failed.Count)),
+                QueueRun.Retry(workspace.Document, failed.Map(static entry => entry.Id)))).ToSeq(),
             PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), FinishingPanel.Page(workspace, PanelInterface.Views)),
         ] : [
-            .. Conversions.Present(run.CanControlRenderer && !run.Delivering, PanelLayout.Button(Wording.Write(LocalText.Culture, run.Paused ? "Run.Resume" : "Run.Pause"),
+            .. Conversions.Present(run.Local.IsSome && !run.Delivering, PanelLayout.Button(Wording.Write(LocalText.Culture, run.Paused ? "Run.Resume" : "Run.Pause"),
                 run.Paused ? QueueRun.Resume(workspace.Document) : QueueRun.Pause(workspace.Document))).ToSeq(),
             .. Conversions.Present(run.CanResume && !run.Paused, PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Resume"),
                 QueueRun.Resume(workspace.Document))).ToSeq(),
@@ -96,7 +96,7 @@ internal static class QueueSession {
         Option<string> hint = results ? Conversions.Present(selected.IsEmpty, Wording.Write(LocalText.Culture,
             available.IsEmpty ? "Results.NoSaved" : "Results.Choose")) : scheduled ? run.Summary(DarkroomPlugIn.Zone, LocalText.Culture)
             : Conversions.Present(!run.Delivering, Wording.Write(LocalText.Culture,
-                !run.CanControlRenderer ? "Run.PauseThere" : run.Paused ? "Run.Held" : run.CanPause ? "Run.PauseHonest" : "Run.PauseRestart"));
+                run.Local.IsNone ? "Run.PauseThere" : run.Paused ? "Run.Held" : run.CanPause ? "Run.PauseHonest" : "Run.PauseRestart"));
         return PanelLayout.Stage(layout, heading, [
             new View.Flex(PhysicalAxis.Vertical, PanelLayout.Rule, Timeline(workspace, form.State, timeline, run.Rendering, estimate)) {
                 Width = layout.Axis == PhysicalAxis.Horizontal ? PanelInterface.Fixed(210f) : Sizing.Fill,
@@ -114,9 +114,9 @@ internal static class QueueSession {
         int frames = job.Map(static held => held.Job.Saved).IfNone(0);
         bool active = run.Rendering == Some(entry.Id);
         Fin<EffectChain> grade = run.Grade(entry, workspace.Looks, workspace.Grade.Stack);
-        Option<string> failure = run.Skipped(entry.Id)
+        Option<string> failure = job.Bind(static held => held.LeftOut)
             || Conversions.Present(results && !available && frames is not 0, Wording.Write(LocalText.Culture, "Results.Missing"))
-            || (results && available ? grade.Match(Succ: static _ => None,
+            || (available ? grade.Match(Succ: static _ => None,
                 Fail: static error => Some(error.Message)) : None);
         Option<string> savedAt = job.Bind(static held => held.FinishedAt).Map(at => Wording.Write(LocalText.Culture,
             job.Exists(static held => held.Job.Failure.IsSome) ? "Results.SecondTry" : "Run.RowSaved", ("clock", ViewRows.Clock(at))));
@@ -130,7 +130,7 @@ internal static class QueueSession {
         string retry = results ? Wording.Write(LocalText.Culture, "Results.Retry") : Wording.Write(LocalText.Culture, "Run.RetryLast");
         return new Item<QueuedRender>(entry.Label) {
             Omitted = results && (!available || workspace.View.LeftOut.Contains(entry.Id)),
-            On = Conversions.Present(results && available, Row.Of(static (QueuedRender held) => held.Active).Styled(control: ControlKind.Check) with {
+            On = Conversions.Present(available, Row.Of(static (QueuedRender held) => held.Active).Styled(control: ControlKind.Check) with {
                 Name = entry.Label,
             }),
             Reading = available ? bytes.Filter(static amount => amount.Count > 0).Map(FileRows.SizeText)
@@ -147,11 +147,13 @@ internal static class QueueSession {
                               (true, _) => run.CurrentRender.Map(held => Wording.Write(LocalText.Culture, "Run.Elapsed", ("span", ViewRows.Span(held.Elapsed)))),
                               _ => run.Wait(entry.Id, DarkroomPlugIn.Zone, LocalText.Culture)
                                   .Map(wait => due.Bind(static time => time.Start).Map(at => Wording.Write(LocalText.Culture, "Run.RowStarts", ("wait", wait), ("clock", ViewRows.Clock(at)))).IfNone(wait))
-                                  || run.Time(entry).Filter(_ => frames == entry.Frames).Map(ViewRows.Span),
+                                  || job.Filter(_ => frames == entry.Frames).Bind(held => held.Time(entry)).Map(ViewRows.Span),
                           })).ToSeq() + job.Bind(static held => held.Omitted).ToSeq() + makers.ToSeq())),
-            Progress = failure.Map<Progress>(static reason => new Progress.Failed(Error.New(reason))) || run.Of(entry.Id),
+            Progress = failure.Map<Progress>(static reason => new Progress.Failed(Error.New(reason)))
+                || job.Map<Progress>(static held => held.Active ? new Progress.Running(Some((Done: (long)held.Job.Saved, Total: (long)held.Job.Frames)))
+                    : held.FullyRendered ? new Progress.Done() : new Progress.Waiting()),
             Actions = [
-                .. Conversions.Present(results && available, (Command<QueuedRender>)Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Results.Open"),
+                .. Conversions.Present(available, (Command<QueuedRender>)Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Results.Open"),
                     held => OpenPrint(workspace, held))).ToSeq(),
                 .. Conversions.Present(run.CanRetry(entry.Id), (Command<QueuedRender>)Row.Run<QueuedRender>(retry,
                     held => QueueRun.Retry(workspace.Document, held.Id)) with { Emphasis = Emphasis.Primary }).ToSeq(),
@@ -221,8 +223,7 @@ internal static class QueueSession {
 
     // --- [SHEET]
 
-    public static Items<Workspace, QueuedRender> SheetEntries { get; } = ViewRows.Entries
-        .Styled(arrangement: new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(320f)), FillOdd = false, Spacing = Some(new StyleLength(20f)) }) with {
+    public static Items<Workspace, QueuedRender> SheetEntries { get; } = RunEntries with {
         Member = new Property<Workspace, Seq<QueuedRender>>(new Key.Named("Prints"), Wording.Write(LocalText.Culture, "Results.Title"), static workspace => Some(
             workspace.ShowsResults ? workspace.Proofs.Map(entry => workspace.Run.HasKept(entry.Id) ? entry with { Active = !workspace.View.LeftOut.Contains(entry.Id) } : entry) : workspace.Queue.Entries)) {
             Write = Some<Func<Workspace, Seq<QueuedRender>, Fin<Workspace>>>(static (workspace, prints) => workspace.ShowsResults
@@ -237,11 +238,9 @@ internal static class QueueSession {
                 : workspace with { View = workspace.View with { Tool = workspace.View.Tool.Map(tool => tool is PictureTool.Sheet every ? every with { Target = every.Target == id ? None : id } : tool) } })),
         }),
         Face = SheetRow,
-        Added = None,
+        Weight = None,
         Activated = Some<Func<Workspace, QueuedRender, IO<Unit>>>(static (workspace, entry) => workspace.ShowsResults
             ? OpenPrint(workspace, entry) : ViewRows.Stand(workspace, entry) >> FinishingPanel.Page(workspace, PanelInterface.Picture)),
-        Renamed = None,
-        Ordered = false,
     };
 
     public static Group<Workspace> Sheet(Snapshot<Workspace> snapshot, SessionView session, SolvedTheme theme)
@@ -262,10 +261,10 @@ internal static class QueueSession {
 
     private static View SheetHeader(Workspace workspace) {
         string title = Wording.Write(LocalText.Culture, workspace.ShowsResults ? "Results.Title" : "Views.Compare");
-        string selected = Wording.Write(LocalText.Culture, "Results.Selected", ("count", workspace.FinishedPrints.Count(entry => !workspace.View.LeftOut.Contains(entry.Id))));
         return new View.Flex(PhysicalAxis.Horizontal,
             new View.Text(title) { Role = TypeRole.Title },
-            (workspace.ShowsResults ? (View)PanelLayout.Note(selected) : new View.Layers()).Stretched(PhysicalAxis.Horizontal),
+            (workspace.ShowsResults ? (View)PanelLayout.Note(Wording.Write(LocalText.Culture, "Results.Selected", ("count", workspace.Deliverable.Count)))
+                : new View.Layers()).Stretched(PhysicalAxis.Horizontal),
             PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), workspace.Write(static live => live.CloseSheet()))) {
             Align = UnitPoint.Center,
         }.Stretched(PhysicalAxis.Horizontal);

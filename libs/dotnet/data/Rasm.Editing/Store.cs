@@ -96,7 +96,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
             targets.Map(static target => target.Value).Strict(), source.Positional ? None : Some(toHashSet(targets.Map(static target => target.Key)))));
 
     private static bool Intersects(HashSet<Key> fields, HashSet<Key> other)
-        => fields.Exists(field => other.Exists(key => field.Within(key) || key.Within(field)));
+        => fields.Exists(field => other.Exists(field.Intersects));
 
     private static Fin<Unit> Unlocked(HashSet<Key> fields, HashSet<Key> locked, object subject)
         => Fault.Unless(!Intersects(fields, locked), EditingReason.ReadOnly, subject);
@@ -156,23 +156,12 @@ public sealed class Store<T> : IDisposable where T : notnull {
     // --- [EDITS]
 
     public IO<Unit> Together(IO<Unit> edits)
-        => IO.liftVAsync(env => CollectedAsync(edits, env)).Bind(rows => IO.lift(Combined(rows)))
-            .Bind(combined => combined.Match(Some: row => Edited(row.Property, row.Edit), None: () => unitIO));
-
-    private async ValueTask<Seq<(Property<T> Property, Edit<T> Edit)>> CollectedAsync(IO<Unit> edits, EnvIO env) {
-        Atom<(bool Open, Seq<(Property<T> Property, Edit<T> Edit)> Rows)>? outer = _batch.Value;
-        Atom<(bool Open, Seq<(Property<T> Property, Edit<T> Edit)> Rows)> inner = Atom((Open: true, Rows: Seq<(Property<T> Property, Edit<T> Edit)>()));
-        _batch.Value = inner;
-        Seq<(Property<T> Property, Edit<T> Edit)> rows;
-        try {
-            await edits.RunAsync(env).ConfigureAwait(false);
-        } finally {
-            rows = inner.Swap(static held => (false, held.Rows)).Rows;
-            _batch.Value = outer;
-        }
-
-        return rows;
-    }
+        => from batch in atomIO((Open: true, Rows: Seq<(Property<T> Property, Edit<T> Edit)>()))
+           from collected in edits.Holding(_batch, batch).Ensuring(_ => batch.SwapIO(static held => (false, held.Rows)))
+           from closed in batch.ValueIO
+           from combined in IO.lift(Combined(closed.Rows))
+           from applied in combined.Match(Some: row => Edited(row.Property, row.Edit), None: static () => unitIO)
+           select applied;
 
     private IO<Unit> Edited(Property<T> property, Edit<T> edit) {
         HashSet<Key> fields = edit.Fields.TryAdd(property.Key);

@@ -31,6 +31,7 @@
 #include "data/outcomes/overloaded.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
+#include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/slot_map.hxx"
 #include "rhino/widgets/text/lettering.hxx"
@@ -52,8 +53,6 @@ inline constexpr std::uint32_t plane_components = 3U * coordinates;
 inline constexpr std::uint32_t pair = 2U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Refusal;
 
 struct Geometry : std::variant<std::shared_ptr<const ON_Curve>,
                       std::shared_ptr<const ON_Hatch>,
@@ -77,8 +76,6 @@ struct Geometry : std::variant<std::shared_ptr<const ON_Curve>,
 private:
     std::uint64_t content_;
 };
-
-struct Value;
 
 // --- [ROWS]
 
@@ -229,10 +226,31 @@ consteval auto indexed(const std::array<Row, Count>& rows, Kind Row::* kind) -> 
     return Count == magic_enum::enum_count<Kind>() && std::ranges::all_of(std::views::indices(Count), [&](std::size_t index) { return std::cmp_equal(std::to_underlying(rows[index].*kind), index); });
 }
 
-template <typename Value>
-    requires std::is_trivially_copyable_v<Value> && (sizeof(Value) % sizeof(std::uint64_t) == 0U)
-constexpr auto identical(const Value& left, const Value& right) noexcept -> bool {
-    return std::bit_cast<std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>>(left) == std::bit_cast<std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>>(right);
+inline constexpr data::outcomes::Overloaded word_of{
+    [](double value) static noexcept { return std::bit_cast<std::uint64_t>(value); },
+    [](float value) static noexcept -> std::uint64_t { return std::bit_cast<std::uint32_t>(value); },
+    []<typename Value>(Value value) static noexcept
+        requires(std::integral<Value> || std::is_enum_v<Value>)
+    { return static_cast<std::uint64_t>(value); }
+    };
+
+template <typename Row>
+    requires(std::has_unique_object_representations_v<Row> || std::floating_point<Row>
+             || data::outcomes::One_of<Row, rhino_interval, rhino_sweep, rhino_bounding_box, rhino_vector, rhino_line, rhino_arc, rhino_circle, rhino_plane, rhino_sphere, rhino_cylinder>)
+constexpr auto identical(const Row& left, const Row& right) noexcept -> bool {
+    return std::bit_cast<std::array<std::byte, sizeof(Row)>>(left) == std::bit_cast<std::array<std::byte, sizeof(Row)>>(right);
+}
+
+template <std::floating_point Number, std::size_t Size>
+constexpr auto identical(const std::array<Number, Size>& left, const std::array<Number, Size>& right) noexcept -> bool {
+    return std::ranges::equal(left, right, {}, word_of, word_of);
+}
+
+constexpr auto identical(const rhino_scale_curve& left, const rhino_scale_curve& right) noexcept -> bool { return left.kind == right.kind && identical(left.parameter, right.parameter); }
+
+constexpr auto identical(const rhino_transition& left, const rhino_transition& right) noexcept -> bool {
+    const auto parameters = [](const rhino_transition& row) static { return std::array{row.seconds, row.x1, row.y1, row.x2, row.y2, row.bounce, row.velocity, row.rest}; };
+    return left.easing == right.easing && identical(parameters(left), parameters(right));
 }
 
 constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]] -> bool {
@@ -252,6 +270,10 @@ constexpr auto contains(rhino_range range, std::uint32_t index) noexcept [[clang
 constexpr auto indices_of(rhino_range range) noexcept { return std::views::iota(range.first, range.first + range.count); }
 
 constexpr auto indices_of(const std::ranges::sized_range auto& rows) noexcept { return std::views::indices(static_cast<std::uint32_t>(std::ranges::size(rows))); }
+
+inline auto components_of(std::span<const rhino_motion> motions) {
+    return motions | std::views::transform([](const rhino_motion& motion) static { return indices_of(motion.components); }) | std::views::join;
+}
 
 template <std::ranges::contiguous_range Pool>
 constexpr auto slice(Pool& pool [[clang::lifetimebound]], rhino_range range) noexcept [[clang::nonallocating]] {

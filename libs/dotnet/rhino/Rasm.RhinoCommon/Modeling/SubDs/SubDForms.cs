@@ -84,7 +84,7 @@ public sealed record SubDConversion : IOperation<Seq<GeometryBase>, Shapes<SubD>
             Some: join => Scopes.Acquired(converted.Map(static made => made.Flatten().Strict()))
                 .Bind(pieces => Calls.Many(() => SubD.JoinSubDs(pieces, conditions.Tolerances.Absolute, join.CreaseEdges, join.PreserveSymmetry)))
                 .Map(joined => new Shapes<SubD>(joined) { Sources = joined is [_] ? [toSeq(Range(0, sources.Count)).Strict()] : [] }),
-            None: () => converted.Map(static made => Shapes<SubD>.Sourced(made, static pieces => new Shapes<SubD>(pieces)))).Bracket());
+            None: () => converted.Map(Shapes<SubD>.Sourced)).Bracket());
     }
 
     private static Fin<Seq<GeometryBase>> Pieces(GeometryBase source, int index)

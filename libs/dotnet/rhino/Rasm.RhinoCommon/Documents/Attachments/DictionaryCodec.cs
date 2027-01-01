@@ -20,9 +20,10 @@ namespace Rasm.RhinoCommon.Documents.Attachments;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<ArchivableDictionary>> Encode, Func<ArchivableDictionary, Fin<T>> Decode) {
+public sealed record DictionaryCodec<T>(Either<Type, string> Key, int Version, Func<T, Fin<ArchivableDictionary>> Encode, Func<ArchivableDictionary, Fin<T>> Decode) {
     private const string Placement = nameof(Placement);
 
+    public string Name => Key.IfLeft(static type => type.Name);
     public Option<Func<T, Transform, Fin<T>>> Transformed { get; init; }
     public Seq<Func<ArchivableDictionary, Fin<ArchivableDictionary>>> Upgrades { get; init; }
 
@@ -133,6 +134,8 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
 }
 
 public sealed record Placed<T>(Point3d Origin, Vector3d X, Vector3d Y, Vector3d Z, T Value) {
+    internal static DictionaryCodec<Seq<Placed<T>>> Codec { get; } = DictionaryCodec.Placements<T>(typeof(T), version: 1);
+
     public Transform ToModel => Transform.ChangeBasis(Origin, X, Y, Z, Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.ZAxis);
 
     internal Placed<T> Moved(Transform motion) => this with { Origin = motion * Origin, X = motion * X, Y = motion * Y, Z = motion * Z };
@@ -141,7 +144,7 @@ public sealed record Placed<T>(Point3d Origin, Vector3d X, Vector3d Y, Vector3d 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DictionaryCodec {
-    public static DictionaryCodec<T> Of<T>(string name, int version, StoreCodec<T> codec)
+    public static DictionaryCodec<T> Of<T>(Either<Type, string> name, int version, StoreCodec<T> codec)
         => new(
             name, version,
             value => from encoded in codec.Encode(value)
@@ -150,10 +153,14 @@ public static class DictionaryCodec {
                      select target,
             stored => stored.Required<byte[]>(Entry(codec.Kind)).Bind(bytes => codec.Decode(new EncodedBytes(codec.Kind, bytes))));
 
-    public static DictionaryCodec<T> Json<T>(string name, int version, params Seq<Func<JsonNode, Fin<JsonNode>>> upgrades)
-        => Of<T>(name, version, RhinoJson.Info<T>()) with { Upgrades = upgrades.Map(step => fun((ArchivableDictionary stored) => Upgraded(name, stored, step))).Strict() };
+    public static DictionaryCodec<T> Json<T>(Either<Type, string> name, int version, params Seq<Func<JsonNode, Fin<JsonNode>>> upgrades) {
+        DictionaryCodec<T> codec = Of<T>(name, version, RhinoJson.Info<T>());
+        return codec with { Upgrades = upgrades.Map(step => fun((ArchivableDictionary stored) => Upgraded(codec.Name, stored, step))).Strict() };
+    }
 
-    public static DictionaryCodec<Seq<Placed<T>>> Placed<T>(string name, int version, params Seq<Func<JsonNode, Fin<JsonNode>>> upgrades)
+    public static DictionaryCodec<Seq<Placed<T>>> Placements<T>() => Placed<T>.Codec;
+
+    public static DictionaryCodec<Seq<Placed<T>>> Placements<T>(Either<Type, string> name, int version, params Seq<Func<JsonNode, Fin<JsonNode>>> upgrades)
         => Json<Seq<Placed<T>>>(name, version, upgrades) with {
             Transformed = Some<Func<Seq<Placed<T>>, Transform, Fin<Seq<Placed<T>>>>>(static (values, motion) => values.Map(value => value.Moved(motion)).Strict()),
         };
@@ -174,6 +181,8 @@ public static class AttachedData {
     // --- [DICTIONARIES]
 
     extension(CommonObject owner) {
+        public Fin<Seq<Placed<T>>> Placements<T>() => Placed<T>.Codec.Read(owner).Map(static held => held.IfNone([]));
+
         internal Option<SharedUserDictionary> SharedDictionary
             => owner.HasUserData && owner.UserData.Find(typeof(SharedUserDictionary)) is SharedUserDictionary shared ? Some(shared) : None;
 

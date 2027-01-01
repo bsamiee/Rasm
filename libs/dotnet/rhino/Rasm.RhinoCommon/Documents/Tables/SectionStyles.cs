@@ -4,7 +4,6 @@ using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
@@ -13,20 +12,16 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 public sealed class SectionStyles : Table<SectionStyle> {
     public static SectionStyles Table { get; } = new();
 
-    private SectionStyles() { }
+    private SectionStyles() : base(new(
+        static doc => doc.SectionStyles, static row => new(row), static doc => doc.SectionStyles.GetUnusedSectionStyleName(),
+        static (doc, row) => doc.SectionStyles.Add(row), static (doc, row, index) => doc.SectionStyles.Modify(row, index, quiet: true),
+        Reference: Some(static (RhinoDoc doc, SectionStyle row) => doc.SectionStyles.AddReferenceSectionStyle(row)))) { }
 
     // --- [ROWS]
-
-    protected override Option<Func<RhinoDoc, SectionStyle, int>> Reference => Some<Func<RhinoDoc, SectionStyle, int>>(static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row));
 
     protected override Seq<(Func<SectionStyle, object?> Read, Func<SectionStyle, Step<SectionStyle>> Take)> Contents
         => [Nested(static row => row.GetBoundaryLinetype(), static (row, linetype) => row.SetBoundaryLinetype(linetype))];
 
-    protected override RhinoDocCommonTable<SectionStyle> Host(RhinoDoc doc) => doc.SectionStyles;
-    protected override SectionStyle Copy(SectionStyle live) => new(live);
-    protected override string FreeName(RhinoDoc doc) => doc.SectionStyles.GetUnusedSectionStyleName();
-    protected override int Insert(RhinoDoc doc, SectionStyle row) => doc.SectionStyles.Add(row);
-    protected override bool Write(RhinoDoc doc, SectionStyle row, int index) => doc.SectionStyles.Modify(row, index, quiet: true);
     protected internal override Func<SectionStyle, bool> InUse(RhinoDoc doc) => static row => row.InUse;
 
     protected override bool Delete(RhinoDoc doc, SectionStyle row) {

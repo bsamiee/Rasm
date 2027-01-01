@@ -54,7 +54,6 @@ TEST_CASE_METHOD(test::Headless_document, "The save in progress is read only on 
 }
 
 TEST_CASE("A terminated file target cannot silently select a prefix of the requested path", "[rhino][document]") {
-    ON::Begin();
     const CRhinoFileWriteOptions options;
     unsigned deliveries{};
     const auto write = [&](rhino_text path) {

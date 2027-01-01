@@ -4,6 +4,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
 using Rasm.Materials.Maps;
+using Rasm.Traversals;
 using static Rasm.Imaging.Shading.ShadingTypes;
 using static Rasm.Materials.MaterialTypes;
 
@@ -16,6 +17,7 @@ internal sealed record PackedPicture(string Suffix, Either<Vector4, MaterialMaps
     internal bool Alpha { get; init; }
     internal OutputDepth Depth { get; init; } = OutputDepth.UInt8;
     internal FileMetadata Metadata { get; init; } = FileMetadata.Empty;
+    internal bool AllowsJpeg => Source.IsRight && !Alpha && ImageFormat.Jpeg.Depths.Exists(depth => depth == Depth);
 
     internal static string FileName(string stem, string suffix) => $"{stem}_{suffix}{ImageFormat.Png.Extension}";
 
@@ -25,19 +27,20 @@ internal sealed record PackedPicture(string Suffix, Either<Vector4, MaterialMaps
         PixelContent content = Color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
         Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
         (Fin<PixelReader> image, Option<UnitsNet.Length> pitch) = Source.Match(
-            Left: value => (Fin.Succ<PixelReader>(new PixelFrame(default, PixelExtent.Single, PixelExtent.Single, content, (int _) => Encoded(value))), Option<UnitsNet.Length>.None),
+            Left: value => (Fin.Succ<PixelReader>(new PixelFrame(default, PixelExtent.Single, PixelExtent.Single, content, _ => Encoded(value))), Option<UnitsNet.Length>.None),
             Right: maps => (PixelExtent.Validated(int.Max(1, maps.Extent.Width / divisor), int.Max(1, maps.Extent.Height / divisor))
                 .Bind(size => maps.Stream(content, Sources[0], Sources.Tail, (texel, _) => Encoded(Value(texel))).Reduced(size)), maps.Pitch));
         return from pixels in IO.lift(image)
                let lossless = new PictureFile.Raster(pixels, ImageFormat.Png, Depth) { Alpha = Alpha }
-               from written in quality.Filter(_ => !Alpha).Fold(lossless, static (file, stated) => file with { Format = ImageFormat.Jpeg, Depth = OutputDepth.UInt8, Quality = stated, Color = JpegColor.Ycbcr444 })
+               from written in quality.Filter(_ => AllowsJpeg).Fold(lossless, static (file, stated) => file with { Format = ImageFormat.Jpeg, Quality = stated, Color = JpegColor.Ycbcr444 })
                    .Write(Metadata with { Density = pitch.Map(length => 1d / (divisor * (double)length.Inches)) }, stream)
                select written;
 
         Vector4 Encoded(Vector4 value) => encode(Vector4.Clamp(value * Gain + Offset, Vector4.Zero, Vector4.One));
     }
 
-    internal static IO<byte[]> Held(Func<Stream, IO<Unit>> write) => IO.lift(static () => new MemoryStream()).Bind(stream => write(stream).Map(_ => stream.ToArray()));
+    internal static IO<ArraySegment<byte>> Held(Func<Stream, IO<Unit>> write)
+        => IO.lift(static () => new MemoryStream()).Using(stream => write(stream).Map(_ => new ArraySegment<byte>(stream.GetBuffer(), 0, checked((int)stream.Length))));
 }
 
 internal enum LaneFit { Unit, Peak, Span }

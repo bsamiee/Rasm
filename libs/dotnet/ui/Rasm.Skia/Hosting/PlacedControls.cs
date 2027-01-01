@@ -15,15 +15,14 @@ public sealed class PlacedControls<TControl>(
     private HashMap<Key, (TControl Control, (SKRect Frame, SKRect Clip) At)> _placed;
 
     public HashMap<Key, TControl> Controls => _placed.Map(static held => held.Control);
-    public IO<Unit> Released => IO.lift(() => Removed([]).RunEvery()).Flatten();
+    public IO<Unit> Released => Removed([]).Uninterrupted;
 
     public IO<Unit> Show(PresentedPane pane, SKPoint origin = default)
         => IO.lift(() => {
             SKRect shown = pane.Visible ? NodePlace.Absolute(pane.LocalClip, origin) : SKRect.Empty;
-            return (toSeq(pane.Controls.AsIterable()).Map(held => IO.lift(() => Placed(held.Key, (NodePlace.Absolute(held.Value.Frame, origin),
-                    SKRect.Intersect(NodePlace.Absolute(held.Value.Clip, origin), shown)), pane.Accessibility)).Flatten())
-                + Removed(pane.Controls)).RunEvery();
-        }).Flatten();
+            return toSeq(pane.Controls.AsIterable()).Map(held => IO.lift(() => Placed(held.Key, (NodePlace.Absolute(held.Value.Frame, origin),
+                SKRect.Intersect(NodePlace.Absolute(held.Value.Clip, origin), shown)), pane.Accessibility)).Flatten()).RunEvery();
+        }).Flatten().Ensuring(Removed(pane.Controls));
 
     private IO<Unit> Placed(Key key, (SKRect Frame, SKRect Clip) at, AccessibilityTree spoken) {
         return _placed.Find(key).Match(
@@ -33,9 +32,10 @@ public sealed class PlacedControls<TControl>(
         Unit Kept(TControl control) => ignore(_placed = _placed.AddOrUpdate(key, (control, at)));
     }
 
-    private Seq<IO<Unit>> Removed(HashMap<Key, (SKRect Frame, SKRect Clip)> kept) {
-        HashMap<Key, (TControl Control, (SKRect Frame, SKRect Clip) At)> gone = _placed.Filter((key, _) => !kept.ContainsKey(key));
-        _placed = _placed.RemoveRange(gone.Keys);
-        return toSeq(gone.Values).Map(held => IO.lift(() => removed(held.Control)).Flatten()).Strict();
-    }
+    private IO<Unit> Removed(HashMap<Key, (SKRect Frame, SKRect Clip)> kept)
+        => IO.lift(() => {
+            HashMap<Key, (TControl Control, (SKRect Frame, SKRect Clip) At)> gone = _placed.Filter((key, _) => !kept.ContainsKey(key));
+            _placed = _placed.RemoveRange(gone.Keys);
+            return toSeq(gone.Values).Map(held => IO.lift(() => removed(held.Control)).Flatten()).RunEvery();
+        }).Flatten();
 }

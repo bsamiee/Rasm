@@ -2,6 +2,7 @@ using Eto.Drawing;
 using Grasshopper2;
 using Grasshopper2.Documentation;
 using Grasshopper2.Framework;
+using Grasshopper2.UI;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Events;
 using Rasm.Storage.Files;
@@ -19,10 +20,8 @@ public static class PluginContent {
         string path = folder.To();
         return Scopes.Changed(
             () => toSeq(Folders.DocumentationCustomFolderSet).Find(entry => StringComparer.InvariantCultureIgnoreCase.Equals(entry.folder, path)),
-            selected => {
-                selected.Match(Some: prior => Folders.AddCustomDocumentationFolder(prior.folder, prior.enabled), None: () => Folders.RemoveCustomDocumentationFolder(path));
-                Docs.UpdateDatabase();
-            }, Some((folder: path, enabled)));
+            selected => selected.Match(Some: prior => Folders.AddCustomDocumentationFolder(prior.folder, prior.enabled), None: () => Folders.RemoveCustomDocumentationFolder(path)),
+            Some((folder: path, enabled)));
     }
 
     public static IO<Unit> AddSnippets(FolderPath folder, bool isUser) {
@@ -45,7 +44,7 @@ public static class PluginContent {
 
     public static IO<Unit> Illustrate(Func<string, Option<Bitmap>> render)
         => HostEvent.Of<ImageRequestEventArgs>(static handler => Docs.ImageRequest += handler, static handler => Docs.ImageRequest -= handler)
-            .Subscribe(args => Optional(args.Name).Filter(static name => name.Length > 0).Bind(render).Iter(args.Fulfill)).OnMainThread;
+            .Subscribe(args => Conversions.Present(args.Name).Bind(render).Iter(args.Fulfill));
 
     public static IO<int> ClearIllustrations(params Seq<string> fragments)
         => from files in IO.lift(() => Optional(Folders.DocumentationCacheFolder)
@@ -57,13 +56,14 @@ public static class PluginContent {
            from updated in IO.lift(static () => { Docs.UpdateDatabase(); }).OnMainThread
            select files.Count;
 
-    public static IO<Seq<ObjectProxy>> Undocumented
-        => from roots in IO.lift(static () => Seq(Folders.DocumentationFolder, Folders.DocumentationAuthoringFolder)
-               .Concat(Folders.DocumentationCustomFolders).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()).OnMainThread
-           from specified in IO.liftAsync(env => Task.Run(() => roots.Where(Directory.Exists)
-               .SelectMany(static root => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-               .Select(static file => Guid.TryParse(Path.GetFileNameWithoutExtension(file), out Guid id) ? Some(id) : None)
-               .Somes().ToFrozenSet(), env.Token))
-           from objects in IO.lift(() => toSeq(ObjectProxies.Proxies).Filter(proxy => !proxy.Obsolete && !specified.Contains(proxy.Id)).Strict()).OnMainThread
-           select objects;
+    public static IO<Seq<ObjectProxy>> Undocumented(Rank minimum = Rank.Obscure)
+        => IO.lift(() => {
+            FrozenSet<Guid> missing = Docs.UnspecifiedObjects().Select(static item => item.Tag).OfType<Guid>().ToFrozenSet();
+            FrozenSet<Guid>? specified = minimum is Rank.Hidden
+                ? Exporter.CreateRoots().SelectMany(static root => root.AllItems).OfType<SpecItem>().Select(static item => item.Proxy.Id).ToFrozenSet()
+                : null;
+            return toSeq(ObjectProxies.Proxies).Filter(proxy => proxy.Nomen.Rank >= minimum && (proxy.Nomen.Rank is Rank.Hidden
+                ? !proxy.Obsolete && specified?.Contains(proxy.Id) is false
+                : missing.Contains(proxy.Id))).Strict();
+        }).OnMainThread;
 }

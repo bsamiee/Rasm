@@ -28,10 +28,10 @@ namespace Darkroom.Cameras;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record CameraPlayback(Guid Entry, CameraSequence Motion) {
-    internal Atom<int> Presented { get; } = Atom(-1);
+    internal Atom<Option<int>> Presented { get; } = Atom(Option<int>.None);
     internal Atom<Option<MotionHandle>> Moving { get; } = Atom(Option<MotionHandle>.None);
 
-    internal Option<CameraView> Camera => Presented.Value is >= 0 and var frame ? Motion.Frame(frame).ToOption() : None;
+    internal Option<CameraView> Camera => Presented.Value.Bind(frame => Motion.Frame(frame).ToOption());
 
     internal IO<Unit> Held(Func<MotionHandle, IO<Unit>> change) => Moving.ValueIO.Bind(held => held.Traverse(motion => change(motion)).As()).Map(static _ => unit);
 }
@@ -74,14 +74,14 @@ internal static class CameraNavigation {
                 Some<Func<string, Func<WorkspaceView, Fin<WorkspaceView>>, IO<Unit>>>((_, change) => Set(workspace.Document, change))),
             preview.Match(
                 Some: lease => new View.Flex(PhysicalAxis.Horizontal,
-                    CameraRows.Button("Camera.Pause", Navigate(workspace.Document, lease.Presented.ValueIO.Bind(frame => when(frame >= 0, Sought(workspace.Document, entry, frame)).As()))),
+                    CameraRows.Button("Camera.Pause", Navigate(workspace.Document, lease.Presented.ValueIO.Bind(frame => frame.Map(at => Sought(workspace.Document, entry, at)).IfNone(unitIO)))),
                     CameraRows.Button("Camera.Stop", Stop(workspace.Document))) { Gap = Gap.Inner },
                 None: () => CameraRows.Button("Camera.Play", Play(workspace, entry, series))),
         ];
     }
 
     internal static Bound<int> Standing(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraPlayback> preview = default) {
-        int frame = (preview.Map(static lease => lease.Presented.Value).Filter(static at => at >= 0)
+        int frame = (preview.Bind(static lease => lease.Presented.Value)
             || workspace.View.CameraFrame.Filter(held => held.Entry == entry.Id).Map(static held => held.Frame)).IfNone(0);
         return Bound.OnCommit(new Key.Named("Camera.Frame").Under(Item.KeyOf(entry.Id)), Wording.Write(LocalText.Culture, "Camera.Frame"), int.Clamp(frame, 0, series.Count - 1) + 1,
             next => preview.Map(lease => lease.Held(motion => motion.Seek(lease.Motion.Track.Length * lease.Motion.Share(next - 1))))
@@ -167,8 +167,7 @@ internal static class CameraNavigation {
                          select shown);
 
     private static IO<QueuedRender> ReadEntry(RhinoDoc doc, Guid entry)
-        => ViewList.Of(doc).Read.Bind(queue => IO.lift(queue.Head.Bind(held => held.Entries.Find(found => found.Id == entry))
-            .ToFin(Fault.Of(RhinoReason.Missing, entry))));
+        => ViewList.Read(doc).Bind(queue => IO.lift(queue.Find(entry).ToFin(Fault.Of(RhinoReason.Missing, entry))));
 
     private static IO<Unit> Sought(RhinoDoc doc, QueuedRender entry, int frame)
         => from current in ReadEntry(doc, entry.Id)
@@ -214,7 +213,7 @@ internal static class CameraNavigation {
                     Loop = workspace.View.CameraLoop,
                     Rejoin = PanelInterface.Move,
                     Returns = true,
-                    Shown = time => acquired.Presented.SwapIO(_ => lease.Motion.Index(time / lease.Motion.Track.Length)).Map(unit),
+                    Shown = time => acquired.Presented.SwapIO(_ => Some(lease.Motion.Index(time / lease.Motion.Track.Length))).Map(unit),
                 }.Drive(doc)
                 from moving in acquired.Moving.SwapIO(_ => Some(playing))
                 from ended in playing.Completed

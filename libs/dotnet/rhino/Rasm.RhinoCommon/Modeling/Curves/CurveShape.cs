@@ -113,7 +113,7 @@ public readonly union CurveShape(
 
     private static IO<Curve> Drawn(Conditions conditions, ParametricCurve curve, Transform place)
         => curve switch {
-            ParametricCurve.Spline { Net: var net } => Moved(place, () => Lowered(net)),
+            ParametricCurve.Spline { Net: var net } => Placed(place, Lowered(net)),
             ParametricCurve.Transformed { Curve: var inner, Map: var map } => IO.lift(map.ToTransform()).Bind(moved => Drawn(conditions, inner, place * moved)),
             ParametricCurve.Joined { Pieces: var pieces } => CurveCombination.Appended(pieces.Map(piece => Drawn(conditions, piece, place))).Map(whole => Spanned(whole, curve.Domain)),
             ParametricCurve.Trimmed { Curve: var whole, Reversed: var reversed } => Scopes.Acquired(Drawn(conditions, whole, place)).Bind(drawn =>
@@ -137,12 +137,11 @@ public readonly union CurveShape(
             new Interval(start, start + double.Abs(arc.Sweep)));
     }
 
-    private static NurbsCurve Lowered(ControlNet net) {
+    private static IO<Curve> Lowered(ControlNet net) {
         KnotVector axis = net.Axes[0];
-        NurbsCurve curve = new(dimension: 3, net.IsRational, axis.Degree + 1, axis.Count);
-        axis.HostKnots.ForEach((knot, index) => curve.Knots[index] = knot);
-        net.Controls.ForEach((control, index) => curve.Points.SetPoint(index, control.ToPoint4d()));
-        return curve;
+        return net.Filled(() => new NurbsCurve(dimension: 3, net.IsRational, axis.Degree + 1, axis.Count),
+            curve => axis.HostKnots.ForEach((knot, index) => curve.Knots[index] = knot),
+            static (curve, index, point) => curve.Points.SetPoint(index, point)).Map(static Curve (made) => made);
     }
 
     private static Curve Spanned(Curve curve, ParameterSpan domain) {

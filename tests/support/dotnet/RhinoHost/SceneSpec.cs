@@ -8,7 +8,7 @@ namespace Rasm.RhinoCommon.Host;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record SceneSpec(
+internal sealed record SceneSpec(
     int LayerCount = 12,
     int CurveCount = 100,
     int SurfaceCount = 16,

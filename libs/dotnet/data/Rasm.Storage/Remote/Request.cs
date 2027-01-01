@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Net.Sockets;
 using LinqToDB;
 using Nerdbank.MessagePack;
 using Rasm.Storage.Caching;
@@ -172,7 +173,7 @@ internal sealed record Refusal(StorageReason Reason, string Subject, Option<int>
                 => Some(StorageReason.Unsupported),
             HttpRequestException { HttpRequestError: HttpRequestError.InvalidResponse } or MessagePackSerializationException or EndOfStreamException
                 => Some(StorageReason.Unreadable),
-            HttpRequestException or IOException => Some(StorageReason.Unavailable),
+            HttpRequestException or IOException or SocketException or ObjectDisposedException => Some(StorageReason.Unavailable),
             _ => None,
         };
 }

@@ -55,7 +55,8 @@ public sealed partial record WeatherPrecipitation {
 
 public sealed partial record WeatherStorm {
     public Vector3 FallsFrom(NodaTime.Duration time)
-        => Spells.Fold((Begun: NodaTime.Duration.Zero, Spell: Option<WeatherSpell>.None), (held, spell) => held.Begun <= NodaTime.Duration.Max(time, NodaTime.Duration.Zero) ? (held.Begun + spell.Seconds, Some(spell)) : held)
+        => Spells.FoldWhile((Begun: NodaTime.Duration.Zero, Spell: Option<WeatherSpell>.None),
+                static (held, spell) => (held.Begun + spell.Seconds, Some(spell)), step => step.State.Begun <= NodaTime.Duration.Max(time, NodaTime.Duration.Zero))
             .Spell.Map(static spell => ShadingTypes.shading_weather_slant(spell.Wind.Parameters(), spell.Fall.Parameters(), height: 2f).slant)
             .Map(static slant => Vector3.Normalize(new Vector3(-slant.X, slant.Y, 1f))).IfNone(Vector3.UnitZ);
 

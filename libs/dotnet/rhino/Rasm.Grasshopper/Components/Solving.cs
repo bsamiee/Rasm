@@ -54,8 +54,7 @@ internal sealed class IterationWrites {
     internal Unit Reject() => ignore(_pending.Swap(static held => held with { Writes = None }));
 }
 
-internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<RhinoDoc> document, Component owner, PortSet ports) {
-    private readonly Lazy<ParameterLayout> _layout = new(() => new(owner, ports));
+internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<RhinoDoc> document, ComponentHost host) {
     private volatile Fin<Unit> _status = unit;
     private HashMap<Widgets.WidgetInstances, Seq<object>> _widgets;
     private Seq<IterationPreview> _previews;
@@ -63,14 +62,15 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
     private HashMap<int, Paths> _paths;
 
     internal EnvIO Environment { get; } = environment;
+    internal ComponentHost Host { get; } = host;
     internal Option<RhinoDoc> Document { get; } = document;
-    internal Option<(LengthUnit Units, double Absolute, double Relative, double Angle)> Units { get; init; }
+    internal Option<ModelContext> Units { get; } = document.Map(ModelContext.Of);
     internal Option<Widgets.PoseFrame> Frame { get; init; }
     internal Option<AnimationFrame> Animation { get; init; }
     internal Option<KeptGeneration> Kept { get; private set; }
     internal ImmutableArray<IterationWrites> Writes { get; private set; } = [];
     internal bool Ready => _status.IsSucc;
-    internal ParameterLayout Layout => _layout.Value;
+    internal ParameterLayout Layout => field ??= Host.Layout;
 
     // --- [STAGING]
 
@@ -93,8 +93,8 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
         solution.Token.ThrowIfCancellationRequested();
         Fin<Unit> status = _status;
         SolutionData result = status.Match(Succ: _ => Accepted(computed), Fail: error => Discarded(computed, error));
-        _ = Document.Iter(model => result.CustomData.Set(nameof(ComponentRun), model.RuntimeSerialNumber));
-        _ = Conversions.Present(owner.State.RelevantId == solution.Id, status).Iter(outcome => label(outcome.IsFail ? ""
+        _ = Units.Iter(context => result.CustomData.Set(nameof(ComponentRun), context.Serial));
+        _ = Conversions.Present(Host.Owner.State.RelevantId == solution.Id, status).Iter(outcome => label(outcome.IsFail ? ""
             : string.Join(", ", _labels.OrderBy(static entry => entry.Iteration).Select(static entry => entry.Text).Distinct(StringComparer.Ordinal))));
         return result;
     }
@@ -145,30 +145,29 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
 }
 
 public sealed class Solving : IProgress<double> {
-    private readonly ComponentHost _host;
     private readonly ComponentRun _run;
 
     public IDataAccess Access { get; }
     internal EnvIO Environment { get; }
-    public Seq<Solving> Iterations { get; internal init; } = [];
+    public Seq<Solving> Iterations { get; private init; }
 
-    internal Solving(ComponentHost host, ComponentRun run, IDataAccess access, EnvIO environment) => (_host, _run, Access, Environment) = (host, run, access, environment);
+    internal Solving(ComponentRun run, IDataAccess access, EnvIO environment) => (_run, Access, Environment) = (run, access, environment);
 
     internal Seq<Solving> Rows => Iterations.IsEmpty ? [this] : Iterations;
     private IterationWrites Writes => _run.Writes[Index];
     public int Index => Access.Index;
     public int Count => Access.Iterations;
-    public Component Owner => _host.Owner;
+    public Component Owner => _run.Host.Owner;
     public Option<RhinoDoc> Document => _run.Document;
     public CancellationToken Token => Environment.Token;
-    internal PortSet Ports => _host.Ports;
+    internal PortSet Ports => _run.Host.Ports;
     internal Option<Widgets.PoseFrame> Frame => _run.Frame;
     public Option<AnimationFrame> Animation => _run.Animation;
     public Option<NodaTime.Duration> Playback => Animation.Map(static frame => frame.Time);
-    internal HashMap<string, Widgets.WidgetInstances> Widgets => _host.Widgets;
+    internal HashMap<string, Widgets.WidgetInstances> Widgets => _run.Host.Widgets;
     internal ParameterLayout Layout => _run.Layout;
     internal bool Finishes => Access.Solution is not { Mode: SolutionMode.Regular, Document.State: DocumentState.Active } || Animation.IsSome;
-    internal Fin<Conditions> Conditions => Tolerance.Map(tolerances => new Conditions(tolerances) { Progress = Some(Progress) });
+    internal Fin<Conditions> Conditions => Tolerance.Map(tolerances => new Conditions(tolerances) { Progress = Some<IProgress<double>>(this) });
 
     internal Fin<Tolerances> Tolerance
         => from size in Measured<double>(AbsoluteTolerancePin.Id, identity, _run.Units.Map(static units => units.Absolute))
@@ -184,9 +183,7 @@ public sealed class Solving : IProgress<double> {
 
     private Option<LengthUnit> ModelLength => _run.Units.Map(static model => model.Units);
     internal Language Language => Access.GetLanguage(out Language language) ? language : Language.Invariant;
-    internal IProgress<double> Progress => this;
-
-    internal Solving Over(Seq<Solving> rows) => Iterations.IsEmpty ? this : new(_host, _run, rows[0].Access, Environment) { Iterations = rows };
+    internal Solving Over(Seq<Solving> rows) => new(_run, rows[0].Access, Environment) { Iterations = rows };
 
     // --- [PORTS]
 
@@ -244,7 +241,7 @@ public sealed class Solving : IProgress<double> {
         => _ = Conversions.Present(value)
             .Filter(_ => !Token.IsCancellationRequested)
             .Map(static fraction => (int)double.Round(double.Clamp(fraction, 0d, 1d) * 100d, MidpointRounding.ToEven))
-            .Iter(Iterations.IsEmpty ? Access.SetProgress : _host.Owner.SetProgressPercentage);
+            .Iter(Iterations.IsEmpty ? Access.SetProgress : Owner.SetProgressPercentage);
 
     // --- [EFFECTS]
 
@@ -260,7 +257,7 @@ public sealed class Solving : IProgress<double> {
         => _run.Kept.Match(
             Some: kept => kept.Answer(Rows, solve),
             None: () => solve(toSeq(Enumerable.Range(0, Rows.Count)).Strict()).Match(
-                Succ: result => Rows.Map(static (at, place) => (At: at, Place: place)).Iter(row => ignore(row.At.Finished(() => result.Row(row.Place).Bind(held => held.Write(row.At))))),
+                Succ: result => Rows.AsIterable().Iter((at, place) => ignore(at.Finished(() => result.Row(place).Bind(held => held.Write(at))))),
                 Fail: error => Rejected(Rows, error)));
 
     internal Unit Finished(Func<Fin<Unit>> solve) => Try.lift(solve).Run().IfFail(error => Rejected(Rows, error));

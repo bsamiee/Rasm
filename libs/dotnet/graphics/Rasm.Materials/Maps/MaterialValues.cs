@@ -37,9 +37,8 @@ public sealed record MaterialValues {
         };
 
     public static MaterialValues Of(material_texel least, material_texel most) {
-        float[] low = MaterialTexels.Floats(ref least).ToArray();
-        float[] high = MaterialTexels.Floats(ref most).ToArray();
-        ILookup<bool, int> lanes = Enumerable.Range(0, low.Length).ToLookup(lane => low[lane] == high[lane]);
+        ILookup<bool, int> lanes = Enumerable.Range(0, MaterialTexels.Floats(ref least).Length)
+            .ToLookup(lane => MaterialTexels.Floats(ref least)[lane] == MaterialTexels.Floats(ref most)[lane]);
         return new(least, toHashSet(lanes[true]), toHashSet(lanes[false]));
     }
 
@@ -65,9 +64,10 @@ public sealed record MaterialValues {
     }
 
     public MaterialValues With(MaterialProperty property, LaneRange range)
-        => toSeq(Enumerable.Range(0, property.Channel.Lanes)).Fold(this, (held, lane) => range.Constant(lane).Match(
-            Some: value => held.With(property, lane, value),
-            None: () => new MaterialValues(held.Texel, held.Lanes.Remove((int)property + lane), held.Varying.TryAdd((int)property + lane))));
+        => range.IsConstant ? new(Texel.With(property, range.Least), Lanes.TryAddRange(property.Floats), Varying.RemoveRange(property.Floats))
+            : toSeq(Enumerable.Range(0, property.Channel.Lanes)).Fold(this, (held, lane) => range.Constant(lane).Match(
+                Some: value => held.With(property, lane, value),
+                None: () => new MaterialValues(held.Texel, held.Lanes.Remove((int)property + lane), held.Varying.TryAdd((int)property + lane))));
 
     internal MaterialValues Mapped(MaterialProperty property, Func<Vector4, Vector4> value) => new(Texel.With(property, value(Texel.Values(property))), Lanes, Varying);
     internal MaterialValues Without(MaterialProperty property) => new(Texel.With(property, property.Channel.Unformed.AsSpan()), Lanes.RemoveRange(property.Floats), Varying.RemoveRange(property.Floats));

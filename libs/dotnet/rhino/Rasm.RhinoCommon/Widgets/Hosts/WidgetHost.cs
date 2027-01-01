@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Events;
@@ -68,14 +69,12 @@ public closed record WidgetHost {
             .IfNone(static () => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: false))).Filter(static doc => !doc.IsHeadless && !doc.IsClosing)).OnMainThread;
 
         internal IO<HashSet<ViewportIdentity>> Sites
-            => Documents.Bind(documents => documents.MapM(doc => Resolve(this, doc)
+            => Documents.Bind(documents => documents.MapM(doc => Resolve(doc)
                     .Map(static rows => rows.Choose(static row => ViewportIdentity.Of(row.View, row.Id)).Strict()).Bracket()))
                 .Map(static ports => toHashSet(ports.Bind(static ids => ids)));
 
         internal HostEvent<Unit> Changed
-            => ((Viewports.Topology
-                    + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler)
-                    + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Modified += handler, static handler => RhinoView.Modified -= handler))
+            => ((Viewports.Topology + Viewports.Activated + Viewports.Modified)
                 .Choose(args => Conversions.Present(args.View?.Document is null || Includes(args.View), unit))
                 + Viewports.DetailChanged.Choose(args => Conversions.Present(args.PageView is { } page && Includes(page), unit))
                 + Viewports.PageChanged.Choose(args => Conversions.Present(Document.ForAll(doc => doc.RuntimeSerialNumber == args.DocumentSerialNumber), unit)))
@@ -85,7 +84,11 @@ public closed record WidgetHost {
             => this with { Accepts = Some(Accepts.Map<Func<ViewportRef, bool>>(prior => view => prior(view) && accepts(view)).IfNone(accepts)) };
 
         public IO<bool> Shows(RhinoDoc doc, Guid viewport)
-            => Restricted ? Resolve(this, doc).Map(views => views.Exists(view => view.Id == viewport)).Bracket() : IO.pure(value: true);
+            => Restricted ? Resolve(doc).Map(views => views.Exists(view => view.Id == viewport)).Bracket() : IO.pure(value: true);
+
+        internal IO<Seq<ViewportRef>> Resolve(RhinoDoc document)
+            => (Viewports.Resolve(document, In) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<ViewportRef>())))
+                .Map(views => views.Filter(view => Includes(view.View) && Accepts.ForAll(accepts => accepts(view))).Strict()).OnMainThread;
 
         internal bool Includes(RhinoView view)
             => view.Document is { IsClosing: false } owner && Document.ForAll(document => document.RuntimeSerialNumber == owner.RuntimeSerialNumber);
@@ -129,10 +132,6 @@ public closed record WidgetHost {
             Overlay or Grips or Drawn => None,
         };
 
-    internal static IO<Seq<ViewportRef>> Resolve(Overlay overlay, RhinoDoc document)
-        => (Viewports.Resolve(document, overlay.In) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<ViewportRef>())))
-            .Map(views => views.Filter(view => overlay.Includes(view.View) && overlay.Accepts.ForAll(accepts => accepts(view))).Strict()).OnMainThread;
-
     internal IO<Option<bool>> Presentation(Guid viewport, Func<bool> open, Func<ViewportIdentity, bool> adopted)
         => IO.lift(() => viewport != Guid.Empty && this is not Drawn && open()).Bind(active => this switch {
             Drawn => IO.pure(Option<bool>.None),
@@ -145,22 +144,30 @@ public closed record WidgetHost {
 
     // --- [MOUNTING]
 
-    internal IO<(ShownWidget Shown, IO<Unit> Refreshed)> Mount<TState>(WidgetSource<TState>.State source, RhinoDoc document,
-        IO<(Widget Widget, WidgetState<TState> State)> define, CameraPresentation cameras,
-        IO<Unit> retire, WidgetNeeds requirements, Store<TState> store, Action<Widget, WidgetState<TState>> adopted) where TState : notnull
-        => define.Bind(first => {
-            WidgetNeeds Requested(Widget widget) => requirements | Needs(widget, source.Responses.GripsDeleted.IsSome);
-            WidgetNeeds Unserved(Widget widget) => Requested(widget) & ~(WidgetNeeds.OneViewport | WidgetNeeds.Output);
-            return Native.Available && this is not (Overlay { UseManaged: true } or Grips { UseManaged: true })
-                ? WidgetPeer<TState>.Mount(source, document, first, define, cameras, retire, store, adopted)
-                    .Map(WidgetPeer<TState>.Mounted)
-                : this switch {
-                    DocumentObject or Unselectable => IO.fail<(ShownWidget, IO<Unit>)>(Fault.Of(RhinoReason.Unavailable, Requested(first.Widget))),
-                    Grips grips => GripHost.Open(source, grips, first, define, cameras, Unserved, retire, store, adopted),
-                    Overlay or Drawn => OverlayHost<TState>.Open(source, document, first, define, cameras, Unserved, retire, new EditSamples(source.Together), adopted)
-                        .Map(static hosted => (hosted.Shown, hosted.Refreshed)),
-                };
-        });
+    internal sealed record Mount<TState>(WidgetSource<TState>.State Source, RhinoDoc Document, Store<TState> Store, CameraPresentation Cameras,
+        IO<(Widget Widget, WidgetState<TState> State)> Define, IO<Unit> Retire, Action<Widget, WidgetState<TState>> Adopt) where TState : notnull {
+        private readonly Paintings _paintings = new();
+
+        internal IO<(Widget Widget, Seq<CameraPicture> Pictures)> Paint((Widget Widget, WidgetState<TState> State) frame)
+            => Cameras.Ready.ValueIO.Bind(available => _paintings.Mounted(frame.Widget, frame.State.Theme, Source.Session, available));
+
+        internal IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open(WidgetNeeds requirements)
+            => Define.Bind(first => {
+                WidgetNeeds Requested(Widget widget) => requirements | Source.Host.Needs(widget, Source.Responses.GripsDeleted.IsSome);
+                WidgetNeeds Unserved(Widget widget) => Requested(widget) & ~(WidgetNeeds.OneViewport | WidgetNeeds.Output);
+
+                return Native.Available && Source.Host is not (Overlay { UseManaged: true } or Grips { UseManaged: true })
+                    ? WidgetPeer<TState>.Mount(this, first).Map(Mounted)
+                    : Source.Host switch {
+                        DocumentObject or Unselectable => IO.fail<(ShownWidget, IO<Unit>)>(Fault.Of(RhinoReason.Unavailable, Requested(first.Widget))),
+                        Grips grips => GripHost.Open(this, grips, first, Unserved),
+                        Overlay or Drawn => OverlayHost<TState>.Open(this, first, Unserved).Map(static hosted => (hosted.Shown, hosted.Refreshed)),
+                    };
+            });
+
+        [SupportedOSPlatform("macos")]
+        private static (ShownWidget Shown, IO<Unit> Refreshed) Mounted(WidgetPeer<TState> peer) => (peer.Widget, peer.Refreshed);
+    }
 
     // --- [FOLLOWING]
 
@@ -183,12 +190,7 @@ public closed record WidgetHost {
            from followed in DocumentEvents.Each(doc => IO.env.Bind(scope => {
                uint document = doc.RuntimeSerialNumber;
                IO<Unit> Remove(Func<Guid, Installation, bool> retire)
-                   => atomicIO(() => {
-                       HashMap<(uint Document, Guid Owner), Owned<Installation>> removed = children.Value.Filter((key, held) =>
-                           key.Document == document && retire(key.Owner, held.Value));
-                       _ = children.Swap(rows => rows.RemoveRange(removed.Keys));
-                       return toSeq(removed.Values).Map(static held => held.Release);
-                   }).Bind(static releases => Calls.Each(releases).Map(unit)).Uninterrupted;
+                   => Scopes.Clear(children, (key, held) => key.Document == document && retire(key.Owner, held));
                IO<Unit> Install(Guid id, uint serial) {
                    WidgetSource<TState>.State state = source(doc, id);
                    WidgetHost host = state.Host is Overlay overlay ? overlay with { Document = Some(doc), Owner = overlay.Owner || Conversions.Present(id) } : state.Host;
@@ -198,9 +200,9 @@ public closed record WidgetHost {
 
                IO<Unit> Reconcile(HashMap<Guid, uint> selected)
                    => Remove((id, held) => !ReferenceEquals(scope, held.Scope) || !selected.Find(id).Exists(serial => held.Serial.ForAll(serial.Equals)))
-                       >> Calls.Each(toSeq(selected.AsIterable()).Map(row => IO.lift(() => !children.Value.ContainsKey((document, row.Key))
+                       >> selected.AsIterable().Select(row => IO.lift(() => !children.Value.ContainsKey((document, row.Key))
                                && !doc.IsClosing && (row.Key == Guid.Empty || doc.Objects.FindId(row.Key)?.RuntimeSerialNumber == row.Value))
-                           .Bind(missing => missing ? Install(row.Key, row.Value) : unitIO))).Map(unit);
+                           .Bind(missing => missing ? Install(row.Key, row.Value) : unitIO)).RunEvery();
 
                IO<Unit> reconcile = IO.lift(() => doc.IsClosing).Bind(closing => closing ? unitIO : owners(doc).Bind(Reconcile)).Scoped(Some(scope)).OnMainThread;
                return Scopes.Released(Remove((_, held) => ReferenceEquals(scope, held.Scope)))
@@ -242,9 +244,8 @@ public closed record WidgetHost {
            };
 
     private static HashMap<Key, Point3d> JoinedTargets(Seq<(uint Document, Guid Owner, HashMap<Key, Point3d> Targets)> rows) {
-        Seq<(Key Key, Point3d Point)> points = rows.Bind(static row => toSeq(row.Targets.AsIterable()).Map(static pair => (pair.Key, pair.Value))).Strict();
-        HashMap<Key, Point3d> unique = toHashMap(toSeq(points.GroupBy(static point => point.Key))
-            .Choose(static group => toSeq(group.Take(2)) is [var only] ? Some(only) : None));
+        HashMap<Key, Point3d> unique = toHashMap(toSeq(rows.Bind(static row => toSeq(row.Targets.AsIterable())).GroupBy(static point => point.Key))
+            .Choose(static group => SuperLinq.SuperEnumerable.TrySingle(group.Select(static pair => Some((pair.Key, pair.Value))))));
         return unique.AddOrUpdateRange(rows.Bind(static row => {
             Key document = new Key.Ordinal(row.Document);
             Key owner = row.Owner == Guid.Empty ? document : new Key.Named(row.Owner.ToString("N")).Under(document);

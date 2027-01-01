@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Units;
 using Rhino;
 using Rhino.Display;
@@ -63,6 +64,10 @@ public sealed record FontMetrics(
     bool IsSubstituted,
     Option<string> SubstituteName);
 
+public sealed record AnnotationDisplay(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) {
+    public Option<NurbsCurve> Spline { get; init; }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Annotations {
@@ -81,9 +86,8 @@ public static class Annotations {
         RhinoDoc doc, AnnotationBase annotation, Option<Guid> viewport = default, Option<ObjectAttributes> attributes = default,
         Option<HistoryRecord> history = default, bool reference = false)
         => (from held in use(() => attributes.Match(Some: static source => source.Duplicate(), None: doc.CreateDefaultAttributes))
-            from target in IO.lift(() => viewport.Traverse(id => Optional(RhinoViewport.FromId(id))
-                .Filter(view => view.ParentView is RhinoPageView parent && parent.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber)
-                .Map(static view => view.Id).ToFin(Fault.Of(RhinoReason.Missing, id))).As())
+            from target in IO.lift(() => viewport.Traverse(id => Viewports.Read(doc, id, static row => Conversions.Present(row.View is RhinoPageView, row.Id))
+                .ToFin(Fault.Of(RhinoReason.Missing, id))).As())
             from layer in iff(attributes.IsNone && Native.Available, DimensionLayer(doc), IO.pure(Option<Guid>.None)).As()
             from row in layer.Traverse(id => Layers.Table.Find(doc, id)).As()
             from placed in IO.lift(() => {
@@ -195,10 +199,7 @@ public static class Annotations {
                 (RichTextRunKind)row.run_type,
                 Native.Text(row.text),
                 Native.Text(row.display),
-                row.typeface.font is not null
-                    ? Some(new Font(Native.Text(row.typeface.family), (Font.FontWeight)row.typeface.weight, (Font.FontStyle)row.typeface.style,
-                        (Font.FontStretch)row.typeface.stretch, row.typeface.underlined, row.typeface.strikeout))
-                    : None,
+                row.font is null ? None : Some(new Font((nint)row.font)),
                 row.has_color ? Some(Native.Argb(row.color)) : None,
                 row.text_height,
                 row.line_space_scale,
@@ -221,7 +222,6 @@ public static class Annotations {
     public static unsafe IO<Unit> WriteRichTextRuns(AnnotationBase annotation, Seq<RichTextRun> runs)
         => IO.lift(() => {
             Seq<string> texts = runs.Bind(static run => (run.Kind is RichTextRunKind.Field ? Seq(run.Text, run.Display) : Seq(run.Text))
-                + run.Font.ToSeq().Bind(static font => Seq(font.FamilyName, font.PostScriptName))
                 + run.Stack.ToSeq().Bind(static stack => Seq(stack.Top, stack.Bottom))).Distinct().Strict();
             FrozenDictionary<string, int> starts = texts.Zip(texts.Scan(0, static (at, text) => checked(at + text.Length)), static (text, at) => (text, at))
                 .ToFrozenDictionary(static row => row.text, static row => row.at, StringComparer.Ordinal);
@@ -229,7 +229,7 @@ public static class Annotations {
                 return Native.Refusing(refused => Native.Pinned(runs.Map(Lowered), pinned => Native.Value<byte>(
                     annotation.AnnotationType,
                     _ => NativeMethods.rhino_annotation_runs_write((ON_Geometry*)Interop.NativeGeometryNonConstPointer(annotation), pinned, (nuint)runs.Count, refused),
-                    annotation))).Map(static _ => unit);
+                    annotation, runs))).Map(static _ => unit);
 
                 rhino_text Held(string text) => new() { units = joined.units + starts[text], count = (nuint)text.Length };
 
@@ -237,15 +237,7 @@ public static class Annotations {
                     rhino_text_run row = new() {
                         text = Held(run.Text),
                         display = run.Kind is RichTextRunKind.Field ? Held(run.Display) : default,
-                        typeface = run.Font.Map(font => new rhino_typeface {
-                            family = Held(font.FamilyName),
-                            postscript_name = Held(font.PostScriptName),
-                            weight = (uint)font.Weight,
-                            style = (uint)font.Style,
-                            stretch = (uint)font.Stretch,
-                            underlined = font.Underlined,
-                            strikeout = font.Strikeout,
-                        }).IfNone(default(rhino_typeface)),
+                        font = (ON_Font*)run.Font.Map(static font => font.ConstPointer()).IfNone(nint.Zero),
                         has_color = run.Color.IsSome,
                         color = Native.Argb(Conversions.Unset(run.Color)),
                         text_height = run.TextHeight,
@@ -290,10 +282,7 @@ public static class Annotations {
                 static row => new FontMetrics(
                     row.ascent, row.descent, row.ascent_of_capital, row.line_space, row.glyph_scale, row.units_per_em, row.managed_font_serial, row.is_substituted,
                     row.is_substituted ? Conversions.Present(Native.Text(row.substitute_name)) : None),
-                rows => {
-                    rhino_typeface typeface = new() { font = (ON_Font*)font.ConstPointer() };
-                    return NativeMethods.rhino_font_metrics_read(&typeface, *rows);
-                },
+                rows => NativeMethods.rhino_font_metrics_read((ON_Font*)font.ConstPointer(), *rows),
                 font)
             .Bind(rows => Conversions.Required(rows.Head, subject: font.FamilyName))).OnMainThread;
 
@@ -324,25 +313,25 @@ public static class Annotations {
                 (row, made) => Conversions.Required(made, subject: text).Bind(value => Conversions.Cast<Mesh>(value, text))
                     .Map(mesh => (mesh, row.boundary_area, row.triangle_area, row.errors, row.warnings)),
                 rows => {
-                    rhino_typeface typeface = new() { font = (ON_Font*)font.ConstPointer(), managed_font_serial = Conversions.Unset(managedFontSerial) };
                     rhino_text_mesh_parameters parameters = new() {
                         height = height,
                         tolerance = tolerances.Absolute,
                         line_space_scale = lineSpaceScale,
                         layout = shaped ? rhino_text_layout.shaped : rhino_text_layout.code_points,
+                        managed_font_serial = Conversions.Unset(managedFontSerial),
                         kerning = kerning,
                     };
-                    return NativeMethods.rhino_text_mesh_create(&typeface, sent, &parameters, *rows);
+                    return NativeMethods.rhino_text_mesh_create((ON_Font*)font.ConstPointer(), sent, &parameters, *rows);
                 },
                 font))
             .Bind(rows => Conversions.Required(rows.Head, subject: text))).OnMainThread;
 
     // --- [DISPLAY]
 
-    public static IO<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Display(AnnotationBase annotation, DimensionStyle style, double scale)
-        => IO.lift(Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> () => {
-            static (Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) Drawing(System.Collections.Generic.IEnumerable<Line> lines, Point3d[] corners)
-                => (toSeq(lines).Filter(static line => line.IsValid).Strict(), [], toSeq(corners));
+    public static IO<AnnotationDisplay> Display(AnnotationBase annotation, DimensionStyle style, double scale)
+        => Scopes.Captured(IO.lift(Fin<AnnotationDisplay> () => {
+            static AnnotationDisplay Drawing(System.Collections.Generic.IEnumerable<Line> lines, Point3d[] corners)
+                => new(toSeq(lines).Filter(static line => line.IsValid).Strict(), [], toSeq(corners));
 
             return Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale).Bind(_ => annotation switch {
                 LinearDimension linear when linear.GetTextRectangle(out Point3d[] text) && linear.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines)
@@ -350,43 +339,50 @@ public static class Annotations {
                 RadialDimension radial when radial.GetTextRectangle(out Point3d[] text) && radial.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines)
                     => Drawing(lines, text),
                 Centermark mark when mark.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines) => Drawing(lines, []),
-                Dimension dimension and (AngularDimension or OrdinateDimension) => Drawn(dimension, style, scale),
-                Leader leader => LeaderDisplay(leader, style, scale),
-                TextEntity note => TextDisplay(note),
+                Leader leader when !Native.Available => LeaderDisplay(leader, style, scale, None),
+                AngularDimension or OrdinateDimension or Leader => Drawn(annotation, style, scale),
+                TextEntity note => Drawn(note, style, scale).BindFail(error => note.Plane.IsValid && note.GetBoundingBox(note.Plane, out Box box).IsValid
+                    ? new AnnotationDisplay([], [], [box.PointAt(0d, 0d, 0d), box.PointAt(1d, 0d, 0d), box.PointAt(1d, 1d, 0d), box.PointAt(0d, 1d, 0d)])
+                    : error),
                 Dimension => Fault.Of(RhinoReason.Declined, annotation.AnnotationType),
                 _ => Fault.Of(RhinoReason.Unsupported, annotation.AnnotationType),
             });
-        }).OnMainThread;
+        }), static display => display.Spline.ToSeq()).OnMainThread;
 
-    private static unsafe Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Drawn(AnnotationBase annotation, Option<DimensionStyle> style = default, double scale = 1d)
-        => Native.Value<rhino_annotation_display>(
-                annotation.AnnotationType,
-                display => NativeMethods.rhino_annotation_display_read((ON_Geometry*)Interop.NativeGeometryConstPointer(annotation),
-                    (ON_DimStyle*)style.Map(Native.ConstPointer).IfNone(nint.Zero), scale, display),
-                annotation, style)
-            .Map(static display => (
-                Lines: LanguageExt.Seq.createRange(((ReadOnlySpan<Line>)display.lines)[..checked((int)display.line_count)]),
-                Arcs: LanguageExt.Seq.createRange(((ReadOnlySpan<Arc>)display.arcs)[..checked((int)display.arc_count)]),
-                Text: display.has_text ? LanguageExt.Seq.createRange((ReadOnlySpan<Point3d>)display.text) : []));
+    private static unsafe Fin<AnnotationDisplay> Drawn(AnnotationBase annotation, DimensionStyle style, double scale)
+        => Native.GeometryRows<rhino_annotation_display, AnnotationDisplay>(annotation.AnnotationType,
+            (row, curve) => {
+                AnnotationDisplay display = new(
+                    LanguageExt.Seq.createRange(((ReadOnlySpan<Line>)row.lines)[..checked((int)row.line_count)]),
+                    LanguageExt.Seq.createRange(((ReadOnlySpan<Arc>)row.arcs)[..checked((int)row.arc_count)]),
+                    row.has_text ? LanguageExt.Seq.createRange((ReadOnlySpan<Point3d>)row.text) : []);
+                return annotation switch {
+                    Leader leader => LeaderDisplay(leader, style, scale, Some((display, curve))),
+                    TextEntity when display.Text.IsEmpty || !display.Text.ForAll(static point => point.IsValid) => Fault.Of(RhinoReason.Declined, annotation.AnnotationType),
+                    _ => display,
+                };
+            },
+            rows => NativeMethods.rhino_annotation_display_read((ON_Geometry*)Interop.NativeGeometryConstPointer(annotation), (ON_DimStyle*)Native.ConstPointer(style), scale, *rows),
+            annotation, style).Bind(rows => Conversions.Required(rows.Head, subject: annotation.AnnotationType));
 
-    private static Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> LeaderDisplay(Leader leader, DimensionStyle style, double scale) {
-        Seq<Point3d> points = Conversions.Rows(leader.Points3D);
-        Seq<Line> lines = points.Zip(points.Tail, static (start, end) => new Line(start, end)).Filter(static line => line.IsValid).Strict();
-        Seq<Point3d> text = TextCorners(leader).IfNone(() => {
-            Point2d attach = leader.GetTextPoint2d(style, scale);
-            return attach.IsValid && leader.Plane.IsValid ? Seq(leader.Plane.PointAt(attach.X, attach.Y)) : [];
-        });
-        return (lines, Seq<Arc>(), text);
+    private static Fin<AnnotationDisplay> LeaderDisplay(Leader leader, DimensionStyle style, double scale, Option<(AnnotationDisplay Display, Option<GeometryBase> Curve)> native) {
+        AnnotationDisplay display = native.Map(static row => row.Display).IfNone(static () => new AnnotationDisplay([], [], []));
+        AnnotationDisplay drawn = display.Text.IsEmpty || !display.Text.ForAll(static point => point.IsValid)
+            ? display with { Text = leader.GetTextPoint2d(style, scale) is { IsValid: true } at && leader.Plane.IsValid ? [leader.Plane.PointAt(at.X, at.Y)] : [] }
+            : display;
+        return native.Match(
+            Some: row => row.Curve.Match(
+                Some: held => Calls.Validated<NurbsCurve>(held, leader.AnnotationType).Map(owned => {
+                    if (!owned.TryGetPolyline(out Polyline line)) return drawn with { Spline = Some(owned) };
+                    using (owned) return Segments(line);
+                }),
+                None: () => drawn),
+            None: () => (leader.IsPropertyOverridden(DimensionStyle.Field.LeaderCurveType) ? leader.LeaderCurveStyle : style.LeaderCurveType) switch {
+                DimensionStyle.LeaderCurveStyle.None => drawn,
+                DimensionStyle.LeaderCurveStyle.Spline when leader.Curve is { } cached => drawn with { Spline = Some(new NurbsCurve(cached)) },
+                DimensionStyle.LeaderCurveStyle.Spline or DimensionStyle.LeaderCurveStyle.Polyline => Segments([with(leader.Points3D)]),
+            });
+
+        AnnotationDisplay Segments(Polyline line) => drawn with { Lines = Conversions.Rows(line.GetSegments()).Filter(static segment => segment.IsValid).Strict() + drawn.Lines };
     }
-
-    private static Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> TextDisplay(TextEntity note)
-        => TextCorners(note)
-            .Map(static corners => (Seq<Line>(), Seq<Arc>(), corners))
-            .ToFin(Fault.Of(RhinoReason.Declined, note.AnnotationType))
-            .BindFail(_ => note.Plane.IsValid && note.GetBoundingBox(note.Plane, out Box box).IsValid
-                ? (Seq<Line>(), Seq<Arc>(), Seq(box.PointAt(0d, 0d, 0d), box.PointAt(1d, 0d, 0d), box.PointAt(1d, 1d, 0d), box.PointAt(0d, 1d, 0d)))
-                : Fault.Of(RhinoReason.Declined, note.AnnotationType));
-
-    private static Option<Seq<Point3d>> TextCorners(AnnotationBase annotation)
-        => Drawn(annotation).ToOption().Map(static drawn => drawn.Text.Filter(static point => point.IsValid).Strict()).Filter(static points => points.Count is 4);
 }

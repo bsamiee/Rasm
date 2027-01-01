@@ -138,6 +138,31 @@ internal static class OperationFacts {
             _ => null,
         };
 
+    internal static bool? CompareNumbers(BinaryOperatorKind kind, double? left, double? right)
+        => (left, right) is (double first, double second)
+            ? kind switch {
+                BinaryOperatorKind.Equals => first == second,
+                BinaryOperatorKind.NotEquals => first != second,
+                BinaryOperatorKind.LessThan => first < second,
+                BinaryOperatorKind.LessThanOrEqual => first <= second,
+                BinaryOperatorKind.GreaterThan => first > second,
+                BinaryOperatorKind.GreaterThanOrEqual => first >= second,
+                _ => null,
+            }
+            : null;
+
+    internal static (IOperation Operand, BinaryOperatorKind Kind, T Limit)? Bound<T>(IOperation condition, Func<IOperation, T?> constant) where T : struct
+        => SkipConversions(condition) switch {
+            IBinaryOperation { OperatorMethod: null, IsLifted: false, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
+                => constant(right) is { } upper ? (left, kind, upper)
+                    : constant(left) is { } lower ? (right, ReversedComparison(kind), lower) : null,
+            IConstantPatternOperation pattern when MatchedValue(pattern) is { } value && constant(pattern.Value) is { } limit
+                => (value, BinaryOperatorKind.Equals, limit),
+            IRelationalPatternOperation pattern when MatchedValue(pattern) is { } value && constant(pattern.Value) is { } limit
+                => (value, pattern.OperatorKind, limit),
+            _ => null,
+        };
+
     internal static BinaryOperatorKind ReversedComparison(BinaryOperatorKind comparison)
         => comparison switch {
             BinaryOperatorKind.LessThan => BinaryOperatorKind.GreaterThan,
@@ -227,6 +252,9 @@ internal static class OperationFacts {
 
     internal static bool IsWrite(IOperation reference) => Writer(reference) is not null;
 
+    internal static ISymbol? OriginVariable(IOperation reference)
+        => Variable(reference) is { } variable && Writer(reference) is not (IDeconstructionAssignmentOperation or IForEachLoopOperation) ? variable : null;
+
     internal static bool IsWriteOnly(IOperation reference)
         => Writer(reference) is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation or IForEachLoopOperation or IArgumentOperation { Parameter.RefKind: RefKind.Out };
 
@@ -237,15 +265,14 @@ internal static class OperationFacts {
             _ => Variable(target) is { } variable ? [variable] : [],
         };
 
-    private static IOperation? Writer(IOperation reference) {
-        IOperation target = Iterate(reference, static element => element.Parent is ITupleOperation or IDeclarationExpressionOperation ? element.Parent : null).Last();
-        return target.Parent switch {
-            IAssignmentOperation assignment when assignment.Target == target => assignment,
-            IForEachLoopOperation loop when loop.LoopControlVariable == target => loop,
-            IIncrementOrDecrementOperation or IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => target.Parent,
+    private static IOperation? Writer(IOperation reference)
+        => reference.Parent switch {
+            (ITupleOperation or IDeclarationExpressionOperation) and var parent => Writer(parent),
+            IAssignmentOperation assignment when assignment.Target == reference => assignment,
+            IForEachLoopOperation loop when loop.LoopControlVariable == reference => loop,
+            IIncrementOrDecrementOperation or IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => reference.Parent,
             _ => null,
         };
-    }
 
     // --- [EVALUATION]
 

@@ -1,5 +1,6 @@
 using System.Numerics;
 using MathNet.Numerics;
+using NetTopologySuite.Index.Strtree;
 
 namespace Rasm.Geometry.Curves;
 
@@ -39,14 +40,20 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     private const double Roundoff = 1e-9;
     private const double Smooth = 1e-7;
 
-    public Seq<ArcVertex> Shell { get; } = Wound(Shell, 1d);
-    public Seq<Seq<ArcVertex>> Holes { get; } = Holes.Map(static hole => Wound(hole, -1d)).Strict();
+    private readonly Seq<(Seq<ArcVertex> Vertices, Seq<Side> Sides, double Area)> _rings = Shell.Cons(Holes).Map(static (ring, index) => {
+        Seq<Side> sides = Sided(ring);
+        double area = Measured(sides);
+        return (index, area) is (0, < 0d) or ( > 0, > 0d) && Turned(sides) is var oriented
+            ? (Vertices(oriented), oriented, -area) : (ring.Strict(), sides, area);
+    }).Strict();
 
+    public Seq<ArcVertex> Shell => _rings[0].Vertices;
+    public Seq<Seq<ArcVertex>> Holes => _rings.Tail.Map(static ring => ring.Vertices).Strict();
     public Seq<Seq<CircularArc>> Rings => Edges.Map(static ring => ring.Map(static side => side.Arc).Strict()).Strict();
-    public double Area => Edges.Sum(static ring => Measured(ring));
-    public Bounds Bounds => Sided(Shell).Map(static side => side.Arc.Bounds).Reduce(static (box, next) => box.Union(next));
+    public double Area => _rings.Sum(static ring => ring.Area);
+    public Bounds Bounds => _rings[0].Sides.Map(static side => side.Arc.Bounds).Reduce(static (box, next) => box.Union(next));
 
-    private Seq<Seq<Side>> Edges => Shell.Cons(Holes).Map(static ring => Sided(ring)).Strict();
+    private Seq<Seq<Side>> Edges => _rings.Map(static ring => ring.Sides).Strict();
 
     private static Seq<Side> Sided(Seq<ArcVertex> ring)
         => ring.Zip(ring.Tail + ring.Take(1), static (from, to) => new Side(CircularArc.Between(from.Position, to.Position, from.Bulge), from.IsCut)).Strict();
@@ -54,24 +61,22 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     private static Seq<ArcVertex> Vertices(Seq<Side> ring) => ring.Map(static side => side.Vertex).Strict();
     private static Seq<Side> Turned(Seq<Side> ring) => ring.Rev().Map(static side => side with { Arc = side.Arc.Reversed() }).Strict();
 
-    private static Seq<ArcVertex> Wound(Seq<ArcVertex> ring, double sense) {
-        Seq<Side> sides = Sided(ring);
-        return Measured(sides) * sense < 0d ? Vertices(Turned(sides)) : ring.Strict();
-    }
-
     public static ArcPolygon Rectangle(double left, double bottom, double right, double top)
         => new([new(new(left, bottom)), new(new(right, bottom)), new(new(right, top)), new(new(left, top))]);
 
-    public static Seq<ArcVertex> Traced(Func<double, Complex> curve, Seq<double> stations, double tolerance) {
-        Seq<Side> sides = Smoothed(stations.Zip(stations.Tail).Bind(span => Fitted(span.First, span.Second)));
-        return (sides.Map(static side => side.Vertex) + sides.Last.Map(static side => new ArcVertex(side.Arc.End)).ToSeq()).Strict();
+    public static Seq<ArcVertex> Traced(Func<double, Complex> curve, Seq<double> stations, double tolerance, int maxDepth = 16) {
+        Seq<(double At, Complex Point)> points = stations.Map(at => (at, curve(at))).Strict();
+        Seq<Side> sides = Smoothed(points.Zip(points.Tail).Bind(span => Fitted(span.First, span.Second, maxDepth)));
+        return (Vertices(sides) + sides.Last.Map(static side => new ArcVertex(side.Arc.End)).ToSeq()).Strict();
 
-        Seq<Side> Fitted(double from, double to) {
-            double middle = (from + to) / 2d;
-            (Complex start, Complex between, Complex last) = (curve(from), curve(middle), curve(to));
+        Seq<Side> Fitted((double At, Complex Point) from, (double At, Complex Point) to, int depth) {
+            double middle = double.Lerp(from.At, to.At, 0.5d);
+            (Complex start, Complex between, Complex last) = (from.Point, curve(middle), to.Point);
             CircularArc arc = CircularArc.Between(start, last, double.Tan(((last - between) / (between - start)).Phase / 2d));
             double reach = double.Max(tolerance, Roundoff * Complex.Abs(last - start));
-            return Seq(from, to).Exists(end => arc.Distance(curve((end + middle) / 2d)) > reach) ? Fitted(from, middle) + Fitted(middle, to) : [new Side(arc)];
+            return depth > 0 && middle != from.At && middle != to.At
+                && (arc.Closest(between).Distance > reach || Seq(from.At, to.At).Exists(end => arc.Closest(curve(double.Lerp(end, middle, 0.5d))).Distance > reach))
+                ? Fitted(from, (middle, between), depth - 1) + Fitted((middle, between), to, depth - 1) : [new Side(arc)];
         }
     }
 
@@ -87,7 +92,17 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
 
     public bool Contains(Complex point) => Held(Edges, point);
 
-    private static double Measured(Seq<Side> ring) => ring.Sum(static side => side.Arc.AreaFromOrigin);
+    public bool IsSimple(double tolerance) {
+        Seq<Seq<Side>> rings = Edges;
+        return tolerance is >= 0d and < double.PositiveInfinity && _rings.ForAll(static ring => ring.Area is not 0d && double.IsFinite(ring.Area)
+            && ring.Vertices.ForAll(static vertex => double.IsFinite(vertex.Bulge))
+            && ring.Sides.ForAll(static side => side.Arc.Length is > 0d and < double.PositiveInfinity))
+            && Indexed(rings, tolerance, self: true).Hits.ForAll(static hit => hit.First == hit.Second)
+            && rings.Tail.Index().All(hole => Held([rings[0]], hole.Item[0].Arc.Start)
+                && !rings.Tail.Index().Any(other => other.Index != hole.Index && Held([other.Item], hole.Item[0].Arc.Start)));
+    }
+
+    private static double Measured(Seq<Side> ring) => ring.Sum(side => side.Arc.AreaFrom(ring[0].Arc.Start));
     private static bool Held(Seq<Seq<Side>> rings, Complex point) => rings.Fold(initialState: false, (inside, ring) => ring.Fold(inside, (held, side) => held != side.Crosses(point)));
 
     // --- [PLACEMENT]
@@ -99,7 +114,7 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     }
 
     public ArcPolygon Inflated(double distance) {
-        return new(Vertices(Moved(Sided(Shell))), Holes.Map(hole => Moved(Sided(hole))).Filter(static ring => Measured(ring) < 0d).Map(static ring => Vertices(ring)));
+        return new(Vertices(Moved(_rings[0].Sides)), _rings.Tail.Map(hole => Moved(hole.Sides)).Filter(static ring => Measured(ring) < 0d).Map(Vertices));
 
         Seq<Side> Moved(Seq<Side> ring) {
             Seq<Side> sides = ring.Choose(side => side.Arc.Offset(-distance).Map(arc => side with { Arc = arc })).Strict();
@@ -121,66 +136,73 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     public Seq<ArcPolygon> Intersection(ArcPolygon other, double tolerance) => Combined(other, within: true, enclosed: true, tolerance);
     public Seq<ArcPolygon> Difference(ArcPolygon other, double tolerance) => Combined(other, within: false, enclosed: true, tolerance);
 
+    private static (STRtree<(CircularArc Arc, int Ring, int Edge)> Tree, Seq<((int Ring, double At) First, (int Ring, double At) Second)> Hits)
+        Indexed(Seq<Seq<Side>> rings, double tolerance, bool self) {
+        Seq<(CircularArc Arc, int Ring, int Edge)> edges = rings.Map(static (ring, index) => ring.Map((side, edge) => (side.Arc, index, edge))).Flatten().Strict();
+        STRtree<(CircularArc Arc, int Ring, int Edge)> tree = new();
+        edges.Iter(edge => tree.Insert(edge.Arc.Envelope(), edge));
+        tree.Build();
+        return (tree, from first in edges
+                      from second in toSeq(tree.Query(first.Arc.Envelope(tolerance)))
+                      where second.Ring > first.Ring || (self && second.Ring == first.Ring && second.Edge > first.Edge)
+                      from hit in first.Arc.Crossings(second.Arc, tolerance)
+                      select ((first.Ring, (first.Edge + hit.First) % rings[first.Ring].Count), (second.Ring, (second.Edge + hit.Second) % rings[second.Ring].Count)));
+    }
+
     private Seq<ArcPolygon> Combined(ArcPolygon other, bool within, bool enclosed, double tolerance) {
         Seq<Seq<Side>> own = Edges;
         Seq<Seq<Side>> others = other.Edges.Map(ring => ring.Map(side => side with { IsCut = side.IsCut || enclosed }).Strict()).Strict();
         Seq<Seq<Side>> all = (own + others).Strict();
-        ILookup<int, double> met = (from first in Enumerable.Range(0, all.Count)
-                                    from second in Enumerable.Range(first + 1, all.Count - first - 1)
-                                    from hit in Met(all[first], all[second], tolerance)
-                                    from station in Seq((first, hit.Here), (second, hit.There))
-                                    select station).ToLookup(static station => station.Item1, static station => station.Item2);
-        Seq<Seq<Side>> kept = own.Map((ring, index) => Stretches(ring, index,
-            station => Held(others, Beside(ring, station, enclosed ? 1d : -1d)) == within)).Flatten().Strict();
-        Seq<Seq<Side>> added = others.Map((ring, index) => Stretches(ring, own.Count + index,
-            station => Seq(1d, -1d).ForAll(side => Held(own, Beside(ring, station, side)) == enclosed))).Flatten().Strict();
-        Seq<Seq<Side>> rings = Linked((kept + (within == enclosed ? added : added.Map(Turned))).Strict(), tolerance)
-            .Bind(ring => Parted(ring, 4d * tolerance)).Map(Simplified).Strict();
-        Seq<Seq<Side>> shells = rings.Filter(ring => Measured(ring) > tolerance * tolerance).Strict();
-        ILookup<int, Seq<Side>> holes = rings.Filter(ring => Measured(ring) < -tolerance * tolerance).ToLookup(hole =>
-            toSeq(Range(0, shells.Count)).Filter(at => Held([shells[at]], Beside(hole, 0.5d, 1d))).OrderBy(at => Measured(shells[at])).FirstOrDefault(-1));
-        return shells.Map((shell, index) => new ArcPolygon(Vertices(shell), toSeq(holes[index]).Map(static hole => Vertices(hole)))).Strict();
+        (STRtree<(CircularArc Arc, int Ring, int Edge)> tree, Seq<((int Ring, double At) First, (int Ring, double At) Second)> hits) = Indexed(all, tolerance, self: false);
+        ILookup<int, double> met = hits.Bind(static hit => Seq(hit.First, hit.Second)).ToLookup(static station => station.Ring, static station => station.At);
+        Seq<(Seq<Side> Ring, double Area)> rings = Linked(all.Map(Stretches).Flatten().Strict(), tolerance)
+            .Bind(ring => Parted(ring, tolerance)).Map(static ring => Smoothed(ring, closed: true)).Map(static ring => (Ring: ring, Area: Measured(ring)))
+            .Filter(row => double.Abs(row.Area) > tolerance * tolerance).Strict();
+        Seq<(Seq<Side> Ring, double Area)> shells = rings.Filter(static row => row.Area > 0d).Strict();
+        ILookup<int, Seq<ArcVertex>> holes = rings.Filter(static row => row.Area < 0d).ToLookup(hole => {
+            Complex point = hole.Ring[0].Arc.At(0.5d);
+            return shells.Index().Where(shell => Held([shell.Item.Ring], point)).OrderBy(static shell => shell.Item.Area)
+                .Select(static shell => shell.Index).FirstOrDefault(-1);
+        }, static hole => Vertices(hole.Ring));
+        return shells.Map((shell, index) => new ArcPolygon(Vertices(shell.Ring), toSeq(holes[index]))).Strict();
 
-        Complex Beside(Seq<Side> ring, double station, double inward) {
-            CircularArc arc = ring[(int)station % ring.Count].Arc;
-            return arc.At(station % 1d) + 4d * tolerance * inward * arc.Normal(station % 1d);
-        }
-
-        Seq<Seq<Side>> Stretches(Seq<Side> ring, int index, Func<double, bool> keeps) {
-            Seq<double> stops = toSeq(met[index].Select(at => at % ring.Count).Order())
+        Seq<Seq<Side>> Stretches(Seq<Side> ring, int index) {
+            bool primary = index < own.Count;
+            Seq<double> stops = toSeq(met[index].Order())
                 .Fold(Seq<double>(), (held, at) => held.Last.Exists(prior => Complex.Abs(Reached(prior) - Reached(at)) <= tolerance) ? held : held.Add(at));
             Seq<(double From, double To)> spans = stops.Zip(stops.Tail + stops.Take(1).Map(at => at + ring.Count)).Strict();
-            return spans.IsEmpty ? keeps(0.5d) ? [ring] : []
-                : spans.Filter(span => keeps((span.From + span.To) / 2d)).Map(span => Path(ring, span.From, span.To)).Strict();
+            Seq<Seq<Side>> kept = spans.IsEmpty ? Keeps(0.5d) ? [ring] : []
+                : spans.Filter(span => Keeps((span.From + span.To) / 2d)).Map(span => Path(ring, span.From, span.To));
+            return primary || within == enclosed ? kept : kept.Map(Turned);
 
             Complex Reached(double station) => ring[(int)station].Arc.At(station % 1d);
+
+            bool Keeps(double station) {
+                CircularArc arc = ring[(int)station % ring.Count].Arc;
+                double local = station % 1d;
+                Complex point = arc.At(local);
+                return toSeq(tree.Query(new(point.Real - tolerance, point.Real + tolerance, point.Imaginary - tolerance, point.Imaginary + tolerance)))
+                    .Filter(edge => (edge.Ring < own.Count) != primary && arc.Coincident(edge.Arc, tolerance))
+                    .Choose(edge => edge.Arc.Parameter(point, tolerance).Map(at => arc.Tangent(local).Dot(edge.Arc.Tangent(at)) > 0d)).Head
+                    .Match(Some: aligned => primary && aligned == (within == enclosed), None: () => primary ? Held(others, point) == within : Held(own, point) == enclosed);
+            }
         }
     }
 
-    private static Seq<(double Here, double There)> Met(Seq<Side> ring, Seq<Side> other, double tolerance)
-        => ring.Map((side, here) => other.Map((edge, there) => side.Arc.Crossings(edge.Arc, tolerance)
-            .Map(hit => (Here: here + hit.First, There: there + hit.Second))).Flatten()).Flatten().Strict();
-
-    private static Seq<Seq<Side>> Linked(Seq<Seq<Side>> stretches, double tolerance) {
-        return stretches.IsEmpty ? [] : Followed(stretches[0], stretches.Tail.Strict());
-
-        Seq<Seq<Side>> Followed(Seq<Side> open, Seq<Seq<Side>> rest) {
-            Seq<(Seq<Side> Next, int Place, double Gap)> nexts = open.Cons(rest).Map((next, place) => (next, place, Complex.Abs(next[0].Arc.Start - open[^1].Arc.End))).Strict();
-            double least = nexts.Min(static row => row.Gap);
-            Seq<(Seq<Side> Next, int Place, double Gap)> near = nexts.Filter(row => row.Gap <= least + tolerance).Strict();
+    private static Seq<Seq<Side>> Linked(Seq<Seq<Side>> stretches, double tolerance)
+        => toSeq(LanguageExt.List.unfold(stretches, remaining => remaining.Head.Map(open => {
+            Seq<(Seq<Side> Next, int Place, double Gap)> candidates = remaining.Map((next, place) => (next, place, Complex.Abs(next[0].Arc.Start - open[^1].Arc.End))).Strict();
+            double limit = candidates.Min(static row => row.Gap) + tolerance;
+            Seq<(Seq<Side> Next, int Place, double Gap)> near = candidates.Filter(row => row.Gap <= limit).Strict();
             double reach = near.Min(row => double.Min(row.Next[0].Arc.Length, open[^1].Arc.Length)) / 64d;
             (Seq<Side> next, int place, _) = near.MinBy(row => open[^1].Turn(row.Next[0], reach));
-            return place is 0 ? open.Cons(Linked(rest, tolerance)) : Followed((open + next).Strict(), (rest.Take(place - 1) + rest.Skip(place)).Strict());
-        }
-    }
+            return place is 0 ? (Some(open), remaining.Tail) : (Option<Seq<Side>>.None, (open + next).Strict().Cons((remaining.Tail.Take(place - 1) + remaining.Skip(place + 1)).Strict()));
+        }))).Somes().Strict();
 
-    private static Seq<Side> Smoothed(Seq<Side> sides)
-        => sides.Fold(Seq<Side>(), static (held, side) => held.Last.Bind(prior => prior.Continued(side))
+    private static Seq<Side> Smoothed(Seq<Side> ring, bool closed = false) {
+        Seq<Side> sides = ring.Fold(Seq<Side>(), static (held, side) => held.Last.Bind(prior => prior.Continued(side))
             .Match(Some: longer => held.Init.Add(longer), None: () => held.Add(side))).Strict();
-
-    private static Seq<Side> Simplified(Seq<Side> ring) {
-        Seq<Side> sides = Smoothed(ring);
-        return sides.Last.Filter(_ => sides.Count > 2).Bind(last => last.Continued(sides[0]))
+        return sides.Last.Filter(_ => closed && sides.Count > 2).Bind(last => last.Continued(sides[0]))
             .Match(Some: longer => sides.Tail.Init.Add(longer).Strict(), None: () => sides);
     }
 
@@ -196,5 +218,5 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     private static Seq<Side> Path(Seq<Side> ring, double from, double to)
         => toSeq(Range((int)from, (int)double.Ceiling(to) - (int)from)).Map(index =>
                 (Side: ring[index % ring.Count], From: double.Max(from, index) - index, To: double.Min(to, index + 1d) - index))
-            .Filter(static part => part.To - part.From > Roundoff).Map(static part => part.Side with { Arc = part.Side.Arc.Part(part.From, part.To) }).Strict();
+            .Filter(static part => part.From < part.To).Map(static part => part.Side with { Arc = part.Side.Arc.Part(part.From, part.To) }).Strict();
 }

@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Render.Content;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -84,15 +85,8 @@ public readonly union ObjectMaterial(ObjectMaterialSource, ComponentRef<Material
     internal IO<Unit> Apply(RhinoDoc doc, ObjectAttributes staged) {
         return this switch {
             ObjectMaterialSource source => IO.lift(Conversions.Known(source)).Bind(known => Listed(known, -1)),
-            ComponentRef<Material> address => address.Find(doc.Materials).Bind(row => Listed(ObjectMaterialSource.MaterialFromObject, row.Index)),
-            Guid content => IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(content), subject: content)).Bind(material =>
-                toSeq(doc.Materials).Find(row => !row.IsDeleted && row.RenderMaterialInstanceId == content).Match(
-                    Some: row => Listed(ObjectMaterialSource.MaterialFromObject, row.Index),
-                    None: () => IO.lift(() => {
-                        staged.MaterialIndex = -1;
-                        staged.RenderMaterial = material;
-                        return Fault.Unless(staged.MaterialIndex >= 0, RhinoReason.Declined, content);
-                    }))),
+            ComponentRef<Material> address => address.Find(doc).Bind(row => Listed(ObjectMaterialSource.MaterialFromObject, row.Index)),
+            Guid content => Contents.MaterialIndex(doc, content).Bind(index => Listed(ObjectMaterialSource.MaterialFromObject, index)),
         };
 
         IO<Unit> Listed(ObjectMaterialSource source, int index) => IO.lift(() => { (staged.MaterialSource, staged.MaterialIndex) = (source, index); });

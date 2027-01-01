@@ -5,7 +5,6 @@ using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
-using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -21,24 +20,27 @@ internal static class Contours {
 
     private static Seq<FieldChain> Bare => [new(MemoryMarshal.AsBytes<imaging_contour_line>([default]).ToArray(), default, [])];
 
-    internal static Fin<PlannedOperation> Stated(Outlines outlines, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures) {
+    internal static Fin<PlannedOperation> Stated(Outlines outlines, Picture input, PixelExtent size, Func<Picture, Fin<imaging_contour_mark>> identity) {
         Seq<ContourLine> lines = outlines.Lines.Filter(static line => !line.Sources.IsEmpty).Map(line => outlines.Window.Fold(line, (held, window) => Within(held, window.Extent, new Rectangle(window.Origin, new Size(size.Width, size.Height))))).Strict();
         return from deep in Fault.Unless(outlines.Depth.IsSome || lines.ForAll(static line => line.Taper.IsNone && line.World.IsNone), ImagingReason.Missing, nameof(outlines.Depth))
                from seen in Fault.Unless(outlines.Lens.IsSome || lines.ForAll(static line => line.World.IsNone), ImagingReason.Missing, nameof(outlines.Lens))
                from chains in lines.IsEmpty ? Bare : lines.Traverse(Followed).As()
                from marks in lines.IsEmpty
                    ? Seq((Mark: new imaging_contour_mark { limit = float.MaxValue }, Guide: input))
-                   : lines.Bind(static line => line.Sources).Traverse(source => (source.Marks is ContourMarks.Identity ? textures(source.Guide).Map(static guide => guide.PixelFormat) : default(MTLPixelFormat))
-                       .Map(format => (Mark: Marked(source.Marks, format), source.Guide))).As()
+                   : lines.Bind(static line => line.Sources).Traverse(source => Marked(source.Marks, source.Guide).Map(mark => (Mark: mark, source.Guide))).As()
                select PlannedOperation.Of(nameof(Planners.imaging_contours_plan), pins => Sheet(outlines, size, lines, chains, marks.Map(static row => row.Mark), pins), imaging_contour_role.drawing, [
                    (imaging_contour_role.depth, outlines.Depth), (imaging_contour_role.under, outlines.Under),
                    .. (marks.Map(static row => row.Guide) + chains.Bind(static chain => chain.Pictures)).Map(static (picture, index) => (imaging_contour_role.guide + (uint)index, new PlannedSource(picture))),
                ]);
-    }
 
-    internal static Fin<EffectReach> Reach(Outlines outlines, PixelExtent whole)
-        => Stated(outlines with { Lines = outlines.Lines.Map(static line => line with { Sources = line.Sources.Map(static source => (source.Marks is ContourMarks.Identity ? new ContourMarks.Mask(0.5f) : source.Marks, source.Guide)) }) },
-            new Picture.Frame(), whole, static guide => Fault.Of(ImagingReason.Unsupported, guide.GetType())).Bind(operation => operation.Reach(whole, typeof(Outlines)));
+        Fin<imaging_contour_mark> Marked(ContourMarks marks, Picture guide)
+            => marks switch {
+                ContourMarks.Mask mask => new imaging_contour_mark { kind = imaging_contour_kind.mask, limit = mask.Level },
+                ContourMarks.Identity => identity(guide),
+                ContourMarks.Crease crease => new imaging_contour_mark { kind = imaging_contour_kind.crease, limit = (float)crease.Turn.Radians },
+                ContourMarks.Silhouette silhouette => new imaging_contour_mark { kind = imaging_contour_kind.silhouette, limit = silhouette.Bend },
+            };
+    }
 
     private static ContourLine Within(ContourLine line, PixelExtent whole, Rectangle part)
         => line with {
@@ -70,20 +72,13 @@ internal static class Contours {
 
     private static Vector4 Associated(Vector4 light) => new(light.AsVector3() * light.W, light.W);
 
-    private static imaging_contour_mark Marked(ContourMarks marks, MTLPixelFormat format)
-        => marks switch {
-            ContourMarks.Mask mask => new() { kind = imaging_contour_kind.mask, limit = mask.Level },
-            ContourMarks.Identity => new() {
-                kind = format switch {
-                    MTLPixelFormat.R8Uint or MTLPixelFormat.R16Uint or MTLPixelFormat.R32Uint or MTLPixelFormat.RG8Uint or MTLPixelFormat.RG16Uint or MTLPixelFormat.RG32Uint
-                        or MTLPixelFormat.RGBA8Uint or MTLPixelFormat.RGB10A2Uint or MTLPixelFormat.RGBA16Uint or MTLPixelFormat.RGBA32Uint => imaging_contour_kind.unsigned,
-                    MTLPixelFormat.R8Sint or MTLPixelFormat.R16Sint or MTLPixelFormat.R32Sint or MTLPixelFormat.RG8Sint or MTLPixelFormat.RG16Sint or MTLPixelFormat.RG32Sint
-                        or MTLPixelFormat.RGBA8Sint or MTLPixelFormat.RGBA16Sint or MTLPixelFormat.RGBA32Sint => imaging_contour_kind.signed,
-                    _ => imaging_contour_kind.fraction,
-                }
+    internal static imaging_contour_mark Identity(IMTLTexture guide)
+        => new() {
+            kind = (MTLDataType)NativeMethods.imaging_pixel_format_layout((ulong)guide.PixelFormat, (ulong)MTLBlitOption.None).sampled switch {
+                MTLDataType.UInt => imaging_contour_kind.unsigned,
+                MTLDataType.Int => imaging_contour_kind.signed,
+                _ => imaging_contour_kind.fraction,
             },
-            ContourMarks.Crease crease => new() { kind = imaging_contour_kind.crease, limit = (float)crease.Turn.Radians },
-            ContourMarks.Silhouette silhouette => new() { kind = imaging_contour_kind.silhouette, limit = silhouette.Bend },
         };
 
     private static Fin<FieldChain> Followed(ContourLine line) {
@@ -114,8 +109,8 @@ internal static class Contours {
 
         FieldGraph Following(Field share)
             => new() {
-                Controls = Seq((Whole: stated.width, Control: FieldControl.Of(static (ref imaging_contour_line held) => ref held.width, share * stated.width)),
-                    (Whole: stated.meters, Control: FieldControl.Of(static (ref imaging_contour_line held) => ref held.meters, share * stated.meters))).Filter(static row => row.Whole > 0f).Map(static row => row.Control).Strict(),
+                Controls = Seq((Whole: stated.width, Control: FieldPart.Following.Of(static (ref imaging_contour_line held) => ref held.width, share * stated.width)),
+                    (Whole: stated.meters, Control: FieldPart.Following.Of(static (ref imaging_contour_line held) => ref held.meters, share * stated.meters))).Filter(static row => row.Whole > 0f).Map(static row => row.Control).Strict(),
             };
     }
 }

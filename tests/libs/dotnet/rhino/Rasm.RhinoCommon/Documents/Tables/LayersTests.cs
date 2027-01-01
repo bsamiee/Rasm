@@ -1,3 +1,4 @@
+using System.Drawing;
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -9,7 +10,7 @@ namespace Rasm.RhinoCommon.Tests.Documents.Tables;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class LayersTests {
+public sealed class LayersTests(Fixtures fixtures) {
     private static Seq<RowSpec<Layer>> Rows(params Seq<string> paths) => paths.Map(static path => new RowSpec<Layer>(path, [])).Strict();
 
     private static Seq<(Guid Id, string Path)> Placement(RhinoDoc doc)
@@ -27,10 +28,9 @@ public sealed class LayersTests {
         => Gen.OneOf("a", "A", "b", "c").Array[1, 4].Array[1, 8].SampleAsync(static async branches => {
             string separator = ModelComponent.NamePathSeparator;
             string[] paths = [.. branches.Select(branch => string.Join(separator, branch)).Distinct(StringComparer.OrdinalIgnoreCase)];
-            Seq<RowSpec<Layer>> specs = toSeq(paths).Map(static path => new RowSpec<Layer>(path, []));
             (Guid Id, Guid Parent, string Path)[] created = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from original in IO.lift(() => doc.Layers.Count)
-                from changed in Layers.Table.Reconcile(doc, specs)
+                from changed in Layers.Table.Reconcile(doc, Rows(toSeq(paths)))
                 select doc.Layers.Where(layer => layer.Index >= original && !layer.IsDeleted).OrderBy(static layer => layer.Index)
                     .Select(static layer => (layer.Id, layer.ParentLayerId, layer.FullPath)).ToArray()));
 
@@ -67,7 +67,7 @@ public sealed class LayersTests {
             from sibling in use(() => new Layer { Name = "Braces", ParentLayerId = parent.Id })
             let other = doc.Layers[doc.Layers.Add(sibling)]
             let obsolete = new[] { parent.Id, branch.Id, nested.Id, other.Id }
-            let retained = Seq(doc.Layers.CurrentLayer.FullPath, "Keep").Map(static key => new RowSpec<Layer>(key, []))
+            let retained = Rows(doc.Layers.CurrentLayer.FullPath, "Keep")
             from planned in Layers.Table.Plan(doc, retained, Prune.Delete)
             from applied in Layers.Table.Apply(doc, planned)
             from verified in IO.lift(() => {
@@ -77,7 +77,7 @@ public sealed class LayersTests {
                 Assert.True(System.Array.IndexOf(removed, obsolete[2]) < System.Array.IndexOf(removed, obsolete[1]));
                 Assert.Equal(retained.Map(static spec => spec.Key).Order(StringComparer.Ordinal),
                     doc.Layers.Where(static layer => !layer.IsDeleted).Select(static layer => layer.FullPath).Order(StringComparer.Ordinal), StringComparer.Ordinal);
-                (bool valid, string log) = RhinoHost.Audit(doc);
+                (bool valid, string log) = RhinoProcess.Audit(doc);
                 Assert.True(valid, log);
             })
             select unit));
@@ -100,6 +100,34 @@ public sealed class LayersTests {
                 Assert.Equal(before, Placement(doc));
             })
             select unit));
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public Task AViewportEditMergesByDefaultAndReplacementReturnsOmittedColorsToTheLayer() {
+        return RhinoHost.InDocumentAsync(fixtures, static doc =>
+            from view in Calls.Of(() => doc.Views.ActiveView)
+            let viewport = view.ActiveViewportID
+            from layer in Layers.Table.Put(doc, "Elevation", [
+                Step.Set(static (Layer row) => row.Color, Color.Red),
+                LayerSteps.InViewport(viewport, new LayerViewportOverride(Color: Color.Blue)),
+            ])
+            let ink = new LayerViewportOverride(PlotColor: Color.Green)
+            from merged in Layers.Table.Put(doc, layer.Id, [LayerSteps.InViewport(viewport, ink)])
+            let both = Colors(merged, viewport)
+            from replaced in Layers.Table.Put(doc, layer.Id, [LayerSteps.InViewport(viewport, ink, replace: true)])
+            from inherited in IO.lift(() => {
+                Assert.Equal((Color.Blue.ToArgb(), Color.Green.ToArgb()), both);
+                Assert.Equal((Color.Red.ToArgb(), Color.Green.ToArgb()), Colors(replaced, viewport));
+                Assert.True(LayerViewportOverride.Of(replaced, viewport).Color.IsNone);
+            })
+            from undone in Calls.Accepted(doc.Undo)
+            from restored in Layers.Table.Find(doc, layer.Id)
+            from observed in IO.lift(() => Assert.Equal(both, Colors(restored, viewport)))
+            select unit);
+
+        static (int Display, int Plot) Colors(Layer layer, Guid viewport)
+            => (layer.PerViewportColor(viewport).ToArgb(), layer.PerViewportPlotColor(viewport).ToArgb());
+    }
 
     // --- [MERGES]
 

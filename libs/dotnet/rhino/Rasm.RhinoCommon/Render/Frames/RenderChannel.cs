@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Views;
@@ -7,10 +8,22 @@ using Rasm.RhinoCommon.Render.Content;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
+using Rhino.Render.PostEffects;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal readonly union ChannelSource(RenderWindow, PostEffectChannel, RenderWindow.Channel) {
+    internal static unsafe rhino_status Transfer(ChannelSource owner, Guid id, rhino_pixels* pixels, bool write) {
+        rhino_channel_source source = owner switch {
+            RenderWindow window => new() { kind = rhino_channel_source_kind.window, session = window.SessionId, channel = id },
+            PostEffectChannel effect => new() { kind = rhino_channel_source_kind.effect, source = (void*)effect.CppPointer },
+            RenderWindow.Channel opened => new() { kind = rhino_channel_source_kind.channel, source = (void*)opened.ConstPointer() },
+        };
+        return write ? NativeMethods.rhino_channel_write(&source, pixels) : NativeMethods.rhino_channel_read(&source, pixels);
+    }
+}
 
 public closed record RenderChannel {
     public sealed record Standard(RenderWindow.StandardChannels Channel) : RenderChannel;
@@ -42,15 +55,14 @@ public closed record RenderChannel {
             Standard { Channel: var channel } => [channel],
         };
 
-    public bool Wireframe
-        => this is Standard {
-            Channel: RenderWindow.StandardChannels.WireframePointsRGBA or RenderWindow.StandardChannels.WireframeIsocurvesRGBA
-                or RenderWindow.StandardChannels.WireframeCurvesRGBA or RenderWindow.StandardChannels.WireframeAnnotationsRGBA,
-        };
+    public bool Wireframe => this is Standard standard && IsWireframe(standard.Channel);
+
+    private static bool IsWireframe(RenderWindow.StandardChannels channel)
+        => channel is RenderWindow.StandardChannels.WireframePointsRGBA or RenderWindow.StandardChannels.WireframeIsocurvesRGBA
+            or RenderWindow.StandardChannels.WireframeCurvesRGBA or RenderWindow.StandardChannels.WireframeAnnotationsRGBA;
 
     public int PixelBytes
         => this switch {
-            Standard standard when standard.Wireframe => 4 * sizeof(float),
             Standard standard => standard.Components.Count * sizeof(float),
             Custom { PixelSize: var size } => size,
         };
@@ -59,7 +71,12 @@ public closed record RenderChannel {
 
     // --- [SAMPLES]
 
-    public static unsafe Fin<Memory2D<float>> Exact(RenderWindow.Channel channel, Rectangle region)
+    public static Fin<Memory2D<float>> Exact(RenderWindow.Channel channel, Rectangle region)
+        => Stored(channel, region).Bind(samples => IsWireframe(RenderWindow.StandardChannelForGuid(channel.Id))
+            ? Interleaved(region.Width, [samples], wireframe: true)
+            : samples);
+
+    internal static unsafe Fin<Memory2D<float>> Stored(RenderWindow.Channel channel, Rectangle region)
         => from inside in RenderRegion.Within(new Size(channel.Width, channel.Height), region)
            let bytes = channel.PixelSize()
            from order in bytes switch {
@@ -69,36 +86,30 @@ public closed record RenderChannel {
                var size => Fault.Of(RhinoReason.Unsupported, (channel.Id, size)),
            }
            from read in Native.Available
-               ? Block<float>(channel, region, bytes, block => Received(Borrowed(channel), block), channel)
-               : Bounded(region, bytes, channel.Id).Bind(_ => Try.lift(() => Read(channel, region, bytes / sizeof(float), order)).Run())
+               ? Block<float>(channel, region, bytes, block => ChannelSource.Transfer(channel, channel.Id, block, write: false), channel)
+               : Bounded<float>(region, bytes, channel.Id).Bind(bounds => Try.lift(() => Samples(channel, region, bounds, order)).Run())
            select read;
-
-    internal static unsafe Fin<Memory2D<float>> Exact(Standard channel, rhino_channel_source source, Rectangle region)
-        => Block<float>(channel, region, channel.PixelBytes, pixels => Received(source, pixels), channel);
-
-    internal static unsafe Fin<Unit> Exact(Standard channel, rhino_channel_source source, Rectangle region, Span2D<float> target)
-        => target.Height == region.Height && (long)target.Width * sizeof(float) == (long)region.Width * channel.PixelBytes
-            ? Filled<float>(target, region, channel.PixelBytes, block => Received(source, block)).ToFin(channel, unit)
-            : Fault.Of(RhinoReason.Mismatched, (channel, region, target.Width, target.Height));
 
     public static unsafe Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
         => from inside in RenderRegion.Within(new Size(channel.Width, channel.Height), region)
            let bytes = channel.PixelSize()
-           from lanes in Fault.Unless(
-               pixels.Height == region.Height && (long)pixels.Width * sizeof(float) == (long)region.Width * bytes,
+           let wireframe = bytes == sizeof(float) && IsWireframe(RenderWindow.StandardChannelForGuid(channel.Id))
+           from bounds in Bounded<float>(region, wireframe ? 4 * sizeof(float) : bytes, channel.Id)
+           from lanes in Fault.Unless(pixels.Height == region.Height && pixels.Width == bounds.Width,
                RhinoReason.Mismatched, (channel.Id, region, pixels.Width, pixels.Height))
-           from written in Native.Available ? Native.Value<Unit>(channel, _ => Filled(pixels.Span, region, bytes, block => Sent(Borrowed(channel), block)), channel) : bytes switch {
-               sizeof(float) => Try.lift(() => SetScalar(channel, region, pixels)).Run(),
-               4 * sizeof(float) => Try.lift(() => SetRgba(channel, region, pixels.Span)).Run(),
+           let data = wireframe ? Packed(pixels) : pixels
+           from written in Native.Available ? Native.Value<Unit>(channel, _ => Filled(data.Span, region, bytes, block => ChannelSource.Transfer(channel, channel.Id, block, write: true)), channel) : bytes switch {
+               sizeof(float) => Try.lift(() => SetScalar(channel, region, data)).Run(),
+               4 * sizeof(float) => Try.lift(() => SetRgba(channel, region, data.Span)).Run(),
                _ => Fault.Of(RhinoReason.Unsupported, (channel.Id, bytes)),
            }
            select unit;
 
     internal static Fin<Memory2D<float>> Blank(Rectangle region)
-        => Fault.Unless((long)region.Width * region.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, region)
-            .Map(_ => new Memory2D<float>(GC.AllocateUninitializedArray<float>(4 * region.Width * region.Height), region.Height, 4 * region.Width));
+        => Bounded<float>(region, 4 * sizeof(float), Rgba)
+            .Map(bounds => new Memory2D<float>(GC.AllocateUninitializedArray<float>(bounds.Length), region.Height, bounds.Width));
 
-    internal static Fin<Memory2D<float>> Interleaved(int width, Seq<Memory2D<float>> planes)
+    internal static Fin<Memory2D<float>> Interleaved(int width, Seq<Memory2D<float>> planes, bool wireframe = false)
         => from first in planes.Head.ToFin(Fault.Of(RhinoReason.Missing, planes.Count))
            from valid in Fault.Unless(width > 0 && first.Height > 0 && (long)width * first.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, (width, first.Height))
            from aligned in Fault.Unless(first.Width > 0 && first.Width % width is 0 && planes.Tail.ForAll(plane => (plane.Height, plane.Width) == (first.Height, width) && first.Width == width),
@@ -106,17 +117,17 @@ public closed record RenderChannel {
            let lanes = planes.Count is 1 ? first.Width / width : planes.Count
            from pixels in lanes switch {
                4 when planes.Count is 1 => Fin.Succ(first),
-               1 or 3 or 4 => Laid(planes, width, first.Height, lanes),
+               1 or 3 or 4 => Laid(planes, width, first.Height, lanes, wireframe),
                _ => Fault.Of(RhinoReason.Unsupported, lanes),
            }
            select pixels;
 
-    private static Memory2D<float> Laid(Seq<Memory2D<float>> planes, int width, int height, int lanes) {
+    private static Memory2D<float> Laid(Seq<Memory2D<float>> planes, int width, int height, int lanes, bool wireframe) {
         Memory2D<float> pixels = new(GC.AllocateUninitializedArray<float>(4 * width * height), height, 4 * width);
         _ = Parallel.For(0, height, row => {
-            Span2D<float> target = pixels.Span.GetRowSpan(row).AsSpan2D(width, 4);
-            if (planes is [var whole]) Widen(whole.Span.GetRowSpan(row).AsSpan2D(width, lanes), target);
+            if (planes is [var whole]) Widen(whole.Span.GetRowSpan(row), pixels.Span.GetRowSpan(row), wireframe);
             else {
+                Span2D<float> target = pixels.Span.GetRowSpan(row).AsSpan2D(width, 4);
                 target.GetColumn(3).Fill(1f);
                 for (int lane = 0; lane < lanes; lane++) planes[lane].Span.GetRowSpan(row).CopyTo(target.GetColumn(lane));
             }
@@ -124,47 +135,67 @@ public closed record RenderChannel {
         return pixels;
     }
 
-    internal static void Widen(ReadOnlySpan2D<float> samples, Span2D<float> pixels) {
-        pixels.GetColumn(3).Fill(1f);
-        for (int lane = 0; lane < int.Max(3, samples.Width); lane++) samples.GetColumn(int.Min(lane, samples.Width - 1)).CopyTo(pixels.GetColumn(lane));
+    internal static void Widen(ReadOnlySpan<float> samples, Span<float> pixels, bool wireframe) {
+        if (wireframe) {
+            ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(samples);
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = bytes[i] / (float)byte.MaxValue;
+            return;
+        }
+
+        int width = pixels.Length / 4;
+        ReadOnlySpan2D<float> source = samples.AsSpan2D(width, samples.Length / width);
+        Span2D<float> target = pixels.AsSpan2D(width, 4);
+        target.GetColumn(3).Fill(1f);
+        for (int lane = 0; lane < int.Max(3, source.Width); lane++) source.GetColumn(int.Min(lane, source.Width - 1)).CopyTo(target.GetColumn(lane));
+    }
+
+    private static ReadOnlyMemory2D<float> Packed(ReadOnlyMemory2D<float> pixels) {
+        Memory2D<float> packed = new(GC.AllocateUninitializedArray<float>(checked(pixels.Width / 4 * pixels.Height)), pixels.Height, pixels.Width / 4);
+        _ = Parallel.For(0, pixels.Height, row => {
+            ReadOnlySpan<float> source = pixels.Span.GetRowSpan(row);
+            Span<byte> bytes = MemoryMarshal.AsBytes(packed.Span.GetRowSpan(row));
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = byte.CreateSaturating(float.Round(source[i] * byte.MaxValue, MidpointRounding.ToEven));
+        });
+        return packed;
     }
 
     // --- [PIXELS]
 
-    internal static unsafe Fin<Memory2D<byte>> Pixels(Custom channel, rhino_channel_source source, Rectangle region)
-        => Block<byte>(channel, region, channel.PixelSize, pixels => Received(source, pixels), channel);
+    internal unsafe Fin<Memory2D<T>> Read<T>(ChannelSource source, Rectangle region) where T : unmanaged
+        => Block<T>(this, region, PixelBytes, pixels => ChannelSource.Transfer(source, Id, pixels, write: false), source);
 
-    internal static unsafe Fin<Unit> Pixels<T>(RenderChannel channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<T> pixels) where T : unmanaged
-        => from bounds in Bounded(region, channel.PixelBytes, channel)
-           from matches in Fault.Unless(pixels.Height == region.Height && (long)pixels.Width * sizeof(T) == bounds.Stride,
-               RhinoReason.Mismatched, (channel, region, pixels.Width, pixels.Height))
-           from written in Native.Value<Unit>(channel, _ => Filled(pixels.Span, region, channel.PixelBytes, block => Sent(source, block)))
-           select unit;
+    internal unsafe Fin<Unit> CopyTo(ChannelSource source, Rectangle region, Span2D<float> target)
+        => Filled<float>(target, region, PixelBytes, block => ChannelSource.Transfer(source, Id, block, write: false)).ToFin(this, unit);
+
+    internal unsafe Fin<Unit> Write<T>(ChannelSource source, Rectangle region, ReadOnlyMemory2D<T> pixels) where T : unmanaged
+        => Bounded<T>(region, PixelBytes, this).Bind(_ => Native.Value<Unit>(this,
+            _ => Filled(pixels.Span, region, PixelBytes, block => ChannelSource.Transfer(source, Id, block, write: true)), source));
 
     internal static Fin<Memory2D<byte>> Blank(Custom channel, Rectangle region)
-        => Bounded(region, channel.PixelSize, channel)
-            .Map(bounds => new Memory2D<byte>(new byte[(int)bounds.Bytes], region.Height, (int)bounds.Stride));
+        => Bounded<byte>(region, channel.PixelSize, channel)
+            .Map(bounds => new Memory2D<byte>(new byte[bounds.Length], region.Height, bounds.Width));
 
-    internal static Fin<Memory2D<T>> Block<T>(object subject, Rectangle region, int pixelBytes, NativeEntry<rhino_pixels> fill, object held) where T : unmanaged
-        => from bounds in Bounded(region, pixelBytes, subject)
-           let width = (int)(bounds.Stride / sizeof(T))
-           let data = GC.AllocateUninitializedArray<T>((int)(bounds.Bytes / sizeof(T)))
-           from filled in Native.Value<Unit>(subject, _ => Filled(data.AsSpan2D(region.Height, width), region, pixelBytes, fill), held)
-           select new Memory2D<T>(data, region.Height, width);
+    internal static Fin<Memory2D<T>> Block<T>(object subject, Rectangle region, int pixelBytes, SentEntry<rhino_pixels, rhino_status> fill, object held) where T : unmanaged
+        => from bounds in Bounded<T>(region, pixelBytes, subject)
+           let data = GC.AllocateUninitializedArray<T>(bounds.Length)
+           from filled in Native.Value<Unit>(subject, _ => Filled(data.AsSpan2D(region.Height, bounds.Width), region, pixelBytes, fill), held)
+           select new Memory2D<T>(data, region.Height, bounds.Width);
 
     // --- [TRANSFER]
 
-    private static Fin<(long Stride, long Bytes)> Bounded(Rectangle region, int pixelBytes, object subject) {
+    private static Fin<(int Width, int Length)> Bounded<T>(Rectangle region, int pixelBytes, object subject) where T : unmanaged {
         long stride = (long)region.Width * pixelBytes;
-        return Fault.Unless(pixelBytes > 0 && Viewports.Fits(region, new Size(int.MaxValue, int.MaxValue))
-                && stride <= System.Array.MaxLength / region.Height, RhinoReason.OutOfRange, (subject, region, pixelBytes))
-            .Map(_ => (stride, stride * region.Height));
+        long width = stride / sizeof(T);
+        return from valid in Fault.Unless(pixelBytes > 0 && Viewports.Fits(region, new Size(int.MaxValue, int.MaxValue))
+                   && stride <= int.MaxValue && width <= System.Array.MaxLength / region.Height, RhinoReason.OutOfRange, (subject, region, pixelBytes))
+               from aligned in Fault.Unless(pixelBytes % sizeof(T) is 0, RhinoReason.Mismatched, (subject, pixelBytes, sizeof(T)))
+               select ((int)width, (int)(width * region.Height));
     }
 
-    private static Memory2D<float> Read(RenderWindow.Channel channel, Rectangle region, int lanes, ComponentOrders order) {
-        float[] samples = GC.AllocateUninitializedArray<float>(checked(region.Width * lanes * region.Height));
-        channel.GetValues(region, region.Width * lanes * sizeof(float), order, ref samples);
-        return new Memory2D<float>(samples, region.Height, region.Width * lanes);
+    private static Memory2D<float> Samples(RenderWindow.Channel channel, Rectangle region, (int Width, int Length) bounds, ComponentOrders order) {
+        float[] samples = new float[bounds.Length];
+        channel.GetValues(region, bounds.Width * sizeof(float), order, ref samples);
+        return new Memory2D<float>(samples, region.Height, bounds.Width);
     }
 
     private static Unit SetScalar(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
@@ -179,14 +210,11 @@ public closed record RenderChannel {
         return unit;
     }
 
-    private static unsafe rhino_channel_source Borrowed(RenderWindow.Channel channel) => new() { kind = rhino_channel_source_kind.channel, source = (void*)channel.ConstPointer() };
-    private static unsafe rhino_status Received(rhino_channel_source source, rhino_pixels* pixels) => NativeMethods.rhino_channel_read(&source, pixels);
-    private static unsafe rhino_status Sent(rhino_channel_source source, rhino_pixels* pixels) => NativeMethods.rhino_channel_write(&source, pixels);
-
     private static nuint Pitch<T>(ReadOnlySpan2D<T> data) where T : unmanaged
         => data.Height is 1 ? (nuint)data.Width * (nuint)sizeof(T) : (nuint)Unsafe.ByteOffset(ref data.DangerousGetReference(), ref data.DangerousGetReferenceAt(1, 0));
 
-    private static unsafe rhino_status Filled<T>(ReadOnlySpan2D<T> data, Rectangle region, int pixelBytes, NativeEntry<rhino_pixels> fill) where T : unmanaged {
+    private static unsafe rhino_status Filled<T>(ReadOnlySpan2D<T> data, Rectangle region, int pixelBytes, SentEntry<rhino_pixels, rhino_status> fill) where T : unmanaged {
+        if (data.Height != region.Height || (long)data.Width * sizeof(T) != (long)region.Width * pixelBytes) return rhino_status.mismatched;
         nuint pitch = Pitch(data);
         fixed (T* first = data) {
             rhino_pixels pixels = new() {

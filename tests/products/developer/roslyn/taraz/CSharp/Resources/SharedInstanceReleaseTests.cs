@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
 using Taraz.CSharp.Resources;
 using Xunit;
 
@@ -18,36 +16,30 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
         ];
 
     [Fact]
-    public Task OnlyTheChannelOpenedByTheCallerMayBeClosed()
-        => VerifyReleaseAsync("""
+    public Task OnlyTheChannelOpenedByTheCallerMayBeClosed() {
+        static string Pixels(string source) => $$"""
         using Rhino.Render;
         using Rhino.Render.PostEffects;
 
         internal static class Pixels {
             internal static bool Compatible(RenderWindow window, RenderWindow.StandardChannels id, PostEffectChannel effect) {
                 using RenderWindow.Channel target = window.OpenChannel(id);
-                using RenderWindow.Channel source = {|#0:effect.CPU()|};
+                {{source}}
                 return source.PixelSize() == target.PixelSize();
             }
         }
-        """,
-        """
-        using Rhino.Render;
-        using Rhino.Render.PostEffects;
+        """;
 
-        internal static class Pixels {
-            internal static bool Compatible(RenderWindow window, RenderWindow.StandardChannels id, PostEffectChannel effect) {
-                using RenderWindow.Channel target = window.OpenChannel(id);
-                RenderWindow.Channel source = effect.CPU();
-                return source.PixelSize() == target.PixelSize();
-            }
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("effect.CPU()", "PostEffectChannel.CPU"));
+        return VerifyAsync(new() {
+            TestCode = Pixels("using RenderWindow.Channel source = {|#0:effect.CPU()|};"),
+            FixedCode = Pixels("RenderWindow.Channel source = effect.CPU();"),
+        }, Diagnostic().WithLocation(0).WithArguments("effect.CPU()", "PostEffectChannel.CPU"));
+    }
 
     [Fact]
     public Task RemovingASharedReleasePreservesTheLifetimeOfTheReplacementFont()
-        => VerifyReleaseAsync("""
+        => VerifyAsync(new() {
+            TestCode = """
         using Eto.Drawing;
 
         internal static class Labels {
@@ -62,7 +54,7 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
             }
         }
         """,
-        """
+            FixedCode = """
         using Eto.Drawing;
 
         internal static class Labels {
@@ -75,12 +67,13 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
                 return size;
             }
         }
-        """);
+        """,
+        });
 
     [Theory]
     [MemberData(nameof(SharedResources))]
-    public Task DroppingUsingPreservesAcquisitionAndTheSurroundingOwnedLifetime(string factory)
-        => VerifyReleaseAsync($$"""
+    public Task DroppingUsingPreservesAcquisitionAndTheSurroundingOwnedLifetime(string factory) {
+        static string Labels(string acquisition) => $$"""
         using Eto.Drawing;
         using Eto.Forms;
         using Grasshopper2.Eto.Drawing;
@@ -89,29 +82,21 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
         internal static class Labels {
             internal static bool Same() {
                 using var owned = StandardFonts.Serif();
-                using var shared = {|TNET0409:{{factory}}|};
+                {{acquisition}}
                 return ReferenceEquals(shared, owned);
             }
         }
-        """,
-        $$"""
-        using Eto.Drawing;
-        using Eto.Forms;
-        using Grasshopper2.Eto.Drawing;
-        using Grasshopper2.Extensions;
+        """;
 
-        internal static class Labels {
-            internal static bool Same() {
-                using var owned = StandardFonts.Serif();
-                var shared = {{factory}};
-                return ReferenceEquals(shared, owned);
-            }
-        }
-        """);
+        return VerifyAsync(new() {
+            TestCode = Labels($$"""using var shared = {|TNET0409:{{factory}}|};"""),
+            FixedCode = Labels($"var shared = {factory};"),
+        });
+    }
 
     [Fact]
     public Task DeletingAMixedReleaseWouldLeakTheOwnedFont()
-        => VerifyReleaseAsync("""
+        => VerifyUnfixedAsync("""
             using Eto.Drawing;
             using Grasshopper2.Eto.Drawing;
 
@@ -126,11 +111,11 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
                 }
             }
             """,
-            fixedSource: null, Diagnostic().WithLocation(0).WithArguments("font", "StandardFonts.Mono"));
+            Diagnostic().WithLocation(0).WithArguments("font", "StandardFonts.Mono"));
 
     [Fact]
     public Task AReleaseCannotEraseTheAcquisitionOrAnEnclosingStatement()
-        => VerifyReleaseAsync("""
+        => VerifyUnfixedAsync("""
             using System;
             using Eto.Drawing;
 
@@ -151,7 +136,7 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
 
     [Fact]
     public Task OnlyAnOwningEffectReleasesItsCachedResult()
-        => VerifyReleaseAsync("""
+        => VerifyUnfixedAsync("""
             using Eto.Drawing;
             using LanguageExt;
             using static LanguageExt.Prelude;
@@ -164,12 +149,4 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
                 internal static IO<Font> Kept() => use(() => SystemFonts.Label(), static _ => unitIO);
             }
             """);
-
-    private static Task VerifyReleaseAsync(string source, string? fixedSource = null, params DiagnosticResult[] expected) {
-        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() { TestCode = source };
-        if (fixedSource is null) test.FixedState.InheritanceMode = StateInheritanceMode.AutoInheritAll;
-        else test.FixedCode = fixedSource;
-        test.ExpectedDiagnostics.AddRange(expected);
-        return test.RunAsync(TestContext.Current.CancellationToken);
-    }
 }

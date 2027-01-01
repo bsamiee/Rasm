@@ -14,6 +14,7 @@ using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
+using Rasm.Typography;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Riok.Mapperly.Abstractions;
@@ -177,8 +178,7 @@ internal sealed class Paintings {
     }
 
     private static void Outlined(SKCanvas canvas, DisplayImage.Path image, float dpi) {
-        using SKPath? path = SKPath.ParseSvgPathData(image.Outline.To());
-        if (path is null) return;
+        using SKPath path = image.Outline.Drawn();
         canvas.Scale(dpi);
         image.Fill.Iter(fill => Filled(canvas, path, fill));
         image.Stroke.Iter(stroke => Stroked(canvas, path, stroke));
@@ -188,7 +188,7 @@ internal sealed class Paintings {
         using SKImage? image = fill is PathFill.Texture { Image: var pixels } ? Copied(pixels) : null;
         using SKShader? shader = fill switch {
             Color color => SKShader.CreateColor(Pigment(color)),
-            ColorGradient gradient => gradient.GradientType is GradientType.Linear or GradientType.Radial ? GradientOf(gradient) : null,
+            ColorGradient gradient => gradient.Enabled ? GradientOf(gradient) : null,
             PathFill.Texture { Image.BottomUp: var reverse, Placement: var placed } => image?.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal,
                 new SKSamplingOptions(SKFilterMode.Linear), Placed(placed, reverse ? image.Height : 0)),
         };

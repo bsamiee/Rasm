@@ -47,11 +47,11 @@ public sealed record SectionCut(Station Station, Seq<SectionProfile> Profiles, S
         Transform placed = ToDrawing(anchor);
         double chord = Quantities.As(style.Scale.ToModel(style.Lines.Fine.Width), units) / 2d;
         Seq<HiddenLine> background = Background.Filter(row => row.View == view).Bind(static row => row.Lines.Lines);
-        return Calls.OnGeometry([.. Profiles.Bind(static profile => profile.Curves), .. background.Map(static line => line.Curve)], (
+        return Calls.OnGeometry([.. Profiles.Bind(static profile => profile.Geometry), .. background.Map(static line => line.Curve)], (
             from known in IO.lift(Conversions.Known(view))
             from behind in background.Choose(Penned).MapM(Drawn)
             from cuts in Profiles.MapM(Profiled)
-            select cuts.Fold(new DrawingMarks(behind), static (held, next) => held + next)).Bracket());
+            select new DrawingMarks(behind) + cuts.Fold()).Bracket());
 
         Option<(Curve Curve, StrokeStyle Pen)> Penned(HiddenLine line)
             => line.Kind.Map(kind => (line.Curve, kind switch {
@@ -68,9 +68,11 @@ public sealed record SectionCut(Station Station, Seq<SectionProfile> Profiles, S
             Option<SectionMaterial> filling = material(profile);
             (Seq<Curve> loops, Seq<Curve> lines) = profile.Curves.Partition(curve => filling.IsSome && curve.IsClosed);
             return from strokes in lines.Map(curve => (curve, style.Lines.Stroke(LineRole.Cut))).MapM(Drawn)
-                   from caps in loops.IsEmpty ? IO.pure(Seq<Brep>()) : Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, conditions.Tolerances.Absolute)))
+                   from caps in loops.IsEmpty || !profile.Caps.IsEmpty
+                       ? IO.pure(filling.IsSome ? profile.Caps : [])
+                       : Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, conditions.Tolerances.Absolute)))
                    from areas in caps.Bind(static cap => toSeq(cap.Faces)).MapM(Ringed)
-                   select areas.Bind(rings => filling.Map(held => held.Cut(rings[0], style, rings.Tail)).ToSeq()).Fold(new DrawingMarks(strokes), static (held, next) => held + next);
+                   select new DrawingMarks(strokes) + areas.Choose(rings => filling.Map(held => held.Cut(rings[0], style, rings.Tail))).Fold();
         }
 
         IO<Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>>> Ringed(BrepFace face)
@@ -84,12 +86,13 @@ public sealed record SectionCut(Station Station, Seq<SectionProfile> Profiles, S
 
 public sealed record SectionShapes : Shapes {
     private readonly Section _drawing;
+    private readonly Tolerances _tolerances;
     private readonly Seq<object> _placed;
 
     public Seq<SectionCut> Cuts { get; }
 
-    internal SectionShapes(Section drawing, Seq<PlacedSubject> placed, Seq<SectionCut> cuts)
-        => (_drawing, _placed, Cuts) = (drawing, placed.Map(static row => row.Content).Strict(), cuts);
+    internal SectionShapes(Section drawing, Tolerances tolerances, Seq<PlacedSubject> placed, Seq<SectionCut> cuts)
+        => (_drawing, _tolerances, _placed, Cuts) = (drawing, tolerances, placed.Map(static row => row.Content).Strict(), cuts);
 
     public override Seq<GeometryBase> Geometry => Cuts.Bind(static cut =>
         cut.Profiles.Bind(static profile => profile.Geometry) + cut.Background.Bind(static row => row.Lines.Geometry)).Strict();
@@ -98,14 +101,15 @@ public sealed record SectionShapes : Shapes {
         cut.Profiles.Bind(static profile => profile.Geometry).AsEnumerable().Concat<IDisposable>(cut.Background.Map(static row => row.Lines).AsEnumerable()));
 
     public IO<SectionShapes> Updated(Conditions conditions, Seq<DrawingSubject> subjects)
-        => _placed.IsEmpty
-            ? _drawing.Run(conditions, subjects).Bind(made => IO.lift(Dispose).Map(_ => made))
+        => _placed.IsEmpty || !_tolerances.Equals(conditions.Tolerances)
+            ? Scopes.Transfer(_drawing.Run(conditions, subjects), made => IO.lift(() => Transferred(nameof(Updated), () => Fin.Succ(made))))
             : IO.env.Bind(parent => (
                 from placed in DrawingSubject.Placed(subjects)
                 let held = Matched(_placed, placed.Map(static row => row.Content).Strict())
+                let stations = Cuts.Map(static cut => cut.Station).Strict()
                 from cache in use(static () => new PlaneIntersectionCache())
                 from fresh in held.Map(static (old, index) => (Old: old, Index: index)).Filter(static row => row.Old.IsNone).MapM(row =>
-                    _drawing.Profiled(conditions.Tolerances, Cuts.Map(static cut => cut.Station).Strict(), placed[row.Index], row.Index, cache).Map(made => (row.Index, Made: made))).Scoped(Some(parent))
+                    _drawing.Profiled(_tolerances, stations, placed[row.Index], row.Index, cache).Map(made => (row.Index, Made: made))).Scoped(Some(parent))
                 from background in Cuts.MapM(cut => cut.Background.MapM(row => row.Lines.Revised(conditions, placed).Map(finish => (row.View, Finish: finish))))
                 let made = fresh.ToFrozenDictionary(static row => row.Index, static row => row.Made)
                 from updated in IO.lift(() => Redrawn(placed, held, made, background))
@@ -113,17 +117,19 @@ public sealed record SectionShapes : Shapes {
 
     private Fin<SectionShapes> Redrawn(Seq<PlacedSubject> placed, Seq<Option<int>> held, FrozenDictionary<int, Seq<Option<SectionProfile>>> made,
         Seq<Seq<(SectionView View, Func<Fin<HiddenLineShapes>> Finish)>> background)
-        => from owned in Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated)))
-           from drawn in background.Traverse(static rows => rows.Traverse(static row => row.Finish().Map(lines => (row.View, Lines: lines))).As()).As()
-           let cuts = Cuts.Map((cut, at) => {
-               FrozenDictionary<int, SectionProfile> standing = cut.Profiles.ToFrozenDictionary(static profile => profile.Subject);
-               return new SectionCut(cut.Station, held.Map((old, index) => old.Match(
-                   Some: was => Optional(standing.GetValueOrDefault(was)).Map(profile => profile with { Subject = index }),
-                   None: () => made.GetValueOrDefault(index).At(at).Flatten())).Somes().Strict(), drawn[at]);
-           }).Strict()
-           select Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(
-                   cuts.Bind(static cut => cut.Profiles).Bind(static profile => profile.Geometry).AsEnumerable(), ReferenceEqualityComparer.Instance)))
-               .Return(new SectionShapes(_drawing, placed, cuts));
+        => Transferred(nameof(Updated), () => {
+            Seq<Seq<Fin<(SectionView View, HiddenLineShapes Lines)>>> finished = background.Map(static rows =>
+                rows.Map(static row => Try.lift(row.Finish).Run().Map(lines => (row.View, Lines: lines))).Strict()).Strict();
+            return from drawn in finished.Traverse(static rows => rows.Traverse(identity).As()).As()
+                       .MapFail(error => Calls.Disposed(finished.Flatten().Choose(static row => row.ToOption().Map(static result => result.Lines))).Return(error))
+                   let cuts = Cuts.Map((cut, at) => {
+                       FrozenDictionary<int, SectionProfile> standing = cut.Profiles.ToFrozenDictionary(static profile => profile.Subject);
+                       return new SectionCut(cut.Station, held.Map((old, index) => old.Match(
+                           Some: was => Optional(standing.GetValueOrDefault(was)).Map(profile => profile with { Subject = index }),
+                           None: () => made.GetValueOrDefault(index).At(at).Flatten())).Somes().Strict(), drawn[at]);
+                   }).Strict()
+                   select new SectionShapes(_drawing, _tolerances, placed, cuts);
+        });
 }
 
 public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>, SectionShapes> {
@@ -161,7 +167,7 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
                 from reported in conditions.Report((placed.Count + row.Index + 1d) / work, token)
                 select new SectionCut(row.Station, profiles.Choose(rows => rows[row.Index]).Strict(), background)).Scoped(Some(parent))
             from complete in work is 0 ? conditions.Report(1d, token) : token.Active
-            select new SectionShapes(this, placed, cuts)).Bracket()).BracketFail();
+            select new SectionShapes(this, conditions.Tolerances, placed, cuts)).Bracket()).BracketFail();
 
     // --- [PROFILES]
 
@@ -171,7 +177,7 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
              from pieces in placed.Pieces.MapM(piece => Prepared(piece, tolerances.Absolute, cache, token))
              let clips = ClipCuts ? placed.Subject.Clips.Distinct().Strict() : []
              from rows in stations.Map(static (station, at) => (station.Frame, Index: at)).MapM(row => {
-                 IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut = pieces.MapM(intersect => Cut(intersect, row, index, token))
+                 IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut = pieces.MapM(intersect => Cut(intersect, row.Frame, index, token, row.Index))
                      .Map(static made => (made.Bind(static piece => piece.Curves).Strict(), made.Bind(static piece => piece.Points).Strict()));
                  return (clips.IsEmpty ? cut : Clipped(cut, clips, tolerances.Absolute)).Bind(visible => visible.Curves.IsEmpty && visible.Points.IsEmpty
                      ? IO.pure(Option<SectionProfile>.None)
@@ -180,12 +186,19 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
              }).BracketFail()
              select rows).Bracket(), static rows => rows.Somes().Bind(static profile => profile.Geometry).AsEnumerable());
 
-    private static IO<(Seq<Curve> Curves, Seq<Point3d> Points)> Cut(
-        Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)> intersect, (Plane Frame, int Index) station, int index, CancellationToken token)
-        => from raw in Scopes.Captured(() => intersect(station.Frame), static result => result.Curves ?? [])
-           from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(raw.Accepted, RhinoReason.Declined, (index, station.Frame), station.Index))
+    internal static IO<(Seq<Curve> Curves, Seq<Point3d> Points)> Cut(
+        Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)> intersect, Plane plane, object subject, CancellationToken token, Option<int> index = default)
+        => from ready in token.Active
+           from raw in Scopes.Captured(() => intersect(plane), static result => result.Curves ?? [])
+           from complete in token.Active
+           from accepted in IO.lift(Fault.Unless(raw.Accepted, RhinoReason.Declined, (subject, plane), index))
            from curves in Calls.Many(() => raw.Curves, minimum: 0)
            select (curves, Conversions.Rows(raw.Points));
+
+    internal static Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)> IntersectionOf(
+        GeometryBase shape, Transform placement, double tolerance, bool join, bool pointCloudAsPoints, RhinoDoc? doc, PlaneIntersectionCache cache, CancellationToken token)
+        => plane => (Intersection.GeometryPlane(shape, plane, tolerance, join, pointCloudAsPoints, includeHiddenObjects: false, doc, placement, cache, token, out Curve[] curves, out Point3d[] points),
+            curves, points);
 
     private IO<Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)>> Prepared(
         (GeometryBase Shape, Transform Xform) piece, double tolerance, PlaneIntersectionCache cache, CancellationToken token)
@@ -198,8 +211,7 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
                     .Bind(copy => Calls.Accepted(() => copy.Transform(piece.Xform)).Map(_ => copy))
                 select new Func<Plane, (bool, Curve[], Point3d[])>(plane => (true,
                     source.CreateSectionCurve(plane, tolerance, fit.Slab, fit.Spacing, fit.Open, fit.Spline, fit.Polyline, fit.Fit.IfNone(tolerance)), [])),
-            (_, CloudSection.Plain or CloudSection.Fitted) => IO.pure(new Func<Plane, (bool, Curve[], Point3d[])>(plane => (Intersection.GeometryPlane(piece.Shape, plane, tolerance, Join, Clouds == CloudSection.Points,
-                includeHiddenObjects: false, doc: null, piece.Xform, cache, token, out Curve[] curves, out Point3d[] points), curves, points))),
+            (_, CloudSection.Plain or CloudSection.Fitted) => IO.pure(IntersectionOf(piece.Shape, piece.Xform, tolerance, Join, Clouds == CloudSection.Points, doc: null, cache, token)),
         };
 
     private static IO<(Seq<Curve> Curves, Seq<Point3d> Points)> Clipped(IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut, Seq<Plane> clips, double tolerance) {

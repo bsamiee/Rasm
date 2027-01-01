@@ -135,7 +135,7 @@ public sealed class TextLayout {
     }
 
     public TextLayout At(float width) => Paragraph.At(width);
-    internal TextDirection DirectionAt(int offset) => Paragraph.DirectionAt(Paragraph.ToDisplay(offset));
+    public TextDirection DirectionAt(int offset) => Paragraph.DirectionAt(Paragraph.ToDisplay(offset));
 
     internal static Option<TextLayout> Matching(string text, Option<TextLayout> layout) => layout.Filter(set => string.Equals(set.Text, text, StringComparison.Ordinal));
 
@@ -196,7 +196,7 @@ public sealed class TextLayout {
 
     public VectorPath ToVectorPath() {
         using SKPath outline = Outline();
-        return VectorPath.Read(outline.ToSvgPathData()).Path;
+        return outline.Outline();
     }
 
     public Option<SKTextBlob> Along(SKPath path, float offset) {
@@ -388,7 +388,7 @@ public sealed class TextLayout {
 
     public Seq<SKRect> Selection(int start, int end) {
         (int low, int high) = (Paragraph.ToDisplay(int.Min(start, end)), Paragraph.ToDisplay(int.Max(start, end)));
-        return low >= high || Lines.IsEmpty ? [] : Lines.Skip(_lineEnds.Value.UpperBound(low)).TakeWhile(line => line.Start < high).Bind(Selected).Strict();
+        return low >= high || Lines.IsEmpty ? [] : Lines.Skip(_lineEnds.Value.UpperBound(low)).TakeWhile(line => line.Start < high).Bind(Selected);
 
         Seq<SKRect> Selected(TextLine line) {
             IEnumerable<(float Left, float Right)> segments =

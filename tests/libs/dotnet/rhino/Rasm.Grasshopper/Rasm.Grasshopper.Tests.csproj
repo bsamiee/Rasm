@@ -21,4 +21,8 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Host">
+        <Compile Include="../../../../support/dotnet/RhinoHost/ModelGrid.cs" LinkBase="Host" />
+    </ItemGroup>
 </Project>

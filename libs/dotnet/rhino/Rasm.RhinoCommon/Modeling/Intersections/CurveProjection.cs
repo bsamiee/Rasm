@@ -150,7 +150,7 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
                         .Map(feet => Optional(feet.Somes().MinBy(foot => foot.Point.DistanceTo(point))).Map(foot => (foot.Point, Source: source))))
                     .Map(static rows => rows.Somes().Strict())));
 
-    private static Fin<Seq<(Point3d Point, int Source)>> Thrown(double tolerance, Seq<Point3d> points, Seq<GeometryBase> shapes, Vector3d along) {
+    internal static Fin<Seq<(Point3d Point, int Source)>> Thrown(double tolerance, Seq<Point3d> points, Seq<GeometryBase> shapes, Vector3d along) {
         Seq<Mesh> meshes = shapes.Choose(static shape => shape is Mesh mesh ? Some(mesh) : None).Strict();
         Seq<Brep> breps = shapes.Choose(static shape => shape is Brep brep ? Some(brep) : None).Strict();
         return (meshes.IsEmpty ? Seq<(Point3d Point, int Source)>() : Struck(Intersection.ProjectPointsToMeshesEx(meshes, points, along, tolerance, out int[] onMeshes), onMeshes),

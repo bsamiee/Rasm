@@ -1,7 +1,8 @@
-using System.Numerics;
 using Eto.Drawing;
+using Rasm.ClangSharp;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Panels;
 using Rasm.Traversals;
 using Rhino.Display;
 using Rhino.Runtime;
@@ -68,11 +69,10 @@ public closed record DisplayImage {
 
         public static Fin<Pixels> Of(Bitmap bitmap) => Try.lift(Fin<Pixels> () => {
             using BitmapData rows = bitmap.Lock();
-            SKColorType layout = (rows.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888;
-            SKImageInfo info = new(bitmap.Width, bitmap.Height, layout, rows.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul);
-            using SKImage? image = rows.BytesPerPixel == layout.GetBytesPerPixel() && rows.ScanWidth >= info.RowBytes
+            SKImageInfo info = RasterSurface.Format(rows, bitmap.Size);
+            using SKImage? image = rows.BytesPerPixel == info.ColorType.GetBytesPerPixel() && rows.ScanWidth >= info.RowBytes
                 ? SKImage.FromPixels(info, rows.Data, rows.ScanWidth) : null;
-            return Optional(image).Match(Some: static held => Of(held), None: () => {
+            return Optional(image).Match(Some: held => Of(held).Map(pixels => pixels with { BottomUp = rows.Flipped }), None: () => {
                 int[] colors = [.. rows.GetPixels().Select(static pixel => pixel.ToArgb())];
                 return new Pixels(System.Runtime.InteropServices.MemoryMarshal.AsBytes(colors.AsSpan()).ToArray(), new System.Drawing.Size(bitmap.Width, bitmap.Height));
             });
@@ -89,40 +89,27 @@ public closed record DisplayImage {
         public Option<PathFill> Fill { get; init; }
         public Option<DisplayPen> Stroke { get; init; }
 
-        internal Seq<rhino_path_segment> Segments
-            => Outline.Cubics(tolerance: 0.05d).Subpaths.Bind(static subpath => Seq(subpath.Start).Cons(subpath.Segments.Map(static segment => segment is VectorSegment.Cubic cubic
+        internal Seq<rhino_path_segment> Segments(double scale)
+            => Outline.Cubics(tolerance: 0.05d / scale).Subpaths.Bind(subpath => Seq(subpath.Start).Cons(subpath.Segments.Map(static segment => segment is VectorSegment.Cubic cubic
                 ? Seq(cubic.StartControl, cubic.EndControl, cubic.End) : Seq(segment.End))).Map((points, index) => {
                     rhino_path_segment row = new() { point_count = (uint)points.Count, starts = index is 0, closes = subpath.Closed && index == subpath.Segments.Count };
-                    points.Map(static point => new Vector2d(point.Real, point.Imaginary)).AsSpan().CopyTo(row.points);
+                    points.Map(point => new Vector2d(point.Real * scale, point.Imaginary * scale)).AsSpan().CopyTo(row.points);
                     return row;
                 }));
-
-        internal Path Scaled(double scale) => scale is 1d ? this : new(Outline.Transformed(Matrix3x2.CreateScale((float)scale))) {
-            Fill = Fill.Map<PathFill>(fill => fill switch {
-                System.Drawing.Color color => color,
-                ColorGradient gradient => Graded(gradient, scale),
-                PathFill.Texture texture => texture with { Placement = Transform.Scale(Point3d.Origin, scale) * texture.Placement },
-            }),
-            Stroke = Stroke.Map(pen => pen.Sized(pen.Thickness * scale, pen.ThicknessSpace, scale)),
-        };
-
-        private static ColorGradient Graded(ColorGradient gradient, double scale) {
-            ColorGradient scaled = gradient.Duplicate();
-            (scaled.StartPoint, scaled.EndPoint) = (gradient.StartPoint * scale, gradient.EndPoint * scale);
-            return scaled;
-        }
     }
 
-    internal IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Loaded
+    internal IO<Func<FrameMetrics, System.Drawing.Rectangle, Fin<Unit>>> Loaded
         => this switch {
             Svg svg => Sized(static (_, area) => area.Size, size => (svg with { Size = size }).Raster.Bind(static pixels => Scopes.Acquired(IO.lift(() => pixels.Bitmap()))), Laid),
-            Path path => Sized(static (pipeline, _) => pipeline.DotsPerPixel, scale => path.Scaled(scale).Added, Draw),
+            Path path => Sized(static (frame, _) => frame.DotsPerPixel, path.AtScale, Draw),
             Pixels pixels when !Native.Available => Scopes.Acquired(IO.lift(() => pixels.Bitmap()))
-                .Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(image => (pipeline, area) => Laid(pipeline, image, area)),
-            Pixels => Added.Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(handle => (pipeline, area) => Draw(pipeline, handle, area)),
+                .Map<Func<FrameMetrics, System.Drawing.Rectangle, Fin<Unit>>>(image => (frame, area) => Laid(frame, image, area)),
+            Pixels => Added.Map<Func<FrameMetrics, System.Drawing.Rectangle, Fin<Unit>>>(handle => (frame, area) => Draw(frame, handle, area)),
         };
 
-    internal unsafe IO<rhino_handle> Added
+    internal IO<rhino_handle> Added => AtScale(1d);
+
+    private unsafe IO<rhino_handle> AtScale(double scale)
         => this switch {
             Svg svg => svg.Raster.Bind(static pixels => pixels.Added),
             Pixels pixels => IO.lift(() => pixels.Stride).Bind(stride => Native.Acquire(pixels, (session, handle) => {
@@ -150,109 +137,103 @@ public closed record DisplayImage {
             })
                 .Traverse(static image => Scopes.Owned(image.Added))
                 .As()
-                .Bind(texture => Native.Acquire(path, (session, handle) => Outlined(session, path, texture.Map(static owned => owned.Value), handle))
+                .Bind(texture => Native.Acquire(path, (session, handle) => Outlined(session, path, scale, texture.Map(static owned => owned.Value), handle))
                     .Ensuring(texture.Traverse(static owned => owned.Release).As())),
         };
 
-    private static IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Sized<TSize, T>(
-        Func<DisplayPipeline, System.Drawing.Rectangle, TSize> size, Func<TSize, IO<T>> made, Func<DisplayPipeline, T, System.Drawing.Rectangle, Fin<Unit>> draw) where TSize : IEquatable<TSize>
+    private static IO<Func<FrameMetrics, System.Drawing.Rectangle, Fin<Unit>>> Sized<TSize, T>(
+        Func<FrameMetrics, System.Drawing.Rectangle, TSize> size, Func<TSize, IO<T>> made, Func<FrameMetrics, T, System.Drawing.Rectangle, Fin<Unit>> draw) where TSize : IEquatable<TSize>
         => from scope in IO.env
            from held in IO.lift(static () => Ref(Option<Owned<(TSize Size, T Value)>>.None))
-           select fun((DisplayPipeline pipeline, System.Drawing.Rectangle area) => {
-               TSize wanted = size(pipeline, area);
+           select fun((FrameMetrics frame, System.Drawing.Rectangle area) => {
+               TSize wanted = size(frame, area);
                return held.Value.Map(static drawn => drawn.Value).Filter(drawn => drawn.Size.Equals(wanted)).Match(
                    Some: IO.pure,
                    None: () => Scopes.Replace(held, made(wanted).Map(value => (Size: wanted, Value: value))))
-                   .Scoped(Some(scope)).RunSafe().Bind(drawn => draw(pipeline, drawn.Value, area));
+                   .Scoped(Some(scope)).RunSafe().Bind(drawn => draw(frame, drawn.Value, area));
            });
 
-    private static Fin<Unit> Laid(DisplayPipeline pipeline, DisplayBitmap image, System.Drawing.Rectangle area)
-        => Try.lift(() => pipeline.DrawBitmap(image, area.X, area.Y, area.Width, area.Height)).Run();
+    private static Fin<Unit> Laid(FrameMetrics frame, DisplayBitmap image, System.Drawing.Rectangle area)
+        => Try.lift(() => frame.Pipeline.DrawBitmap(image, area.X, area.Y, area.Width, area.Height)).Run();
 
-    private static unsafe Fin<Unit> Draw(DisplayPipeline pipeline, rhino_handle drawing, System.Drawing.Rectangle destination)
+    private static unsafe Fin<Unit> Draw(FrameMetrics frame, rhino_handle drawing, System.Drawing.Rectangle destination)
         => Native.Call<Unit>((typeof(DisplayImage), destination), (session, _) => {
-            rhino_status status = NativeMethods.rhino_drawing_draw(session, (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), drawing, destination);
-            GC.KeepAlive(pipeline);
+            rhino_status status = NativeMethods.rhino_drawing_draw(session, (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(frame.Pipeline), drawing, destination);
+            GC.KeepAlive(frame);
             return status;
         }).RunSafe();
 
-    private static unsafe rhino_status Outlined(rhino_session* session, Path path, Option<rhino_handle> texture, rhino_handle* handle) {
-        rhino_path_segment[] segments = [.. path.Segments];
-        float[] pattern = path.Stroke.Map(static pen => pen.PatternAsArray()).IfNone([]);
-        Option<PathFill> paint = path.Fill.Filter(static fill => fill is not ColorGradient gradient || gradient.Enabled);
-        ColorStop[] stops = paint.Bind(static fill => fill switch {
-            ColorGradient gradient => Some(gradient.GetColorStops()),
-            System.Drawing.Color or PathFill.Texture => Option<ColorStop[]>.None,
-        }).IfNone([]);
-        rhino_color[] colors = [.. stops.Select(static stop => Native.Argb(stop.Color))];
-        float[] positions = [.. stops.Select(static stop => (float)stop.Position)];
-        fixed (rhino_path_segment* rows = segments)
-        fixed (float* dashes = pattern)
-        fixed (rhino_color* tints = colors)
-        fixed (float* places = positions) {
-            (nint dashed, nint tinted, nint placed) = ((nint)dashes, (nint)tints, (nint)places);
-            rhino_pen pen = path.Stroke.Map(stroke => Pen(stroke, dashed, pattern.Length)).IfNone(default(rhino_pen));
-            rhino_drawing drawing = new() {
-                kind = rhino_drawing_kind.path,
-                data = new() {
-                    path = new() {
-                        segments = rows,
-                        count = (nuint)segments.Length,
-                        stroke = path.Stroke.IsSome ? &pen : null,
-                        fill = paint.Match(
-                            Some: fill => Filled(fill, texture, tinted, placed, (nuint)stops.Length),
-                            None: static () => new rhino_path_fill { kind = rhino_path_fill_kind.none }),
+    private static unsafe rhino_status Outlined(rhino_session* session, Path path, double scale, Option<rhino_handle> texture, rhino_handle* handle) {
+        using PinnedMemory held = new();
+        rhino_path_segment[] segments = [.. path.Segments(scale)];
+        rhino_drawing drawing = new() {
+            kind = rhino_drawing_kind.path,
+            data = new() {
+                path = new() {
+                    segments = held.Of<rhino_path_segment>(segments),
+                    count = (nuint)segments.Length,
+                    stroke = held.Of(path.Stroke.Map(stroke => Pen(stroke, (float)scale, held)).ToNullable()),
+                    fill = path.Fill.IfNone(default(PathFill)) switch {
+                        System.Drawing.Color color => new() { kind = rhino_path_fill_kind.color, data = new() { color = Native.Argb(color) } },
+                        ColorGradient { Enabled: true } gradient => Gradient(gradient, held, scale),
+                        PathFill.Texture brush => new() {
+                            kind = rhino_path_fill_kind.texture,
+                            data = new() {
+                                texture = new() {
+                                    placement = Transform.Scale(Point3d.Origin, scale) * brush.Placement,
+                                    bitmap = texture.IfNone(default(rhino_handle)),
+                                    opacity = brush.Opacity,
+                                }
+                            },
+                        },
+                        ColorGradient or null => new() { kind = rhino_path_fill_kind.none },
                     },
                 },
-            };
-            return NativeMethods.rhino_drawing_add(session, &drawing, handle);
-        }
-    }
-
-    private static unsafe rhino_path_fill Filled(PathFill fill, Option<rhino_handle> texture, nint colors, nint stops, nuint count)
-        => fill switch {
-            System.Drawing.Color color => new() { kind = rhino_path_fill_kind.color, data = new() { color = Native.Argb(color) } },
-            ColorGradient gradient => new() {
-                kind = rhino_path_fill_kind.gradient,
-                data = new() {
-                    gradient = new() {
-                        colors = (rhino_color*)colors,
-                        stops = (float*)stops,
-                        count = count,
-                        from = new Vector2d(gradient.StartPoint.X, gradient.StartPoint.Y),
-                        to = new Vector2d(gradient.EndPoint.X, gradient.EndPoint.Y),
-                        repeat = (float)gradient.Repeat,
-                        radial = gradient.GradientType is GradientType.Radial,
-                    },
-                },
-            },
-            PathFill.Texture { Placement: var placement, Opacity: var opacity } => new() {
-                kind = rhino_path_fill_kind.texture,
-                data = new() { texture = new() { placement = placement, bitmap = texture.IfNone(default(rhino_handle)), opacity = opacity } },
             },
         };
+        return NativeMethods.rhino_drawing_add(session, &drawing, handle);
+    }
 
-    private static unsafe rhino_pen Pen(DisplayPen stroke, nint pattern, int count) {
+    private static unsafe rhino_path_fill Gradient(ColorGradient gradient, PinnedMemory held, double scale) {
+        ColorStop[] stops = gradient.GetColorStops();
+        return new() {
+            kind = rhino_path_fill_kind.gradient,
+            data = new() {
+                gradient = new() {
+                    colors = held.Of<rhino_color>(stops.Select(static stop => Native.Argb(stop.Color)).ToArray()),
+                    stops = held.Of<float>(stops.Select(static stop => (float)stop.Position).ToArray()),
+                    count = (nuint)stops.Length,
+                    from = new Vector2d(gradient.StartPoint.X * scale, gradient.StartPoint.Y * scale),
+                    to = new Vector2d(gradient.EndPoint.X * scale, gradient.EndPoint.Y * scale),
+                    repeat = (float)gradient.Repeat,
+                    radial = gradient.GradientType is GradientType.Radial,
+                },
+            },
+        };
+    }
+
+    private static unsafe rhino_pen Pen(DisplayPen stroke, float scale, PinnedMemory held) {
+        float[] pattern = stroke.PatternAsArray();
         (float position, float thickness, float end) = stroke.TaperAsArray() switch {
-            [_, var middle, var last] => (middle.X, middle.Y, last.Y),
-            [_, var last] => (0f, -1f, last.Y),
+            [_, var middle, var last] => (middle.X, middle.Y * scale, last.Y * scale),
+            [_, var last] => (0f, -1f, last.Y * scale),
             _ => (0f, -1f, -1f),
         };
         return new() {
-            pattern = (float*)pattern,
-            pattern_count = (nuint)count,
+            pattern = held.Of<float>(pattern),
+            pattern_count = (nuint)pattern.Length,
             color = Native.Argb(stroke.Color),
             halo = Native.Argb(stroke.HaloColor),
             cap = (uint)stroke.CapStyle,
             join = (uint)stroke.JoinStyle,
             thickness_space = (uint)stroke.ThicknessSpace,
             pattern_offset = stroke.PatternOffset,
-            pattern_scale = stroke.PatternScale,
-            thickness = stroke.Thickness,
+            pattern_scale = stroke.PatternScale * (stroke.PatternLengthInWorldUnits ? 1f : scale),
+            thickness = stroke.Thickness * scale,
             taper_position = position,
             taper_thickness = thickness,
             end_thickness = end,
-            halo_thickness = stroke.HaloThickness,
+            halo_thickness = stroke.HaloThickness * scale,
             pattern_by_segment = stroke.PatternBySegment,
             pattern_autoscale = stroke.PatternAutoscale,
             pattern_world_lengths = stroke.PatternLengthInWorldUnits,

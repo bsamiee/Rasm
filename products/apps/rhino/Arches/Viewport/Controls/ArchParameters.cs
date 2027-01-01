@@ -17,6 +17,7 @@ using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rhino;
+using SuperLinq;
 
 namespace Arches.Viewport.Controls;
 
@@ -34,9 +35,6 @@ internal sealed partial class RingBack {
 
     [UseDelegateFromConstructor]
     public partial Seq<ArchOrder> Orders(double width, double proud);
-
-    public static RingBack Of(Seq<ArchOrder> orders)
-        => orders.Last.Bind(static last => toSeq(Items).Find(back => back.Orders(1d, 0d).Last.Exists(outermost => outermost.Kind.Is(last.Kind)))).IfNone(Nothing);
 
     private static ArchOrder Flat(UnitKind kind, double width, double proud) => new() { Strip = true, Length = 2d, Thickness = width, Kind = kind with { Projection = proud } };
 }
@@ -60,6 +58,8 @@ internal sealed partial class ScreenLay {
 internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing, Option<ArchOrder> Strip, double Header, double Joint) {
     private static readonly ConditionalWeakTable<ArchRing, RingOrders> s_orders = [];
     private static readonly ArchOrder s_strip = new() { Strip = true, Thickness = 0.5, Kind = UnitKind.Strip };
+    private static readonly Seq<(RingBack Back, UnitKind Kind)> s_backs = toSeq(RingBack.Items)
+        .Choose(static back => back.Orders(1d, 0d).Last.Map(order => (back, order.Kind))).Strict();
 
     public int HeadersDeep { get => Bearing.Headers; init => Bearing = Bearing with { Headers = value }; }
     public bool WholeBricks { get => Bearing.Rough; init => Bearing = Bearing with { Rough = value }; }
@@ -77,11 +77,10 @@ internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing,
     internal static RingOrders Of(ArchRing ring) => s_orders.GetValue(ring, Read);
 
     internal ArchRing Applied(ArchRing ring, bool pulled) {
-        ILookup<UnitKind, ArchOrder> prior = ring.Orders.ToLookup(static order => order.Kind with { Projection = 0d });
-        Seq<ArchOrder> orders = toSeq(Laid.Index().GroupBy(static row => row.Item.Kind with { Projection = 0d }).SelectMany(group => {
-            Seq<Option<double>> depths = toSeq(prior[group.Key].Select(static order => order.Depth)).Strict();
-            return group.Select((row, index) => (row.Index, Order: row.Item with { Depth = depths.At(index).Flatten() }));
-        }).OrderBy(static row => row.Index).Select(static row => row.Order)).Strict();
+        static Seq<(ArchOrder Order, (string, int) Key)> Indexed(Seq<ArchOrder> source)
+            => toSeq(source.IndexBy(static order => order.Kind.Name, StringComparer.Ordinal).Select(static row => (row.item, (row.item.Kind.Name, row.index))));
+        HashMap<(string, int), Option<double>> depths = toHashMap(Indexed(ring.Orders).Map(static row => (row.Key, row.Order.Depth)));
+        Seq<ArchOrder> orders = Indexed(Laid).Map(row => row.Order with { Depth = depths.Find(row.Key).Flatten() }).Strict();
         return ring with { Orders = orders, Crown = pulled ? orders.Sum(Pitch) - Joint : ring.Crown };
     }
 
@@ -95,13 +94,16 @@ internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing,
 
     private static RingOrders Read(ArchRing ring) {
         Seq<ArchOrder> bearing = ring.Orders.Filter(static order => order.Bears && !order.Kind.Is(UnitKind.Dentil)).Strict();
-        RingBack back = RingBack.Of(ring.Orders);
-        double header = (ring.Crown - (ring.Orders.Sum(static order => order.Headers) - 1) * ring.Joint) / ring.Orders.Sum(static order => order.Headers * order.Thickness);
-        ArchOrder outermost = ring.Orders[^1];
+        (int count, double share) = ring.Orders.Fold((Headers: 0, Share: 0d), static (sum, order) =>
+            (sum.Headers + order.Headers, sum.Share + order.Headers * order.Thickness));
+        double header = (ring.Crown - (count - 1) * ring.Joint) / share;
+        ArchOrder last = ring.Orders[^1];
+        (RingBack back, double width, double proud) = s_backs.Find(row => row.Kind.Is(last.Kind))
+            .Map(row => (row.Back, last.Thickness * header, last.Kind.Projection)).IfNone((RingBack.Nothing, 0d, 0d));
         return new(bearing.Count, bearing is [var inner, var outer, ..] ? outer.Kind.Projection - inner.Kind.Projection : 0d, bearing[^1] with { Toothed = 0d },
             ring.Orders.Head.Filter(static first => first.Strip), header, ring.Joint) {
             ToothedEdge = bearing[0].Toothed, Chequer = ring.Orders.Find(static order => order.Open).Map(static order => order.Headers).IfNone(0),
-            Back = back, BackWidth = back == RingBack.Nothing ? 0d : outermost.Thickness * header, BackProud = back == RingBack.Nothing ? 0d : outermost.Kind.Projection,
+            Back = back, BackWidth = width, BackProud = proud,
         };
     }
 }
@@ -148,17 +150,14 @@ internal static class ArchParameters {
     private static Property<ArchState, T> Ruled<T>(Property<ArchState, T> value, Func<ArchState, Scale> scale) where T : notnull
         => value with { Domain = state => new Domain<T>.Measured(scale(state)) };
 
-    private static Property<ArchState, T> Stone<T>(Expression<Func<ArchRing, T>> member) where T : notnull {
+    private static Property<ArchState, T> Stone<T>(Expression<Func<ArchRing, T>> member, Func<ArchRing, T, ArchRing>? change = null) where T : notnull {
         Property<ArchState, T> property = Property.Of(static (ArchState state) => state.Arch.Ring, member);
         return property with {
-            Write = property.Write.Map<Func<ArchState, T, Fin<ArchState>>>(static write => (state, value) => write(state, value).Bind(next => state.Fitted(next.Arch))),
+            Write = change is null
+                ? property.Write.Map<Func<ArchState, T, Fin<ArchState>>>(static write => (state, value) => write(state, value).Bind(next => state.Fitted(next.Arch)))
+                : Some<Func<ArchState, T, Fin<ArchState>>>((state, value) => state.Relaid(ring => change(ring, value))),
         };
     }
-
-    private static Property<ArchState, T> Stone<T>(Expression<Func<ArchRing, T>> member, Func<ArchRing, T, ArchRing> change) where T : notnull
-        => Stone(member) with {
-            Write = Some<Func<ArchState, T, Fin<ArchState>>>((state, value) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => change(ring, value)) })),
-        };
 
     private static Property<ArchState, T> Own<T>(Property<ArchState, T> value) where T : notnull
         => value.Under<ArchState>(static state => state.Touched ? Some(state) : None, static (_, next) => next) with {
@@ -333,7 +332,7 @@ internal static class ArchParameters {
     public static Property<ArchState, double> Pier { get; } = Length(
         Property.Of(static (ArchState state) => state.Pier, static (state, pier) => state.Arch.Rowed(state.Arch.Row with { Piers = Paced(state.Arch, pier) }).Map(state.With)),
         static state => {
-            (double least, double meeting) = (state.Arch.PierLimit, state.Arch.PierMeeting);
+            (double least, double meeting) = state.Arch.PierLimits;
             return Scale.Length.Above(least > 0d ? Limit.Of(least, ArchReason.RingsOverlap) : Limit.Of(0d, ArchReason.PierUnmeasured)) with {
                 Detents = [new(meeting, meeting > 0d ? "Rings meet" : "Feet meet"), .. meeting > least ? Seq(new Detent(least, least > 0d ? "Openings meet" : "Feet meet")) : [], new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
             };
@@ -480,12 +479,12 @@ internal static class ArchParameters {
         ring.Screen.Map(static screen => screen.Closed ? ScreenLay.Closed : ScreenLay.Chequer).IfNone(ScreenLay.None))) {
         Help = "Bricks laid level across the opening under the ring",
         Domain = static _ => new Domain<ScreenLay>.Offered(toSeq(ScreenLay.Items)),
-        Write = Some<Func<ArchState, ScreenLay, Fin<ArchState>>>(static (state, lay) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => ring with { Screen = lay.Laid(ring) }) })),
+        Write = Some<Func<ArchState, ScreenLay, Fin<ArchState>>>(static (state, lay) => state.Relaid(ring => ring with { Screen = lay.Laid(ring) })),
     };
 
     public static Property<ArchState, double> ScreenBack { get; } = Length(new Property<ArchState, double>(new Key.Named(nameof(ScreenBack)), "Screen behind the face",
         static state => state.Arch.Ring.Bind(static ring => ring.Screen).Map(static screen => screen.Back)) {
-        Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, back) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => ring with { Screen = ring.Screen.Map(screen => screen with { Back = back }) }) })),
+        Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, back) => state.Relaid(ring => ring with { Screen = ring.Screen.Map(screen => screen with { Back = back }) })),
     }, static state => {
         double deepest = double.Max(0d, state.Stone.Depth - state.Stone.Screen.Map(static screen => screen.Depth).IfNone(0d));
         return Scale.Length.Within(0d, Limit.Of(deepest, ArchReason.OrdersDeep)) with { Detents = [new(0d, "Level with the wall"), new(deepest / 2d, "In the middle"), new(deepest, "At the back")] };
@@ -516,8 +515,8 @@ internal static class ArchParameters {
     public static Property<ArchState, int> CoursesUp { get; } = Beside(Ruled(
         new Property<ArchState, int>(LevelCourses.Key, LevelCourses.Name, static state => state.Arch.Ring.Map(ring =>
             Levels(state).Filter(level => level.Share <= ring.Level + ArchProfile.Tolerance).Count)) {
-            Write = Some<Func<ArchState, int, Fin<ArchState>>>(static (state, courses) => state.Fitted(state.Arch with {
-                Ring = state.Arch.Ring.Map(ring => ring with { Level = courses > 0 ? Levels(state).At(courses - 1).Map(static level => level.Share).IfNone(ring.Level) : 0d }),
+            Write = Some<Func<ArchState, int, Fin<ArchState>>>(static (state, courses) => state.Relaid(ring => ring with {
+                Level = courses > 0 ? Levels(state).At(courses - 1).Map(static level => level.Share).IfNone(ring.Level) : 0d,
             })),
         },
         static state => Scale.Count.Within(0d, Limit.Of(Levels(state).Count, MasonryReason.CoursesLevel))), 0.5d);
@@ -526,11 +525,8 @@ internal static class ArchParameters {
         => Length(new Property<ArchState, double>(new Key.Ordinal((uint)index).Under(Depth.Key), LocalText.Of("Order {0}", LocalText.Culture.Figure(index + 1)).Local,
             state => state.Arch.Ring.Bind(ring => ring.Orders.At(index).Map(order => order.Depth.IfNone(ring.Depth)))) {
             Help = "Depth to the back of this order. Set it to the full depth to follow the arch",
-            Write = Some<Func<ArchState, double, Fin<ArchState>>>((state, depth) => state.Fitted(state.Arch with {
-                Ring = state.Arch.Ring.Map(ring => ring with {
-                    Orders = ring.Orders.Map((order, place) =>
-                    place == index ? order with { Depth = Some(depth).Filter(value => value < ring.Depth) } : order).Strict()
-                }),
+            Write = Some<Func<ArchState, double, Fin<ArchState>>>((state, depth) => state.Relaid(ring => ring with {
+                Orders = ring.Orders.Map((order, place) => place == index ? order with { Depth = Some(depth).Filter(value => value < ring.Depth) } : order).Strict(),
             })),
         }, state => Scale.Length.Within(Limit.Of(0d, ArchReason.DepthClosed) with { Excluded = true }, Limit.Of(state.Depth, ArchReason.OrdersDeep)) with {
             Detents = [new(state.Depth, "Full depth")],
@@ -538,7 +534,7 @@ internal static class ArchParameters {
 
     private static Property<ArchState, T> Laid<T>(Expression<Func<RingOrders, T>> member, bool pulled = false) where T : notnull
         => Property.Of(member).Under<ArchState>(static state => state.Arch.Ring.Map(RingOrders.Of),
-            (state, orders) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => orders.Applied(ring, pulled)) }));
+            (state, orders) => state.Relaid(ring => orders.Applied(ring, pulled)));
 
     private static Property<ArchState, int> Pulled(Expression<Func<RingOrders, int>> member, Func<RingOrders, (double Offset, double Pace)> reach, Func<ArchState, Limit> most) {
         Property<ArchState, int> laid = Laid(member, pulled: true);
@@ -570,21 +566,16 @@ internal static class ArchParameters {
     // --- [KEYSTONE]
 
     public static Property<ArchState, bool> Keystone { get; } = Stone(static ring => ring.Keystone) with {
-        Write = Some<Func<ArchState, bool, Fin<ArchState>>>(static (state, keyed) => state.Fitted(state.Arch with {
-            Ring = state.Arch.Ring.Map(ring => ring with {
-                Keystone = keyed,
-                Count = keyed
-                    ? (int)Stones(state, ring with { Keystone = true }).Nearest(ring.Count | 1).At : ring.Count,
-            }),
+        Write = Some<Func<ArchState, bool, Fin<ArchState>>>(static (state, keyed) => state.Relaid(ring => ring with {
+            Keystone = keyed,
+            Count = keyed ? (int)Stones(state, ring with { Keystone = true }).Nearest(ring.Count | 1).At : ring.Count,
         })),
     };
 
     public static Property<ArchState, double> KeyProjection { get; } = Length(
         Stone(static ring => ring.KeyProjection) with {
             Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, height) =>
-                (state.Stone.Keystone ? state : Keystone.Written(state, value: true)).Bind(keyed => keyed.Fitted(keyed.Arch with {
-                    Ring = keyed.Arch.Ring.Map(ring => ring with { Projection = height / ring.Crown }),
-                }))),
+                (state.Stone.Keystone ? state : Keystone.Written(state, value: true)).Bind(keyed => keyed.Relaid(ring => ring with { Projection = height / ring.Crown }))),
         },
         static state => {
             double limit = state.Arch.Section.Map(section => double.Max(0d, section.KeystoneLimit * state.Span - state.Ring)).IfNone(double.PositiveInfinity);

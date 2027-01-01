@@ -75,6 +75,8 @@ internal static class LutText {
     internal sealed record Section(string Head, int Count, int Width, Func<int, float> Value) {
         private const int ValuesPerBlock = 3 << 10;
 
+        internal Section(string head) : this(head, 0, 1, static _ => 0f) { }
+
         public static Section Of(string head, Lut1D curve) => new(head, curve.Data.Length, 3, at => curve.Data[at]);
 
         public static Section Of(string head, Lut3D lattice) => new(head, lattice.Data.Length, 3, at => lattice.Data[at]);

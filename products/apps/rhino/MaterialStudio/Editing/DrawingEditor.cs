@@ -1,5 +1,4 @@
 using MaterialStudio.Repairs;
-using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Geometry.Curves;
@@ -64,7 +63,7 @@ internal static class DrawingEditor {
             Help = "Takes what you changed in the file since. A file that is not where it was is looked for beside the model.",
         },
         Row.Run<StudioState>("Take the Drawing Off", static state => Follower(state).Match(
-            Some: path => StudioState.Source(state.Document).Write(new Commit<StudioState>("Take the Drawing Off", now => StudioState.Designed.Changed(now, design => design.Edit(path.Path.Reset())))),
+            Some: path => state.Commit("Take the Drawing Off", now => StudioState.Designed.Changed(now, design => design.Edit(path.Path.Reset()))),
             None: () => Laid(state, "Take the Drawing Off", []))) with {
             Shown = static state => Follower(state).IsSome ? Drawn(state).IsSome : Laid(state) > 0,
             Help = "The design goes back to its own.",
@@ -76,12 +75,16 @@ internal static class DrawingEditor {
     // --- [PATHS]
 
     private static Seq<(string Place, string Title, MaterialControl<field_stroke> Path)> Paths(StudioState state)
-        => (from finish in state.Finish.ToSeq()
-            let repairs = RepairEvent.Of(finish.Design)
-            from path in finish.Design.Controls<field_stroke>().Filter(path => !repairs.Exists(held => string.Equals(held.Strokes, path.Step, StringComparison.Ordinal)))
-            from place in path.Place.ToSeq()
-            from at in finish.Design.Located(place).ToSeq()
-            select (place, string.Join(" · ", at.Step.Title.Cons(toSeq(at.Path.Split('.', StringSplitOptions.RemoveEmptyEntries)).Init.Map(StateShape.Worded))), path)).Strict();
+        => state.Finish.ToSeq().Bind(static finish => s_paths(finish.Design));
+
+    private static readonly Func<MaterialDesign, Seq<(string Place, string Title, MaterialControl<field_stroke> Path)>> s_paths = memo<MaterialDesign, Seq<(string, string, MaterialControl<field_stroke>)>>(static design => {
+        HashSet<string> repairs = toHashSet(RepairEvent.Of(design).Map(static held => held.Strokes));
+        return (from path in design.Controls<field_stroke>()
+                where !repairs.Contains(path.Step)
+                from place in path.Place.ToSeq()
+                from at in design.Located(place).ToSeq()
+                select (place, string.Join(" · ", at.Step.Title.Cons(toSeq(at.Path.Split('.', StringSplitOptions.RemoveEmptyEntries)).Init.Map(StateShape.Worded))), path)).Strict();
+    });
 
     private static Option<(string Place, string Title, MaterialControl<field_stroke> Path)> Follower(StudioState state)
         => Paths(state).Find(path => Some(path.Place) == state.Bench.Drawn) || (state.Laid.IsEmpty ? Paths(state).Head : None);
@@ -164,14 +167,14 @@ internal static class DrawingEditor {
             Some: path => Read(state, path.Place, found, Drawn(state)), None: () => Inlaid(state, found, Inlay(state))));
 
     private static Fin<UnitsNet.Length> Slack(StudioState state)
-        => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(static finish => finish.Formed / finish.Texels / 2);
+        => state.RequiredFinish.Map(static finish => finish.Formed / finish.Texels / 2);
 
     private static IO<Unit> Led(StudioState state, string path, VectorDrawing drawing, Option<FilePath> file)
         => from slack in IO.lift(Slack(state))
            from places in IO.lift(drawing.Waypoints(slack, state.Bench.Clears)).OffMainThread
            from edit in IO.lift(() => MaterialEdit.Follow(path, drawing, slack, state.Bench.Clears, file.Map(static held => held.To()))).OffMainThread
-           from written in StudioState.Source(state.Document).Write(new Commit<StudioState>("Follow a Drawing", now => StudioState.Designed.Changed(now, design => design.Edit(edit)).Map(next =>
-               next.Finish.Map(finish => next.With(Holding(finish, places))).IfNone(next))) { Selection = Some(HashSet(state.Identity)) })
+           from written in state.Commit("Follow a Drawing", now => StudioState.Designed.Changed(now, design => design.Edit(edit)).Map(next =>
+               next.Finish.Map(finish => next.With(Holding(finish, places))).IfNone(next)))
            select written;
 
     private static MaterialFinish Holding(MaterialFinish finish, Seq<field_waypoint> places)
@@ -179,5 +182,5 @@ internal static class DrawingEditor {
             ? finish.Widened((int)double.Ceiling(repeats)) : finish;
 
     private static IO<Unit> Laid(StudioState state, string label, Seq<Placed<PieceDrawing>> pieces)
-        => StudioState.Source(state.Document).Write(new Commit<StudioState>(label, now => now.With((_, own) => own with { Drawings = pieces })) { Selection = Some(HashSet(state.Identity)) });
+        => state.Commit(label, now => now.With((_, own) => own with { Drawings = pieces }));
 }

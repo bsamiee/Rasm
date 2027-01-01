@@ -9,14 +9,14 @@ namespace Taraz.Tests.CSharp.Suppressors;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class SuppressorTests : CSharpRuleTest<NestedUnionCaseSuppressor> {
+public sealed class SuppressorTests {
     private static readonly ImmutableArray<DiagnosticAnalyzer> s_design = [.. MetadataReferences.Analyzers.Where(static analyzer =>
         analyzer.SupportedDiagnostics.Any(static rule => rule.Id is "CA1000" or "CA1033" or "CA1034"))];
 
     [Fact]
     public Task SuppressesANestedCaseOfAUnionAndKeepsAnotherNestedType()
-        => new CSharpCodeFixTest<NestedUnionCaseSuppressor, CSharpCodeFix> {
-            TestCode = """
+        => VerifySuppressionAsync<NestedUnionCaseSuppressor>(
+            """
             public abstract record Shape {
                 internal abstract double Area { get; }
 
@@ -27,17 +27,13 @@ public sealed class SuppressorTests : CSharpRuleTest<NestedUnionCaseSuppressor> 
                 public sealed class {|#1:Palette|};
             }
             """,
-            Analyzers = s_design,
-            ExpectedDiagnostics = {
-                new DiagnosticResult("CA1034", DiagnosticSeverity.Warning).WithLocation(0).WithIsSuppressed(true),
-                new DiagnosticResult("CA1034", DiagnosticSeverity.Warning).WithLocation(1),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            s_design,
+            new DiagnosticResult("CA1034", DiagnosticSeverity.Warning));
 
     [Fact]
     public Task OnlyABaseWhoseConstructorsArePrivateLimitsItsCasesToTheOnesItNests()
-        => new CSharpCodeFixTest<NestedUnionCaseSuppressor, CSharpCodeFix> {
-            TestCode = """
+        => VerifySuppressionAsync<NestedUnionCaseSuppressor>(
+            """
             public abstract record Closed {
                 private Closed(string text) => Text = text;
 
@@ -50,17 +46,13 @@ public sealed class SuppressorTests : CSharpRuleTest<NestedUnionCaseSuppressor> 
                 public sealed record {|#1:Missing|}<T>(T Key) : Open;
             }
             """,
-            Analyzers = s_design,
-            ExpectedDiagnostics = {
-                new DiagnosticResult("CA1034", DiagnosticSeverity.Warning).WithLocation(0).WithIsSuppressed(true),
-                new DiagnosticResult("CA1034", DiagnosticSeverity.Warning).WithLocation(1),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            s_design,
+            new DiagnosticResult("CA1034", DiagnosticSeverity.Warning));
 
     [Fact]
     public Task SuppressesTheStaticFactoryOfAValidationErrorAndKeepsAnotherStaticMember()
-        => new CSharpCodeFixTest<GeneratedStaticSuppressor, CSharpCodeFix> {
-            TestCode = """
+        => VerifySuppressionAsync<GeneratedStaticSuppressor>(
+            """
             using Thinktecture;
 
             public sealed class Rejection<T> : IValidationError<Rejection<T>> {
@@ -69,17 +61,13 @@ public sealed class SuppressorTests : CSharpRuleTest<NestedUnionCaseSuppressor> 
                 public static Rejection<T> {|#1:Create|}(int code) => new();
             }
             """,
-            Analyzers = s_design,
-            ExpectedDiagnostics = {
-                Design("CA1000").WithLocation(0).WithIsSuppressed(true),
-                Design("CA1000").WithLocation(1),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            s_design,
+            Design("CA1000"));
 
     [Fact]
     public Task OnlyAnExplicitStaticAbstractContractExcusesAHiddenImplementation()
-        => new CSharpCodeFixTest<StaticContractSuppressor, CSharpCodeFix> {
-            TestCode = """
+        => VerifySuppressionAsync<StaticContractSuppressor>(
+            """
             public interface ICounter {
                 static abstract int Initial();
                 int Read();
@@ -90,18 +78,14 @@ public sealed class SuppressorTests : CSharpRuleTest<NestedUnionCaseSuppressor> 
                 int ICounter.{|#1:Read|}() => 2;
             }
             """,
-            Analyzers = s_design,
-            ExpectedDiagnostics = {
-                Design("CA1033").WithLocation(0).WithArguments("Counter", "ICounter.Initial").WithIsSuppressed(true),
-                Design("CA1033").WithLocation(1).WithArguments("Counter", "ICounter.Read"),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            s_design,
+            Design("CA1033").WithArguments("Counter", "ICounter.Initial"),
+            Design("CA1033").WithArguments("Counter", "ICounter.Read"));
 
     [Fact]
-    public Task OnlyAMemberThatAnswersNullExcusesANullTestOfItsResult() {
-        ImmutableArray<DiagnosticAnalyzer> conditions = [.. MetadataReferences.Analyzers.Where(static analyzer => analyzer.SupportedDiagnostics.Any(static rule => rule.Id is "CA1508"))];
-        return new CSharpCodeFixTest<NullResultSuppressor, CSharpCodeFix> {
-            TestCode = """
+    public Task OnlyAMemberThatAnswersNullExcusesANullTestOfItsResult()
+        => VerifySuppressionAsync<NullResultSuppressor>(
+            """
             using SkiaSharp;
 
             internal sealed class Palette {
@@ -114,17 +98,29 @@ public sealed class SuppressorTests : CSharpRuleTest<NestedUnionCaseSuppressor> 
                 internal static Palette Default(Palette fallback) => {|#1:Palette.Create()|} ?? fallback;
             }
             """,
-            Analyzers = conditions,
-            GlobalConfig = """
+            [.. MetadataReferences.Analyzers.Where(static analyzer => analyzer.SupportedDiagnostics.Any(static rule => rule.Id is "CA1508"))],
+            new DiagnosticResult("CA1508", DiagnosticSeverity.Warning),
+            globalConfig: """
                 is_global = true
                 dotnet_diagnostic.CA1508.severity = warning
-                """,
+                """);
+
+    private static Task VerifySuppressionAsync<TSuppressor>(
+        string source,
+        ImmutableArray<DiagnosticAnalyzer> analyzers,
+        DiagnosticResult suppressed,
+        DiagnosticResult? reported = null,
+        string? globalConfig = null)
+        where TSuppressor : DiagnosticSuppressor, new()
+        => new CSharpCodeFixTest<TSuppressor, CSharpCodeFix> {
+            TestCode = source,
+            Analyzers = analyzers,
+            GlobalConfig = globalConfig,
             ExpectedDiagnostics = {
-                new DiagnosticResult("CA1508", DiagnosticSeverity.Warning).WithLocation(0).WithIsSuppressed(true),
-                new DiagnosticResult("CA1508", DiagnosticSeverity.Warning).WithLocation(1),
+                suppressed.WithLocation(0).WithIsSuppressed(true),
+                (reported ?? suppressed).WithLocation(1),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
-    }
 
     private static DiagnosticResult Design(string id)
         => new(s_design.SelectMany(static analyzer => analyzer.SupportedDiagnostics).Single(rule => string.Equals(rule.Id, id, StringComparison.Ordinal)));

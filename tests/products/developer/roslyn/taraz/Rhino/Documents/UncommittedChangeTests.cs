@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Documents;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Documents;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class UncommittedChangeTests : CodeFixVerifier<UncommittedChangeRule, RhinoCodeFix, CSharpCodeFixTest<UncommittedChangeRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UncommittedChangeTests : RhinoRuleTest<UncommittedChangeRule> {
     [Fact]
     public Task AThrowBetweenTheEditAndItsCommitLosesTheEdit()
         => VerifyAnalyzerAsync("""

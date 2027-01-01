@@ -5,23 +5,19 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
-using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Storage.Digests;
+using SuperLinq;
 
 namespace Rasm.Materials.Maps;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MaterialMaps {
-    private readonly unsafe struct Evaluating(Action<int, int, Span<Vector4>> line, Vector4* pixels, Rectangle region) : IAction {
-        public void Invoke(int i) => line(region.Y + i, region.X, new Span<Vector4>(pixels + (long)i * region.Width, region.Width));
-    }
-
     private readonly ImmutableArray<PropertyPlane> _stored;
     private readonly HashSet<int> _stated;
     private readonly material_texel _least;
@@ -56,17 +52,17 @@ public sealed record MaterialMaps {
 
     public static Fin<MaterialMaps> Of(MaterialValues values, Seq<PropertyPlane> planes = default) {
         Seq<PropertyPlane> held = planes.Strict();
-        return from unique in Fault.Unless(held.Map(static plane => plane.Property).Distinct().Count == held.Count, ImagingReason.Repeated, held.Map(static plane => plane.Property.Title))
-               from aligned in Fault.Unless(held.Map(static plane => (plane.Window, plane.Extent)).Distinct().Count <= 1, ImagingReason.Mismatch, held.Map(static plane => plane.Window))
+        return from unique in Fault.Unless(!held.HasDuplicates(static plane => plane.Property), ImagingReason.Repeated, held.Map(static plane => plane.Property.Title))
+               from aligned in Fault.Unless(held.Map(static plane => (plane.Window, plane.Extent)).AsEnumerable().Distinct().AtMost(1), ImagingReason.Mismatch, held.Map(static plane => plane.Window))
                from maps in held.Head.Match(
-                   Some: first => Even(values, first.Extent, first.Window, new MapPlacement.Tile()).Holding(values, held),
-                   None: () => Even(values, PixelExtent.Single, new Rectangle(0, 0, 1, 1), new MapPlacement.Constant())).Valid
+                   Some: first => Holding(first.Extent, first.Window, new MapPlacement.Tile(), values, held),
+                   None: () => new MaterialMaps(PixelExtent.Single, new Rectangle(0, 0, 1, 1), values, [], new MapPlacement.Constant())).Valid
                select maps;
     }
 
     public static Fin<MaterialMaps> Of(PixelExtent extent, Rectangle window, MapPlacement placement, MaterialValues values, Seq<MaterialProperty> varying = default)
         => Fault.Unless(window is { Width: > 0, Height: > 0 } && new Rectangle(0, 0, extent.Width, extent.Height).Contains(window), ImagingReason.Range, (extent, window))
-           .Bind(_ => Even(values, extent, window, placement).Holding(values, varying.Distinct().Map(property => PropertyPlane.Even(property, extent, window, material_texel.Unformed.Values(property))).Strict()).Valid);
+           .Bind(_ => Holding(extent, window, placement, values, varying.Distinct().Map(property => PropertyPlane.Even(property, extent, window, material_texel.Unformed.Values(property)))).Valid);
 
     public static Fin<MaterialMaps> Of(PixelExtent extent, Rectangle window, Seq<MaterialProperty> properties, Func<int, material_texel> texel) {
         ImmutableArray<MaterialProperty> written = [.. properties.Distinct()];
@@ -82,17 +78,13 @@ public sealed record MaterialMaps {
         }
     }
 
-    private static MaterialMaps Even(MaterialValues values, PixelExtent extent, Rectangle window, MapPlacement placement) => new(extent, window, values, [], placement);
-
-    private MaterialMaps Holding(MaterialValues values, Seq<PropertyPlane> planes) {
-        (Seq<PropertyPlane> even, Seq<PropertyPlane> varying) = toSeq(planes.GroupBy(static plane => Widest(plane.Channel).Property))
+    private static MaterialMaps Holding(PixelExtent extent, Rectangle window, MapPlacement placement, MaterialValues values, Seq<PropertyPlane> planes, MaterialMaps? source = null) {
+        (Seq<PropertyPlane> even, Seq<PropertyPlane> varying) = toSeq(planes.GroupBy(static plane => plane.Channel.Widest.Property))
             .Bind(group => Whole(group.Key.Channel, values, toSeq(group).Strict())).Strict().Partition(static plane => !plane.Channel.Derived && plane.Range.IsConstant);
-        return new(Extent, Window, even.Fold(values, static (held, plane) => held.With(plane.Property, plane.Range)), varying.Strict(), Placement) {
-            DisplayOrigin = DisplayOrigin, Fields = Fields, File = File,
+        return new(extent, window, even.Fold(values, static (held, plane) => held.With(plane.Property, plane.Range)), varying.Strict(), placement) {
+            DisplayOrigin = source?.DisplayOrigin ?? default, Fields = source?.Fields ?? default, File = source?.File ?? default,
         };
     }
-
-    private static TexelChannel Widest(TexelChannel channel) => material_texel.Stored.Find(wider => wider.Covers(channel)).IfNone(channel);
 
     private static Seq<PropertyPlane> Whole(TexelChannel channel, MaterialValues values, Seq<PropertyPlane> planes) {
         (int first, Seq<PropertyPlane> narrow) = ((int)channel.Property, toSeq(planes.OrderBy(static plane => plane.Channel.Lanes)).Strict());
@@ -113,7 +105,8 @@ public sealed record MaterialMaps {
         MaterialValues shared = Values.Shared(part.Values);
         return from within in Fault.Unless(Extent == part.Extent && Window.Contains(part.Window), ImagingReason.Range, (Extent, Window, part.Extent, part.Window))
                from known in Fault.Unless(alone.IsEmpty, ImagingReason.Missing, (part.Window, alone))
-               select Holding(shared, [.. stated.Filter(property => property.Channel.Derived || !shared.Includes(property)).AsParallel().Select(property => Covering(property).With(part.Covering(property)))]);
+               select Holding(Extent, Window, Placement, shared, [.. stated.Filter(property => property.Channel.Derived || !shared.Includes(property)).AsParallel()
+                   .Select(property => Covering(property).With(part.Covering(property)))], this);
     }
 
     public static Fin<MaterialMaps> Laid(PixelExtent extent, MapPlacement placement, Seq<(Rectangle Window, MaterialMaps Part)> parts) {
@@ -122,7 +115,7 @@ public sealed record MaterialMaps {
                from sized in Fault.Unless(parts.ForAll(static row => row.Part.Planes.IsEmpty || row.Part.Window.Size == row.Window.Size), ImagingReason.Mismatch, parts.Map(static row => (row.Window, row.Part.Window)))
                let shared = laid.Tail.Fold(first.Values, static (held, part) => held.Shared(part.Values))
                let whole = new Rectangle(0, 0, extent.Width, extent.Height)
-               let ground = Even(shared, extent, whole, placement).Holding(shared, first.Properties.Map(property => PropertyPlane.Even(property, extent, whole, Between(property))).Strict())
+               let ground = Holding(extent, whole, placement, shared, first.Properties.Map(property => PropertyPlane.Even(property, extent, whole, Between(property))))
                from maps in laid.FoldM(ground, static (held, part) => held.With(part)).As()
                select maps;
 
@@ -141,7 +134,7 @@ public sealed record MaterialMaps {
     // --- [STATEMENTS]
 
     public Seq<MaterialProperty> Properties => toSeq(Planes).Map(static plane => plane.Property) + toSeq(MaterialListing.Current.Channels)
-        .Filter(channel => !channel.Derived && Values.Includes(channel.Property) && (Widest(channel).Property == channel.Property || !Values.Includes(Widest(channel).Property)))
+        .Filter(channel => !channel.Derived && Values.Includes(channel.Property) && (channel.Widest.Property == channel.Property || !Values.Includes(channel.Widest.Property)))
         .Map(static channel => channel.Property);
 
     public bool States(MaterialProperty property)
@@ -215,9 +208,9 @@ public sealed record MaterialMaps {
                 Span<Vector4> signals = values.Slice(start, block.Length);
                 block.Fill(Values.Texel);
                 foreach (LaneSamples samples in crossed)
-                    samples.Read(y, x + start, MemoryMarshal.Cast<material_texel, float>(block).AsSpan2D(block.Length, Unsafe.SizeOf<material_texel>() / sizeof(float)), samples.Lane);
+                    samples.Read(y, x + start, block, samples.Lane);
                 foreach (LaneSamples samples in given)
-                    samples.Read(y, x + start, MemoryMarshal.Cast<Vector4, float>(signals).AsSpan2D(block.Length, Unsafe.SizeOf<Vector4>() / sizeof(float)), samples.Lane);
+                    samples.Read(y, x + start, signals, samples.Lane);
                 for (int at = 0; at < block.Length; at++)
                     signals[at] = value(block[at], given.IsEmpty ? block[at].Values(input) : signals[at]);
             }
@@ -226,12 +219,7 @@ public sealed record MaterialMaps {
     }
 
     private Fin<PixelFrame> Framed(Rectangle region, PixelContent content, Action<int, int, Span<Vector4>> line)
-        => PixelExtent.Validated(region.Width, region.Height).Bind(size => Try.lift(() => new PixelFrame(region.Location, size, Extent, content, block => {
-            unsafe {
-                fixed (float* pixels = block)
-                    ParallelHelper.For(0, region.Height, new Evaluating(line, (Vector4*)pixels, region));
-            }
-        })).Run());
+        => PixelExtent.Validated(region.Width, region.Height).Bind(size => Try.lift(() => new PixelFrame(region.Location, size, Extent, content, line)).Run());
 
     // --- [DERIVATIONS]
 
@@ -244,7 +232,7 @@ public sealed record MaterialMaps {
                     Action<int, int, Span<Vector4>> line = Lines(row.Derived, row.Derived.Sources, row.Value).Fill;
                     return PropertyPlane.Of([row.Property.Channel], Extent, Window, (y, x, block) => line(y, x, block.GetRowSpan(0)))[0];
                 }).Strict();
-            return given.IsEmpty ? this : Holding(Values, toSeq(Planes).Filter(static plane => !plane.Channel.Derived) + lowered).Valid;
+            return given.IsEmpty ? this : Holding(Extent, Window, Placement, Values, toSeq(Planes).Filter(static plane => !plane.Channel.Derived) + lowered, this).Valid;
         }
     }
 
@@ -257,9 +245,9 @@ public sealed record MaterialMaps {
         };
 
     private MaterialMaps Scaled(float factor) {
-        return Holding(material_texel.Stored.Fold(Values, (held, channel) => held.Mapped(channel.Property, value =>
+        return Holding(Extent, Window, Placement, material_texel.Stored.Fold(Values, (held, channel) => held.Mapped(channel.Property, value =>
                 Vector4.ConditionalSelect(Vector4.Equals(Vector4.Abs(value), new Vector4(float.MaxValue)), value, value * Gain(channel)))),
-            toSeq(Planes).Map(plane => plane.Changed(lane => lane with { Gain = lane.Gain * Gain(plane.Channel) })).Strict());
+            toSeq(Planes).Map(plane => plane.Changed(lane => lane with { Gain = lane.Gain * Gain(plane.Channel) })), this);
 
         float Gain(TexelChannel channel) => channel.Unit switch {
             parameter_unit.meter => factor,
@@ -287,25 +275,5 @@ public sealed record MaterialMaps {
                 { Content: PixelContent.Values } => straight,
                 _ => straight.As(new PixelContent.Values()),
             });
-    }
-
-    internal static Func<int, Vector4> Resized(PixelFrame picture, PixelExtent size, (WrapMode Across, WrapMode Down) edges, bool blended = true) {
-        Vector2 ratio = new((float)picture.Size.Width / size.Width, (float)picture.Size.Height / size.Height);
-        (Func<int, int> across, Func<int, int> down) = (Folded(edges.Across, picture.Size.Width), Folded(edges.Down, picture.Size.Height));
-        return picture.Size == size ? index => picture[index] : index => {
-            (int row, int column) = int.DivRem(index, size.Width);
-            Vector2 at = (new Vector2(column, row) + new Vector2(0.5f)) * ratio - new Vector2(blended ? 0.5f : 0f);
-            (int x, int y) = ((int)float.Floor(at.X), (int)float.Floor(at.Y));
-            (float right, float below) = (at.X - x, at.Y - y);
-            return blended ? Vector4.Lerp(Vector4.Lerp(At(x, y), At(x + 1, y), right), Vector4.Lerp(At(x, y + 1), At(x + 1, y + 1), right), below) : At(x, y);
-        };
-
-        Vector4 At(int x, int y) => picture[down(y) * picture.Size.Width + across(x)];
-
-        static Func<int, int> Folded(WrapMode mode, int size) => mode switch {
-            WrapMode.TransparentBlack or WrapMode.Clamp => at => int.Clamp(at, 0, size - 1),
-            WrapMode.Periodic => at => (at % size + size) % size,
-            WrapMode.Mirror => at => ((at % (2 * size) + 2 * size) % (2 * size)) switch { var turn => int.Min(turn, 2 * size - 1 - turn) },
-        };
     }
 }

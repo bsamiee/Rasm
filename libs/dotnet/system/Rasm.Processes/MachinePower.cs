@@ -111,16 +111,18 @@ public closed partial record MachinePower {
 
     private static IO<T> Inhibited<T>(string reason, AwakeScope awake, IO<T> body) {
         string program = AppDomain.CurrentDomain.FriendlyName;
-        IO<(string File, string[] Arguments)> inhibitor = awake switch {
-            AwakeScope.System => RunCommand("systemd-inhibit", "--what=sleep:idle", "true").Map(static _ => "sleep:idle").Catch(static _ => IO.pure("idle")).As()
-                .Map(locks => ("systemd-inhibit", new[] { $"--what={locks}", $"--who={program}", $"--why={reason}", "cat" })),
-            AwakeScope.Display => IO.pure(("gnome-session-inhibit", new[] { "--inhibit=idle:suspend", $"--app-id={program}", $"--reason={reason}", "cat" })),
+        return awake switch {
+            AwakeScope.System => SystemLock("sleep:idle", SystemLock("idle")),
+            AwakeScope.Display => WithChild("gnome-session-inhibit", ["--inhibit=idle:suspend", $"--app-id={program}", $"--reason={reason}", "cat"], Lost, body),
         };
-        return inhibitor.Bind(command => WithChild(command.File, command.Arguments,
-            static (process, output) => Exited(process, output).Bind<T>(_ => new ProcessReason.Unstarted(Command(process.StartInfo))), body));
+
+        IO<T> SystemLock(string locks, IO<T>? fallback = null)
+            => WithChild("systemd-inhibit", [$"--what={locks}", $"--who={program}", $"--why={reason}", "cat"], Lost, body, fallback);
+
+        static Fin<T> Lost(Process process, string output) => Exited(process, output).Bind<T>(_ => new ProcessReason.Unstarted(Command(process.StartInfo)));
     }
 
-    private static IO<T> WithChild<T>(string executable, string[] arguments, Func<Process, string, Fin<T>> exited, IO<T>? held = null)
+    private static IO<T> WithChild<T>(string executable, string[] arguments, Func<Process, string, Fin<T>> exited, IO<T>? held = null, IO<T>? fallback = null)
         => IO.liftVAsync(async environment => {
             ProcessStartInfo start = new(executable, arguments) {
                 UseShellExecute = false,
@@ -131,30 +133,49 @@ public closed partial record MachinePower {
             };
             using CancellationTokenSource reading = CancellationTokenSource.CreateLinkedTokenSource(environment.Token);
             using Process process = Start(start).ThrowIfFail();
-            Task<string> completion = CollectAsync();
+            Task termination = process.WaitForExitAsync(reading.Token);
+            Task completion = termination;
+            Exception? failure = null;
             try {
-                Either<Unit, T> outcome = held is not null && await ReadyAsync(process, environment.Token).ConfigureAwait(false)
-                    ? await WhileInhibitedAsync(process, held, environment).ConfigureAwait(false)
-                    : unit;
-                return outcome switch {
-                    Either<Unit, T>.Right completed => completed.Value,
-                    _ => exited(process, await completion.ConfigureAwait(false)).ThrowIfFail(),
-                };
+                Task<string> stderr = process.StandardError.ReadToEndAsync(reading.Token);
+                completion = Task.WhenAll(termination, stderr);
+                if (held is not null && await ReadyAsync().ConfigureAwait(false)) {
+                    using EnvIO scope = EnvIO.New(token: environment.Token, syncContext: environment.SyncContext);
+                    using EnvIO cleanup = EnvIO.New(scope.Resources, CancellationToken.None, scope.Source, scope.SyncContext);
+                    Task<Fin<T>> work = IO.liftVAsync(() => held.RunAsync(scope)).RunSafeAsync(cleanup).AsTask();
+                    bool finished = await Task.WhenAny(work, termination).ConfigureAwait(false) == work;
+                    Fin<Unit> canceled = await IO.liftAsync(() => scope.Source.CancelAsync().ToUnit()).RunSafeAsync(cleanup).ConfigureAwait(false);
+                    Fin<T> result = await work.ConfigureAwait(false);
+                    Fin<Unit> released = Try.lift(scope.DisposeResources).Run();
+                    if (finished)
+                        return IO.pure((result, canceled, released).Apply(static (value, _, _) => value).As().ThrowIfFail());
+                    _ = (canceled, released).Apply(static (_, _) => unit).As().ThrowIfFail();
+                } else if (fallback is not null)
+                    return fallback;
+
+                await completion.ConfigureAwait(false);
+                return IO.pure(exited(process, await stderr.ConfigureAwait(false)).ThrowIfFail());
+            } catch (Exception exception) {
+                failure = exception;
+                throw;
             } finally {
                 try {
-                    await ReapAsync(process).ConfigureAwait(false);
+                    await ReapAsync(process, failure).ConfigureAwait(false);
                 } finally {
                     await reading.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                    await ((Task)completion).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                    await completion.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 }
             }
 
-            async Task<string> CollectAsync() {
-                Task<string> stderr = process.StandardError.ReadToEndAsync(reading.Token);
-                await Task.WhenAll(process.WaitForExitAsync(reading.Token), stderr).ConfigureAwait(false);
-                return await stderr.ConfigureAwait(false);
+            async ValueTask<bool> ReadyAsync() {
+                try {
+                    await process.StandardInput.WriteLineAsync(ReadOnlyMemory<char>.Empty, environment.Token).ConfigureAwait(false);
+                    return await process.StandardOutput.ReadLineAsync(environment.Token).ConfigureAwait(false) is "";
+                } catch (IOException error) {
+                    return fallback is null && !process.HasExited && new ProcessReason.Unstarted(Command(start), Error.New(error)).Throw<bool>();
+                }
             }
-        });
+        }).Flatten();
 
     private static Fin<Process> Start(ProcessStartInfo command) {
         try {
@@ -167,40 +188,14 @@ public closed partial record MachinePower {
         }
     }
 
-    private static async ValueTask<bool> ReadyAsync(Process process, CancellationToken token) {
+    private static async ValueTask ReapAsync(Process process, Exception? failure) {
         try {
-            await process.StandardInput.WriteLineAsync(ReadOnlyMemory<char>.Empty, token).ConfigureAwait(false);
-            return await process.StandardOutput.ReadLineAsync(token).ConfigureAwait(false) is "";
-        } catch (IOException error) when (!process.HasExited) {
-            Fin<bool> refused = new ProcessReason.Unstarted(Command(process.StartInfo), Error.New(error));
-            return refused.ThrowIfFail();
-        } catch (IOException) {
-            return false;
+            Fin<Unit> stopped = process.HasExited ? unit : Try.lift(() => process.Kill(entireProcessTree: true)).Run();
+            _ = stopped.BindFail(error => process.HasExited ? unit : error).ThrowIfFail();
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+        } catch (Exception cleanup) when (failure is not null) {
+            throw new AggregateException(failure, cleanup);
         }
-    }
-
-    private static async ValueTask<Either<Unit, T>> WhileInhibitedAsync<T>(Process process, IO<T> body, EnvIO environment) {
-        using CancellationTokenSource lifetime = CancellationTokenSource.CreateLinkedTokenSource(environment.Token);
-        using EnvIO scope = EnvIO.New(token: lifetime.Token, syncContext: environment.SyncContext);
-        Task exited = process.WaitForExitAsync(lifetime.Token);
-        Task<T> work = RunBodyAsync();
-        try {
-            Task completed = await Task.WhenAny(work, exited).ConfigureAwait(false);
-            return completed == work
-                ? await work.ConfigureAwait(false)
-                : unit;
-        } finally {
-            await lifetime.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            await Task.WhenAll(work, exited).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        }
-
-        async Task<T> RunBodyAsync() => await body.RunAsync(scope).ConfigureAwait(false);
-    }
-
-    private static async ValueTask ReapAsync(Process process) {
-        Fin<Unit> stopped = process.HasExited ? unit : Try.lift(() => process.Kill(entireProcessTree: true)).Run();
-        _ = stopped.BindFail(error => process.HasExited ? unit : error).ThrowIfFail();
-        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     private static Fin<Unit> Exited(Process process, string output)

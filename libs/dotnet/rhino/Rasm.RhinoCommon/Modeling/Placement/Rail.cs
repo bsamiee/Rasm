@@ -17,7 +17,7 @@ public closed record Rail(Curve Path) {
     internal Fin<(Curve Path, SweepFrame Frame, Vector3d Up)> ForSweep
         => this switch {
             Freeform => (Path, SweepFrame.Freeform, Vector3d.Unset),
-            Roadlike { Up: var up } => Fault.Unless(up.IsValid && !up.IsZero, RhinoReason.Invalid, up).Map(_ => (Path, SweepFrame.Roadlike, up)),
+            Roadlike { Up: var up } => Fault.Unless(up.Unitize(), RhinoReason.Invalid, up).Map(_ => (Path, SweepFrame.Roadlike, up)),
             Surface { On: BrepTrim { Edge: not null } trim } => (trim, SweepFrame.AlignWithSurface, Vector3d.Unset),
             Surface surface => Fault.Of(RhinoReason.Mismatched, surface.On.ObjectType),
             Frenet => Fault.Of(RhinoReason.Unsupported, this),
@@ -75,8 +75,7 @@ public closed record Rail(Curve Path) {
     private static Fin<Seq<Plane>> Railed(Curve path, Seq<double> at, Option<Vector3d> up) {
         using NurbsCurve? converted = path is NurbsCurve ? null : path.ToNurbsCurve();
         return from nurbs in Conversions.Required(path as NurbsCurve ?? converted)
-               from parameters in path is NurbsCurve ? at : Calls.Each(at, (t, index) =>
-                   Fault.Unless(path.GetNurbsFormParameterFromCurveParameter(t, out double parameter), RhinoReason.Declined, t, index).Map(_ => parameter))
+               from parameters in path is NurbsCurve ? at : CurveMeasure.NurbsForm.Coordinates(path, at)
                let frames = up.Match(Some: normal => nurbs.CreatePlanarRailFrames(parameters, normal), None: () => nurbs.CreateRailFrames(parameters))
                from whole in Fault.Unless(frames.Length == at.Count, RhinoReason.Declined, (Frames: frames.Length, Stations: at.Count))
                select toSeq(frames);

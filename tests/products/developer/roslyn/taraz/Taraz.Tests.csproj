@@ -27,7 +27,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Compiler Fixtures">
-        <_FixturePackage Include="CommunityToolkit.HighPerformance;HyperJet;LanguageExt.Core;MathNet.Numerics;Microsoft.IO.RecyclableMemoryStream;NodaTime;QuikGraph;Supercluster.KDTree.Net;SuperLinq;System.IO.Hashing;System.Numerics.Tensors;Thinktecture.Runtime.Extensions;UnitsNet" />
+        <_FixturePackage Include="CommunityToolkit.HighPerformance;HyperJet;LanguageExt.Core;MathNet.Numerics;Microsoft.IO.RecyclableMemoryStream;Microsoft.VisualStudio.Threading.Only;NodaTime;QuikGraph;Supercluster.KDTree.Net;SuperLinq;System.IO.Hashing;System.Numerics.Tensors;Thinktecture.Runtime.Extensions;UnitsNet" />
         <_FixturePackage Include="Grasshopper2;RhinoCommon;SixLabors.ImageSharp;SkiaSharp;System.Drawing.Common" IncludeAssets="compile" />
         <_FixturePackage Include="Riok.Mapperly" ExcludeAssets="analyzers" GeneratePathProperty="true" PrivateAssets="all" />
         <PackageReference Include="@(_FixturePackage)" />

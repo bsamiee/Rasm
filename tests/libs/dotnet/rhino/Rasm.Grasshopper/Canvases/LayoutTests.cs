@@ -25,7 +25,7 @@ public sealed class LayoutTests {
         => Gen.Int[1, 80].Select(Gen.Int[-500, 500]).SampleAsync(static async (gap, origin) => {
             PointF[] pivots = [new(origin + 375, 196), new(origin, 72), new(origin + 159, 121)];
             Seq<ObjectPlacement> row = [new ObjectPlacement.Align(Orientation.Vertical, 0), new ObjectPlacement.Stack(Orientation.Horizontal, gap)];
-            await RhinoHost.RunAsync((
+            await RhinoHost.RunOnMainThreadAsync(
                 from graph in Placed(pivots)
                 from stacked in Arranged(graph, row)
                 let bounds = Bounds(graph)
@@ -38,20 +38,20 @@ public sealed class LayoutTests {
                     graph.Document.Undo.Undo();
                     Assert.Equal(pivots, Pivots(graph));
                 })
-                select unit).Bracket().OnMainThread);
+                select unit);
         });
 
     [Fact]
     public Task DistributionWithoutAFixedGapKeepsTheOuterEdgesAndEqualisesTheSpaceBetweenNeighbours()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in Placed([new(300, 91), new(170, -30), new(-100, 16)])
             from distributed in Arranged(graph, new ObjectPlacement.Distribute(Orientation.Horizontal))
             from observed in IO.lift(() => Assert.Equal([new PointF(300, 91), new PointF(100, -30), new PointF(-100, 16)], Pivots(graph)))
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task LayeringAndLevellingAReversedWireKeepsTheFirstTiedPivotAnchored()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in Placed([new(200, 121), new(200, 72)], (1, 0))
             from layered in Arranged(graph, new ObjectPlacement.Layered(), new ObjectPlacement.Level())
             from observed in IO.lift(() => {
@@ -59,11 +59,11 @@ public sealed class LayoutTests {
                 Assert.True(Bounds(graph)[1].Right < Bounds(graph)[0].Left);
                 Assert.Equal(((IParameterAttributes)graph[1].Attributes).Outlet.Y, ((IParameterAttributes)graph[0].Attributes).Inlet.Y, precision: 3);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task SelectingAGroupAndOneOfItsMembersSnapsEachMemberOnceAndLeavesItsNeighbourAlone()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in Placed([new(-19, 32), new(56, -79), new(127, 163)])
             let container = new GroupObject()
             from grouped in IO.lift(() => {
@@ -79,11 +79,11 @@ public sealed class LayoutTests {
                 graph.Document.Undo.Undo();
                 Assert.Equal([new PointF(-19, 32), new PointF(56, -79), new PointF(127, 163)], Pivots(graph));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task MovingAGroupCarriesItsMembersAndTheWholeDockOfASliderInOneUndoStep()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in Placed([new(-19, 32), new(56, -79), new(127, 163), new(300, 163)])
             let container = new GroupObject()
             from grouped in IO.lift(() => {
@@ -98,11 +98,11 @@ public sealed class LayoutTests {
                 graph.Document.Undo.Undo();
                 Assert.Equal([new PointF(-19, 32), new PointF(56, -79), new PointF(127, 163), new PointF(300, 163)], Pivots(graph));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task TidySeparatesOverlappingNeighboursWithoutReversingThem()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in Placed([new(30, 72), new(30, 73)])
             let overlap = Bounds(graph)[0].Bottom - Bounds(graph)[1].Top
             from tidied in Arranged(graph, new ObjectPlacement.Tidy())
@@ -110,11 +110,11 @@ public sealed class LayoutTests {
                 Assert.True(overlap > 0f);
                 Assert.True(Bounds(graph)[0].Bottom <= Bounds(graph)[1].Top);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task FramingConstrainsTheEntireBoundsAndLeavesAnInteriorObjectInPlace()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in Placed([new(-100, 0), new(230, 205), new(500, 400)])
             let frame = new RectangleF(100, 100, 300, 250)
             let sizes = Bounds(graph).Map(static box => box.Size).Strict()
@@ -124,7 +124,7 @@ public sealed class LayoutTests {
                 Assert.Equal(sizes, Bounds(graph).Map(static box => box.Size));
                 Assert.Equal(new PointF(230, 205), Pivots(graph)[1]);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     private static IO<RelayGraph> Placed(PointF[] pivots, params Seq<(int Source, int Target)> wires)
         => from graph in RelayGraph.Of(pivots.Length, wires)

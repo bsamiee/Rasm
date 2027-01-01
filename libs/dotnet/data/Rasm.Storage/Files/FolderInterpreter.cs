@@ -154,7 +154,8 @@ internal sealed class FolderInterpreter : StoreInterpreter {
     private Fin<IO<WriteOutcome<FileReceipt>>> PlanWrite(BlobDestination destination, BlobSource source, BlobHeaders headers, Option<Precondition> when) {
         return source switch {
             BlobSource.Stored stored => _address.ResolvedFile(stored.Key).Map(path => _entries.ReadCopy(path, stored.Key, (encode, inherited) => Write(encode, headers.Over(inherited)))),
-            BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.PathWriter => source.Encoder.Map(encode => Write(encode, headers)),
+            BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.PathWriter => source.Encoder(destination.Named.Map(_ => destination.Key))
+                .Map(encode => Write(encode, headers)),
         };
 
         IO<WriteOutcome<FileReceipt>> Write(Func<Stream, IO<Unit>> encode, BlobHeaders effective)
@@ -206,7 +207,7 @@ internal sealed class FolderInterpreter : StoreInterpreter {
 
     protected internal override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => _address.ResolvedFolder(channel).Map(folder => Execution.Direct(WatchSubscription.FromSource(channel, prefix,
-            from _ in NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder)))))
+            from _ in NativeFiles.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder)))).OffUi
             from watcher in use(() => new FileWatcher(folder, prefix, _address.WatchCapacity))
             from started in IO.lift(watcher.Started)
             from looking in _address.Looks.Traverse(started.Looking).As()
@@ -252,7 +253,7 @@ internal sealed class FolderListing(FolderEntries entries) {
     private IO<TResult> InFolder<TResult>(FolderPath folder, TResult empty, Option<int> limit, Func<IO<TResult>> work)
         => limit.Exists(static count => count <= 0)
             ? IO.pure(empty)
-            : NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => entries.Address.Confined(folder)).Bind(_ => work())));
+            : NativeFiles.Answered(folder, IO.lift(() => entries.Address.Confined(folder)).Bind(_ => work())).OffUi;
 
     private static IO<Seq<TResult>> Collect<TSource, TResult>(IEnumerable<TSource> rows, Option<int> limit, Func<TSource, IO<Option<TResult>>> read)
         => rows.FoldWhileM(Seq<TResult>(), (values, row) => read(row).Map(found => found.Match(
@@ -362,9 +363,9 @@ file sealed class FileWatcher(FolderPath folder, Option<string> prefix, int capa
             static looking => looking.Cancel));
 
     private IO<HashMap<string, (DateTime Written, long Length)>> Listed
-        => NativeFiles.OffUi(IO.lift(() => toHashMap(new DirectoryInfo(folder.To()).EnumerateFiles("*", SearchOption.AllDirectories)
+        => IO.lift(() => toHashMap(new DirectoryInfo(folder.To()).EnumerateFiles("*", SearchOption.AllDirectories)
             .Where(file => Scoped(Key(file.FullName)).IsSome)
-            .Select(static file => (file.FullName, (Written: file.LastWriteTimeUtc, file.Length))))));
+            .Select(static file => (file.FullName, (Written: file.LastWriteTimeUtc, file.Length))))).OffUi;
 
     private HashMap<string, (DateTime Written, long Length)> Compared(HashMap<string, (DateTime Written, long Length)> prior, HashMap<string, (DateTime Written, long Length)> current) {
         _ = current.Filter((path, stamp) => prior.Find(path) != Some(stamp)).Keys.Iter(path => Posted(Key(path), ChangeKind.Upserted, None));

@@ -18,14 +18,14 @@ namespace Rasm.RhinoCommon.Panels;
 public static class EtoTransfer {
     public static Option<DataTransfer> Copied => Read(Clipboard.Instance);
 
-    private static Unit Write(IDataObject target, DataTransfer transfer, Option<string> token) {
-        token.Iter(identity => target.SetString(identity, DataTransfer.Format));
+    private static Unit Write(IDataObject target, DataTransfer transfer, Bitmap? image, bool copied = false) {
+        transfer.Lend(copied).Iter(identity => target.SetString(identity, DataTransfer.Format));
         return transfer switch {
             null or CarriedItems => unit,
             string text => ignore(target.Text = text),
             Seq<FileSystemInfo> files => ignore(target.Uris = [.. files.Map(static entry => new Uri(entry.FullName))]),
             Unicolour color => Colored(color),
-            SKData picture => ignore(target.Image = new Bitmap(picture.ToArray())),
+            SKData => ignore(target.Image = image),
         };
 
         Unit Colored(Unicolour color) {
@@ -40,29 +40,31 @@ public static class EtoTransfer {
         }
     }
 
+    private static Bitmap? Picture(DataTransfer transfer) => transfer is SKData data ? new Bitmap(data.ToArray()) : null;
+
     // --- [CLIPBOARD]
 
     public static Fin<Unit> Copy(DataTransfer transfer)
-        => EtoPaneHost.Main.Run(() => OperatingSystem.IsMacOS() && Clipboard.Instance.Platform.IsMac ? AppKitPasteboard.Copy(transfer) : Published(transfer));
+        => EtoPaneHost.Main.Run(() => Try.lift(Fin<Unit> () => OperatingSystem.IsMacOS() && Clipboard.Instance.Platform.IsMac
+            ? AppKitPasteboard.Copy(transfer) : Published(transfer)).Run());
 
     private static Fin<Unit> Published(DataTransfer transfer) {
         if (transfer is null or Seq<FileSystemInfo> { IsEmpty: true }) return Fault.Of(SkiaReason.Missing, transfer);
-        using DataObject data = new();
-        if (EtoAppearance.Wpf(data)) {
-            _ = Write(data, transfer, transfer.Lend(copied: true));
-            Published(data);
-        } else {
-            Clipboard.Instance.Clear();
-            _ = Write(Clipboard.Instance, transfer, transfer.Lend(copied: true));
+        using Bitmap? image = Picture(transfer);
+        if (EtoAppearance.Wpf(Clipboard.Instance)) {
+            using DataObject data = new();
+            _ = Write(data, transfer, image, copied: true);
+            return Published(data);
         }
 
-        return unit;
+        Clipboard.Instance.Clear();
+        return Write(Clipboard.Instance, transfer, image, copied: true);
     }
 
     [SupportedOSPlatform("windows")]
-    private static void Published(DataObject data) {
-        if (data.ControlObject is System.Windows.IDataObject native) System.Windows.Clipboard.SetDataObject(native, copy: true);
-    }
+    private static Fin<Unit> Published(DataObject data)
+        => data.ControlObject is System.Windows.IDataObject native ? fun(() => System.Windows.Clipboard.SetDataObject(native, copy: true))()
+            : Fault.Of(SkiaReason.Refused, data.Platform.ID);
 
     public static Option<DataTransfer> Read(IDataObject source)
         => (OperatingSystem.IsMacOS() ? ReadAppKit(source) : None)
@@ -77,28 +79,34 @@ public static class EtoTransfer {
 
     // --- [DRAGGING]
 
+    extension(DragEffects effects) {
+        internal DragEffects Preferred => effects.HasFlag(DragEffects.Copy) ? DragEffects.Copy : effects.HasFlag(DragEffects.Move) ? DragEffects.Move : effects;
+    }
+
     public static async Task DragAsync(Control source, DataTransfer transfer, DragEffects effects, Image? image = null, PointF? imageOffset = null,
         Option<Func<EditPhase, IO<bool>>> outside = default) {
+        using Bitmap? picture = Picture(transfer);
         using DataObject data = new();
-        using UITimer following = new() { Interval = 1d / 60d };
+        using UITimer? following = outside.IsSome ? new() { Interval = 1d / 60d } : null;
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try {
-            _ = Write(data, transfer, transfer.Lend());
+            _ = Write(data, transfer, picture);
             source.DragEnd += Ended;
             source.UnLoad += Unloaded;
-            following.Elapsed += Moved;
-            if (outside.IsSome) following.Start();
+            if (following is not null) {
+                following.Elapsed += (_, _) => Follow(EditPhase.Step);
+                following.Start();
+            }
+
             if (image is null) source.DoDragDrop(data, effects);
             else source.DoDragDrop(data, effects, image, imageOffset ?? PointF.Empty);
 
             await ended.Task.ConfigureAwait(true);
         } finally {
-            following.Elapsed -= Moved;
+            Settle(EditPhase.Cancel);
             source.DragEnd -= Ended;
             source.UnLoad -= Unloaded;
         }
-
-        void Moved(object? sender, EventArgs args) => Follow(EditPhase.Step);
 
         void Ended(object? sender, DragEventArgs args)
             => Settle(args.Effects is DragEffects.None && !Mouse.Buttons.HasFlag(MouseButtons.Primary) ? EditPhase.Commit : EditPhase.Cancel);
@@ -106,7 +114,7 @@ public static class EtoTransfer {
         void Unloaded(object? sender, EventArgs args) => Settle(EditPhase.Cancel);
 
         void Settle(EditPhase phase) {
-            following.Stop();
+            following?.Stop();
             if (ended.TrySetResult()) Follow(phase);
         }
 

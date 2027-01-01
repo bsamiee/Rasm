@@ -79,7 +79,7 @@ public sealed partial class ArchType {
     private static readonly (double At, Option<MasonryReason> Refusal) s_halfCircle = (0.5, MasonryReason.HalfCirclePassed);
     private static readonly (double At, Option<MasonryReason> Refusal) s_lowest = (0.05, MasonryReason.Sunk);
     private static readonly (double At, Option<MasonryReason> Refusal) s_endless = (double.PositiveInfinity, None);
-    private static readonly Seq<ArchCrown> s_eitherCrown = [ArchCrown.Rounded, ArchCrown.Pointed];
+    private static readonly Seq<ArchCrown> s_eitherCrown = toSeq(ArchCrown.Items).Strict();
     private static readonly ArchName s_fourth = new("Quarter of the span", 0.25);
     private static readonly ArchName s_third = new("Third of the span", 1d / 3d);
     private static readonly ArchName s_half = new("Half the span", 0.5);
@@ -123,7 +123,7 @@ public sealed partial class ArchType {
     public string Title => Titled<ArchType>.Of(Key);
 
     public Seq<ArchName> Names
-        => Rises.Map(static range => range.Proportions).IfNone(() => Called.Map(name => name with { Rise = Struck(Crowns[0], Lobes.IfNone(1), 0d).Rise }));
+        => Rises.Map(static range => range.Proportions).IfNone(() => Called.Map(name => name with { Rise = ArchShape.First(this).Rise }));
 
     public double Start => (Usual || Rises.Map(static range => range.Proportions[0].Rise)).IfNone(0d);
     public bool HasSkewback => Family == ArchFamily.Flat;
@@ -330,18 +330,14 @@ public sealed partial class ArchType {
 
     // --- [FOUR_CENTERED]
 
-    public static readonly ArchType Tudor = new(nameof(Tudor), ArchFamily.FourCentered, "Quarter-span haunches turning into a flat pointed crown",
-        static (_, _, rise) => StruckArcs.FourCentered(rise, haunch: 0.25, plumb: 0.25)) {
-        Rises = Range((0.25, MasonryReason.CrownLevel), (double.Sqrt(0.5), MasonryReason.CentersLevel),
-            new ArchName("Tudor, centers on a square", double.Sqrt(double.Pow(double.Sqrt(0.5) + 0.25, 2d) - 0.0625) - 0.5) { Spellings = ["four-centered arch", "four-centred arch"], Source = ArchSource.Bond }),
-        Pin = s_crowning,
-        Marking = static profile => [
+    public static readonly ArchType Tudor = Plumbed(nameof(Tudor), 0.25, "Quarter-span haunches turning into a flat pointed crown",
+        [(0.5, new("Tudor, centers on a square") { Spellings = ["four-centered arch", "four-centred arch"], Source = ArchSource.Bond })],
+        plumb: 0.25, family: ArchFamily.FourCentered, marking: static profile => [
             SettingOut.Across(ArchProfile.Foot),
             .. profile.Arcs.At(1).Filter(static arc => !arc.IsLine).Map(static arc => arc.Center).Filter(static center => center.Imaginary > -1.7).Map(static center => Seq(
                 new Mark.Trace(center.Real, center) { Line = MarkLine.Guide },
                 SettingOut.Across(-Complex.Conjugate(center)))).IfNone([]),
-        ],
-    };
+        ]);
 
     public static readonly ArchType Keel = new(nameof(Keel), ArchFamily.FourCentered, "Flared feet and round arcs meeting in a point", static (_, _, _) => ArchProfile.Of([
         new ArcTurn.To(new(-0.5, 0.25), new(-0.25, 0.25)), StruckArcs.Crown(new(0.25, 0.25), new(-0.25, 0.25))])) {
@@ -441,9 +437,9 @@ public sealed partial class ArchType {
     };
 
     private static ArchType Plumbed(string key, double haunch, string description, Seq<(double Depth, ArchName Name)> names, double plumb = 0.5,
-        Func<ArchProfile, Seq<Mark>>? marking = null) {
+        Option<ArchFamily> family = default, Func<ArchProfile, Seq<Mark>>? marking = null) {
         double past = double.Max(0d, haunch - 0.5);
-        return new(key, ArchFamily.Persian, description, (_, _, rise) => StruckArcs.FourCentered(rise, haunch, plumb)) {
+        return new(key, family.IfNone(ArchFamily.Persian), description, (_, _, rise) => StruckArcs.FourCentered(rise, haunch, plumb)) {
             Pin = s_crowning, Marking = marking ?? SettingOut.Plumbed,
             Rises = Range((double.Sqrt((haunch - past) * (haunch + past)), MasonryReason.CrownLevel),
                 (double.Sqrt(0.25 + plumb), MasonryReason.CentersLevel), names.Map(row => row.Name with { Rise = Risen(row.Depth) }).Strict()),

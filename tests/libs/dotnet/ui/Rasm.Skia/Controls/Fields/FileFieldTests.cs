@@ -1,5 +1,4 @@
 using Rasm.Editing;
-using Rasm.Editing.Properties;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Tests.Rendering;
@@ -22,7 +21,7 @@ public sealed class FileFieldTests(RasterFixture ui) {
     [MemberData(nameof(InvalidFileDrops), DisableDiscoveryEnumeration = true)]
     public void AFileFieldDistinguishesAnEmptyFileDropFromAnUnsupportedPayload(DataTransfer transfer, SkiaReason reason) {
         Atom<Seq<Edit<FileInfo>>> edits = Atom(Seq<Edit<FileInfo>>());
-        FileField<FileInfo> field = new(new Bound<FileInfo>(new Key.Ordinal(0u), nameof(field), None, Observe(edits)) { Settable = true });
+        FileField<FileInfo> field = new(RasterFixture.Recorded(new Key.Ordinal(0u), nameof(field), None, edits));
         Drop drop = Assert.Single(field.Build(ui.Context).Behavior.Drop.ToSeq());
 
         Expect.FailedReason(drop.Accepted(transfer, None, DropPosition.Inside), reason);
@@ -34,7 +33,7 @@ public sealed class FileFieldTests(RasterFixture ui) {
         string folder = Path.Combine(Path.GetTempPath(), nameof(RenamingAFileByItsShownNameKeepsItInItsFolder));
         FileInfo original = new(Path.Combine(folder, "a.txt"));
         Atom<Seq<Edit<FileInfo>>> edits = Atom(Seq<Edit<FileInfo>>());
-        FileField<FileInfo> field = new(new Bound<FileInfo>(new Key.Ordinal(0u), nameof(field), Some(original), Observe(edits)) { Settable = true });
+        FileField<FileInfo> field = new(RasterFixture.Recorded(new Key.Ordinal(0u), nameof(field), Some(original), edits));
         TextField entry = Assert.Single(Flattened(field, ui.Context).OfType<TextField>());
 
         _ = entry.Value.Write(EditPhase.Commit, "b.txt").Run();

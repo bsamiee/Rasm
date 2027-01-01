@@ -38,7 +38,7 @@ public sealed record PlacedRecord<T>(
             None: () => found));
 
     private Option<DictionaryCodec<Seq<Placed<Point3d>>>> Stand(string place)
-        => Name.Filter(_ => place.Length > 0 && Transformed.IsSome).Map(name => DictionaryCodec.Placed<Point3d>($"{name}{place} Stand", 1));
+        => Name.Filter(_ => place.Length > 0 && Transformed.IsSome).Map(name => DictionaryCodec.Placements<Point3d>($"{name}{place} Stand", 1));
 
     private Seq<Step<ObjectAttributes>> Steps(PlacedObject piece, string place, Option<T> value)
         => Seq(Store(place, value)) + Stand(place).Map(stand => stand.Edit<ObjectAttributes>(_ => value.Map(_ => Seq(PlacedRecord.Standing(piece))))).ToSeq();
@@ -113,7 +113,7 @@ public static class PlacedRecord {
             Name = codec.Name,
         };
 
-        DictionaryCodec<T> At(string place) => codec with { Name = codec.Name + place };
+        DictionaryCodec<T> At(string place) => codec with { Key = codec.Name + place };
     }
 
     public static PlacedRecord<T> Text<T>(string key, Func<string, Fin<T>> read, Func<T, string> write, Func<Seq<Guid>, T> usual)

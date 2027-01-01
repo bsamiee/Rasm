@@ -9,6 +9,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using Rasm.Typography;
 using Rasm.Unicode;
 using SuperLinq;
@@ -33,9 +34,11 @@ public sealed record Diff(CodeView Original, CodeView Modified) : View.Component
 
     public override View Build(BuildContext context) {
         Key owner = Key.IfNone(static () => new Key.Named(nameof(Diff)));
-        Reader reader = new(context, owner, Modified.Find, Modified.Query, Modified.Searchable);
+        Reader reader = new(context, owner, Modified);
         Option<Bound<TextSelection>> before = reader.Selecting(Original.Selection, Original.Source, nameof(Original));
         Option<Bound<TextSelection>> after = reader.Selecting(Modified.Selection, Modified.Source, nameof(Modified));
+        bool useOriginal = before.Exists(static bound => bound.Settable);
+        bool useModified = after.Exists(static bound => bound.Settable);
         bool wrap = Original.Wrap || Modified.Wrap;
         CodeLines left = new(Original with { Wrap = wrap }, context, reader, Alone(before, after));
         CodeLines right = new(Modified with { Wrap = wrap }, context, reader, Alone(after, before));
@@ -43,42 +46,54 @@ public sealed record Diff(CodeView Original, CodeView Modified) : View.Component
             static given => new Comparison(given.Original, given.Modified, given.Hunks, given.Moves, given.MinimumMoveLength, given.Normal, given.Breaks, given.Unified, given.Context));
         Option<int> seen = left.Anchor.Map(line => compared.OriginalRows[line]) || right.Anchor.Map(line => compared.ModifiedRows[line])
             || left.Caret.Map(line => compared.OriginalRows[line]) || right.Caret.Map(line => compared.ModifiedRows[line]);
-        Folding folding = reader.Folded(compared.Folds, row => compared.Rows[row].Modified.Map(CodeView.LineKey).IfNone(owner), Open, seen, Reached, starts: true);
-        Interaction.Choose rows = context.Remembered((compared, folding.Closed), static given => new Interaction.Choose(
-            Folding.Shown(given.compared.Rows.Count, given.Closed).Map(static row => (Key)new Key.Position((uint)row)).Strict()));
-        (int numbers, float beside) = Unified || !float.IsFinite(context.Width) ? (2, 0f) : (1, context.Width / 2f);
-        Func<Key, float> estimate = context.Remembered((compared, Left: left.Heights(numbers, beside), Right: right.Heights(numbers, beside)), static given => new Func<Key, float>(key => {
-            (Option<int> original, Option<int> modified, _) = given.compared.Rows[RowOf(key)];
-            return float.Max(original.Map(at => given.Left(given.compared.Original[at])).IfNone(0f), modified.Map(at => given.Right(given.compared.Modified[at])).IfNone(0f));
-        }));
-        Seq<(Bound<TextSelection> Into, System.Range At)> hits = context.Remembered((compared, reader.Find, reader.Culture), static given => given.compared.Matches(given.Find, given.Culture))
-            .Choose(hit => (hit.InOriginal ? left : right).TextSelection.Map(bound => (Into: bound, hit.At))).Strict();
-        float height = float.Max(left.Height(), right.Height());
-        return reader.Searched(Unified ? Column(row => Line(compared.Rows[row].Modified.IsNone, row))
+        Folding folding = reader.Folded(compared.Folds, row => compared.Rows[row].Modified.Map(TextView.LineKey).IfNone(owner), Open, seen, Reached, starts: true);
+        Interaction.Choose rows = context.Remembered((compared, folding.Closed), static given => Folding.Shown(given.compared.Rows.Count, given.Closed, static row => new Key.Position((uint)row)));
+        int numbers = Unified ? 2 : 1;
+        Option<float> height = wrap ? None : Some(float.Max(left.Measured(folding, numbers).Height, right.Measured(folding, numbers).Height));
+        (int Row, bool Modified, (int Start, int End) Range) cursor = (Position(left, compared.OriginalRows) || Position(right, compared.ModifiedRows)).IfNone((0, false, (0, 0)));
+        return reader.Searched(Unified ? Column(row => Line(compared.Rows[row].Modified.IsNone || (useOriginal && !useModified && compared.Rows[row].Original.IsSome), row))
                 : wrap ? Column(row => Beside(Named(Line(original: true, row)), Named(Line(original: false, row))))
                 : Beside(Column(row => Line(original: true, row)), Column(row => Line(original: false, row))),
-            hits, new Text(reader.Say("Changes", ("count", compared.Starts.Count))) { Role = TypeRole.Note }.Cons(reader.Steps("Changes.Previous", "Changes.Next", Change)));
+            () => context.Remembered((compared, reader.Find, reader.Culture, Original: useOriginal, Modified: useModified),
+                static given => given.compared.Matches(given.Find, given.Culture, given.Original || !given.Modified, given.Modified || !given.Original)),
+            hit => ((hit.InOriginal ? left : right).TextSelection, hit.At, (hit.Row, !hit.InOriginal).CompareTo((cursor.Row, cursor.Modified))), cursor.Range,
+            new Text(reader.Say("Changes", ("count", compared.Starts.Count))) { Role = TypeRole.Note }.Cons(reader.Steps("Changes.Previous", "Changes.Next", Change)));
 
         static int RowOf(Key key) => key is Key.Position { Index: var row } ? (int)row : 0;
         static View Named(View line) => line with { Accessibility = line.Accessibility with { Role = AccessibilityRole.Group } };
         static View Beside(View first, View second) => new Flex(PhysicalAxis.Horizontal, first.Grown(), Divider(PhysicalAxis.Horizontal), second.Grown()) { Gap = Gap.Row }.Grown();
 
-        View Column(Func<int, View> element)
-            => right.Scrolled((rows with { Anchor = seen.Map(static row => (Key)new Key.Position((uint)row)) }).Listed(PhysicalAxis.Vertical, key => element(RowOf(key))), estimate, owner, height);
+        Option<(int Row, bool Modified, (int Start, int End) Range)> Position(CodeLines side, Seq<int> positions)
+            => side.TextSelection.Bind(SourceText.Active).Map(held => (positions[side.Source.PartAt(held.Range.End)], side == right, held.Range));
 
-        IO<Unit> Reached(int row)
-            => (compared.Rows[row].Modified.Map(line => right.Source.Reached(right.TextSelection, line))
-                || compared.Rows[row].Original.Map(line => left.Source.Reached(left.TextSelection, line))).IfNone(unitIO);
+        View Column(Func<int, View> element)
+            => right.Scrolled((rows with { Anchor = seen.Map(static row => (Key)new Key.Position((uint)row)) }).Listed(PhysicalAxis.Vertical, key => element(RowOf(key))),
+                folding, Estimate, owner, height);
+
+        Func<Key, float> Estimate() {
+            float beside = Unified || !float.IsFinite(context.Width) ? 0f : (context.Width + context.Measure(Divider(PhysicalAxis.Horizontal)).Width) / 2f + context.Theme.Points(Gap.Row);
+            return context.Remembered((compared, Left: left.Heights(folding, numbers, beside), Right: right.Heights(folding, numbers, beside)), static given => new Func<Key, float>(key => {
+                (Option<int> original, Option<int> modified, _) = given.compared.Rows[RowOf(key)];
+                return float.Max(original.Map(at => given.Left(given.compared.Original[at])).IfNone(0f), modified.Map(at => given.Right(given.compared.Modified[at])).IfNone(0f));
+            }));
+        }
+
+        Option<IO<Unit>> Reached(int row)
+            => compared.Rows[row].Modified.Bind(line => right.Source.Reached(right.TextSelection, line))
+                || compared.Rows[row].Original.Bind(line => left.Source.Reached(left.TextSelection, line));
 
         Option<IO<Unit>> Change(int by)
-            => (by > 0 ? compared.Starts.Find(row => row > seen.IfNone(-1)) || compared.Starts.Head
-                : compared.Starts.Filter(row => row < seen.IfNone(0)).Last || compared.Starts.Last).Map(Reached);
+            => Reader.Adjacent(compared.Starts, by > 0 ? compared.Starts.AsSpan().UpperBound(seen.IfNone(-1))
+                : compared.Starts.AsSpan().UpperBound(seen.IfNone(0) - 1) - 1).Bind(Reached);
 
         static Option<Bound<TextSelection>> Alone(Option<Bound<TextSelection>> own, Option<Bound<TextSelection>> other)
-            => own.Map(bound => bound with {
-                Edited = edit => other.Bind(static held => held.Value.Filter(static at => at.Range.End > 0).Map(at => held.Write(EditPhase.Commit, at.WithCaret(0)))).IfNone(unitIO)
-                    >> bound.Edited(edit),
-            });
+            => (from bound in own
+                from sibling in other
+                where sibling.Settable && sibling.Key != bound.Key
+                from at in SourceText.Active(sibling)
+                select bound with {
+                    Edited = edit => bound.Edited(edit).Bind(_ => edit.Phase == EditPhase.Commit ? sibling.Write(EditPhase.Commit, at.WithCaret(0)) : unitIO),
+                }) || own;
 
         View Line(bool original, int row) {
             (Option<int> first, Option<int> second, bool changed) = compared.Rows[row];
@@ -96,25 +111,20 @@ public sealed record Diff(CodeView Original, CodeView Modified) : View.Component
                     (true, false, false) => (StyleState.Good, "Line.Added"),
                 };
                 string said = reader.Say(label, ("line", line + 1), ("other", moved.IfNone(line) + 1));
-                return side.Drawn(line, Numbers(line), changed ? new LineMark(line) { States = [state], Help = moved.Map(_ => said) }.Cons(moved.IsSome ? [] : compared.Differing(original, line)
+                return side.Drawn(line, folding, row, Unified ? [first, second] : [],
+                    changed ? new LineMark(line) { States = [state], Help = moved.Map(_ => said) }.Cons(moved.IsSome ? [] : compared.Differing(original, line)
                         .Map(range => new LineMark(line) { Range = range, Role = StyleRole.Mark, States = [state] })) : [],
-                    said, side.Chevron(folding, row, line), reader.Hidden(folding, row) + moved.Filter(other => places.Find(line - 1) != Some(other - 1)).Map(other => Reader.Badge(
+                    said, moved.Filter(other => places.Find(line - 1) != Some(other - 1)).Map(other => Reader.Badge(
                         reader.Say(original ? "Moved.To" : "Moved.From", ("line", other + 1)), Reached((original ? compared.ModifiedRows : compared.OriginalRows)[other]), said)).ToSeq());
             }
-
-            Seq<Option<int>> Numbers(int line)
-                => !(original ? Original : Modified).Numbered ? [] : Unified ? [first, second] : [Some(line)];
         }
     }
 }
 
 internal sealed class Comparison {
-    private readonly (HashMap<int, int> ToModified, HashMap<int, int> ToOriginal) _partners;
+    private readonly Seq<(System.Range Original, System.Range Modified)> _changes;
     private readonly (HashMap<int, int> ToModified, HashMap<int, int> ToOriginal) _moves;
     private readonly Func<string, Seq<int>> _breaks;
-
-    private readonly AtomHashMap<(int Original, int Modified), Seq<(System.Range Original, System.Range Modified)>> _refined
-        = AtomHashMap<(int Original, int Modified), Seq<(System.Range Original, System.Range Modified)>>();
 
     internal SourceText Original { get; }
     internal SourceText Modified { get; }
@@ -129,18 +139,18 @@ internal sealed class Comparison {
         Func<string, Seq<int>> breaks, bool unified, Option<int> context) {
         (Original, Modified, _breaks) = (original, modified, breaks);
         (string[] Before, string[] After) lines = hunks.IsSome && moves.IsSome ? ([], []) : (Lines(original, normal), Lines(modified, normal));
-        Seq<(System.Range Original, System.Range Modified)> changes = hunks.Map(Ordered).IfNone(() => Changes(lines.Before, lines.After));
-        _partners = Crossed(Facing(changes));
-        _moves = Crossed(moves.Map(stated => Facing(stated.Map(block => (Original: original.Bounded(block.Original), Modified: modified.Bounded(block.Modified)))))
-            .IfNone(() => Relocated(lines.Before, lines.After, changes, minimumMoveLength)));
-        Rows = (0..0, 0..0).Cons(changes).Zip(changes.Add((original.Count..original.Count, modified.Count..modified.Count)), (last, next) =>
-                Paired(last.Item1.End..next.Original.Start, last.Item2.End..next.Modified.Start).Map(static pair => (pair.Original, pair.Modified, Changed: false))
-                + (unified ? Paired(next.Original, 0..0) + Paired(0..0, next.Modified) : Paired(next.Original, next.Modified)).Map(static pair => (pair.Original, pair.Modified, Changed: true)))
+        _changes = hunks.Map(Ordered).IfNone(() => Changes(lines.Before, lines.After));
+        Seq<(int Original, int Modified)> pairs = moves.Map(stated => stated.Bind(block => Spanned(original.Bounded(block.Original)).Zip(Spanned(modified.Bounded(block.Modified)))).Strict())
+            .IfNone(() => Relocated(lines.Before, lines.After, _changes, minimumMoveLength));
+        _moves = (toHashMap(pairs), toHashMap(pairs.Map(static pair => (pair.Modified, pair.Original))));
+        Rows = toSeq(_changes.AsEnumerable().Append((Original: original.Count..original.Count, Modified: modified.Count..modified.Count))
+            .Lag(1, (next, last) => Paired(last.Original.End..next.Original.Start, last.Modified.End..next.Modified.Start).Map(static pair => (pair.Original, pair.Modified, Changed: false))
+                + (unified ? Paired(next.Original, 0..0) + Paired(0..0, next.Modified) : Paired(next.Original, next.Modified)).Map(static pair => (pair.Original, pair.Modified, Changed: true))))
             .Flatten().Strict();
-        OriginalRows = Rows.Map(static (row, at) => row.Original.Map(_ => at)).Somes().Strict();
-        ModifiedRows = Rows.Map(static (row, at) => row.Modified.Map(_ => at)).Somes().Strict();
-        Seq<(bool Changed, int Start, int End)> parts = toSeq(Rows.Map(static (row, at) => (row.Changed, At: at)).AsEnumerable()
-            .GroupAdjacent(static row => row.Changed, static (changed, run) => (Changed: changed, Start: run[0].At, End: run[^1].At + 1))).Strict();
+        OriginalRows = Rows.Choose(static (at, row) => row.Original.IsSome ? Some(at) : None).Strict();
+        ModifiedRows = Rows.Choose(static (at, row) => row.Modified.IsSome ? Some(at) : None).Strict();
+        Seq<(bool Changed, int Start, int End)> parts = toSeq(Rows.AsEnumerable().Select(static row => row.Changed).RunLengthEncode())
+            .Offsets(0, static (start, run) => start + run.count, static (run, start) => (run.value, start, start + run.count)).Strict();
         Starts = parts.Filter(static part => part.Changed).Map(static part => part.Start).Strict();
         Folds = context.Map(static kept => int.Max(1, kept)).Map(kept => toHashMap(parts.Filter(static part => !part.Changed)
             .Map(part => (Start: part.Start is 0 ? 0 : part.Start + int.Min(kept - 1, part.End - part.Start), End: part.End == Rows.Count ? part.End : part.End - kept))
@@ -153,19 +163,14 @@ internal sealed class Comparison {
                 .Tail.Filter(static hunk => Length(hunk.Original) + Length(hunk.Modified) > 0).Strict();
 
         static System.Range After(System.Range last, System.Range range) => int.Max(last.End.Value, range.Start.Value)..int.Max(last.End.Value, range.End.Value);
-
-        static Seq<(int Original, int Modified)> Facing(Seq<(System.Range Original, System.Range Modified)> blocks)
-            => blocks.Bind(static block => Spanned(block.Original).Zip(Spanned(block.Modified), static (line, other) => (Original: line, Modified: other))).Strict();
-
-        static (HashMap<int, int> ToModified, HashMap<int, int> ToOriginal) Crossed(Seq<(int Original, int Modified)> pairs)
-            => (toHashMap(pairs), toHashMap(pairs.Map(static pair => (pair.Modified, pair.Original))));
     }
 
     internal HashMap<int, int> Moved(bool original) => original ? _moves.ToModified : _moves.ToOriginal;
 
-    internal Seq<(bool InOriginal, System.Range At)> Matches(Search find, CultureInfo culture)
-        => find.Terms.IsEmpty ? [] : Rows.Bind(row => row.Original.Filter(_ => row.Changed).ToSeq().Bind(line => Original.Matches(line, find, culture)).Map(static at => (InOriginal: true, At: at))
-            + row.Modified.ToSeq().Bind(line => Modified.Matches(line, find, culture)).Map(static at => (InOriginal: false, At: at))).Strict();
+    internal Seq<(int Row, bool InOriginal, System.Range At)> Matches(Search find, CultureInfo culture, bool original, bool modified)
+        => find.Terms.IsEmpty ? [] : Rows.Map((row, index) =>
+            (original && (row.Changed || !modified || row.Modified.IsNone) ? row.Original : None).ToSeq().Bind(line => Original.Matches(line, find, culture)).Map(at => (Row: index, InOriginal: true, At: at))
+            + (modified ? row.Modified : None).ToSeq().Bind(line => Modified.Matches(line, find, culture)).Map(at => (Row: index, InOriginal: false, At: at))).Flatten().Strict();
 
     // --- [LINES]
 
@@ -177,13 +182,15 @@ internal sealed class Comparison {
     internal static Seq<(System.Range Original, System.Range Modified)> Changes(string[] original, string[] modified) {
         FrozenSet<string> shared = original.Intersect(modified, StringComparer.Ordinal).ToFrozenSet(StringComparer.Ordinal);
         (int[] before, int[] after) = (Kept(original), Kept(modified));
-        Seq<(System.Range Original, System.Range Modified)> blocks = Blocks([.. before.Select(line => original[line])], [.. after.Select(line => modified[line])]);
-        Seq<(int Original, int Modified)> matched = (0..0, 0..0).Cons(blocks).Zip(blocks.Add((before.Length..before.Length, after.Length..after.Length)), (last, next) =>
-            toSeq(Range(0, next.Original.Start.Value - last.Item1.End.Value)).Map(step => (Original: before[last.Item1.End.Value + step], Modified: after[last.Item2.End.Value + step])))
-            .Flatten().Strict();
-        return (Original: -1, Modified: -1).Cons(matched).Zip(matched.Add((original.Length, modified.Length)),
-                static (last, next) => (Original: (last.Original + 1)..next.Original, Modified: (last.Modified + 1)..next.Modified))
-            .Filter(static hunk => Length(hunk.Original) + Length(hunk.Modified) > 0).Strict();
+        return before.Length == original.Length && after.Length == modified.Length ? Blocks(original, modified)
+            : toSeq(Blocks([.. before.Select(line => original[line])], [.. after.Select(line => modified[line])]).AsEnumerable()
+                .Append((Original: before.Length..before.Length, Modified: after.Length..after.Length))
+                .Lag(1, static (next, last) => (Original: last.Original.End.Value, Modified: last.Modified.End.Value, End: next.Original.Start.Value))
+                .SelectMany(run => Enumerable.Range(run.Original, run.End - run.Original)
+                    .Select(line => (Original: before[line], Modified: after[run.Modified + (line - run.Original)])))
+                .Append((Original: original.Length, Modified: modified.Length))
+                .Lag(1, (Original: -1, Modified: -1), static (next, last) => (Original: (last.Original + 1)..next.Original, Modified: (last.Modified + 1)..next.Modified))
+                .Where(static hunk => Length(hunk.Original) + Length(hunk.Modified) > 0)).Strict();
 
         int[] Kept(string[] lines) => [.. Enumerable.Range(0, lines.Length).Where(line => shared.Contains(lines[line]))];
     }
@@ -197,15 +204,19 @@ internal sealed class Comparison {
         (HashSet<int> removed, HashSet<int> added) = (toHashSet(changes.Bind(static change => Spanned(change.Original))), toHashSet(changes.Bind(static change => Spanned(change.Modified))));
         return toSeq(Single(original, removed).Join(Single(modified, added), static row => row.Text, static row => row.Text,
             static (before, after) => (before.Line, Shift: after.Line - before.Line), StringComparer.Ordinal).OrderBy(static seed => seed.Line))
-            .Fold((End: 0, Blocks: Seq<(int Start, int End, int Shift)>()), (held, seed) => seed.Line < held.End ? held
-                : (Start: seed.Line - Reach(seed.Line, seed.Shift, -1, held.End), End: seed.Line + Reach(seed.Line, seed.Shift, 1, held.End) + 1, seed.Shift) is var block
-                    && toSeq(Range(block.Start, block.End - block.Start)).Sum(line => original[line].EnumerateRunes().Count(Rune.IsLetterOrDigit)) >= minimumLength
-                        ? (block.End, held.Blocks.Add(block)) : held)
+            .Fold((End: 0, Blocks: Seq<(int Start, int End, int Shift)>()), (held, seed) => seed.Line < held.End ? held : Include(held.Blocks, seed.Line, seed.Shift))
             .Blocks.Bind(static block => toSeq(Range(block.Start, block.End - block.Start)).Map(line => (Original: line, Modified: line + block.Shift))).Strict();
 
         static System.Collections.Generic.IEnumerable<(string Text, int Line)> Single(string[] lines, HashSet<int> among)
-            => among.GroupBy(line => lines[line], StringComparer.Ordinal).Where(static group => !string.IsNullOrWhiteSpace(group.Key) && !group.Skip(1).Any())
+            => among.GroupBy(line => lines[line], StringComparer.Ordinal).Where(static group => !string.IsNullOrWhiteSpace(group.Key) && group.Count() is 1)
                 .Select(static group => (Text: group.Key, Line: group.First()));
+
+        (int End, Seq<(int Start, int End, int Shift)> Blocks) Include(Seq<(int Start, int End, int Shift)> blocks, int line, int shift) {
+            int start = line - Reach(line, shift, -1, blocks.Last.Map(static block => block.End).IfNone(0));
+            int end = line + Reach(line, shift, 1, line) + 1;
+            return (end, Enumerable.Range(start, end - start).SelectMany(at => original[at].EnumerateRunes()).Where(Rune.IsLetterOrDigit).Take(minimumLength).Count() >= minimumLength
+                ? blocks.Add((start, end, shift)) : blocks);
+        }
 
         int Reach(int line, int shift, int way, int least)
             => Enumerable.InfiniteSequence(1, 1).TakeWhile(step => line + way * step is var at && at >= least
@@ -214,17 +225,21 @@ internal sealed class Comparison {
 
     // --- [WORDS]
 
-    internal Seq<System.Range> Differing(bool original, int line)
-        => (original ? _partners.ToModified : _partners.ToOriginal).Find(line).Map(other => original
-                ? Refined(line, other).Map(static change => change.Original) : Refined(other, line).Map(static change => change.Modified))
-            .IfNone([]).Filter(range => Length(range) > 0 && Length(range) < (original ? Original : Modified).Length(line)).Strict();
-
-    private Seq<(System.Range Original, System.Range Modified)> Refined(int original, int modified)
-        => _refined.FindOrAdd((original, modified), () => {
-            (string before, string after) = (Original[original], Modified[modified]);
+    private Func<(int Original, int Modified), Seq<(System.Range Original, System.Range Modified)>> Refined
+        => field ??= memoUnsafe<(int Original, int Modified), Seq<(System.Range Original, System.Range Modified)>>(pair => {
+            (string before, string after) = (Original[pair.Original], Modified[pair.Modified]);
             (Seq<int> first, Seq<int> second) = (_breaks(before), _breaks(after));
             return Blocks(Parts(before, first), Parts(after, second)).Map(change => (Placed(change.Original, first), Placed(change.Modified, second))).Strict();
         });
+
+    internal Seq<System.Range> Differing(bool original, int line) {
+        (System.Range before, System.Range after) = _changes[Sequences.LowerBound(0, _changes.Count,
+            index => (original ? _changes[index].Original : _changes[index].Modified).End.Value > line)];
+        int offset = line - (original ? before : after).Start.Value;
+        int length = (original ? Original : Modified).Length(line);
+        return offset >= Length(original ? after : before) ? [] : Refined((before.Start.Value + offset, after.Start.Value + offset))
+            .Map(change => original ? change.Original : change.Modified).Filter(range => Length(range) is > 0 and var size && size < length).Strict();
+    }
 
     private static string[] Parts(string text, Seq<int> stops) => [.. stops.Zip(stops.Tail, (start, end) => text[start..end])];
     private static System.Range Placed(System.Range parts, Seq<int> stops) => stops[parts.Start.Value]..stops[parts.End.Value];

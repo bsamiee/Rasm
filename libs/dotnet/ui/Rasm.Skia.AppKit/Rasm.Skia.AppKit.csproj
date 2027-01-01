@@ -12,10 +12,10 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="System.Reactive" />
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 

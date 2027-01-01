@@ -33,78 +33,87 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
     public LabelPresentation Labels { get; init; } = LabelPresentation.Adaptive;
 
     public override View Build(BuildContext context) {
-        Seq<Destination> shown = toSeq(Destinations.DistinctBy(static destination => destination.Key))
+        Seq<Destination> declared = Destinations.Distinct(static destination => destination.Key)
             .Map(destination => destination with { Face = destination.Face.In(context.Format.Culture) }).Strict();
-        HashMap<Key, Destination> byKey = Keyed.Index(shown.Map(static destination => (destination.Key, destination)));
-        Seq<Key> enabled = shown.Filter(static destination => destination.Enabled).Map(static destination => destination.Key).Strict();
-        HashSet<Key> selectable = toHashSet(enabled);
-        Option<Key> active = Chosen.Value.Filter(byKey.ContainsKey);
-        Key panel = new Key.Named(nameof(StyleRole.Panel)).Under(Chosen.Key);
-        Interaction.Choose choice = new(enabled, Keyed.Chosen(Chosen, static key => Some(key), static (_, key) => Some(key))) {
-            Pinned = toHashSet(enabled.Filter(key => byKey[key].Face.Pinned)),
+        HashMap<Key, Destination> byKey = toHashMap(declared.Map(static destination => (destination.Key, destination)));
+        Seq<Key> keys = declared.Map(static item => item.Key).Strict();
+        Seq<Destination> shown = Order.Filter(_ => Ordered).Bind(static bound => bound.Value).Filter(saved => !Keyed.Same(saved, keys))
+            .Map(saved => Keyed.Reordered(declared, static item => item.Key, toHashSet(saved), saved)).IfNone(declared);
+        Seq<Key> enabled = shown.Choose(static item => item.Enabled ? Some(item.Key) : None).Strict();
+        Option<Destination> current = Chosen.Value.Bind(byKey.Find);
+        Option<Key> active = current.Map(static destination => destination.Key);
+        Option<Key> panel = current.Filter(static item => item.Content.IsSome).Map<Key>(item => new Key.Path([Chosen.Key, item.Key, new Key.Named(nameof(StyleRole.Panel))]));
+        Option<Bound<Seq<Key>>> order = Order.Filter(static bound => bound.Settable && bound.Refused.IsNone);
+        Bound<Key> selection = Chosen with { Settable = Chosen.Settable && Chosen.Refused.IsNone };
+        Interaction.Choose available = new(enabled, Keyed.Chosen(selection, static key => Some(key), static (_, key) => Some(key)));
+        Interaction.Choose choice = available with {
+            Pinned = toHashSet(declared.Choose(static destination => destination.Face.Pinned ? Some(destination.Key) : None)),
             Hovered = Hovered,
             Activated = Activated,
-            Order = Order.Map(order => order.Focused(items => Some(items.Filter(selectable.Contains)),
-                (items, changed) => Keyed.Reordered(items, identity, selectable, changed))),
+            Order = order.Map(bound => bound.Focused(items => Some(items.Filter(available.Members.Value.Contains).Distinct()),
+                (items, changed) => Keyed.Reordered(items, identity, available.Members.Value, changed))),
             Ordered = Ordered,
             Removable = Removable,
         };
-        bool fits = Labels != LabelPresentation.IconOnly && Labels != LabelPresentation.Labeled && shown.Exists(static destination => destination.Face.Icon.IsSome);
+        bool fits = Labels != LabelPresentation.IconOnly && Labels != LabelPresentation.Labeled && declared.Exists(static destination => destination.Face.Icon.IsSome);
         View tabs = (fits
-            ? new Fitted(Tablist(compact: false, items => new Flex(Axis, items) { Gap = Gap.Row }), Tablist(compact: true, Overflowed))
+            ? new Fitted(Tablist(compact: false, items => new Flex(Axis, items) { Gap = Gap.Row }), Tablist(compact: true, Overflowed)) { Along = Axis }
             : Tablist(Labels == LabelPresentation.IconOnly, Overflowed)).Stretched(Axis);
-        return (from key in active
-                from content in byKey[key].Content
-                select new Flex(Axis.Cross, tabs, new Layers(content().Grown()) {
-                    Key = panel,
-                    Accessibility = new() { Role = AccessibilityRole.Group, LabelledBy = Some(key) },
-                }.Grown()) { Gap = Gap.Row }.Grown()).IfNone(tabs);
+        return current.Bind(static item => item.Content).Map(content =>
+            new Flex(Axis.Cross, tabs, new Layers(content().Grown()) {
+                Key = panel,
+                Accessibility = new() { Role = AccessibilityRole.Group, LabelledBy = active },
+            }.Grown()) { Gap = Gap.Row }.Grown()).IfNone(tabs);
 
         View Tablist(bool compact, Func<Seq<View>, View> container)
             => choice.Drawn(member => container(shown.Map((destination, index) => member(Tab(destination, index, compact), destination.Key)))) with {
                 Style = StyleRole.TabList,
-                Accessibility = new() {
+                Accessibility = new AccessibilityProperties {
                     Role = AccessibilityRole.TabList,
-                    Label = Accessibility.Label.IfNone(Chosen.Name),
+                    Label = Accessibility.Label,
                     Orientation = Axis,
                     ActiveDescendant = active,
-                },
+                }.Describing(Chosen),
             };
 
         View Overflowed(Seq<View> items)
-            => new Overflowing(Axis, items, hidden => Overflow(hidden, choice with { Keys = hidden.Filter(selectable.Contains) }, key => byKey[key].Face.Lined(TypeRole.Label, sectioned: true), context.Format.Culture)) {
-                Kept = toHashSet((active || shown.Head.Map(static destination => destination.Key)).ToSeq()),
+            => new Overflowing(Axis, items, hidden => Overflow(hidden, byKey, choice, context.Format.Culture)) {
+                Kept = choice.Pinned.Union((active || enabled.Head || shown.Head.Map(static item => item.Key)).ToSeq()),
             };
 
         Flex Tab(Destination destination, int index, bool compact) {
             (Key key, Item<Key> face) = destination;
             bool selected = active == Some(key);
-            return new(PhysicalAxis.Horizontal, face.Lined(TypeRole.Label, compact, sectioned: true).Cons(destination.Actions + Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
-                .Map<View>(order => Buttons.Dismiss(new Key.Named(nameof(Removable)).Under(key), Readout.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
-                    order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = shown.Map(static held => held.Key).Strict() }))).ToSeq())) {
-                Style = StyleRole.Tab,
-                Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(Some(face.Name).Filter(_ => compact && face.Icon.IsSome)) },
+            Option<View> dismiss = order.Filter(_ => Removable && destination.Enabled && !face.Pinned).Map<View>(bound =>
+                Buttons.Dismiss(new Key.Named(nameof(Removable)).Under(key), Readout.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
+                    bound.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = keys })));
+            return new(PhysicalAxis.Horizontal, face.Lined(TypeRole.Label, compact, sectioned: true).Cons(destination.Actions + dismiss.ToSeq())) {
+                Style = new(StyleRole.Tab) { States = face.Marks },
+                Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(Some(face.Name).Filter(_ => compact && face.Icon.IsSome) || face.Note) },
                 Accessibility = new() {
                     Role = AccessibilityRole.Tab,
                     Label = face.Name,
+                    Help = face.Note,
                     PositionInSet = index + 1, SetSize = shown.Count, Selected = selected,
-                    Controls = destination.Content.IsSome && selected ? Some(panel) : None,
+                    Controls = selected ? panel : None,
                 },
             };
         }
     }
 
-    internal static View Overflow(Seq<Key> hidden, Interaction.Choose choose, Func<Key, View> row, CultureInfo culture)
-        => Overflow(() => choose.Drawn(member =>
-            new Flex(PhysicalAxis.Vertical, hidden.Map(key => {
-                View face = row(key);
-                return member(face with {
-                    Accessibility = face.Accessibility with { Role = AccessibilityRole.MenuItem },
-                }, key);
-            })) {
-                Style = StyleRole.Menu,
-                Accessibility = new() { Role = AccessibilityRole.Menu },
-            }), culture);
+    internal static View Overflow(Seq<Key> hidden, HashMap<Key, Destination> byKey, Interaction.Choose choose, CultureInfo culture)
+        => Overflow(() => {
+            Seq<Destination> items = hidden.Choose(byKey.Find).Strict();
+            return (choose with { Keys = items.Filter(static item => item.Enabled).Map(static item => item.Key).Strict() }).Drawn(member =>
+                new Flex(PhysicalAxis.Vertical, items.Map(item => member(item.Face.Lined(TypeRole.Label, sectioned: true) with {
+                    Width = Sizing.Fill,
+                    Style = ElementStyle.None with { States = item.Face.Marks },
+                    Accessibility = new() { Role = AccessibilityRole.MenuItem, Label = item.Face.Name, Help = item.Face.Note },
+                }, item.Key))) {
+                    Style = StyleRole.Menu,
+                    Accessibility = new() { Role = AccessibilityRole.Menu },
+                });
+        }, culture);
 
     internal static Opening Overflow(Func<View> menu, CultureInfo culture)
         => new(new Layers(new Layers { Style = StyleRole.Overflow }) {
@@ -113,5 +122,5 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
                 Role = AccessibilityRole.PopUpButton,
                 Label = Readout.Words.Write(culture, "More"),
             },
-        }, new Lazy<View>(menu)) { Key = Slots.Overflow };
+        }, menu) { Key = Slots.Overflow };
 }

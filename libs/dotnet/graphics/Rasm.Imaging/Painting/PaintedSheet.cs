@@ -16,10 +16,10 @@ public sealed partial record Kuwahara : IEffect<Kuwahara> {
     public Option<Coverage> Widest { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from radii in Widest.Traverse(coverage => coverage.Plane(input, context)).As()
+        => from radii in Widest.IfNone(Coverage.Whole).Plane(input, context)
            select Radius.Pixels(context.Canvas) < 0.5d
                ? Option<EffectResult>.None
-               : Some<EffectResult>(new Picture.Filtered(input, new KuwaharaFilter(this) { Radii = radii.Flatten() }));
+               : Some<EffectResult>(new Picture.Filtered(input, new KuwaharaFilter(this) { Radii = radii }));
 }
 
 public sealed record KuwaharaFilter(Kuwahara Brush) : ImageFilter {
@@ -34,14 +34,14 @@ public sealed partial record Stipple : IEffect<Stipple>, IDomains<Stipple> {
     public Option<string> Stamp { get; init; }
     public Option<FormGuides> Form { get; init; }
 
-    public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None) + new EffectNeeds { Images = Stamp.ToSeq() };
+    public EffectNeeds Needs => FormGuides.Needs(Form) + new EffectNeeds { Images = Stamp.ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = ColorEncoding.Linear(context.Working);
         Picture seen = input.Converted(context.Encoding, light);
         return from stamp in Stamp.Traverse(context.Image).As()
-               from lead in Form.Traverse(guides => guides.Led(seen, light, (float)Uniformity.Pixels(context.Canvas), context)).As()
-               let marks = new StippleFilter(this, context.Working) { Lead = lead.IfNone(static () => new FormLead()), Stamp = stamp.Map(static frame => Picture.Of(frame)) }
+               from lead in FormGuides.Led(Form, seen, light, (float)Uniformity.Pixels(context.Canvas), context)
+               let marks = new StippleFilter(this, context.Working) { Lead = lead, Stamp = stamp.Map(static frame => Picture.Of(frame)) }
                select Some<EffectResult>(new Picture.Filtered(seen, marks).Converted(light, context.Encoding));
     }
 }
@@ -59,8 +59,7 @@ public sealed record SprayMask(Coverage Aim) {
     internal Fin<(Option<Picture> Deposit, Option<Picture> Contact)> Drawn(Picture input, EffectContext context)
         => from aim in Aim.Plane(input, context)
            from stencil in Stencil.Plane(input, context)
-           let deposit = aim.Map(Picture (place) => new Picture.Positional(place, new PositionalOperation.Channels(place,
-               ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputRed)))
+           let deposit = aim.Map(static place => place.WithAlpha(place, ChannelSource.InputRed))
            select (deposit.IsNone && stencil.IsNone ? Some(input.Opaque) : deposit, stencil);
 }
 
@@ -117,19 +116,23 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
     public SheetLight Light { get; init; } = new() { TowardNear = 1f, Ambient = 1f };
     public Option<FormGuides> Form { get; init; }
 
-    public EffectNeeds Needs => Drawings.Somes().Fold(Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None),
+    public EffectNeeds Needs => Drawings.Somes().Fold(FormGuides.Needs(Form),
         static (needs, spray) => needs + spray.Aim.Needs + spray.Stencil.Needs);
 
-    private Seq<Option<SprayMask>> Drawings => Sprays.Take(Steps.Fold(0, static (last, step) => int.Max(last, step.Drawing)))
-        .Map((spray, index) => Steps.Exists(step => step.Drawing == index + 1) ? Some(spray) : None);
+    private Seq<Option<SprayMask>> Drawings {
+        get {
+            Set<int> used = toSet(Steps.Map(static step => step.Drawing));
+            return Sprays.Take(used.Max.Fold(0, int.Max)).Map((spray, index) => used.Contains(index + 1) ? Some(spray) : None);
+        }
+    }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Picture seen = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
         float finest = context.Canvas.Width * (float)(Steps.Fold(Width, static (least, step) => UnitMath.Min(least, step.Brush.Width)) / Width);
         return from strokes in Drawings.Traverse(slot => slot.Traverse(spray => spray.Drawn(input, context)).As()
                    .Map(static drawn => drawn.IfNone((Option<Picture>.None, Option<Picture>.None)))).As()
-               from lead in Form.Traverse(guides => guides.Led(seen, ColorEncoding.LinearSrgb, 0.25f * finest, context)).As()
-               let paint = new PaintFilter(this) { Lead = lead.IfNone(static () => new FormLead()), Strokes = strokes }
+               from lead in FormGuides.Led(Form, seen, ColorEncoding.LinearSrgb, 0.25f * finest, context)
+               let paint = new PaintFilter(this) { Lead = lead, Strokes = strokes }
                select Some<EffectResult>(new Picture.Filtered(seen, paint).Converted(ColorEncoding.LinearSrgb, context.Encoding));
     }
 }

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Runtime.Versioning;
 using CoreGraphics;
 using Eto.Drawing;
 using Grasshopper2.Doc;
@@ -16,8 +15,11 @@ namespace Rasm.Grasshopper.Canvases;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
-    private sealed class Drawing(Canvas canvas, Document document) {
+    private sealed class Drawing(Canvas canvas, Document document, Dictionary<Seq<Point3d>, Polyline> prior) {
         private readonly Thread _thread = Thread.CurrentThread;
+
+        internal bool Current => Thread.CurrentThread == _thread && ReferenceEquals(canvas.Document, document);
+        internal Dictionary<Seq<Point3d>, Polyline> Rounded => field ??= [];
 
         private Dictionary<(PointF Source, PointF Target), (IParameter Source, IParameter Target)> Pairs
             => field ??= toSeq(document.Objects.AllWires).Choose(wire => Sockets(document, wire))
@@ -25,12 +27,17 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
                 .Where(static group => group.Count() is 1).ToDictionary(static group => group.Key, static group => group.Single());
 
         internal Option<(IParameter Source, IParameter Target)> Find(PointF source, PointF target)
-            => Thread.CurrentThread == _thread && ReferenceEquals(canvas.Document, document) && Pairs.TryGetValue((source, target), out (IParameter Source, IParameter Target) pair)
-                ? Some(pair) : None;
+            => Pairs.TryGetValue((source, target), out (IParameter Source, IParameter Target) pair) ? Some(pair) : None;
+
+        internal Polyline Fillet(Polyline path, Func<Polyline, Polyline> round) {
+            Seq<Point3d> vertices = toSeq(path).Strict();
+            return Rounded[vertices] = prior.TryGetValue(vertices, out Polyline? line) || Rounded.TryGetValue(vertices, out line) ? line : round(path);
+        }
     }
 
     private static readonly Atom<Option<WireRoute>> s_installed = Atom(Option<WireRoute>.None);
     private static readonly Func<Option<(IParameter Source, IParameter Target)>, float, float> s_opaque = static (_, _) => 1f;
+    private static readonly Func<IParameter, IParameter, Option<Polyline>> s_default = static (_, _) => None;
 
     public static WireRoute Straight { get; } = new(static (source, target) => [source.To3d(), target.To3d()]);
 
@@ -38,7 +45,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     public float Radius { get; init; }
     public double Deviation { get; init; } = 0.1;
     public Func<Option<(IParameter Source, IParameter Target)>, float, float> Opacity { get; init; } = s_opaque;
-    public Func<IParameter, IParameter, Option<Polyline>> Between { get; init; } = static (_, _) => None;
+    public Func<IParameter, IParameter, Option<Polyline>> Between { get; init; } = s_default;
 
     internal static WireRoute Installed => s_installed.Value.IfNone(Straight);
 
@@ -69,11 +76,10 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     public Fin<WireShape> Shape(IParameterAttributes source, IParameterAttributes target)
         => Fault.Unless(source.HasOutlet, RhinoReason.Missing, (source.Owner.InstanceId, nameof(source.Outlet)))
             .Bind(_ => Fault.Unless(target.HasInlet, RhinoReason.Missing, (target.Owner.InstanceId, nameof(target.Inlet))))
-            .Map(WireShape (_) => new RoutedWire(this, source.Outlet, target.Inlet, Some((source.Owner, target.Owner))));
+            .Map(WireShape (_) => new RoutedWire(this, source, target));
 
     public Option<WireShape> Shape(Document document, WireEnds wire)
-        => Sockets(document, wire).Map<WireShape>(sockets => new RoutedWire(this, sockets.Source.Outlet, sockets.Target.Inlet,
-            Some((sockets.Source.Owner, sockets.Target.Owner))));
+        => Sockets(document, wire).Map<WireShape>(sockets => new RoutedWire(this, sockets.Source, sockets.Target));
 
     internal static Option<(IParameterAttributes Source, IParameterAttributes Target)> Sockets(Document document, WireEnds wire)
         => from pair in WireGraph.Endpoints(document, wire)
@@ -85,16 +91,15 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     internal (Polyline Path, float Opacity) Resolve(PointF source, PointF target, Option<(IParameter Source, IParameter Target)> endpoints) {
         Point3d first = source.To3d();
         Point3d last = target.To3d();
-        Option<(IParameter Source, IParameter Target)> sockets = endpoints || (Active?.Value.Bind(frame => frame.Find(source, target)) ?? default);
+        Option<Drawing> drawing = Active?.Value.Filter(static frame => frame.Current) ?? default;
+        Option<(IParameter Source, IParameter Target)> sockets = ReferenceEquals(Between, s_default) && ReferenceEquals(Opacity, s_opaque)
+            ? None : endpoints || drawing.Bind(frame => frame.Find(source, target));
         Polyline points = sockets.Bind(pair => Between(pair.Source, pair.Target)).IfNone(() => Path(source, target));
         Polyline path = points is { Count: >= 2 } && points[0] == first && points[^1] == last && points.All(static point => point.IsValid && point.Z is 0d)
             ? [.. points.Where((point, index) => index is 0 || point != points[index - 1])]
             : [first, last];
-        using Curve? rounded = (path.Count, Radius) is ( > 2, > 0f and < float.PositiveInfinity)
-            ? path.FilletCorners([Arc.Unset, .. path.CornerFillets(Radius).Skip(1)])
-            : null;
-        using PolylineCurve? flattened = rounded?.ToPolyline(tolerance: Deviation, angleTolerance: 0d, minimumLength: 0d, maximumLength: 0d);
-        Polyline drawn = flattened?.ToPolyline() is { Count: >= 2 } line ? line : path;
+        Polyline drawn = (path.Count, Radius) is ( > 2, > 0f and < float.PositiveInfinity)
+            ? drawing.Match(frame => frame.Fillet(path, Rounded), () => Rounded(path)) : path;
         return (drawn, ReferenceEquals(Opacity, s_opaque) ? 1f : Opacity(sockets, (float)drawn.Length) switch {
             > 0f and < 1f and var alpha => alpha,
             >= 1f => 1f,
@@ -102,14 +107,22 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
         });
     }
 
+    private Polyline Rounded(Polyline path) {
+        using Curve? rounded = path.FilletCorners([Arc.Unset, .. path.CornerFillets(Radius).Skip(1)]);
+        using PolylineCurve? flattened = rounded?.ToPolyline(tolerance: Deviation, angleTolerance: 0d, minimumLength: 0d, maximumLength: 0d);
+        return flattened?.ToPolyline() is { Count: >= 2 } line ? line : path;
+    }
+
     // --- [INSTALLATION]
 
     public IO<Unit> InstallOn(Canvas canvas)
         => Scopes.Attached(from active in atomIO(Option<Drawing>.None)
+                           from prior in atomIO(new Dictionary<Seq<Point3d>, Polyline>())
                            from installed in (this with { Active = active }).Install
                            from begin in CanvasPass.BeforeWires.Of(canvas).Within(_ => IO.lift(() => Optional(canvas.Document)
-                               .Map(document => new Drawing(canvas, document))).Bind(frame => active.SwapIO(_ => frame)).Map(unit))
-                           from end in CanvasPass.AfterWires.Of(canvas).Within(_ => active.SwapIO(static _ => None).Map(unit))
+                               .Map(document => new Drawing(canvas, document, prior.Value))).Bind(frame => active.SwapIO(_ => frame)).Map(unit))
+                           from end in CanvasPass.AfterWires.Of(canvas).Within(_ => prior.SwapIO(_ => active.Value.Map(static frame => frame.Rounded).IfNone([])).Map(unit)
+                               >> active.SwapIO(static _ => None).Map(unit))
                            from released in Scopes.Released(IO.lift(canvas.ScheduleRedraw).OnMainThread)
                            from redraw in IO.lift(canvas.ScheduleRedraw)
                            select unit).OnMainThread;
@@ -135,6 +148,9 @@ internal sealed class RoutedWire : WireShape {
     public override RectangleF Bounds { get; }
 
     public RoutedWire(PointF source, PointF target) : this(WireRoute.Installed, source, target) { }
+
+    internal RoutedWire(WireRoute route, IParameterAttributes source, IParameterAttributes target)
+        : this(route, source.Outlet, target.Inlet, Some((source.Owner, target.Owner))) { }
 
     internal RoutedWire(WireRoute route, PointF source, PointF target, Option<(IParameter Source, IParameter Target)> endpoints = default) : base(source, target) {
         (_line, _opacity) = route.Resolve(source, target, endpoints);
@@ -166,25 +182,26 @@ internal sealed class RoutedWire : WireShape {
     // --- [DRAWING]
 
     public override void Draw(Graphics graphics, Pen edge) {
-        using Pen? faded = (_opacity, edge.Brush) switch {
-            ( > 0f and < 1f, SolidBrush solid) => new(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) {
+        if (_opacity <= 0f || _line.SegmentCount <= 0) return;
+        using Pen? faded = _opacity < 1f && edge.Brush is SolidBrush solid
+            ? new Pen(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) {
                 DashStyle = edge.DashStyle, LineCap = edge.LineCap, LineJoin = edge.LineJoin, MiterLimit = edge.MiterLimit,
-            },
-            _ => null,
-        };
+            }
+            : null;
         Pen ink = faded ?? edge;
-        PointF[][] runs = (_opacity, _line.SegmentCount, ink.DashStyle) switch {
-            ( <= 0f, _, _) or (_, <= 0, _) => [],
-            (_, _, { IsSolid: false }) => Dashed,
-            _ => [Solid],
-        };
-        if (OperatingSystem.IsMacOS())
-            Blend(graphics, faded is null ? _opacity : 1f);
-        _ = toSeq(runs).Iter(run => graphics.DrawLines(ink, run));
-        if (OperatingSystem.IsMacOS())
-            Blend(graphics, 1f);
-    }
+        if (OperatingSystem.IsMacOS() && faded is null && _opacity < 1f && graphics.ControlObject is CGContext context) {
+            context.SaveState();
+            try {
+                context.SetAlpha(_opacity);
+                Stroke();
+            } finally {
+                context.RestoreState();
+            }
+        } else Stroke();
 
-    [SupportedOSPlatform("macos")]
-    private static void Blend(Graphics graphics, float alpha) => (graphics.ControlObject as CGContext)?.SetAlpha(alpha);
+        void Stroke() {
+            if (ink.DashStyle is { IsSolid: false }) _ = toSeq(Dashed).Iter(run => graphics.DrawLines(ink, run));
+            else graphics.DrawLines(ink, Solid);
+        }
+    }
 }

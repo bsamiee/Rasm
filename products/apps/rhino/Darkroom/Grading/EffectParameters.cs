@@ -39,10 +39,8 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 static held => held is Effect<T> own ? Some(own.State) : None,
                 static (held, state) => held is Effect<T> own ? own with { State = state } : Fault.Of(FinishingReason.Missing, held.Id)))
             .Rewritten((Field<Effect> field) => field switch {
-                Field<Effect, float> {
-                    Member.Key: Key.Named { Name: nameof(Vignette.Outline.Roundness) }
-                        or Key.Path { Segments: [.., Key.Named { Name: nameof(Vignette.Outline.Roundness) }] },
-                } when effect is Effect<Vignette> { State: Vignette.Outline { Elliptical: true } } => None,
+                Field<Effect, float> slider when effect is Effect<Vignette> { State: Vignette.Outline { Elliptical: true } }
+                    && slider.Member.Key.Segments is [.., Key.Named { Name: nameof(Vignette.Outline.Roundness) }] => None,
                 Field<Effect, Option<string>> font when effect is Effect<GlyphPage> && font.Member.Key == new Key.Named(nameof(GlyphPage.Font))
                     => Some<Field<Effect>>(font with {
                         Member = font.Member with { Domain = static _ => new Domain<Option<string>>.Offered([None, .. GlyphFonts.Installed.Map(Some)]) },
@@ -56,8 +54,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 }),
             })
             .Rewritten(static (Field<Effect> field) => field.Property.Key == new Key.Named(nameof(Sea.Waves)) ? None : Some(field))
-            .Rewritten(static (Field<CloudDeck> field) => field.Property.Key is Key.Named { Name: nameof(CloudVolume.Grid) }
-                or Key.Path { Segments: [.., Key.Named { Name: nameof(CloudVolume.Grid) }] } ? None : Some(field))
+            .Rewritten(static (Field<CloudDeck> field) => field.Property.Key.Segments is [.., Key.Named { Name: nameof(CloudVolume.Grid) }] ? None : Some(field))
             .Rewritten(static (Field<Volume> field) => field.Property.Key switch {
                 Key.Named { Name: nameof(Volume.Density) or nameof(Volume.Temperature) or nameof(Volume.Burning) or nameof(Volume.Color) } => None,
                 Key.Named { Name: nameof(Volume.NoiseCells) } => Some(field with { Name = Wording.Write(LocalText.Culture, "Solved.Cells") }),

@@ -38,5 +38,10 @@
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing.Containers/Rasm.Testing.Containers.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Storage Contracts">
+        <Compile Include="../Rasm.Storage/Contracts/Schemas.cs" LinkBase="Contracts" />
     </ItemGroup>
 </Project>

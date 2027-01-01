@@ -48,14 +48,14 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     // --- [LIFECYCLE]
 
     internal static IO<StoreInterpreter> Open(SqliteAddress address, IO<Instant> now)
-        => SqliteDatabase.OffUi(
+        => (
             from baseBuilder in IO.lift(() => address.Path.Match(
                 Some: static path => new SqliteConnectionStringBuilder { DataSource = path.To(), ForeignKeys = true },
                 None: static () => new SqliteConnectionStringBuilder { DataSource = $"/{Guid.CreateVersion7():N}", Vfs = "memdb", ForeignKeys = true }))
             let busyMs = address.BusyTimeout.Match(
                 Some: static span => int.CreateSaturating(double.Ceiling(span.TotalMilliseconds)),
                 None: () => int.CreateSaturating(TimeSpan.FromSeconds(baseBuilder.DefaultTimeout).TotalMilliseconds))
-            let source = new SqliteConnectionStringBuilder(baseBuilder.ConnectionString) { DefaultTimeout = -1 }.ConnectionString
+            let source = baseBuilder.ConnectionString
             let reader = new SqliteConnectionStringBuilder(source) { Mode = SqliteOpenMode.ReadOnly, Pooling = address.PoolReaders }.ConnectionString
             let writerSource = new SqliteConnectionStringBuilder(source) { Pooling = false }.ConnectionString
             let json = address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()))
@@ -63,7 +63,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                 .MapFail(s_dialect.MapFault)
                 .Transferring(writer => OpenDatabase(address, writer, reader, busyMs))
                 .Transferring(database => new SqliteInterpreter(now, database, json, None).Ready())
-            select opened);
+            select opened).OffUi;
 
     private static IO<SqliteDatabase> OpenDatabase(SqliteAddress address, SqliteConnection writer, string reader, int busyMs)
         => from handle in IO.lift(SqliteDatabase.Handle(writer))

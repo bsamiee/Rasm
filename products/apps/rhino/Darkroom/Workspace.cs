@@ -140,7 +140,7 @@ internal sealed record Workspace(
         Some: entry => entry.Stack(Looks, Grade.Stack),
         None: () => Grade.Stack);
 
-    public Option<QueuedRender> Chosen => View.Entry.Bind(id => Queue.Entries.Find(entry => entry.Id == id));
+    public Option<QueuedRender> Chosen => View.Entry.Bind(Queue.Find);
 
     public QueuedRender Now
         => View.Region.Fold(Chosen.IfNone(() => View.Size.Fold(Queue.Draft(RenderView.Active), static (draft, size) => draft with { Size = size })),
@@ -304,8 +304,8 @@ internal sealed record Workspace(
         };
 
     internal IO<Unit> Apply(EffectEdit edit)
-        => DocumentGrade.Worked(Document).Write(new Commit<DocumentGrade>(Wording.Undo(edit,
-            Stack, Document, RhinoQuantities.Of(Document)), held => held.Stack.Applied(edit).Map(stack => held with { Stack = stack })));
+        => DocumentGrade.Edit(Document, Wording.Undo(edit, Stack, Document, RhinoQuantities.Of(Document)),
+            held => held.Stack.Applied(edit).Map(stack => held with { Stack = stack }));
 
     public Fin<IO<Unit>> Taking(Seq<FilePath> files) => files.Traverse(Took).As().Map(static takes => takes.MapM(static take => take).Map(unit));
 

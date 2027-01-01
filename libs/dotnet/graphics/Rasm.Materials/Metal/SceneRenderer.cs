@@ -80,7 +80,7 @@ public sealed class SceneFrame : IDisposable {
         => (_renderer, Picture, Samples, Views, Bounds) = (renderer, picture, samples, views, bounds);
 
     public IO<PixelFrame> Pixels
-        => Read(held => new PixelFrame(default, held.Shape.Extent, held.Shape.Extent, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb), pixels => held.Texels<float>().CopyTo(pixels)));
+        => Read(static held => new PixelFrame(default, held.Shape.Extent, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb), held.Texels<Vector4>()));
 
     public IO<Unit> CopyTo(Memory<float> pixels) => Read(held => fun(() => held.Texels<float>().CopyTo(pixels.Span))());
 
@@ -252,11 +252,12 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         Seq<SceneShape.Contents> held = scene.Shapes.Map(static shape => shape.Held).Strict();
         HashMap<SceneShape.Contents, ulong> before = _standing.Map(static standing => standing.Contents).IfNone(HashMap<SceneShape.Contents, ulong>());
         (Seq<SceneShape.Contents> kept, Seq<SceneShape.Contents> added) = held.Distinct().Strict().Partition(before.ContainsKey);
-        return Fault.Unless((ulong)added.Count <= ulong.MaxValue - _revision, MetalReason.Oversize, nameof(SceneShape.Contents)).Bind(_ => {
+        ulong count = ulong.CreateChecked(added.Count);
+        return Fault.Unless(count <= ulong.MaxValue - _revision, MetalReason.Oversize, nameof(SceneShape.Contents)).Bind(_ => {
             ulong last = _revision;
-            _revision += (ulong)added.Count;
+            _revision += count;
             HashMap<SceneShape.Contents, ulong> contents = toHashMap(kept.Choose(shape => before.Find(shape).Map(number => (shape, number)))
-                + added.Map((shape, at) => (shape, last + (ulong)at + 1UL)));
+                + added.Map((shape, at) => (shape, number: last + (ulong)at + 1UL)));
             return NativeScene.Stated(library, _standing.Map(static standing => standing.Native), used,
                 pins => scene.Shapes.Zip(held).Traverse(row => contents.Find(row.Second).ToFin(Fault.Of(MetalReason.Missing, row.Second))
                     .Bind(number => row.First.Parameters(pins, programs, meshes, sheets, scene.Offset(row.First), number))).As(), cancellation)
@@ -335,13 +336,13 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         IO<uint> Step(bool drawn, uint samples, material_picture planes, material_shot[] shots)
             => IO.lift(environment => {
                 using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(environment.Token, drawn ? asked : CancellationToken.None);
-                return standing.Native.Render(picture, planes, shots, drawn, samples, lighting, request.Pace, either.Token, status => status switch {
+                return standing.Native.Render(picture, planes, shots, drawn, samples, lighting, request.Pace, status => status switch {
                     scheduling_status.done => Taken(whole: true),
                     scheduling_status.cancelled => Taken(drawn),
                     scheduling_status.timed_out or scheduling_status.interrupted => Abandoned(status),
                     scheduling_status.failed or scheduling_status.invalid or scheduling_status.missing or scheduling_status.unsupported
                         or scheduling_status.out_of_memory or scheduling_status.diverged => unit,
-                });
+                }, either.Token);
             });
 
         Unit Taken(bool whole) {
@@ -403,10 +404,8 @@ internal sealed unsafe class NativeScene : IDisposable {
             return NativeCall.Watched(progress: null, (cancelled, _) => held.Match(
                 Some: scene => scene._native.Retained(address => library.Called((_, error) =>
                     (MetalMaterials.Interface->scene_edit((material_scene*)address, first, (nuint)rows.Count, cancelled, error), scene), nameof(MaterialScene))),
-                None: () => library.Created((native, error) => {
-                    material_scene* made = null;
-                    return (MetalMaterials.Interface->scene_create(native, first, (nuint)rows.Count, cancelled, &made, error), (nint)made);
-                }, nameof(MaterialScene), made => new NativeScene(library, made))), cancellation);
+                None: () => library.Created<material_scene, NativeScene>((native, made, error) =>
+                    MetalMaterials.Interface->scene_create(native, first, (nuint)rows.Count, cancelled, made, error), nameof(MaterialScene), made => new NativeScene(library, made))), cancellation);
         });
         return Fault.Unless(programs.ForAll(static program => program.Library is MetalMaterials), MaterialReason.Invalid, nameof(MaterialProgram))
             .Bind(_ => programs.Fold(stated, static (inner, program) => () => program.Design.Bound.Bind(design => design.Retained(() => program.Native.Retained(_ => inner()))))());
@@ -426,7 +425,7 @@ internal sealed unsafe class NativeScene : IDisposable {
     });
 
     internal Fin<uint> Render(ScenePicture picture, material_picture stated, material_shot[] shots, bool drawn, uint samples, NativeLighting lighting, WorkPace pace,
-        CancellationToken stop, Func<scheduling_status, Unit> ended)
+        Func<scheduling_status, Unit> ended, CancellationToken stop)
         => stop.IsCancellationRequested ? Errors.Cancelled : NativeCall.Watched(progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
             material_picture planes = drawn ? stated with { follows = null } : stated;
             foreach (ref material_shot shot in shots.AsSpan()) {

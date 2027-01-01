@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
+using Eto.Forms;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
@@ -16,6 +17,7 @@ using Grasshopper2.UI.Skinning;
 using Rasm.Editing;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Events;
 using Rasm.Skia.Panels;
@@ -58,8 +60,6 @@ public sealed partial class CanvasPass {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class CanvasOperations {
-    private sealed record WireTrace(Document Document, HashMap<WireEnds, (WireKind Kind, WireShape Shape)> Shapes);
-
     private sealed record Flight(TimeProvider Clock, Canvas Canvas, Document? Document, Size Size, Projection Start, Projection Destination, TimeSpan Span, Motion Motion) {
         internal IO<Unit> Navigate
             => IO.lift(Clock.GetTimestamp).Bind(began =>
@@ -76,6 +76,9 @@ public static class CanvasOperations {
     }
 
     private static readonly ConditionalWeakTable<Canvas, Projection> s_navigation = [];
+    private static readonly ConditionalWeakTable<Canvas, HostEvent<Unit>> s_documents = [];
+    private static readonly ConditionalWeakTable<Canvas, HostEvent<Unit>> s_departures = [];
+    private static readonly ConditionalWeakTable<Canvas, ConditionalWeakTable<Document, HostEvent<Unit>>> s_changes = [];
 
     extension(Canvas canvas) {
 
@@ -85,17 +88,16 @@ public static class CanvasOperations {
             => Scopes.Attached(
                 from scope in IO.env
                 let subscription = new Attachment<Document>(attach)
-                let open = IO.lift(() => canvas.Document).Bind(subscription.Set).OnMainThread.Scoped(Some(scope))
                 from released in Scopes.Released(subscription.Set(target: null).OnMainThread)
-                from changed in DocumentChanged(canvas).Within(_ => open)
-                from mounted in open
+                from changed in DocumentChanged(canvas).Within(_ => subscription.Set(canvas.Document).Scoped(Some(scope)))
+                from mounted in subscription.Set(canvas.Document)
                 select unit).OnMainThread;
 
         public IO<Unit> Respond(IResponsive responsive)
             => Scopes.Acquired(
-                IO.lift(() => Fault.Unless(!canvas.ResponsivesBackwards.Any(item => ReferenceEquals(item, responsive)), RhinoReason.Taken, responsive))
+                IO.lift(() => Fault.Unless(!canvas.ResponsivesBackwards.Contains(responsive), RhinoReason.Taken, responsive))
                     >> IO.lift(() => canvas.RegisterIResponsive(responsive)),
-                _ => (IO.lift(() => canvas.PopFocus(responsive)).Map(unit) >> IO.lift(() => canvas.UnregisterIResponsive(responsive))).OnMainThread).Map(unit).OnMainThread;
+                _ => IO.lift(() => canvas.PopFocus(responsive)).Ensuring(IO.lift(() => canvas.UnregisterIResponsive(responsive))).OnMainThread).Map(unit).OnMainThread;
 
         // --- [DRAWING]
 
@@ -117,11 +119,16 @@ public static class CanvasOperations {
         public IO<Unit> Highlight(Func<Seq<WireEnds>> wires, float glow = 4f, Option<HostEvent<Unit>> redraw = default)
             => Scopes.Attached(IO.lift(() => Fault.Unless(float.IsFinite(glow) && glow >= 0f, RhinoReason.OutOfRange, glow)
                 .Map(_ => {
-                    Option<WireTrace> prior = None;
+                    HashMap<WireEnds, (WireKind Kind, WireShape Shape)> shapes = [];
                     return CanvasPass.BeforeWires.Within(canvas, (args, document) => {
-                        WireTrace trace = Traced(document, wires(), prior);
-                        prior = Some(trace);
-                        Drawn(args, canvas.VisibleFrame, trace, glow);
+                        Type? kind = WireShape.ShapeType;
+                        shapes = toHashMap(wires().Distinct().Choose(ends =>
+                            from pair in WireRoute.Sockets(document, ends)
+                            let shape = shapes.Find(ends).Map(static row => row.Shape)
+                                .Filter(held => kind is null && held is WireShapeDefault && held.Source == pair.Source.Outlet && held.Target == pair.Target.Inlet)
+                                .IfNone(() => kind == typeof(RoutedWire) ? new RoutedWire(WireRoute.Installed, pair.Source, pair.Target) : WireShape.Create(pair.Source, pair.Target))
+                            select (ends, (WiresSkin.ResolveKind(pair.Source.Owner, pair.Target.Owner), shape))));
+                        Drawn(args, canvas.VisibleFrame, shapes, glow);
                     });
                 })).Flatten() >> Redrawn(canvas, redraw)).OnMainThread;
 
@@ -131,14 +138,8 @@ public static class CanvasOperations {
             => Scopes.Attached(permissions.IsEmpty ? unitIO : CanvasRestriction.Of(canvas, permissions)).OnMainThread;
 
         public IO<Unit> FilterWires(Func<IParameter, IParameter, bool> allowed, Func<IParameter, IParameter, bool> kept)
-            => Scopes.Attached(
-                from actions in IO.lift(() => canvas.AllowedActions)
-                from made in Scopes.Changed(actions, static held => held.MakeWireFilter, prior =>
-                    wire => Session.Run(IO.lift(() => prior?.Invoke(wire) is not false && allowed(wire.source, wire.target))).IfFail(alternative: false))
-                from guarded in Scopes.Changed(actions, static held => held.DeleteWireFilter, prior =>
-                    wire => Session.Run(IO.lift(() => prior?.Invoke(wire) is true || kept(wire.source, wire.target))).IfFail(alternative: true))
-                from restricted in CanvasRestriction.Of(canvas, [static actions => actions.AllowModifyWire, static actions => actions.AllowWireMenu])
-                select unit).OnMainThread;
+            => Scopes.Attached(CanvasRestriction.Of(canvas, [static actions => actions.AllowModifyWire, static actions => actions.AllowWireMenu],
+                (allowed, kept))).OnMainThread;
 
         public IO<Unit> Nudge(IO<bool> enabled)
             => Scopes.Attached(IO.lift(() => new CanvasNudging(canvas, enabled)).Bind(static nudging => nudging.Attached)).OnMainThread;
@@ -172,11 +173,11 @@ public static class CanvasOperations {
                 from present in IO.lift(Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document?.Identity))
                 let start = canvas.Projection
                 let destination = start.SetFrame(viewport, frame, limits.Min, limits.Max)
+                from valid in IO.lift(Fault.Unless(!ReferenceEquals(start, destination) && FlexControl.IsSaneProjection(destination), RhinoReason.OutOfRange, frame))
                 from tracked in IO.lift(() => s_navigation.AddOrUpdate(canvas, destination))
-                let flight = new Flight(clock, canvas, document, canvas.Size, start, destination, span, motion)
                 from shown in span == TimeSpan.Zero || !Grasshopper2.Settings.Animations.Value
                     ? IO.lift(() => Projected(canvas, destination)).Map(unit)
-                    : flight.Navigate
+                    : new Flight(clock, canvas, document, canvas.Size, start, destination, span, motion).Navigate
                 select unit).OnMainThread;
 
         public IO<NamedView> SaveView(CanvasView view, string name, string category = "")
@@ -228,7 +229,7 @@ public static class CanvasOperations {
             Func<Document, HashMap<Key, Guid>>? targets = null, Option<Key> layoutKey = default) where TState : notnull
             => canvas.InDocument(document => CanvasPaneHost.Opened(canvas, document, declaration, state(document), clock, targets ?? (static _ => []), layoutKey));
 
-        public IO<Unit> Float(FloatingCommand command) => Scopes.Attached(FloatingCommand.Attached(canvas, command)).OnMainThread;
+        public IO<Unit> Float(FloatingCommand command) => Scopes.Attached(command.Attached(canvas)).OnMainThread;
     }
 
     // --- [CHANGES]
@@ -242,15 +243,23 @@ public static class CanvasOperations {
     }
 
     internal static HostEvent<Unit> DocumentChanged(Canvas canvas)
-        => HostEvent.Of(handler => canvas.DocumentChanged += handler, handler => canvas.DocumentChanged -= handler);
+        => s_documents.GetValue(canvas, static host => HostEvent.Of(handler => host.DocumentChanged += handler, handler => host.DocumentChanged -= handler).Shared());
 
-    internal static IO<Unit> Follow(Canvas canvas, IO<Unit> refresh)
-        => DocumentChanged(canvas).Within(_ => refresh) >> canvas.InDocument(document => ModelChanged(canvas, document).Signal(perTurn: true).Within(_ => refresh));
+    internal static HostEvent<Unit> Leaving(Canvas canvas)
+        => s_departures.GetValue(canvas, static host => (DocumentChanged(host)
+            + HostEvent.Of<EventArgs>(handler => host.UnLoad += handler, handler => host.UnLoad -= handler).Signal()).Shared());
 
-    internal static HostEvent<Unit> ModelChanged(Canvas canvas, Document document)
-        => document.Undo.Changed
-            + HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStarted += handler, handler => document.Solution.SolutionStarted -= handler).Signal()
-            + HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler, handler => document.Solution.SolutionStopped -= handler).Signal()
+    internal static bool Forwarded(Canvas canvas, Keys shortcut)
+        => shortcut is not Keys.None && canvas.ActiveResponsive is { } active
+            && (canvas.ForwardMenuShortcut(shortcut) || !ReferenceEquals(active, canvas.ActiveResponsive));
+
+    internal static HostEvent<Unit> Changed(Canvas canvas, Document? document = null)
+        => document is null ? DocumentChanged(canvas) + new HostEvent<Unit>(nameof(ModelChanged), deliver =>
+            canvas.InDocument(target => Changed(canvas, target).Subscribe(deliver)))
+            : s_changes.GetOrCreateValue(canvas).GetValue(document, target => ModelChanged(canvas, target).Signal(perTurn: true).Shared());
+
+    private static HostEvent<Unit> ModelChanged(Canvas canvas, Document document)
+        => document.Undo.Changed + DocumentSolutions.Started(document).Signal() + DocumentSolutions.Stopped(document).Signal()
             + HostEvent.Of(handler => canvas.DocumentModified += handler, handler => canvas.DocumentModified -= handler)
             + HostEvent.Of<ObjectEventArgs>(handler => document.Objects.ObjectLayoutChanged += handler, handler => document.Objects.ObjectLayoutChanged -= handler).Signal()
             + HostEvent.Of<ObjectNameEventArgs>(handler => document.Objects.ObjectNameChanged += handler, handler => document.Objects.ObjectNameChanged -= handler).Signal()
@@ -264,26 +273,10 @@ public static class CanvasOperations {
 
     // --- [WIRES]
 
-    private static WireTrace Traced(Document document, Seq<WireEnds> wires, Option<WireTrace> prior) {
-        Type? kind = WireShape.ShapeType;
-        HashMap<WireEnds, (WireKind Kind, WireShape Shape)> reusable = prior
-            .Filter(held => kind is null && ReferenceEquals(held.Document, document)).Map(static held => held.Shapes).IfNone([]);
-        return new(document, toHashMap(wires.Distinct().Choose(ends =>
-            from sockets in WireRoute.Sockets(document, ends)
-            let outlet = sockets.Source
-            let inlet = sockets.Target
-            let shape = reusable.Find(ends).Map(static row => row.Shape)
-                .Filter(held => held is WireShapeDefault && held.Source == outlet.Outlet && held.Target == inlet.Inlet)
-                .IfNone(() => kind == typeof(RoutedWire)
-                    ? new RoutedWire(WireRoute.Installed, outlet.Outlet, inlet.Inlet, Some((outlet.Owner, inlet.Owner)))
-                    : WireShape.Create(outlet, inlet))
-            select (ends, (WiresSkin.ResolveKind(outlet.Owner, inlet.Owner), shape)))));
-    }
-
-    private static void Drawn(CanvasPaintEventArgs args, RectangleF visible, WireTrace trace, float glow) {
+    private static void Drawn(CanvasPaintEventArgs args, RectangleF visible, HashMap<WireEnds, (WireKind Kind, WireShape Shape)> shapes, float glow) {
         WiresSkin skin = args.Skin.Wires;
         Graphics graphics = args.Graphics.Content;
-        toSeq(trace.Shapes.Values.Where(row => row.Shape.Bounds.AdjustSides((skin[row.Kind].Outer.Width + glow) / 2f).Intersects(visible))
+        toSeq(shapes.Values.Where(row => row.Shape.Bounds.AdjustSides((skin[row.Kind].Outer.Width + glow) / 2f).Intersects(visible))
                 .GroupBy(static row => row.Kind, static row => row.Shape))
             .Iter(group => {
                 using Pen pen = new(skin.Glow, skin[group.Key].Outer.Width + glow);
@@ -295,7 +288,6 @@ public static class CanvasOperations {
 
     private static Projection Projected(Canvas canvas, Projection next) {
         canvas.Projection = next;
-        canvas.ScheduleRedraw();
         return canvas.Projection;
     }
 

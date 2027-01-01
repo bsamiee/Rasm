@@ -17,7 +17,6 @@
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("History edge batches require Rhino's main thread even when empty", "[rhino][document]") {
-    ON::Begin();
     const auto kind = GENERATE(rhino_history_value_kind_poly_edges, rhino_history_value_kind_subd_edge_chains);
     CAPTURE(kind);
     auto storage = std::make_unique<ON_HistoryRecord>();
@@ -39,7 +38,6 @@ TEST_CASE("History edge batches require Rhino's main thread even when empty", "[
 }
 
 TEST_CASE("History owns independent geometry copies and a bad replacement cannot destroy the previous slot", "[rhino][document]") {
-    ON::Begin();
     auto storage = std::make_unique<ON_HistoryRecord>();
     const auto* const record = storage.get();
     CRhinoHistory history{*static_cast<ON_HistoryRecord**>(std::inout_ptr(storage))};

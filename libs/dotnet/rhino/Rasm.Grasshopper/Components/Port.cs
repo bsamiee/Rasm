@@ -74,9 +74,7 @@ public abstract record Port {
                 (Low: decimal.CreateSaturating(low), High: decimal.CreateSaturating(high)))
             .Filter(static limits => limits.Low > decimal.MinValue && limits.High < decimal.MaxValue && limits.High > limits.Low)
             .Map(limits => {
-                bool integral = Type.GetTypeCode(ShapeArchive.Keyed(typeof(T)).Map(static keyed => keyed.Shape.Type).IfNone(typeof(T)))
-                    is >= TypeCode.SByte and <= TypeCode.UInt64;
-                int precision = int.Clamp(decimals.IfNone(integral ? 0 : 2), UiNumber.MinDecimals, UiNumber.MaxDecimals);
+                int precision = int.Clamp(decimals.IfNone(ShapeArchive.IsIntegral(typeof(T)) ? 0 : 2), UiNumber.MinDecimals, UiNumber.MaxDecimals);
                 decimal start = current.Bind(Domain.Number).Filter(double.IsFinite).Map(decimal.CreateSaturating).IfNone(limits.Low);
                 return UiNumber.Standard(limits.Low, limits.High, start, precision);
             });
@@ -163,13 +161,13 @@ public sealed record Port<T> : Port where T : notnull {
         => (Placement switch {
             Placement.Panel or Placement.Pinned => Setting(at.Owner, at),
             Placement.Repeated => at.Layout.Repeated(Key)
-                .Traverse(index => Codec.Read(at, index, this, Access.Item).Bind(held => held switch {
+                .Traverse(index => Read(at, index, Access.Item).Bind(held => held switch {
                     Pear<T> pear => Fin.Succ<Pear<T>?>(pear),
                     null => Default.Map(static value => Garden.Pear(value)).ValueUnsafe(),
                     _ => Fault.Of(RhinoReason.Mismatched, (Key, index)),
                 }))
                 .As().Map(static object? (pears) => Garden.TwigFromPears(pears)),
-            Placement.Wired or Placement.Optional or Placement.Viewport => at.Layout.Located(this, Side.Input).Bind(index => Codec.Read(at, index, this)),
+            Placement.Wired or Placement.Optional or Placement.Viewport => at.Layout.Located(this, Side.Input).Bind(index => Read(at, index, Access)),
         }).Bind(value => Checked(at, value ?? Default.Map(static object (item) => Garden.Pear(item)).ValueUnsafe())).Bind(value => (Placement, value) switch {
             (Placement.Viewport, Pear<T> pear) => at.Widgets.Find(Key.ToString()).ToFin(Fault.Of(RhinoReason.Missing, Key))
                 .Bind(instances => Conversions.Cast<WidgetInstances<T>>(instances, Key))
@@ -177,6 +175,21 @@ public sealed record Port<T> : Port where T : notnull {
                 .Map(object? (held) => pear.WithItem(held)),
             (Placement.Wired or Placement.Optional or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport, _) => Fin.Succ(value),
         });
+
+    private Fin<object?> Read(Solving at, int index, Access target)
+        => (at.Access.AccessIn(index), target) switch {
+            (Access.Item or Access.Twig, Access.Tree) when Shared => Fault.Of(RhinoReason.Mismatched, (Key, Access)),
+            (Access.Twig or Access.Tree, Access.Item) or (Access.Tree, Access.Twig) => Fault.Of(RhinoReason.Mismatched, (at.Access.NameIn(index), at.Access.AccessIn(index), target)),
+            _ => Codec.Unpacked(IterationInputs.Held(at.Access, index), at).Bind(Fin<object?> (value) => (target, value) switch {
+                (Access.Item, null) when !HasDefault && Requirement is not (Requirement.MayBeNull or Requirement.MayBeMissing) => Fault.Of(RhinoReason.Missing, at.Access.NameIn(index)),
+                (Access.Twig, null) => Garden.TwigEmpty<T>(),
+                (Access.Twig, Pear<T> pear) => Garden.TwigFromOneValue(pear: pear),
+                (Access.Tree, null) => Garden.TreeEmpty<T>(),
+                (Access.Tree, Pear<T> pear) => Garden.TreeFromPears([pear]),
+                (Access.Tree, Twig<T> twig) => Garden.TreeFromTwigs([twig]),
+                _ => Fin.Succ(value),
+            }),
+        };
 
     private Fin<object?> Checked(Solving at, object? value) {
         Fin<Pear<T>> Apply(Pear<T> pear) => pear.WithItem(Rules.Fold(pear.Item, (held, rule) => rule.Applied(at.Access, held, Nomen.Name)));
@@ -232,7 +245,8 @@ public sealed record Port<T> : Port where T : notnull {
 
     private DropDown<T> Chosen(Func<T, T> write, T current, Seq<Preset<T>> presets) {
         DropDown<T> choice = Listed(Nomen, presets, Some(current));
-        choice.ValueChanged += (_, offered) => ignore(choice.SetValue(write(offered)));
+        Action<T> answer = Answering(current, write, value => ignore(choice.SetValue(value)));
+        choice.ValueChanged += (_, offered) => answer(offered);
         return choice;
     }
 

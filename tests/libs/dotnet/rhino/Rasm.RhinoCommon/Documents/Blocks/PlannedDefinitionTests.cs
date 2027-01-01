@@ -88,7 +88,7 @@ public sealed class PlannedDefinitionTests {
             from written in Definitions.Reconcile(doc, [Block("Shelf", link), Block("Bracket", new PlannedMember.Shape(point))]).Try().Run().As()
             select (written, doc.InstanceDefinitions.Where(static row => !row.IsDeleted).Select(static row => row.Name).ToArray())));
 
-        Assert.Equal(1u, Assert.IsType<uint>(Expect.FailedReason(outcome, RhinoReason.Missing).Subject));
+        Assert.Equal(1, Assert.IsType<int>(Expect.FailedReason(outcome, RhinoReason.Missing).Subject));
         Assert.Empty(names);
     }
 

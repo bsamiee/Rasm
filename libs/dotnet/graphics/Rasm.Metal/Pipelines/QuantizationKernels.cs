@@ -69,7 +69,7 @@ internal static class QuantizationKernels {
 
     private static imaging_quantized Rounding(QuantizationScheme.Uniform uniform)
         => new() {
-            max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, kept_hue = uniform.PreserveHue, curve = uniform.Encoding.Parameters(Gamut.Rec2020),
+            max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, kept_hue = uniform.PreserveHue, curve = uniform.Encoding.Transfer.Parameters(uniform.Encoding.Gamut),
             dither = Thresholds(uniform.Pattern, uniform.Period, uniform.First) with { cell = uniform.Cell },
         };
 

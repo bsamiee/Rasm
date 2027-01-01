@@ -8,7 +8,7 @@ internal sealed class StageLock(FilePath path, FileStream stream, bool unlink) :
     private int _disposed;
 
     internal static IO<StageLock> TryAcquire(FilePath path, bool unlinkOnDispose)
-        => NativeFiles.OffUi(NativeFiles.Answered(path, IO.lift(() => new FileStream(path, new FileStreamOptions {
+        => NativeFiles.Answered(path, IO.lift(() => new FileStream(path, new FileStreamOptions {
             Mode = FileMode.OpenOrCreate,
             Access = FileAccess.ReadWrite,
             Share = FileShare.None,
@@ -18,7 +18,7 @@ internal sealed class StageLock(FilePath path, FileStream stream, bool unlink) :
             : from handle in FilePublication.Identity(held.SafeFileHandle, path)
               from linked in IO.lift(() => NativeFiles.Reopened(path))
               from matched in IO.lift(Fault.Unless(handle.IsSome && handle == linked, StorageReason.Contended, path))
-              select new StageLock(path, held, unlinkOnDispose))));
+              select new StageLock(path, held, unlinkOnDispose))).OffUi;
 
     public void Dispose() {
         if (Interlocked.Exchange(ref _disposed, 1) is not 0)
@@ -43,7 +43,7 @@ internal static class FolderLocks {
     internal static IO<T> Locked<T>(FolderPath folder, FolderAddress address, IO<T> body)
         => Serialized(folder.To(),
             IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
-                .Bind(lockPath => NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
+                .Bind(lockPath => IO.lift(() => Directory.CreateDirectory(folder)).OffUi
                     .Bind(_ => StageLock.TryAcquire(lockPath, unlinkOnDispose: address.Owner is FolderOwner.Caller))
                     .RetryWhile(address.LockRetry, static error => StorageReason.Contended.IsCauseOf(error) || StorageReason.NotFound.IsCauseOf(error))
                     .Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result)))
@@ -52,11 +52,11 @@ internal static class FolderLocks {
     internal static IO<Unit> Vacated(FolderAddress address, FolderPath folder)
         => address.Owner switch {
             FolderOwner.Store => unitIO,
-            FolderOwner.Caller => NativeFiles.OffUi(IO.lift(() => toSeq(SuperLinq.SuperEnumerable.Generate(folder.To(), static held => Path.GetDirectoryName(held) ?? held)
+            FolderOwner.Caller => (IO.lift(() => toSeq(SuperLinq.SuperEnumerable.Generate(folder.To(), static held => Path.GetDirectoryName(held) ?? held)
                         .TakeWhile(held => FolderPath.IsWithin(address.Staging, held))
                         .TakeWhile(static held => !Directory.EnumerateFileSystemEntries(held).Any()))
                     .Iter(static held => Directory.Delete(held)))
-                | @catch(static error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>(), static _ => unitIO)),
+                | @catch(static error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>(), static _ => unitIO)).OffUi,
         };
 
     internal static IO<T> Serialized<T>(string key, IO<T> body)

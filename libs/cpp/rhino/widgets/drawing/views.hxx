@@ -43,7 +43,7 @@ struct View {
     ON_Xform local;
     ON_4iRect port{};
     ON_4iRect drawn{};
-    double dpi;
+    double dpi{};
     double point_size{};
     unsigned int serial{};
     bool dark{};
@@ -100,10 +100,12 @@ inline auto rooted(const View& view, const ON_3dPoint& point) -> ON_3dPoint {
 
 auto sections_of(const Reader& reader, const CRhinoDisplayPipeline& pipeline, const ON_Xform& model) -> ON_SimpleArray<ON_PlaneEquation>;
 
+auto section_interval(const ON_Line& line, std::span<const ON_PlaneEquation> planes, ON_Interval depth) -> std::optional<ON_Interval>;
+
 auto clip_interval(const ON_Xform& projection, const ON_Line& line, std::span<const ON_PlaneEquation> planes = {}, bool viewport = false) -> std::optional<ON_Interval>;
 
 inline auto clip_interval(const std::optional<ON_Xform>& projection, const ON_Line& line, std::span<const ON_PlaneEquation> planes, bool viewport = false) -> std::optional<ON_Interval> {
-    return projection.transform([&](const ON_Xform& clip) { return clip_interval(clip, line, planes, viewport); }).value_or(ON_Interval::ZeroToOne);
+    return projection ? clip_interval(*projection, line, planes, viewport) : section_interval(line, planes, ON_Interval::ZeroToOne);
 }
 
 inline auto screen_line(const ON_Xform& screen, const ON_Line& line, const std::optional<ON_Xform>& clip = std::nullopt, std::span<const ON_PlaneEquation> planes = {}) -> std::optional<ON_Line> {

@@ -7,7 +7,6 @@
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/sdk.h"
-#include "rhino/views.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -92,7 +91,7 @@ typedef enum __attribute__((enum_extensibility(closed))) rhino_render_session_co
 // --- [WINDOWS]
 
 typedef struct rhino_render_window {
-    rhino_render_view view;
+    ON_3dmView* _Nullable view;
     rhino_uuid shown_channel;
 } rhino_render_window;
 
@@ -195,7 +194,7 @@ typedef struct rhino_post_effect_parameter {
 
 // --- [WINDOWS]
 
-[[gnu::nothrow]] rhino_status rhino_render_window_create(uint32_t document, const rhino_render_view* view, int32_t width, int32_t height, rhino_uuid* session);
+[[gnu::nothrow]] rhino_status rhino_render_window_create(uint32_t document, const ON_3dmView* view, int32_t width, int32_t height, rhino_uuid* session);
 
 [[gnu::nothrow]] rhino_status rhino_render_window_read(rhino_uuid session, rhino_render_window* window);
 
@@ -216,8 +215,6 @@ typedef struct rhino_post_effect_parameter {
 [[gnu::nothrow]] rhino_status rhino_post_effect_parameter_write(ON_PostEffects* collection, const rhino_post_effect_parameter* parameter);
 
 [[gnu::nothrow]] rhino_status rhino_post_effect_parameters_restore(ON_PostEffects* current, const ON_PostEffects* prior, const ON_PostEffects* applied, rhino_uuid id);
-
-[[gnu::nothrow]] rhino_status rhino_post_effect_report(IRhRdkPostEffectPipeline* pipeline, int32_t rows, bool* proceed);
 
 #pragma clang assume_nonnull end
 

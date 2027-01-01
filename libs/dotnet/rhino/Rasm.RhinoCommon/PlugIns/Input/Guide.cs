@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -30,20 +31,6 @@ public enum GuidePermits {
 public enum ElevatorMode { Off, FromPlane, Vertical }
 
 public sealed record Guide {
-    private static readonly Seq<(GuidePermits Permit, Action<GetPoint, bool> Set)> s_permits = [
-        (GuidePermits.ObjectSnap, static (getter, on) => getter.PermitObjectSnap(on)),
-        (GuidePermits.Ortho, static (getter, on) => getter.PermitOrthoSnap(on)),
-        (GuidePermits.TrackingLine, static (getter, on) => getter.EnableDrawLineFromPoint(on)),
-        (GuidePermits.From, static (getter, on) => getter.PermitFromOption(on)),
-        (GuidePermits.Constraints, static (getter, on) => getter.PermitConstraintOptions(on)),
-        (GuidePermits.Tab, static (getter, on) => getter.PermitTabMode(on)),
-    ];
-
-    private static readonly Seq<(GuidePermits Mark, Action<GetPoint, bool> Set)> s_marks = [
-        (GuidePermits.CurveSnapTangentBar, static (getter, on) => getter.EnableCurveSnapTangentBar(on, drawEndPoints: false)),
-        (GuidePermits.CurveSnapPerpendicularBar, static (getter, on) => getter.EnableCurveSnapPerpBar(on, drawEndPoints: false)),
-    ];
-
     public Option<GuideConstraint> Constraint { get; init; }
     public GuidePermits Permits { get; init; } = GuidePermits.Standard;
     public ElevatorMode Elevator { get; init; } = ElevatorMode.Off;
@@ -68,12 +55,18 @@ public sealed record Guide {
 
     internal IO<Unit> Applied(GetPoint getter, Option<Point3d> start)
         => from configured in IO.lift(() => {
-            s_permits.Iter(row => row.Set(getter, Permits.HasFlag(row.Permit)));
+            getter.PermitObjectSnap(Permits.HasFlag(GuidePermits.ObjectSnap));
+            getter.PermitOrthoSnap(Permits.HasFlag(GuidePermits.Ortho));
+            getter.EnableDrawLineFromPoint(Permits.HasFlag(GuidePermits.TrackingLine));
+            getter.PermitFromOption(Permits.HasFlag(GuidePermits.From));
+            getter.PermitConstraintOptions(Permits.HasFlag(GuidePermits.Constraints));
+            getter.PermitTabMode(Permits.HasFlag(GuidePermits.Tab));
             start.Filter(_ => Permits.HasFlag(GuidePermits.TrackingLine)).Iter(point => getter.DrawLineFromPoint(point, showDistanceInStatusBar: true));
             getter.PermitElevatorMode((int)Elevator);
             getter.SetCursor(Cursor);
             Conversions.Present((Permits & GuidePermits.CurveSnapMarks) is not GuidePermits.None, Permits).Iter(marks => {
-                s_marks.Iter(row => row.Set(getter, marks.HasFlag(row.Mark)));
+                getter.EnableCurveSnapTangentBar(marks.HasFlag(GuidePermits.CurveSnapTangentBar), drawEndPoints: false);
+                getter.EnableCurveSnapPerpBar(marks.HasFlag(GuidePermits.CurveSnapPerpendicularBar), drawEndPoints: false);
                 getter.EnableCurveSnapArrow((marks & (GuidePermits.CurveSnapArrow | GuidePermits.CurveSnapReversedArrow)) is not GuidePermits.None,
                     reverseArrow: marks.HasFlag(GuidePermits.CurveSnapReversedArrow));
             });
@@ -257,7 +250,7 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
     public Option<(double Depth, double Distance)> NearMetric { get; init; }
     public Option<ObjectReference> On { get; init; }
     public Option<ObjectReference> Across { get; init; }
-    public Option<(ObjectReference Edge, double Parameter, int Trim)> Edge { get; init; }
+    public Option<(ObjectReference Edge, double Parameter, Option<int> Trim)> Edge { get; init; }
     public Option<int> AddedPoint { get; init; }
     public Option<Line> Locked { get; init; }
     public Option<Line> Elevator { get; init; }
@@ -286,18 +279,12 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
         => IO.lift(() => getter.OsnapEventType).Bind(mode => mode is OsnapModes.None
             ? IO.pure(Option<PointSnap>.None)
             : (from touched in picked.Map(IO.pure).IfNone(() => Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject())))
-               from parameter in picked.IsSome ? IO.lift(() => CurveParameter(getter)) : IO.pure(Option<double>.None)
+               from parameter in picked.IsSome ? IO.lift(() => PickCapture.Parameter(getter.PointOnCurve(out double t), t)) : IO.pure(Option<double>.None)
                select Some(new PointSnap(mode, OsnapModes.None) {
                    Resolved = Conversions.Present(point),
                    Parameter = parameter,
                    On = touched.Map(static reference => ObjectReference.Of(reference)),
                })).Bracket());
-
-    private static Option<double> CurveParameter(GetPoint getter) {
-        Curve? curve = getter.PointOnCurve(out double parameter);
-        using GeometryBase? owner = curve is BrepEdge { Brep: { } brep } ? brep : curve;
-        return owner is null ? None : Conversions.Present(parameter);
-    }
 
     private static PointSnap Raised(rhino_snap seen)
         => new((OsnapModes)seen.mode, (OsnapModes)seen.secondary) {
@@ -310,7 +297,7 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
             NearMetric = Measured(seen.near_depth, seen.near_distance),
             On = ObjectReference.Of(seen.on),
             Across = ObjectReference.Of(seen.across),
-            Edge = ObjectReference.Of(seen.edge).Map(edge => (Edge: edge, Parameter: seen.edge_parameter, Trim: seen.trim)),
+            Edge = ObjectReference.Of(seen.edge).Map(edge => (Edge: edge, Parameter: seen.edge_parameter, Trim: Conversions.Present(seen.trim))),
             AddedPoint = Conversions.Present(seen.added_point),
             Locked = Conversions.Present(seen.tab_locked, seen.locked),
             Elevator = Conversions.Present(seen.elevating, seen.elevator),

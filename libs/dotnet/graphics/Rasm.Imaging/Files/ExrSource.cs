@@ -7,8 +7,10 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Enumerables;
+using MathNet.Numerics;
 using Rasm.Imaging.Pixels;
 using Rasm.Traversals;
+using SuperLinq;
 using TinyEXR;
 
 namespace Rasm.Imaging.Files;
@@ -16,19 +18,17 @@ namespace Rasm.Imaging.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class ExrSource {
-    private sealed class Decoding(ExrLayout layout, PixelExtent size) {
+    private sealed class Decoding(ExrLayout layout, PixelExtent size, int length) {
         internal ExrLayout Layout { get; } = layout;
         internal PixelExtent Size { get; } = size;
-        internal Vector4[] Samples { get; } = new Vector4[size.Width * size.Height];
+        internal Vector4[] Samples { get; } = new Vector4[length];
         internal Option<Memory2D<uint>> Integers { get; }
-            = layout.Integers.Map(_ => new Memory2D<uint>(new uint[size.Width * size.Height], size.Height, size.Width));
+            = layout.Integers.Map(_ => new Memory2D<uint>(new uint[length], size.Height, size.Width));
 
         internal Memory2D<Vector4> Pixels => new(Samples, Size.Height, Size.Width);
     }
 
     private sealed record Lanes(Channel Source, Seq<(Memory2D<Vector4> Pixels, int Component)> Pixels, Seq<Memory2D<uint>> Integers);
-
-    private readonly record struct Grid(int First, int Across, long Width, long Height);
 
     private readonly ExrBytes _bytes;
     private readonly string _name;
@@ -42,7 +42,7 @@ public sealed class ExrSource {
     private ExrSource(ExrBytes bytes, string name, bool partial, ExrReader reader, ConcurrentBag<ExrReader> idle) {
         (_bytes, _name, _partial, _reader, _idle) = (bytes, name, partial, reader, idle);
         Parts = toSeq(Enumerable.Range(0, reader.NumParts)).Map(reader.GetHeader).Strict();
-        _groups = Parts.Map(static (header, index) => (Header: header, Index: index)).Bind(static part => Groups(part.Header, part.Index)).Strict();
+        _groups = Parts.Map((header, index) => Groups(header, reader.GetBlockInfo(index, reader.GetNumBlocks(index) - 1))).Flatten().Strict();
     }
 
     public Seq<ExrPlane> Planes => _groups.Map(static group => group.Plane);
@@ -86,20 +86,20 @@ public sealed class ExrSource {
     public Option<Seq<ImmutableArray<long>>> Rows(ExrPlane plane)
         => from resolved in Resolved(plane, 0).ToOption()
            let header = Parts[plane.Part]
-           let row = sizeof(float) * header.DataWindow.Width
-           let width = row * header.Channels.Count
            from plain in Some(header).Filter(static held => held is { Compression: TinyEXR.Compression.None, IsTiled: false, IsDeep: false }
                && held.Channels.All(static channel => channel is { PixelType: PixelType.Float, XSampling: 1, YSampling: 1 }))
-           let blocks = Blocks(plane.Part, 0, plain.DataWindow, reach: 0).ToArray()
-           from whole in Some(_bytes.Length).Filter(length => System.Array.TrueForAll(blocks, block => !block.IsMissing && block.FileOffset + block.ChunkHeaderByteCount + block.Region.Height * width <= length))
-           select plane.Channels.Map(name => {
-               long lane = row * plain.Channels.TakeWhile(channel => !string.Equals(channel.Name, name, StringComparison.Ordinal)).Count();
-               return (ImmutableArray<long>)[.. blocks.SelectMany(block => Enumerable.Range(0, (int)block.Region.Height).Select(at => block.FileOffset + block.ChunkHeaderByteCount + at * width + lane))];
+           let row = sizeof(float) * plain.DataWindow.Width
+           let starts = Enumerable.Range(0, _reader.GetNumBlocks(plane.Part)).Select(index => _reader.GetBlockInfo(plane.Part, index))
+               .Select(static block => block.IsMissing ? 0L : block.FileOffset + block.ChunkHeaderByteCount).ToArray()
+           from whole in Some(_bytes.Length - row * plain.Channels.Count).Filter(last => System.Array.TrueForAll(starts, start => start > 0 && start <= last))
+           select resolved.Channels.Map(channel => {
+               long lane = row * plain.Channels.TakeWhile(item => !ReferenceEquals(item, channel)).Count();
+               return starts.Select(start => start + lane).ToImmutableArray();
            }).Strict();
 
     private Fin<PixelReader> Streamed((int Part, ExrLayout Layout) view, int level, bool partial)
         => Canvas(Parts[view.Part], level).Map(canvas => new PixelReader(canvas.Extent, canvas.Window, ExrHeader.Content(Parts[view.Part], view.Layout.Alpha),
-            region => Decoded(Seq(view), region, level, partial).Map(static frames => frames[0])) { Integers = view.Layout.Integers.IsSome });
+            region => Decoded(view.Part, Seq(view.Layout), region, level, partial).Map(static frames => frames[0])) { Integers = view.Layout.Integers.IsSome });
 
     // --- [SELECTION]
 
@@ -126,18 +126,14 @@ public sealed class ExrSource {
            from reached in Fault.Unless(level >= 0 && level < held.Plane.Levels, ImagingReason.Range, level)
            select held;
 
-    private static Seq<(ExrPlane Plane, Seq<Channel> Channels, Option<ExrLayout> Layout)> Groups(Header header, int part)
+    private static Seq<(ExrPlane Plane, Seq<Channel> Channels, Option<ExrLayout> Layout)> Groups(Header header, BlockInfo last)
         => toSeq(header.Channels.GroupBy(static channel => Prefix(channel.Name)).OrderBy(static group => group.Key.IsSome)).Map(group => {
             Seq<Channel> channels = toSeq(group).Strict();
             Option<ExrLayout> layout = ExrLayout.Of(channels);
-            ExrPlane plane = new(part, Optional(header.Name).Filter(static name => name.Length > 0), group.Key,
+            ExrPlane plane = new(last.PartIndex, Optional(header.Name).Filter(static name => name.Length > 0), group.Key,
                 channels.Map(static channel => channel.Name).Strict(), header.IsDeep, ExrHeader.Content(header, layout.Bind(static held => held.Alpha))) {
                 DisplayExtent = Sized(header.DisplayWindow.Width, header.DisplayWindow.Height).ToOption(),
-                Levels = header.Tiles is { LevelMode: not TileLevelMode.OneLevel } tiles
-                    ? 1 + BitOperations.Log2((ulong)Scaled(tiles.LevelMode is TileLevelMode.MipmapLevels
-                        ? long.Max(header.DataWindow.Width, header.DataWindow.Height) : long.Min(header.DataWindow.Width, header.DataWindow.Height),
-                        tiles.RoundingMode is TileRoundingMode.RoundUp))
-                    : 1,
+                Levels = last.Level + 1,
                 Generation = Some((header.DataWindow, header.DisplayWindow, header.Compression,
                     channels.Map(static channel => (channel.PixelType, channel.XSampling, channel.YSampling, channel.PerceptuallyLinear)).Strict())),
             };
@@ -151,11 +147,6 @@ public sealed class ExrSource {
     private static Fin<PixelExtent> Sized(long width, long height)
         => Fault.Unless(width <= int.MaxValue && height <= int.MaxValue, ImagingReason.Oversize, (width, height)).Bind(_ => PixelExtent.Validated((int)width, (int)height));
 
-    private static long Scaled(long size, bool up) => up ? (long)BitOperations.RoundUpToPowerOf2((ulong)size) : size;
-
-    private static long Reduced(long size, Header header, int level)
-        => long.Max(1L, (header.Tiles is { RoundingMode: TileRoundingMode.RoundUp } ? size + (1L << level) - 1L : size) >> level);
-
     private static Fin<(PixelExtent Extent, Rectangle Window, Point Corner)> Canvas(Header header, int level)
         => level switch {
             0 => from extent in Sized(header.DisplayWindow.Width, header.DisplayWindow.Height)
@@ -163,7 +154,7 @@ public sealed class ExrSource {
                  select (extent, new Rectangle(int.CreateChecked((long)header.DataWindow.MinX - header.DisplayWindow.MinX),
                          int.CreateChecked((long)header.DataWindow.MinY - header.DisplayWindow.MinY), size.Width, size.Height),
                      new Point(header.DisplayWindow.MinX, header.DisplayWindow.MinY)),
-            _ => Sized(Reduced(header.DataWindow.Width, header, level), Reduced(header.DataWindow.Height, header, level))
+            _ => Sized(header.Reduced(header.DataWindow.Width, level), header.Reduced(header.DataWindow.Height, level))
                 .Map(extent => (extent, new Rectangle(0, 0, extent.Width, extent.Height), new Point(header.DataWindow.MinX, header.DataWindow.MinY))),
         };
 
@@ -173,44 +164,50 @@ public sealed class ExrSource {
         => views.Map(static (view, order) => (view.Part, view.Layout, Order: order)).AsEnumerable().GroupBy(static view => view.Part)
             .MapM(group => Decoded(group.Key, toSeq(group.Select(static view => view.Layout)).Strict(), region, level, partial)
                 .Map(frames => group.Zip(frames, static (view, frame) => (view.Order, Frame: frame))))
-            .Map(static groups => toSeq(groups.AsEnumerable().SelectMany(static group => group).OrderBy(static view => view.Order).Select(static view => view.Frame)).Strict());
+            .Map(groups => toSeq(groups.AsEnumerable().SelectMany(static group => group).ToArrayByIndex(views.Count, static view => view.Order)).Map(static view => view.Frame).Strict());
 
     private IO<Seq<PixelFrame>> Decoded(int part, Seq<ExrLayout> layouts, Option<Rectangle> region, int level, bool partial)
         => from canvas in IO.lift(Canvas(Parts[part], level))
            let window = region.Map(asked => Rectangle.Intersect(canvas.Window, asked)).IfNone(canvas.Window)
            from held in IO.lift(Fault.Unless(window is { Width: > 0, Height: > 0 }, ImagingReason.NoSamples, region))
-           let read = layouts.Exists(static layout => layout.LuminanceChroma) ? Rectangle.Intersect(canvas.Window, Sampled(Parts[part], canvas.Window, window)) : window
+           let read = Sampled(layouts, canvas.Window, window)
            from size in IO.lift(PixelExtent.Validated(read.Width, read.Height))
-           from bounded in IO.lift(Fault.Unless((long)size.Width * size.Height <= PixelExtent.MaximumPixels, ImagingReason.Oversize, (size.Width, size.Height)))
-           let wanted = new Box2i(canvas.Corner.X + read.X, canvas.Corner.Y + read.Y, canvas.Corner.X + read.Right - 1, canvas.Corner.Y + read.Bottom - 1)
-           from decodings in IO.lift(() => layouts.Map(layout => new Decoding(layout, size)).Strict())
+           from length in IO.lift(size.FrameLength)
+           let wanted = new Box2i(canvas.Corner.X + read.X, canvas.Corner.Y + read.Y, canvas.Corner.X + (read.Right - 1), canvas.Corner.Y + (read.Bottom - 1))
+           from decodings in IO.lift(() => layouts.Map(layout => new Decoding(layout, size, length)).Strict())
            from damage in Painted(part, level, decodings, wanted, canvas.Corner, partial)
            from converted in IO.lift(() => decodings.Filter(static decoding => decoding.Layout.LuminanceChroma).Iter(decoding => Converted(Parts[part], decoding, wanted)))
            from frames in IO.lift(decodings.Traverse(decoding => new PixelFrame(read.Location, size, canvas.Extent, ExrHeader.Content(Parts[part], decoding.Layout.Alpha), decoding.Samples,
                decoding.Integers.Map(static integers => (ReadOnlyMemory2D<uint>)integers)) { Damage = damage }.Cut(window)).As())
            select frames.Strict();
 
-    private static Rectangle Sampled(Header header, Rectangle window, Rectangle region) {
-        (int across, int down) = (header.Channels.Max(static channel => channel.XSampling), header.Channels.Max(static channel => channel.YSampling));
-        return Rectangle.FromLTRB(region.Left - (region.Left - window.Left) % across, region.Top - (region.Top - window.Top) % down, region.Right + across, region.Bottom + down);
+    private static Rectangle Sampled(Seq<ExrLayout> layouts, Rectangle window, Rectangle region) {
+        (long across, long down) = layouts.Filter(static layout => layout.LuminanceChroma).Bind(static layout => layout.Samples.Somes())
+            .Fold((Across: 1L, Down: 1L), static (grid, channel) => (Euclid.LeastCommonMultiple(grid.Across, channel.XSampling), Euclid.LeastCommonMultiple(grid.Down, channel.YSampling)));
+        return Rectangle.FromLTRB(region.Left - (region.Left - window.Left) % (int)across, region.Top - (region.Top - window.Top) % (int)down,
+            (int)long.Min(window.Right, region.Right + across - 1), (int)long.Min(window.Bottom, region.Bottom + down - 1));
     }
 
     private IO<Seq<PixelDamage>> Painted(int part, int level, Seq<Decoding> decodings, Box2i wanted, Point corner, bool partial) {
-        Channel[] channels = [.. Parts[part].Channels];
-        int reach = channels.Max(static channel => channel.YSampling) - 1;
+        Header header = Parts[part];
+        ConcurrentBag<PixelDamage> damage = [];
+        ILookup<Option<Channel>, (Memory2D<Vector4> Pixels, int Component)> pixels = decodings
+            .Bind(static decoding => decoding.Layout.Samples.Map((source, component) => (Source: source, decoding.Pixels, Component: component)))
+            .ToLookup(static lane => lane.Source, static lane => (lane.Pixels, lane.Component));
+        ILookup<Option<Channel>, Memory2D<uint>> integers = decodings.Choose(static decoding => decoding.Integers.Map(samples => (Source: decoding.Layout.Integers, Samples: samples)))
+            .ToLookup(static lane => lane.Source, static lane => lane.Samples);
+        Lanes[] sources = [.. header.Channels.Select(channel => new Lanes(channel, toSeq(pixels[channel]).Strict(), toSeq(integers[channel]).Strict()))];
+        int reach = sources.Max(static lane => lane.Pixels.IsEmpty ? 1 : lane.Source.YSampling) - 1;
         BlockInfo[] blocks = [.. Blocks(part, level, wanted, reach)];
         int longest = (int)blocks.Max(static block => block.UncompressedByteCount.GetValueOrDefault());
-        ConcurrentBag<PixelDamage> damage = [];
-        Lanes[] sources = [.. channels.Select(channel => new Lanes(channel,
-            decodings.Bind(decoding => Filled(decoding, source => source.Exists(held => ReferenceEquals(held, channel)))).Strict(),
-            decodings.Filter(decoding => decoding.Layout.Integers.Exists(source => ReferenceEquals(source, channel))).Choose(static decoding => decoding.Integers).Strict()))];
-        Seq<(Memory2D<Vector4> Pixels, int Component)> absent = decodings.Bind(static decoding => Filled(decoding, static source => source.IsNone)).Strict();
+        Seq<(Memory2D<Vector4> Pixels, int Component)> absent = toSeq(pixels[None]).Strict();
+        Func<Option<Channel>, bool> selected = pixels.Contains;
 
         return Kernels.Banded(blocks,
                 from reader in use(IO.lift(() => _idle.TryTake(out ExrReader? held) ? IO.pure(held) : _bytes.Reader()).Flatten(), _idle.Add)
                 from bytes in use(() => MemoryOwner<byte>.Allocate(longest))
                 select (Reader: reader, Bytes: bytes),
-                (held, block) => _bytes.Decode(held.Reader, block, channel => sources.Any(lanes => string.Equals(lanes.Source.Name, channel.Name, StringComparison.Ordinal) && (!lanes.Pixels.IsEmpty || !lanes.Integers.IsEmpty)), held.Bytes.Memory).Match(
+                (held, block) => _bytes.Decode(held.Reader, header, block, selected, held.Bytes.Memory).Match(
                     Succ: Fin<Unit> (_) => {
                         Paint(block.Region, wanted, held.Bytes.Span, sources, absent);
                         return unit;
@@ -224,32 +221,28 @@ public sealed class ExrSource {
             .Map(_ => toSeq(damage.OrderBy(static held => (held.Area.Y, held.Area.X))).Strict());
 
         Rectangle Placed(Box2i box, int below) => new(box.MinX - corner.X, box.MinY - corner.Y, (int)box.Width, (int)box.Height + below);
-
-        static Seq<(Memory2D<Vector4> Pixels, int Component)> Filled(Decoding decoding, Func<Option<Channel>, bool> chosen)
-            => decoding.Layout.Samples.Map(static (source, component) => (Source: source, Component: component)).Filter(lane => chosen(lane.Source))
-                .Map(lane => (decoding.Pixels, lane.Component));
     }
 
     private IEnumerable<BlockInfo> Blocks(int part, int level, Box2i wanted, int reach) {
         Box2i data = Parts[part].DataWindow;
-        Grid grid = Laid(part, level);
-        (long left, long right) = ((wanted.MinX - (long)data.MinX) / grid.Width, (wanted.MaxX - (long)data.MinX) / grid.Width);
-        (long top, long bottom) = (long.Max(0L, wanted.MinY - (long)data.MinY - reach) / grid.Height, (wanted.MaxY - (long)data.MinY) / grid.Height);
-        return Enumerable.Sequence(top, bottom, 1L).SelectMany(_ => Enumerable.Sequence(left, right, 1L), (row, column) => _reader.GetBlockInfo(part, checked((int)(grid.First + row * grid.Across + column))));
+        (int first, int across, long width, long height) = Laid(part, level);
+        (long left, long right) = ((wanted.MinX - (long)data.MinX) / width, (wanted.MaxX - (long)data.MinX) / width);
+        (long top, long bottom) = (long.Max(0L, wanted.MinY - (long)data.MinY - reach) / height, (wanted.MaxY - (long)data.MinY) / height);
+        return Enumerable.Sequence(top, bottom, 1L).SelectMany(_ => Enumerable.Sequence(left, right, 1L), (row, column) => _reader.GetBlockInfo(part, checked((int)(first + row * across + column))));
     }
 
-    private Grid Laid(int part, int level) {
+    private (int First, int Across, long Width, long Height) Laid(int part, int level) {
         Header header = Parts[part];
-        if (header.Tiles is not { } tiles) return new(0, 1, header.DataWindow.Width, _reader.GetBlockInfo(part, 0).Region.Height);
+        if (header.Tiles is not { } tiles) return (0, 1, header.DataWindow.Width, _reader.GetBlockInfo(part, 0).Region.Height);
 
         for (int first = 0; ;) {
             BlockInfo block = _reader.GetBlockInfo(part, first);
             int across = Tiled(header.DataWindow.Width, block.LevelX, tiles.TileSizeX);
-            if ((block.LevelX, block.LevelY) == (level, level)) return new(first, across, tiles.TileSizeX, tiles.TileSizeY);
+            if ((block.LevelX, block.LevelY) == (level, level)) return (first, across, tiles.TileSizeX, tiles.TileSizeY);
             first += across * Tiled(header.DataWindow.Height, block.LevelY, tiles.TileSizeY);
         }
 
-        int Tiled(long size, int at, uint edge) => (int)((Reduced(size, header, at) + edge - 1L) / edge);
+        int Tiled(long size, int at, uint edge) => (int)((header.Reduced(size, at) + edge - 1L) / edge);
     }
 
     private static void Paint(Box2i block, Box2i wanted, ReadOnlySpan<byte> bytes, Lanes[] sources, Seq<(Memory2D<Vector4> Pixels, int Component)> absent) {
@@ -267,21 +260,21 @@ public sealed class ExrSource {
             foreach (Lanes lanes in sources) {
                 Channel channel = lanes.Source;
                 if (y % channel.YSampling is not 0) continue;
-                ReadOnlySpan<byte> samples = bytes[..((int)block.Width / channel.XSampling * (channel.PixelType is PixelType.Half ? 2 : 4))];
+                ReadOnlySpan<byte> samples = bytes[..channel.RowBytes(block.Width)];
                 bytes = bytes[samples.Length..];
-                int bottom = int.Min(y + channel.YSampling - 1, wanted.MaxY);
-                if (lanes.Pixels.IsEmpty || bottom < wanted.MinY) continue;
+                long bottom = long.Min((long)y + channel.YSampling, (long)wanted.MaxY + 1);
+                if (lanes.Pixels.IsEmpty || bottom <= wanted.MinY) continue;
                 ReadOnlySpan<float> values = Spread(Singles(channel.PixelType, samples, converted.Span), left - block.MinX, channel.XSampling, spread.Span);
-                for (int target = int.Max(y, wanted.MinY); target <= bottom; target++) {
+                for (long target = int.Max(y, wanted.MinY); target < bottom; target++) {
                     foreach ((Memory2D<Vector4> pixels, int component) in lanes.Pixels)
-                        values.CopyTo(Lane(pixels, target, component));
+                        values.CopyTo(Lane(pixels, (int)target, component));
                 }
 
                 if (lanes.Integers.IsEmpty) continue;
                 ReadOnlySpan<uint> integers = Spread(MemoryMarshal.Cast<byte, uint>(samples), left - block.MinX, channel.XSampling, MemoryMarshal.Cast<float, uint>(spread.Span));
-                for (int target = int.Max(y, wanted.MinY); target <= bottom; target++) {
+                for (long target = int.Max(y, wanted.MinY); target < bottom; target++) {
                     foreach (Memory2D<uint> plane in lanes.Integers)
-                        integers.CopyTo(plane.Span.GetRowSpan(target - wanted.MinY)[(left - wanted.MinX)..]);
+                        integers.CopyTo(plane.Span.GetRowSpan((int)target - wanted.MinY)[(left - wanted.MinX)..]);
                 }
             }
         }
@@ -324,8 +317,8 @@ public sealed class ExrSource {
         float[] Picked(Channel channel, int component) {
             (int across, int down) = (1 + (decoding.Size.Width - 1) / channel.XSampling, 1 + (decoding.Size.Height - 1) / channel.YSampling);
             float[] picked = GC.AllocateUninitializedArray<float>(across * down);
-            for (int at = 0; at < picked.Length; at++)
-                picked[at] = decoding.Samples[at / across * channel.YSampling * decoding.Size.Width + at % across * channel.XSampling][component];
+            new ReadOnlyTensorSpan<float>(MemoryMarshal.Cast<Vector4, float>(decoding.Samples.AsSpan())[component..],
+                [down, across], [4 * (nint)channel.YSampling * decoding.Size.Width, 4 * (nint)channel.XSampling]).FlattenTo(picked);
             return picked;
         }
     }

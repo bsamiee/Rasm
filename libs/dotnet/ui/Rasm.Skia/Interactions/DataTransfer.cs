@@ -26,7 +26,10 @@ public readonly union DataTransfer(CarriedItems, Seq<FileSystemInfo>, string, Un
     public Option<string> Lend(bool copied = false) => this is CarriedItems or Unicolour ? Some(Lent(this, copied)) : None;
 
     public static Option<DataTransfer> Read(Option<string> token)
-        => Seq(s_lent.Value.Dragged, s_lent.Value.Copied).Somes().Find(lent => token == Some(lent.Token)).Map(static lent => lent.Held);
+        => from id in token
+           let lent = s_lent.Value
+           from item in Seq(lent.Dragged, lent.Copied).Somes().Find(item => string.Equals(item.Token, id, StringComparison.Ordinal))
+           select item.Held;
 
     public static Option<DataTransfer> Read(Option<string> text, Func<Option<SKData>> picture)
         => text.Filter(static held => !Uri.IsWellFormedUriString(held, UriKind.Absolute)).Map(static DataTransfer (held) => held)
@@ -60,7 +63,7 @@ public sealed record Lift(Func<Seq<Key>, IO<DataTransfer>> Payload) {
     public Option<Func<Vector2, View>> Preview { get; init; }
     public Option<Func<Seq<Key>, Func<EditPhase, IO<bool>>>> Outside { get; init; }
 
-    public static Lift Of(Func<Seq<Key>, DataTransfer> payload) => new(keys => IO.pure(payload(keys)));
+    public static Lift Of(Func<Seq<Key>, DataTransfer> payload) => new(keys => IO.lift(() => payload(keys)));
     public static Lift Text(Func<Key, Option<string>> text) => Of(keys => string.Join('\n', keys.Choose(text)));
 
     internal static Option<Lift> At(PaneTree tree, Seq<Key> path)
@@ -71,7 +74,20 @@ public sealed record Lift(Func<Seq<Key>, IO<DataTransfer>> Payload) {
 public sealed record Drop(Func<DataTransfer, Option<Key>, DropPosition, Fin<IO<Unit>>> Accepted) {
     public bool Nests { get; init; }
     internal Option<Func<Seq<Key>, DropPosition, Option<Fin<IO<Unit>>>>> Own { get; init; }
+    internal Seq<Drop> Targets { get => field.IsEmpty ? Seq(this) : field; private init; }
 
     public static Drop Of<T>(Func<T, Option<Key>, DropPosition, Fin<IO<Unit>>> accepted) where T : notnull
         => new((transfer, target, position) => transfer.Value is T held ? accepted(held, target, position) : Fault.Of(SkiaReason.Unfit, transfer));
+
+    public static Option<Drop> Combine(Option<Drop> first, Option<Drop> fallback)
+        => (from preferred in first
+            from next in fallback
+            select preferred with {
+                Targets = preferred.Targets + next.Targets,
+                Accepted = (transfer, target, position) => preferred.Accepted(transfer, target, position)
+                    .BindFail(error => Unfit(error, transfer) ? next.Accepted(transfer, target, position) : error),
+            }) || first || fallback;
+
+    internal static bool Unfit(Error error, DataTransfer transfer)
+        => error is { Count: 1, Head: Fault<SkiaReason> fault } && fault.Reason == Some(SkiaReason.Unfit) && fault.SubjectAs<DataTransfer>() == Some(transfer);
 }

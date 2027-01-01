@@ -9,14 +9,11 @@ namespace Rasm.RhinoCommon.Benchmarks.Modeling.Meshes;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Meshes")]
-public class MeshFieldBenchmarks {
+public class MeshFieldBenchmarks : GeometryBenchmark<Shapes<Curve>> {
     private const double Extent = 512d;
     private const double Slope = 0.25d;
 
-    private RhinoBenchHost.Scope? _scope;
-    private IO<Shapes<Curve>>? _contours;
     private Seq<double> _levels;
-    private Shapes<Curve>? _cuts;
 
     [Params(128, 256, 512)]
     public int Divisions { get; init; }
@@ -24,60 +21,40 @@ public class MeshFieldBenchmarks {
     [Params(16, 64, 256)]
     public int Contours { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
-    public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(use(() => SceneSpec.CreateGridMesh(Divisions, Divisions, extent: Extent)), (site, cancellation) => {
-            ScalarField.Function elevations = new(static point => point.X + Slope * double.Abs(point.Y - Extent / 2d), None);
-            MeshField field = RhinoBenchHost.Run(MeshField.Of(site, MeshVertexSpace.Vertex, elevations), cancellation);
-            _levels = toSeq(Range(0, Contours)).Map(index => Extent * (0.25d + (index + 1d / 3d) / (2 * Contours))).Strict();
-            _contours = field.Levels(ModelGrid.Model, _levels);
-            using Shapes<Curve> probe = RhinoBenchHost.Run(_contours, cancellation);
-            Validate(probe);
-        }, Cancellation).Scope;
+    public void Prepare() {
+        ScalarField.Function elevations = new(static point => point.X + Slope * double.Abs(point.Y - Extent / 2d), None);
+        _levels = toSeq(Range(0, Contours)).Map(index => Extent * (0.25d + (index + 1d / 3d) / (2 * Contours))).Strict();
+        PrepareWork(
+            from site in use(() => SceneSpec.CreateGridMesh(Divisions, Divisions, extent: Extent))
+            from field in MeshField.Of(site, MeshVertexSpace.Vertex, elevations)
+            select field.Levels(ModelGrid.Model, _levels));
+    }
 
     [Benchmark]
-    public Shapes<Curve> Levels() => _cuts = DigestValidator.Required(_scope).Run(DigestValidator.Required(_contours));
+    public Shapes<Curve> Levels() => Measure();
 
-    private void Validate(Shapes<Curve> contours) {
+    private protected override void Validate(Shapes<Curve> result) {
         double length = double.Hypot(Extent, Extent * Slope);
         double tolerance = ModelGrid.Model.Absolute;
-        DigestValidator.Require(nameof(Levels), contours.Values.Count == _levels.Count && contours.Values.Zip(contours.Sources).ForAll(row =>
+        DigestValidator.Require(nameof(Levels), result.Values.Count == _levels.Count && result.HasSources
+            && result.Sources.Flatten().Order().SequenceEqual(Enumerable.Range(0, _levels.Count)) && result.Values.Zip(result.Sources).ForAll(row =>
             row.Second is [var level]
             && double.Abs(row.First.GetLength() - length) <= tolerance
             && row.First.TryGetPolyline(out Polyline points) && points.All(point => double.Abs(point.X + Slope * double.Abs(point.Y - Extent / 2d) - _levels[level]) <= tolerance)
             && double.Abs(double.Min(row.First.PointAtStart.Y, row.First.PointAtEnd.Y)) <= tolerance
             && double.Abs(double.Max(row.First.PointAtStart.Y, row.First.PointAtEnd.Y) - Extent) <= tolerance));
     }
-
-    [IterationCleanup]
-    public void Verify() {
-        using Shapes<Curve> cuts = DigestValidator.Required(Interlocked.Exchange(ref _cuts, value: null));
-        Validate(cuts);
-    }
-
-    [GlobalCleanup]
-    public void Release() {
-        using Shapes<Curve>? remaining = Interlocked.Exchange(ref _cuts, value: null);
-        RhinoBenchHost.CloseSession(ref _scope);
-    }
 }
 
 [BenchmarkCategory("Meshes")]
-public class ImplicitMeshBenchmarks {
+public class ImplicitMeshBenchmarks : GeometryBenchmark<Shapes<Mesh>> {
     private const double Span = 8d;
 
-    private IO<Shapes<Mesh>>? _extract;
-    private Shapes<Mesh>? _surface;
     private (int Vertices, int Faces) _expectedCounts;
 
     [Params(32, 64, 96, 128)]
     public int Resolution { get; init; }
-
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
@@ -86,15 +63,14 @@ public class ImplicitMeshBenchmarks {
             + DScalar3<double>.Sin(point.Y) * DScalar3<double>.Cos(point.Z)
             + DScalar3<double>.Sin(point.Z) * DScalar3<double>.Cos(point.X));
         Point3d corner = new(Span / 2d, Span / 2d, Span / 2d);
-        _extract = new ImplicitMesh(Resolution) { Within = Some(new BoundingBox(-corner, corner)) }.Run(ModelGrid.Model, field);
-        using Shapes<Mesh> probe = RhinoBenchHost.Run(_extract, Cancellation);
-        _expectedCounts = Validate(probe);
+        PrepareWork(new ImplicitMesh(Resolution) { Within = Some(new BoundingBox(-corner, corner)) }.Run(ModelGrid.Model, field),
+            probe => _expectedCounts = Counts(probe), Cancellation);
     }
 
     [Benchmark]
-    public Shapes<Mesh> Isosurface() => _surface = RhinoBenchHost.Run(DigestValidator.Required(_extract), Cancellation);
+    public Shapes<Mesh> Isosurface() => MeasureStandalone();
 
-    private (int Vertices, int Faces) Validate(Shapes<Mesh> result) {
+    private (int Vertices, int Faces) Counts(Shapes<Mesh> result) {
         DigestValidator.Require(nameof(Isosurface), result.Values is [var mesh] && mesh.IsValid && mesh.Faces.Count > 0
             && mesh.Vertices.ToPoint3dArray().All(point =>
                 double.Abs(double.Sin(point.X) * double.Cos(point.Y) + double.Sin(point.Y) * double.Cos(point.Z) + double.Sin(point.Z) * double.Cos(point.X)) <= Span / Resolution));
@@ -102,14 +78,9 @@ public class ImplicitMeshBenchmarks {
         return (extracted.Vertices.Count, extracted.Faces.Count);
     }
 
-    [IterationCleanup]
-    public void Verify() {
-        using Shapes<Mesh> result = DigestValidator.Required(Interlocked.Exchange(ref _surface, value: null));
-        (int vertices, int faces) = Validate(result);
+    private protected override void Validate(Shapes<Mesh> result) {
+        (int vertices, int faces) = Counts(result);
         DigestValidator.RequireEqual(nameof(Isosurface), _expectedCounts.Vertices, vertices);
         DigestValidator.RequireEqual(nameof(Isosurface), _expectedCounts.Faces, faces);
     }
-
-    [GlobalCleanup]
-    public void Release() => Interlocked.Exchange(ref _surface, value: null)?.Dispose();
 }

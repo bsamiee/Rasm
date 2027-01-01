@@ -23,7 +23,7 @@ public sealed record GamutMapping(Gamut Target) : IEffect<GamutMapping>, IDomain
         ColorEncoding target = ColorEncoding.Linear(Target);
         ColorTransform fit = new ColorTransform.GamutFit(context.Working, Target, (float)Onset, Peak * context.ReferenceWhite, Inverted);
         return EffectResult.Graded(input, ColorTransform.Of(Inverted
-            ? [context.Encoding.To(target), fit, context.Signal.Encode]
-            : [context.Signal.Decode, fit, target.To(context.Encoding)]));
+            ? [context.Encoding.To(target), fit, context.Encoding.Encode]
+            : [context.Encoding.Decode, fit, target.To(context.Encoding)]));
     }
 }

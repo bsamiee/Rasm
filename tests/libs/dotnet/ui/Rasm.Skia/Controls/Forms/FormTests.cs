@@ -26,8 +26,6 @@ public sealed class FormTests(RasterFixture raster) {
     internal sealed record Scaled(Extent Scale);
     internal sealed record Exposed(double Exposure, string Note, string Opacity);
 
-    private static Snapshot<T> Held<T>(T state) where T : notnull => new([state], static (_, _) => unitIO);
-
     // --- [ROWS]
 
     [Fact]
@@ -54,7 +52,7 @@ public sealed class FormTests(RasterFixture raster) {
         Scaled held = new(new Extent(2d, 4d, 6d));
         Atom<Seq<Edit<Scaled>>> edits = Atom(Seq<Edit<Scaled>>());
         Field<Scaled, Extent> scale = Row.Of(static (Scaled model) => model.Scale);
-        Form<Scaled> form = new(new Snapshot<Scaled>([held], (_, edit) => Observe(edits)(edit)), new Group<Scaled>(scale));
+        Form<Scaled> form = new(Held(held, Observe(edits)), new Group<Scaled>(scale));
         BuildContext context = raster.Context with {
             Layout = Some(new Bound<SessionLayout>(Pane, nameof(SessionLayout), Some(new SessionLayout(Pane) { Linked = [scale.Member.Key] }), static _ => unitIO) { Settable = true }),
         };
@@ -73,7 +71,7 @@ public sealed class FormTests(RasterFixture raster) {
         Atom<Seq<Edit<Exposed>>> writes = Atom(Seq<Edit<Exposed>>());
         Field<Exposed, double> field = Row.Of(exposure).Sampled(Some<(int Count, Func<Exposed, Option<ItemPicture>> Picture)>((4, static item =>
             Some<ItemPicture>(new ItemPicture.Drawn(new View.Mark(new Figure.Points([new Vector2((float)item.Exposure, 0f)])))))));
-        Form<Exposed> form = new(new Snapshot<Exposed>([initial], (_, edit) => Observe(writes)(edit)), new Group<Exposed>(field));
+        Form<Exposed> form = new(Held(initial, Observe(writes)), new Group<Exposed>(field));
         Slider<double> slider = Assert.Single(Flattened(form, raster.Context).OfType<Slider<double>>());
         float[] patches = [.. slider.Behind.Bind(view => Flattened(view, raster.Context)).OfType<View.Mark>()
             .Select(static mark => mark.Figure).OfType<Figure.Points>().SelectMany(static dots => dots.At).Select(static dot => dot.X)];
@@ -106,12 +104,12 @@ public sealed class FormTests(RasterFixture raster) {
             static (value, stop) => value with { Exposure = stop }).Styled(arrangement: Some<Arrangement>(new Arrangement.Frames())) with {
             Face = static (_, stop) => new Item<double>(stop switch { < 0d => "Dark", > 0d => "Bright", _ => "Neutral" }),
         };
-        Form<Exposed> form = new(new Snapshot<Exposed>([original], (_, edit) => Observe(log)(edit)), new Group<Exposed>(stops));
+        Form<Exposed> form = new(Held(original, Observe(log)), new Group<Exposed>(stops));
         Mount start = raster.Open(form, new SKSize(560f, 280f));
         SKRect bright = Assert.Single(start.Accessibility[Pane].Flattened, static node => node.Properties.Label == Some("Bright")).Frame;
-        _ = Dispatch(start, (new InputEvent.Hover(Some(new SKPoint(bright.MidX, bright.MidY))), 5, None),
-            (new InputEvent.Hover(Some(new SKPoint(bright.MidX + 1f, bright.MidY))), 10, None),
-            (new InputEvent.Hover(None), 20, None));
+        _ = Dispatch(start, (new InputEvent.Hover(Some(new SKPoint(bright.MidX, bright.MidY))), 5),
+            (new InputEvent.Hover(Some(new SKPoint(bright.MidX + 1f, bright.MidY))), 10),
+            (new InputEvent.Hover(None), 20));
 
         Assert.Equal<EditPhase>([EditPhase.Preview, EditPhase.Cancel], log.Value.Map(static edit => edit.Phase));
         Assert.Equal(original with { Exposure = 2d }, log.Value[0].Change(original).ThrowIfFail());
@@ -127,7 +125,7 @@ public sealed class FormTests(RasterFixture raster) {
             new Display<Exposed, View>(static (item, _) => Some<View>(new View.Text(item.Opacity))) { Name = nameof(Exposed.Opacity) }) {
             Template = Some($"{{{nameof(Exposed.Opacity)}}}, {{{nameof(Exposed.Exposure)}}}, {{{nameof(Exposed.Note)}}}."),
         }.Styled(arrangement: Some<Arrangement>(new Arrangement.Sentence { Separator = ", ", End = "." }));
-        Form<Exposed> form = new(new Snapshot<Exposed>([new Exposed(exposure, "sky", "clear")], static (_, _) => unitIO), phrase);
+        Form<Exposed> form = new(Held(new Exposed(exposure, "sky", "clear")), phrase);
 
         Assert.Equal(expected, string.Concat(Texts(Flattened(form, raster.Context))));
     }

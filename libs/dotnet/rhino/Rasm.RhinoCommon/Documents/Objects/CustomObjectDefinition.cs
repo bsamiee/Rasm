@@ -5,12 +5,12 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
+using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.Units;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
-using Rhino.Commands;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Custom;
@@ -31,7 +31,8 @@ public sealed record ObjectPart(Key Key, Seq<double> Measures, IO<GeometryBase> 
 
 public sealed class CustomObjectDefinition<T>(
     DictionaryCodec<T> codec, Func<Conditions, T, IO<GeometryBase>> build, Func<T, Transform, Fin<T>> transformed) where T : notnull {
-    private sealed record CachedState(uint SerialNumber, uint UserDictSerial, uint StoredSerial, int GeometryStamp, T Value);
+    private sealed record CachedState((uint Object, uint Dictionary, uint Stored, int Geometry) Revision, T Value);
+    private readonly record struct Root(uint Serial, Option<T> State);
     private sealed record Assembly(Group Group, Seq<RhinoObject> Members);
     private sealed record Copy(Guid Source, Guid Root, Guid Turn);
     private sealed record CopyTransform(uint Serial, Guid Id, FrozenDictionary<Guid, Guid> Owners);
@@ -52,6 +53,7 @@ public sealed class CustomObjectDefinition<T>(
     private const string TransformRefusal = nameof(TransformRefusal);
 
     private readonly ConditionalWeakTable<RhinoObject, CachedState> _cache = [];
+    private readonly Atom<HashMap<uint, (int Readers, Set<uint> Roots)>> _presence = Atom(HashMap<uint, (int, Set<uint>)>());
     private readonly object _copies = new();
     private readonly Atom<(uint Document, Seq<Guid> Roots)> _copiedGroups = Atom((0u, Seq<Guid>()));
 
@@ -71,11 +73,13 @@ public sealed class CustomObjectDefinition<T>(
 
     private LocalText.Speech Words => field ??= LocalText.For(Shell.Method.Module.Assembly);
 
-    private ReadModel<HashMap<Guid, T>> Index
-        => field ??= new ReadModel<HashMap<Guid, T>>(HostEvent.Empty<uint>(),
-            doc => FindAll(doc).Map(static rows => toHashMap(rows.Map(static row => (row.Owner.Id, row.State))))) {
+    private ReadModel<HashMap<Guid, Root>> Index
+        => field ??= new ReadModel<HashMap<Guid, Root>>(HostEvent.Empty<uint>(), doc =>
+            ObjectTarget.All.InSpace(ActiveSpace.None).In(doc).Map(found => toHashMap(found.Filter(HasState).Map(owner => (owner.Id, Indexed(owner))))).OnMainThread) {
             Updates = IndexUpdates,
         };
+
+    private Root Indexed(RhinoObject owner) => new(owner.RuntimeSerialNumber, State(owner).ToOption());
 
     private Option<(ArchivableDictionary UserDict, ArchivableDictionary Stored)> StoredEntry(GeometryBase geometry)
         => geometry.SharedDictionary.Map(static shared => shared.Dictionary).Bind(dictionary =>
@@ -122,8 +126,7 @@ public sealed class CustomObjectDefinition<T>(
     private static Seq<RhinoObject> GroupMembers(RhinoDoc doc, int index)
         => Conversions.Rows(doc.Groups.GroupMembers(index)).Filter(static member => !member.IsDeleted && !member.IsInstanceDefinitionGeometry);
 
-    private static Option<RhinoObject> UniqueRoot(Seq<RhinoObject> roots)
-        => roots.Take(2).Strict() is { Count: 1 } only ? only.Head : None;
+    private static Option<RhinoObject> UniqueRoot(Seq<RhinoObject> roots) => Optional(SuperLinq.SuperEnumerable.TrySingle(roots));
 
     private Option<Assembly> Multipart(RhinoObject owner, ArchivableDictionary stored) {
         return Count(stored) > 1 && owner.Document is { } doc ? Resolved(doc) : None;
@@ -176,6 +179,10 @@ public sealed class CustomObjectDefinition<T>(
     public bool HasState(RhinoObject owner) => Stored(owner.Geometry).Exists(static stored => Count(stored) > 0);
     public bool IsDetached(RhinoObject owner) => Stored(owner.Geometry).Exists(static stored => stored.ContainsKey(TransformRefusal));
 
+    public IO<bool> HasObjects(RhinoDoc doc)
+        => IO.lift(() => _presence.Value.Find(doc.RuntimeSerialNumber).Map(static held => !held.Roots.IsEmpty)
+            .ToFin(Fault.Of(RhinoReason.Unavailable, doc.RuntimeSerialNumber)));
+
     public Fin<T> State(RhinoObject owner) {
         GeometryBase geometry = owner.Geometry;
         return from entry in StoredEntry(geometry).Filter(static pair => Count(pair.Stored) > 0).ToFin(Fault.Of(RhinoReason.Missing, Codec.Name))
@@ -183,17 +190,11 @@ public sealed class CustomObjectDefinition<T>(
                let stamp = Stamp(geometry)
                from motion in Since(geometry, stamp, entry.Stored).Filter(_ => Count(entry.Stored) is 1 || Multipart(owner, entry.Stored).IsSome)
                    .ToFin(Fault.Of(RhinoReason.Mismatched, owner.Id))
-               let serial = owner.RuntimeSerialNumber
-               let userDictSerial = entry.UserDict.ChangeSerialNumber
-               let storedSerial = entry.Stored.ChangeSerialNumber
-               from state in _cache.TryGetValue(owner, out CachedState? cached)
-                   && cached.SerialNumber == serial
-                   && cached.UserDictSerial == userDictSerial
-                   && cached.StoredSerial == storedSerial
-                   && cached.GeometryStamp == stamp
+               let revision = (owner.RuntimeSerialNumber, entry.UserDict.ChangeSerialNumber, entry.Stored.ChangeSerialNumber, stamp)
+               from state in _cache.TryGetValue(owner, out CachedState? cached) && cached.Revision == revision
                    ? cached.Value
                    : Decoded(entry.Stored).Bind(decoded => motion.IsIdentity ? decoded : Transformed(decoded, motion)).Map(followed => {
-                       _cache.AddOrUpdate(owner, new CachedState(serial, userDictSerial, storedSerial, stamp, followed));
+                       _cache.AddOrUpdate(owner, new CachedState(revision, followed));
                        return followed;
                    })
                select state;
@@ -206,14 +207,15 @@ public sealed class CustomObjectDefinition<T>(
             .OnMainThread;
 
     public StateReading<Seq<(RhinoObject Owner, T State)>> States(RhinoDoc doc) {
-        StateReading<HashMap<Guid, T>> indexed = Index.State(doc);
-        return new(indexed.Read.Map(rows => toSeq(rows.AsIterable()).Choose(row =>
-            CurrentOwner(doc, row.Key).Map(owner => (Owner: owner, State: row.Value))).Strict()).OnMainThread, indexed.Changed);
+        StateReading<HashMap<Guid, Root>> indexed = Index.State(doc);
+        return new(indexed.Read.Map(rows => toSeq(rows.AsIterable()).Choose(row => row.Value.State.Bind(state =>
+            CurrentOwner(doc, row.Key).Map(owner => (Owner: owner, State: state)))).Strict()).OnMainThread, indexed.Changed);
     }
 
-    private HostEvent<Func<HashMap<Guid, T>, IO<HashMap<Guid, T>>>> IndexUpdates(RhinoDoc doc) {
-        HostEvent<Seq<Guid>> changed = (DocumentEvents.ObjectChanges(doc) + DocumentEvents.ObjectPurged.In(doc))
-                .Choose(args => Some(args.TheObject is null ? Seq(args.ObjectId) : Affected(args.TheObject)))
+    private HostEvent<Func<HashMap<Guid, Root>, IO<HashMap<Guid, Root>>>> IndexUpdates(RhinoDoc doc) {
+        uint document = doc.RuntimeSerialNumber;
+        HostEvent<Seq<Guid>> changed = Tracked(DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectUndeleted.In(doc), present: true)
+            + Tracked(DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectPurged.In(doc), present: false)
             + DocumentEvents.ObjectReplacing.In(doc).Choose(args => Some(Affected(args.OldRhinoObject) + Affected(args.NewRhinoObject)))
             + DocumentEvents.ObjectReplaced.In(doc).Choose(args => Some(args.Added.Find().Match(Some: Affected, None: () => Seq(args.Deleted.Id, args.Added.Id))))
             + DocumentEvents.UserDataTransformed.In(doc).Choose(args => Some(args.Revision.Find().Match(Some: Affected, None: () => Seq(args.Revision.Id))))
@@ -224,18 +226,26 @@ public sealed class CustomObjectDefinition<T>(
         return changed.Choose(ids => {
             Seq<Guid> touched = ids.Filter(static id => id != Guid.Empty).Distinct().Strict();
             long turn = marks.Swap(held => (held.Turn + 1L, touched.Fold(held.Last, (last, id) => last.AddOrUpdate(id, held.Turn + 1L)))).Turn;
-            return Conversions.Present(!touched.IsEmpty, (HashMap<Guid, T> state) =>
+            return Conversions.Present(!touched.IsEmpty, (HashMap<Guid, Root> state) =>
                 IO.lift(() => touched.Filter(id => marks.Value.Last.Find(id) == Some(turn)).Fold(state, Refresh)));
         });
+
+        HostEvent<Seq<Guid>> Tracked(HostEvent<ObjectTableChange> events, bool present)
+            => events.Choose(change => {
+                uint serial = change.Revision.RuntimeSerialNumber;
+                bool root = present && change.TheObject is { IsInstanceDefinitionGeometry: false } owner && HasState(owner);
+                _ = _presence.Swap(all => all.TrySetItem(document, held => (held.Readers, root ? held.Roots.TryAdd(serial) : held.Roots.Remove(serial))));
+                return Some(change.TheObject is null ? Seq(change.ObjectId) : Affected(change.TheObject));
+            });
 
         Seq<Guid> Affected(RhinoObject? owner)
             => Optional(owner).Filter(held => Stored(held.Geometry).IsSome).Map(held => Groups(doc, held).Bind(group => GroupRoots(group.Index)).Add(held.Id)).IfNone([]);
 
         Seq<Guid> GroupRoots(int index) => Roots(doc, index).Map(static root => root.Id);
 
-        HashMap<Guid, T> Refresh(HashMap<Guid, T> state, Guid id)
-            => CurrentOwner(doc, id).Filter(HasState).Bind(owner => State(owner).ToOption()).Match(
-                Some: value => state.AddOrUpdate(id, value),
+        HashMap<Guid, Root> Refresh(HashMap<Guid, Root> state, Guid id)
+            => CurrentOwner(doc, id).Filter(HasState).Match(
+                Some: owner => state.AddOrUpdate(id, Indexed(owner)),
                 None: () => state.Remove(id));
     }
 
@@ -281,12 +291,10 @@ public sealed class CustomObjectDefinition<T>(
         IO<Seq<(Key Identity, RhinoObject Owner, T State)>> selected = new ObjectTarget.Selected(GripTargets.Owners, IncludeSubObjects: true).In(doc)
             .Map(found => OwnersOf(found)
                 .Choose(owner => State(owner).ToOption().Map(state => (Identity: (Key)new Key.Named(owner.Id.ToString("N")), Owner: owner, State: state))).Strict())
-            .Map(owners => first.Match(
-                Some: id => {
-                    (Seq<(Key, RhinoObject, T)> touched, Seq<(Key, RhinoObject, T)> others) = owners.Partition(row => row.Owner.Id == id);
-                    return touched + others;
-                },
-                None: () => owners)).OnMainThread;
+            .Map(owners => first.Fold(owners, static (rows, id) => {
+                (Seq<(Key, RhinoObject, T)> touched, Seq<(Key, RhinoObject, T)> others) = rows.Partition(row => row.Owner.Id == id);
+                return touched + others;
+            })).OnMainThread;
         return new(
             selected.Map(owners => owners.Map(row => new Entry<TRow>(row.Identity, shown(row.Owner.Id, row.State))).Strict()),
             (DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()
@@ -450,27 +458,27 @@ public sealed class CustomObjectDefinition<T>(
     public IO<Unit> Observe(RhinoDoc doc)
         => Scopes.Attached(
             from index in Index.In(doc)
-            from standing in ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
-            let unread = standing.Count(owner => HasState(owner) && State(owner).IsFail)
+            let document = doc.RuntimeSerialNumber
+            from roots in IO.lift(() => Conversions.Required(index.Value, subject: document))
+            let serials = toSet(roots.Values.Select(static root => root.Serial))
+            from tracked in Scopes.Acquired(_presence.SwapIO(all => all.AddOrUpdate(document, held => (held.Readers + 1, held.Roots), () => (1, serials))).Map(unit),
+                _ => _presence.SwapIO(all => all.Find(document).Filter(static held => held.Readers > 1)
+                    .Map(held => all.AddOrUpdate(document, (held.Readers - 1, held.Roots))).IfNone(() => all.Remove(document))).Map(unit))
+            let unread = roots.Values.Count(static root => root.State.IsNone)
             from told in when(unread > 0, Said(
                 "{count, plural, one {You can no longer edit {count, number} {name} by its values.} other {You can no longer edit {count, number} {names} by their values.}} The geometry stays in the model.", unread)).As()
-            from reshaped in index.Changed.Within(change => when(toSeq(change.Before.Keys).Exists(id => !change.After.ContainsKey(id)
-                && CurrentOwner(doc, id).Exists(owner => !IsDetached(owner))),
+            from reshaped in index.Changed.Within(change => when(change.Before.AsIterable().Exists(row => row.Value.State.IsSome
+                && change.After.Find(row.Key).Bind(static root => root.State).IsNone && CurrentOwner(doc, row.Key).Exists(owner => !IsDetached(owner))),
                 Said("You reshaped the {name} by hand. Undo to edit it by its values again.")).As())
             let pending = Pending(doc)
-            let document = doc.RuntimeSerialNumber
             from before in DocumentEvents.ObjectsTransforming.In(doc).Choose(args => Conversions.Present(args.ObjectsWillBeCopied, args))
                 .Subscribe(args => CopyStarted(pending, args))
-            from after in HostEvent.Of<RhinoAfterTransformObjectsEventArgs>(static handler => RhinoDoc.AfterTransformObjects += handler,
-                static handler => RhinoDoc.AfterTransformObjects -= handler).Subscribe(args =>
-                    CopyEnded(pending, document, args.TransformEventId))
-            let finished = HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
-                .Choose(args => Conversions.Present(args.DocumentRuntimeSerialNumber == document, args.CommandId))
-            from ended in finished.Subscribe(_ => pending.Value.Transform.Iter(transform => CopyEnded(pending, document, transform.Serial)))
+            from after in DocumentEvents.ObjectsTransformed.In(doc).Subscribe(args => CopyEnded(pending, document, args.TransformEventId))
+            from ended in RhinoCommands.Ended.In(doc).Subscribe(_ => pending.Value.Transform.Iter(transform => CopyEnded(pending, document, transform.Serial)))
             from settled in Commits.Closing(doc).Within(_ => Settled(pending, document))
             from restored in DocumentEvents.ObjectUndeleted.In(doc).Subscribe(args =>
                 Optional(args.TheObject).Filter(member => Copied(member).IsSome).Iter(member => QueueCopy(doc, member.RuntimeSerialNumber)))
-            select unit);
+            select unit).OnMainThread;
 
     private IO<Unit> Said(string text, int count = 1)
         => IO.lift(() => RhinoApp.WriteLine(Words.Written(text, ("name", Named(plural: false)), ("names", Named(plural: true)), ("count", count)))).OnMainThread;

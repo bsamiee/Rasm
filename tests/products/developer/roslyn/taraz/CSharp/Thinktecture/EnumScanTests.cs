@@ -73,9 +73,9 @@ public sealed class EnumScanTests : CSharpRuleTest<EnumScanRule> {
 
     [Fact]
     public Task TheRequiredLookupAndTheMembershipTestKeepDifferentFailureBehavior()
-        => VerifyGeneratedAsync(
-            MetadataReferences.Generators,
-            """
+        => VerifyAsync(new() {
+            Generators = MetadataReferences.Generators,
+            Rewrite = static edit => $$"""
             using System.Linq;
             using Thinktecture;
 
@@ -87,22 +87,8 @@ public sealed class EnumScanTests : CSharpRuleTest<EnumScanRule> {
 
             internal static class Reads {
                 internal static Number Required(int key) => Number.Items.First(item => item.Key == key);
-                internal static bool Known(int key) => {|TNET1103:Number.Items.Any(item => item.Key == key)|};
+                internal static bool Known(int key) => {{edit("{|TNET1103:Number.Items.Any(item => item.Key == key)|}", "Number.TryGet(key, out _)")}};
             }
             """,
-            """
-            using System.Linq;
-            using Thinktecture;
-
-            [SmartEnum<int>]
-            internal sealed partial class Number {
-                public static readonly Number One = new(1);
-                public static readonly Number Two = new(2);
-            }
-
-            internal static class Reads {
-                internal static Number Required(int key) => Number.Items.First(item => item.Key == key);
-                internal static bool Known(int key) => Number.TryGet(key, out _);
-            }
-            """);
+        });
 }

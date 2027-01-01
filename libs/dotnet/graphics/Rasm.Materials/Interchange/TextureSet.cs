@@ -10,6 +10,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
+using SuperLinq;
 using static Rasm.Materials.MaterialTypes;
 
 namespace Rasm.Materials.Interchange;
@@ -108,20 +109,21 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
 
     internal PackedPicture Packed(
         MaterialMaps maps, Seq<MaterialProperty> sources, Func<material_texel, material_texel> folded, Seq<LevelRange> ranges, Func<TextureLane, bool> projects) {
-        ImmutableArray<(TextureLane Lane, float Gain, float Offset, bool Projected)> lanes = [.. Enumerable.Range(0, int.Max(3, Channels.Count)).Select(slot => {
-            (TextureLane lane, LevelRange range) = (Channels[int.Min(slot, Channels.Count - 1)], ranges[int.Min(slot, Channels.Count - 1)]);
+        ImmutableArray<(TextureLane Lane, float Gain, float Offset, bool Projected)> lanes = [.. Channels.Zip(ranges, (lane, range) => {
             float gain = range.High > range.Low ? (lane.Inverted ? -1f : 1f) / (range.High - range.Low) : 0f;
             return (lane, gain, (lane.Inverted ? 1f : 0f) - range.Low * gain, projects(lane));
         })];
-        bool projected = Channels.Exists(projects);
+        bool projected = lanes.Any(static lane => lane.Projected);
         return new(Suffix, maps, sources, Values, Each(static lane => lane.Gain, 0f), Each(static lane => lane.Offset, 1f)) { Color = Color, Alpha = lanes.Length is 4, Depth = Depth };
 
         Vector4 Each(Func<(TextureLane Lane, float Gain, float Offset, bool Projected), float> read, float last)
-            => new(read(lanes[0]), read(lanes[1]), read(lanes[2]), lanes.Length is 4 ? read(lanes[3]) : last);
+            => new(read(lanes[0]), read(lanes[int.Min(1, lanes.Length - 1)]), read(lanes[int.Min(2, lanes.Length - 1)]), lanes.Length is 4 ? read(lanes[3]) : last);
 
         Vector4 Values(material_texel texel) {
             material_texel seen = projected ? folded(texel) : texel;
-            return new(Value(0), Value(1), Value(2), lanes.Length is 4 ? Value(3) : 1f);
+            float red = Value(0);
+            float green = lanes.Length > 1 ? Value(1) : red;
+            return new(red, green, lanes.Length > 2 ? Value(2) : green, lanes.Length is 4 ? Value(3) : 1f);
 
             float Value(int index) => (lanes[index].Projected ? seen : texel).Values(lanes[index].Lane.Property)[lanes[index].Lane.Index];
         }
@@ -235,7 +237,7 @@ public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : Mat
     public override Seq<MaterialProperty> Properties => (Textures.Bind(static file => file.Channels.Bind(static lane => lane.Sources)) + (SharesColor ? toSeq(s_seen) : [])).Distinct().Strict();
 
     internal Fin<Unit> Validated
-        => from unique in Fault.Unless(Textures.Map(static file => file.Suffix).ToFrozenSet(StringComparer.OrdinalIgnoreCase).Count == Textures.Count, ImagingReason.Repeated, Profile)
+        => from unique in Fault.Unless(!Textures.HasDuplicates(static file => file.Suffix, StringComparer.OrdinalIgnoreCase), ImagingReason.Repeated, Profile)
            from files in Textures.Traverse(static file => Fault.Unless(file.Channels.Count is >= 1 and <= 4
                && ImageFormat.Png.Depths.Exists(depth => depth == file.Depth), ImagingReason.Unsupported, file.Suffix)).As()
            select unit;
@@ -313,8 +315,9 @@ public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : Mat
                              : pictures.Map(picture => ($"{file}/{PackedPicture.FileName(file, picture.Suffix)}", (BlobSource)new BlobSource.Writer(picture.Write))).Strict());
 
     private static IO<Unit> Archived(Stream stream, string stem, Seq<PackedPicture> pictures)
-        => use(() => new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true)).Bind(archive => pictures.IterM(picture =>
-            use(() => archive.CreateEntry(PackedPicture.FileName(stem, picture.Suffix), CompressionLevel.NoCompression).Open()).Bind(picture.Write).Bracket())).Bracket();
+        => IO.liftAsync(env => ZipArchive.CreateAsync(stream, ZipArchiveMode.Create, leaveOpen: true, entryNameEncoding: null, env.Token))
+            .Using(archive => pictures.IterM(picture => IO.liftAsync(env => archive.CreateEntry(PackedPicture.FileName(stem, picture.Suffix), CompressionLevel.NoCompression).OpenAsync(env.Token))
+                .Using(output => picture.Write(output))));
 
     private Fin<Packing> Packed(MaterialMaps maps) {
         bool raised = maps.States(MaterialProperty.CoatHeight) && States(MaterialProperty.Height, 0) && !States(MaterialProperty.CoatHeight, 0);
@@ -395,8 +398,7 @@ public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : Mat
     public static IO<Seq<TextureMatch>> Match(Seq<string> files, PixelExtent? sampleGrid = null) => TextureMatch.Of(files, sampleGrid ?? Separate.SampleGrid);
 
     public IO<Seq<MaterialImport>> Read(Seq<TextureMatch> matches)
-        => from read in toSeq(matches.GroupBy(static match => match.Material, StringComparer.OrdinalIgnoreCase)).MapM(files => Read(files.Key, TextureMatch.Chosen(toSeq(files).Strict())))
-           let found = read.Somes().Strict()
+        => from found in matches.GroupBy(static match => match.Material, StringComparer.OrdinalIgnoreCase).ChooseM(files => Read(files.Key, TextureMatch.Chosen(toSeq(files).Strict())))
            from any in IO.lift(Fault.Unless(!found.IsEmpty, ImagingReason.Missing, string.Join(", ", matches.Map(static match => match.Label))))
            select found;
 
@@ -406,14 +408,14 @@ public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : Mat
               from read in IO.lift(() => Assembled(pictures))
               select Some(new MaterialImport(name, read.Maps, (files.Left + read.Flat).Map(static match => match.Label).Strict()) { AssumedWidth = read.Assumed });
 
-    private Fin<(MaterialMaps Maps, Option<UnitsNet.Length> Assumed, Seq<TextureMatch> Flat)> Assembled(Seq<TexturePicture> pictures) {
-        PixelFrame largest = pictures.Tail.Fold(pictures[0].Values, static (held, next) => (long)next.Values.Size.Width * next.Values.Size.Height > (long)held.Size.Width * held.Size.Height ? next.Values : held);
+    private Fin<(MaterialMaps Maps, Option<UnitsNet.Length> Assumed, Seq<TextureMatch> Flat)> Assembled(Seq<(TextureMatch Match, PixelFrame Values)> pictures) {
+        PixelFrame largest = pictures.MaxBy(static picture => picture.Values.View.Length).Values;
         Map<string, string> fields = pictures.Fold(Map<string, string>(), static (held, picture)
             => held.AddOrUpdateRange((picture.Match.IsStated ? picture.Match.Metadata.Fields.Remove(LayoutField) : picture.Match.Metadata.Fields).ToSeq()));
         return from description in MaterialExr.Read(fields.Filter(static (key, value) => !string.Equals(key, s_luminance, StringComparison.Ordinal)
                    && !(key.StartsWith(RangePrefix, StringComparison.Ordinal) && Span(value).IsSome)))
                let edges = (description.Across.IfNone(WrapMode.Periodic), description.Down.IfNone(WrapMode.Periodic))
-               let sources = pictures.Map(picture => (picture.Match, Parts: picture.Parts(largest.Size, edges))).Strict()
+               let sources = pictures.Map(picture => (picture.Match, Parts: picture.Match.Parts(picture.Values, largest.Size, edges))).Strict()
                let direct = sources.Bind(static source => source.Parts).Filter(static part => !part.Cut).Strict()
                let share = Relief.IsSome ? Option<float>.None : PictureReading.Relief(direct, largest.Size, SampleGrid)
                let stated = Width || description.Pitch.Map(pitch => pitch * largest.Extent.Width)

@@ -29,7 +29,7 @@ public sealed record Letterbox(ShapeStyle Style, int Seed = 0) : IEffect<Letterb
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        Vector2 frame = new Vector2(context.Canvas.Width, context.Canvas.Height) / context.Canvas.ShortSide;
+        Vector2 frame = context.Canvas.Point(Vector2.One) / context.Canvas.ShortSide;
         Vector2 half = Aspect.Map(static aspect => (float)aspect).Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f - new Vector2(Inset.Share);
         return Style.Painted(Vector2.GreaterThanAll(half, Vector2.Zero) ? DistanceField.Shape.Box(half, float.Min(Radius.Share / float.Min(half.X, half.Y), 1f)) : new DistanceField.Empty(),
             context.Canvas, context.Seeded(Seed)).Map(colors => Some<EffectResult>(new EffectResult.Layer(context.Painted(colors))));

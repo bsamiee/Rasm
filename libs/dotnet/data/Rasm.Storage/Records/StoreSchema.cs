@@ -177,8 +177,9 @@ public sealed class StoreSchema {
         internal override TResult Accept<TResult>(EntityReader<TResult> reader) => reader.Read(Specs, Retirements);
 
         internal override FluentMappingBuilder Mapped(FluentMappingBuilder fluent) {
-            Map(Specs.Choose(static spec => spec.Generated)
-                .Fold(fluent.Entity<T>(), static (entity, column) => entity.Property(column.Selector).HasSkipOnInsert().HasSkipOnUpdate().Entity<T>()));
+            EntityMappingBuilder<T> entity = fluent.Entity<T>();
+            Map(entity);
+            Specs.Choose(static spec => spec.Generated).Iter(column => entity.Property(column.Selector).HasSkipOnInsert().HasSkipOnUpdate());
             NullabilityInfoContext nullability = new();
             return Columns.Fold(fluent, (builder, column) => {
                 FluentMappingBuilder converted = Conversion.Of(builder.MappingSchema, Stages(column.PropertyType))

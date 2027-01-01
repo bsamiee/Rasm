@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Execution;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Execution;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class BlockedReleaseTests : CodeFixVerifier<BlockedReleaseRule, RhinoCodeFix, CSharpCodeFixTest<BlockedReleaseRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class BlockedReleaseTests : RhinoRuleTest<BlockedReleaseRule> {
     [Fact]
     public Task WaitingForPostedWorkInDisposeCanBlockTheThreadThatMustRunIt()
         => VerifyAnalyzerAsync("""

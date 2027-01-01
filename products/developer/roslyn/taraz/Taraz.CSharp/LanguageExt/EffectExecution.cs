@@ -96,16 +96,13 @@ public sealed class FinInEffectRule() : CompilationStartAnalyzer(Descriptors.Fin
             => type is INamedTypeSymbol named
             && (IsSame(named, package.Fin) || IsSame(named, package.Try)
                 || ((IsSame(named, package.Either) || IsSame(named, package.Validation)) && IsSame(named.TypeArguments[0], package.Error)));
-        bool HasNestedResult(ITypeSymbol? type) => package.IsEffect(type) && type is INamedTypeSymbol { TypeArguments: [.., var value] } && IsFailureResult(value);
-        static (ITypeSymbol Type, Location? Location)? DeclaredType(ISymbol symbol)
+        static bool IsDeclaration(ISymbol symbol)
             => symbol switch {
-                IMethodSymbol { MethodKind: MethodKind.Ordinary, IsOverride: false, PartialDefinitionPart: null } method when !ImplementsInterfaceMember(method)
-                    => (method.ReturnType, method.Locations.FirstOrDefault()),
-                IPropertySymbol { IsOverride: false, PartialDefinitionPart: null } property when !ImplementsInterfaceMember(property) => (property.Type, property.Locations.FirstOrDefault()),
-                IFieldSymbol { IsImplicitlyDeclared: false } field => (field.Type, field.Locations.FirstOrDefault()),
-                IParameterSymbol { ContainingSymbol: IMethodSymbol { IsOverride: false, PartialDefinitionPart: null } method } parameter when !ImplementsInterfaceMember(method)
-                    => (parameter.Type, parameter.Locations.FirstOrDefault()),
-                _ => null,
+                IMethodSymbol { MethodKind: MethodKind.Ordinary, IsOverride: false, PartialDefinitionPart: null } or IPropertySymbol { IsOverride: false, PartialDefinitionPart: null }
+                    => !ImplementsInterfaceMember(symbol),
+                IParameterSymbol { ContainingSymbol: IMethodSymbol { IsOverride: false, PartialDefinitionPart: null } method } => !ImplementsInterfaceMember(method),
+                IFieldSymbol { IsImplicitlyDeclared: false } => true,
+                _ => false,
             };
         bool IsReadByPackage(IVariableDeclaratorOperation local)
             => local.Initializer is { Value: var initial }
@@ -114,20 +111,18 @@ public sealed class FinInEffectRule() : CompilationStartAnalyzer(Descriptors.Fin
             && MemberType(member) is INamedTypeSymbol { TypeArguments: [.., var result] } && IsFailureResult(result) && InAssemblyOf(member, package.Prelude)
             && References(local, local.Symbol).ToImmutableArray() is { IsEmpty: false } reads
             && reads.All(read => ExplicitParent(read) is { } parent && InAssemblyOf(TargetSymbol(parent is IArgumentOperation { Parent: { } call } ? call : parent), package.Prelude));
-        static IEnumerable<Diagnostic> Report(ITypeSymbol type, Location? location)
-            => location is null ? [] : [Diagnostic.Create(Descriptors.FinInEffect, location, type.ToDisplayString(s_displayFormat))];
+        static Diagnostic Report(ITypeSymbol type, Location location) => Diagnostic.Create(Descriptors.FinInEffect, location, type.ToDisplayString(s_displayFormat));
         return [
             new AnalyzerAction.Symbol([SymbolKind.Method, SymbolKind.Property, SymbolKind.Field, SymbolKind.Parameter], (symbol, _) =>
-                DeclaredType(symbol) is (var type, var location) && HasNestedResult(type) ? Report(type, location) : []),
-            new AnalyzerAction.Operation([OperationKind.VariableDeclarator], (operation, _) =>
-                operation is IVariableDeclaratorOperation { Symbol.Type: var type } local && HasNestedResult(type) && !IsReadByPackage(local)
-                    ? Report(type, operation.Syntax.GetLocation())
-                    : []),
-            new AnalyzerAction.Operation([OperationKind.Invocation], (operation, _) =>
-                operation is IInvocationOperation { Type: { } type } call && HasNestedResult(type)
-                && call.Arguments.Any(argument => IsFailureResult(argument.Value.Type))
-                && ExplicitParent(call) is not (IReturnOperation or IVariableInitializerOperation)
-                    ? Report(type, operation.Syntax.GetLocation())
+                MemberType(symbol) is { } type && IsFailureResult(package.EffectValue(type)) && IsDeclaration(symbol) && symbol.Locations is [var site, ..] ? [Report(type, site)] : []),
+            new AnalyzerAction.Operation([OperationKind.VariableDeclarator, OperationKind.Invocation], (operation, _) =>
+                (operation is IVariableDeclaratorOperation declaration ? declaration.Symbol.Type : operation.Type) is { } type && IsFailureResult(package.EffectValue(type))
+                && operation switch {
+                    IVariableDeclaratorOperation local => !IsReadByPackage(local),
+                    IInvocationOperation call => ExplicitParent(call) is not (IReturnOperation or IVariableInitializerOperation) && call.Arguments.Any(argument => IsFailureResult(argument.Value.Type)),
+                    _ => false,
+                }
+                    ? [Report(type, operation.Syntax.GetLocation())]
                     : []),
         ];
     }
@@ -190,7 +185,7 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
                 && ResultType(call, carrier, analysis.CancellationToken) is { } result
                 && !(fact is not null && Iterate(analysis.ContainingSymbol, static symbol => symbol.ContainingSymbol).TakeWhile(static symbol => symbol is IMethodSymbol)
                     .Any(method => method.GetAttributes().Any(attribute => InheritsFrom(attribute.AttributeClass, fact))))
-                && !IsGuarded(call, receiver, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                && !IsGuarded(call, receiver, host.Flow(analysis))
                     ? [Diagnostic.Create(Descriptors.ThrownFailureInLift, call.Syntax.GetLocation(), call.Syntax, result.ToDisplayString(s_displayFormat), receiver.Syntax)]
                     : []),
         ];

@@ -50,11 +50,11 @@ public sealed record PathBlur : IEffect<PathBlur> {
     public EffectNeeds Needs => EffectNeeds.FromSettings(this) + (Follows ? new EffectNeeds { Shot = true, Time = true } : EffectNeeds.None);
 
     public Option<EffectReach> Reach(EffectContext context)
-        => from places in Amount.Follows.Traverse(place => place.Reach(context)).As()
+        => from places in Amount.Follows.IfNone(Coverage.Whole).Reach(context)
            from reads in context.Reads
            from smeared in Smeared(new Picture.Frame(), context).ToOption()
            from reach in reads(smeared).ToOption()
-           select reach + places.IfNone(new EffectReach(0));
+           select reach + places;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Smeared(input, context).Map(smeared => Some<EffectResult>(new Picture.Filtered(input, smeared)));
 

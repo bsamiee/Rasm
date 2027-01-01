@@ -102,13 +102,15 @@ describe.concurrent('format project', () => {
     it('checks source compiled only by the second target framework for multi-targeted projects', async ({ workspace, frameworks }) => {
         const { compile, format } = await formatProject(workspace, {
             '.editorconfig': ACCESSIBILITY,
-            'Directory.Build.props': frameworks,
+            ...frameworks,
             'a/a.csproj': project('<TargetFramework /><TargetFrameworks>$(SharedTargetFrameworks)</TargetFrameworks>', `<Compile Remove="Tool.cs" Condition="'$(TargetFramework)' != '$(ToolTargetFramework)'" />`),
             'a/Tool.cs': 'namespace A;\n\nstatic class Tool;\n',
         });
 
         await expect(compile()).resolves.toMatchObject({ success: true });
+
         const result = await format('check--dotnet');
+
         expect(result.success).toBe(false);
         expect(result.terminalOutput).toContain('Tool.cs');
     });

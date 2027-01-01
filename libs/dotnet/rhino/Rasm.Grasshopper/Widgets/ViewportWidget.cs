@@ -54,6 +54,8 @@ public sealed record WidgetPresentation<TState>(WidgetItem<TState> Item, TState 
 }
 
 public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, TimeProvider Clock) : ViewportWidget where TState : notnull {
+    private static readonly ConditionalWeakTable<WidgetSeat, Lazy<Seq<(WidgetLink<TState> Link, Port Port, bool Owned)>>> s_links = [];
+
     public Func<WidgetPresentation<TState>, WidgetPresentation<TState>> Present { get; init; } = static shown => shown;
     public Func<WidgetItem<TState>, WidgetHost.Overlay> Host { get; init; } = static _ => new();
 
@@ -77,15 +79,15 @@ public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, Tim
     internal override Type State => typeof(TState);
 
     internal Seq<(WidgetLink<TState> Link, Port Port, bool Owned)> Linked(WidgetSeat seat)
-        => (seat switch {
+        => s_links.GetValue(seat, held => new(() => (held switch {
             WidgetSeat.Input { Port: var port } => Links.Map(link => link.Key == WidgetSeat.Whole
-                ? (Link: link, Port: port, Owned: true) : (Link: link, Port: link.Port(seat), Owned: false)),
+                ? (Link: link, Port: port, Owned: true) : (Link: link, Port: link.Port(held), Owned: false)),
             WidgetSeat.Argument { Inputs: var inputs } => inputs.Choose(input =>
                     (Links.Find(link => link.Key == input.At && link.Fits(input.Port)) || WidgetLink<TState>.At(input.At).Filter(link => link.Fits(input.Port)))
                         .Map(link => (Link: link, input.Port, Owned: true)))
-                + Links.Filter(link => !inputs.Exists(input => link.Key.Within(input.At) || input.At.Within(link.Key)))
-                    .Map(link => (Link: link, Port: link.Port(seat), Owned: false)),
-        }).Strict();
+                + Links.Filter(link => !inputs.Exists(input => link.Key.Intersects(input.At)))
+                    .Map(link => (Link: link, Port: link.Port(held), Owned: false)),
+        }).Strict())).Value;
 
     internal override Seq<Port> Added(WidgetSeat seat) => Linked(seat).Filter(static link => !link.Owned).Map(static link => link.Port).Strict();
 
@@ -117,15 +119,6 @@ internal closed record WidgetSeat(string Id, GrasshopperIO.Name Name, string Cap
 
     internal static Key Whole { get; } = new Key.Path([]);
 
-    internal Option<Port> Origin
-        => this switch {
-            Input { Port: var port } => Some(port),
-            Argument => None,
-        };
-
-    internal Option<GrasshopperIO.Name> Last
-        => this switch {
-            Input { Port: var port } => Some(port.Key),
-            Argument { Inputs: var inputs } => inputs.Last.Map(static input => input.Port.Key),
-        };
+    internal Option<Port> Origin => this is Input input ? Some(input.Port) : None;
+    internal Option<GrasshopperIO.Name> Last => this is Argument argument ? argument.Inputs.Last.Map(static input => input.Port.Key) : Some(Name);
 }

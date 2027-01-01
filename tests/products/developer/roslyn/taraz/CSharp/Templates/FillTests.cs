@@ -8,41 +8,40 @@ namespace Taraz.Tests.CSharp.Templates;
 public sealed class FillTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task FillCoversEveryElementInEitherDirection()
-        => VerifyCodeFixAsync(
-            """
-        using System;
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using System;
 
-        internal static class Buffers {
-            internal static void Reset(Span<int> cells, int value) {
-                {|TNET0503:for (int index = 0; index < cells.Length; index++) cells[index] = value;|}
-            }
+            internal static class Buffers {
+                internal static void Reset(Span<int> cells, int value) {
+                    {{edit("{|TNET0503:for (int index = 0; index < cells.Length; index++) cells[index] = value;|}", "cells.Fill(value);")}}
+                }
 
-            internal static void Backward<T>(Span<T> cells, T value) {
-                {|TNET0503:for (int last = cells.Length - 1; last >= 0; last--) cells[last] = value;|}
-            }
+                internal static void Backward<T>(Span<T> cells, T value) {
+                    {{edit("{|TNET0503:for (int last = cells.Length - 1; last >= 0; last--) cells[last] = value;|}", "cells.Fill(value);")}}
+                }
 
-            internal static void Paint(Span<byte> pixels, byte shade) {
-                {|TNET0503:foreach (ref byte pixel in pixels) pixel = shade;|}
+                internal static void Paint(Span<byte> pixels, byte shade) {
+                    {{edit("{|TNET0503:foreach (ref byte pixel in pixels) pixel = shade;|}", "pixels.Fill(shade);")}}
+                }
             }
-        }
-        """,
-            """
-        using System;
+            """,
+        });
 
-        internal static class Buffers {
-            internal static void Reset(Span<int> cells, int value) {
-                cells.Fill(value);
-            }
+    [Fact]
+    public Task SpanFillStillBindsWithoutReferencesForOtherTemplateFiles()
+        => VerifyAsync(new() {
+            References = MetadataReferences.Runtime,
+            Rewrite = static edit => $$"""
+            using System;
 
-            internal static void Backward<T>(Span<T> cells, T value) {
-                cells.Fill(value);
+            internal static class Audio {
+                internal static void Silence(Span<float> samples) {
+                    {{edit("{|TNET0503:for (int index = 0; index != samples.Length; index++) samples[index] = 0f;|}", "samples.Fill(0f);")}}
+                }
             }
-
-            internal static void Paint(Span<byte> pixels, byte shade) {
-                pixels.Fill(shade);
-            }
-        }
-        """);
+            """,
+        });
 
     [Fact]
     public Task ReportsAnArrayLoopWithoutAFix()

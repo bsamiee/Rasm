@@ -106,7 +106,7 @@ public sealed record ClickHouseAddress(ClickHouseSource Source, Option<StoreSche
 
         return from valid in IO.lift(Fault.Unless(KeyBatchSize > 0 && InsertBatchSize > 0, StorageReason.Invalid, (Address: typeof(ClickHouseAddress), KeyBatchSize, InsertBatchSize)))
                let schema = Schema.IfNone(StoreSchema.Empty)
-               let mapping = ClickHouseSchema.Mapped(schema)
+               let mapping = new MappingSchema(schema.Mapping, ClickHouseTypes.Schema)
                from layouts in IO.lift(ResolveLayouts(mapping))
                from opened in Open().MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))
                from interpreter in IO.lift(() => new ClickHouseDatabase(opened.Source, opened.Owned, mapping, schema, layouts, KeyBatchSize, InsertBatchSize, opened.Writable))

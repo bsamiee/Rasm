@@ -57,7 +57,7 @@ typedef struct REFERENCE SENDABLE mesh_lines mesh_lines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Takes drawn curves, painted strokes and points, or a datum such as the ground") mesh_status mesh_lines_create(
-    const mesh_line* _Nullable COUNTED_BY(count) lines [[clang::noescape]], size_t count, mesh_lines* _Nullable* _Nonnull made);
+    const mesh_line* _Nullable COUNTED_BY(count) lines __attribute__((noescape)), size_t count, mesh_lines* _Nullable* _Nonnull made);
 
 [[gnu::nothrow]] MEANING("Finds the edges of one kind on a body") mesh_status mesh_lines_find(
     const mesh_scene* scene, const mesh_edge_search* search, const uint32_t* _Nullable cancelled, double* _Nullable share, mesh_lines* _Nullable* _Nonnull found);

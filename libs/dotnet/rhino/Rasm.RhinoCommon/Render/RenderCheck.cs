@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Lighting;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -114,18 +115,18 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
     // --- [LINKS]
 
-    public static RenderCheck LinksReadable { get; } = Linked(static (plan, links, graph) =>
-        links.Broken.Map(broken => Linked(plan.Document, links, graph, broken.Link,
+    public static RenderCheck LinksReadable { get; } = Linked(static (_, links, report) =>
+        links.Broken.Map(broken => report(broken.Link,
             Refused(RhinoReason.Unreadable, (broken.Link.Name, Stored(broken.Link.Target)), None, broken.Error)))
         + links.Graph.Components.Cyclic.Map(cycle => {
             RenderFinding failure = Refused(RhinoReason.Unreadable, cycle.Choose(Stored));
             return cycle.Head.Bind(model => toSeq(links.Graph.InEdges(model)).Find(edge => cycle.Exists(source => source == edge.Source)))
-                .Map(edge => Linked(plan.Document, links, graph, edge, failure)).IfNone(failure);
+                .Map(edge => report(edge, failure)).IfNone(failure);
         }));
 
-    public static RenderCheck LinksCurrent { get; } = Linked(static (plan, links, graph) =>
-        links.Stale.Map(stale => Linked(plan.Document, links, graph, stale, Found(RhinoReason.Mismatched, (stale.Name, Stored(stale.Target)))))
-        + links.Mismatched.Map(row => Linked(plan.Document, links, graph, row.Link,
+    public static RenderCheck LinksCurrent { get; } = Linked(static (plan, links, report) =>
+        links.Stale.Map(stale => report(stale, Found(RhinoReason.Mismatched, (stale.Name, Stored(stale.Target)))))
+        + links.Mismatched.Map(row => report(row.Link,
             Found(RhinoReason.Mismatched, (row.Link.Name, row.Link.UnitSystem, Stored(row.Link.Target), row.FileUnit))))
         + Conversions.Present(
             links.Graph.EdgeCount > 0 && plan.Document.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt,
@@ -140,10 +141,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             from links in plan.Linked
             from textures in IO.lift(() => Conversions.Rows(plan.Document.Materials)
                 .Filter(static material => !material.IsDeleted && material.RenderMaterialInstanceId == Guid.Empty)
-                .Bind(static material => Conversions.Rows(material.GetTextures()))
-                .Choose(static texture => {
-                    using (texture) return Conversions.Present(texture.FileName);
-                }).Strict()).OnMainThread
+                .Bind(TextureFiles).Strict()).OnMainThread
             from file in DocumentFileMetrics.Read(plan.Document)
             let copy = plan with { Outputs = [new FileOutput(folder, new Stem.DocumentName())], Reserve = 0L, Required = file.FileLength.IfNone(0L) }
             from writable in OutputWritable.Find(copy)
@@ -253,12 +251,12 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             RenderSettingsSource.Edit(doc, Step.Write<RenderSettings>(held => copy(settings, held))))));
     }
 
-    private static RenderFinding Linked(RhinoDoc doc, LinkClosure links, DefinitionGraph graph, DefinitionLink link, RenderFinding finding) {
-        Seq<LinkedModel> leading = new ReversedBidirectionalGraph<LinkedModel, DefinitionLink>(links.Graph).Reachable([link.Source], edge => edge.Source != links.Root);
+    private static RenderFinding Linked(RhinoDoc doc, LinkClosure links, DefinitionGraph graph, DefinitionLink link, RenderFinding finding, CancellationToken token) {
+        Seq<LinkedModel> leading = new ReversedBidirectionalGraph<LinkedModel, DefinitionLink>(links.Graph).Reachable([link.Source], edge => edge.Source != links.Root, token);
         Seq<Guid> definitions = toSeq(links.Graph.OutEdges(links.Root))
             .Filter(edge => edge == link || (edge.Target != links.Root && leading.Exists(model => model == edge.Target))).Map(static edge => edge.Definition).Distinct().Strict();
         return finding with {
-            Objects = graph.Nesting.Reachable(definitions).Bind(id => graph.Placements.Find(id).IfNone([])).Distinct().Strict(),
+            Objects = graph.Nesting.Reachable(definitions, cancellationToken: token).Bind(id => graph.Placements.Find(id).IfNone([])).Distinct().Strict(),
             Asset = Stored(link.Target),
             Owner = Conversions.Present(link.Name),
             Remedy = link.Outdated ? (LocalText.Of("Update linked block").Local, Reload()) : (LocalText.Of("Locate linked block").Local, Relink()),
@@ -283,17 +281,17 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                    select unit).Bracket().OnMainThread;
     }
 
+    private static Seq<string> TextureFiles(Material material)
+        => MaterialTexture.Read(material, static (texture, _) => Conversions.Present(texture.FileName)).Somes();
+
     private static Seq<(string Path, Option<Guid> Texture, Seq<Guid> Objects, Option<string> Owner)> Surfaces(RhinoDoc doc) {
         Func<RenderContent, Seq<(string Path, Option<Guid> Texture)>> files = memo<RenderContent, Seq<(string, Option<Guid>)>>(
             static content => Files(content).Distinct().Strict());
 
         Seq<(string Path, Option<Guid> Texture)> Assets(RhinoObject item)
             => Contents.Materials(item).Bind(files)
-                + Seq(Optional(item.GetMaterial(frontMaterial: true)), Optional(item.GetMaterial(frontMaterial: false))).Somes().Distinct().Bind(static paint =>
-                    Conversions.Rows(paint.GetTextures()).Choose(static texture => {
-                        using (texture)
-                            return Conversions.Present(texture.FileName).Map(static path => (Path: path, Texture: Option<Guid>.None));
-                    }).Strict());
+                + Seq(Optional(item.GetMaterial(frontMaterial: true)), Optional(item.GetMaterial(frontMaterial: false))).Somes().Distinct()
+                    .Bind(TextureFiles).Map(static path => (Path: path, Texture: Option<Guid>.None));
 
         return SceneMember.Of(SceneMember.Placed(doc)).Bind(row => Assets(row.Item).Map(asset => (asset.Path, asset.Texture, row.Objects, Owner: row.Name)));
     }
@@ -380,11 +378,12 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
         => new(plan => IO.lift(() => plan.Outputs.Map(output => (Output: output, Folder: output.Folder.Of(plan.Document.SavedFile))).Strict())
             .Bind(rows => rows.ChooseM(row => find(plan, row.Output, row.Folder))));
 
-    private static RenderCheck Linked(Func<RenderPlan, LinkClosure, DefinitionGraph, Seq<RenderFinding>> find)
+    private static RenderCheck Linked(Func<RenderPlan, LinkClosure, Func<DefinitionLink, RenderFinding, RenderFinding>, Seq<RenderFinding>> find)
         => new(plan =>
             from links in plan.Linked
             from graph in plan.Definitions
-            select find(plan, links, graph));
+            from token in IO.token
+            select find(plan, links, (link, finding) => Linked(plan.Document, links, graph, link, finding, token)).Strict());
 
     private static Option<string> Stored(LinkedModel model)
         => model switch {

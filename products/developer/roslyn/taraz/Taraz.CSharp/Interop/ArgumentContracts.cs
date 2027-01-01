@@ -40,7 +40,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
                    model.GetSpeculativeTypeInfo(operation.Syntax.SpanStart, contract.Destination, SpeculativeBindingOption.BindAsTypeOrNamespace).Type))
                let input = Input(operation, contract.Slot)
                where input is not null
-               let flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+               let flow = host.Flow(analysis)
                where Values(input, flow) is { IsEmpty: false } values
                    && values.All(value => contract.Refused.Any(choice => choice.All(test => test(new(operation, input, value, flow)) is true)))
                let site = input.Parent is IArgumentOperation { ArgumentKind: not ArgumentKind.Explicit } ? operation.Syntax : input.Syntax
@@ -161,7 +161,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
         double? limit = double.TryParse(bound.TrimStart('='), NumberStyles.Float, CultureInfo.InvariantCulture, out double number) ? number : null;
         return candidate => Numeric.Constant(candidate.Value) is { } value
             && (limit ?? (parameter is not null && Input(candidate.Call, parameter) is { } input && Values(input, candidate.Flow) is [var sole] ? Numeric.Constant(sole) : null)) is { } right
-                ? comparison is BinaryOperatorKind.Equals ? value.Equals(right) : Numeric.Compare(comparison, value, right)
+                ? comparison is BinaryOperatorKind.Equals ? value.Equals(right) : CompareNumbers(comparison, value, right)
                 : null;
     }
 

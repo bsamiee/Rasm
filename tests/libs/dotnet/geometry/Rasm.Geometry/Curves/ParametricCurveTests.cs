@@ -84,6 +84,51 @@ public sealed class ParametricCurveTests {
         Close(new(X, Y, 0), clothoid.At(1d), 1e-8);
     }
 
+    [Fact]
+    public void ArcLengthStationsKeepRequestOrderAcrossPiecesWithDifferentSpeeds() {
+        ParametricCurve ramp = new ParametricCurve.Function(static t => new(3d * t, 4d * t, DDScalar1<double>.Zero), ParameterSpan.Validated(1d, 2d).ThrowIfFail());
+        ParametricCurve rise = new ParametricCurve.Function(static t => new(6d * DDScalar1<double>.One, 8d * DDScalar1<double>.One, t * t - 4d), ParameterSpan.Validated(2d, 4d).ThrowIfFail());
+        ParametricCurve path = ParametricCurve.Joined.Validated([ramp, rise], 1e-10d).ThrowIfFail();
+
+        Seq<CurvePoint> stations = path.AtLengths([10d, 5d, 0d, 2.5d, 17d, 10d]).ThrowIfFail();
+
+        Assert.Equal(17d, path.Length(), 1e-10d);
+        Assert.Equal(6, stations.Count);
+        Assert.Equal(2d, stations[0].Parameter, 1e-10d);
+        Close(new(6, 8, 5), stations[0].Position, 1e-10d);
+        Close(new(6, 8, 0), stations[1].Position, 1e-10d);
+        Close(new(3, 4, 0), stations[2].Position, 1e-10d);
+        Close(new(4.5, 6, 0), stations[3].Position, 1e-10d);
+        Close(new(6, 8, 12), stations[4].Position, 1e-10d);
+        Assert.Equal(stations[0], stations[5]);
+    }
+
+    [Fact]
+    public void AProjectedCrossingCountsOnlyWhereBothCurvesReachTheSameHeight() {
+        ParametricCurve arch = new ParametricCurve.Function(static t => new(t, t * t, t), ParameterSpan.Validated(-2d, 2d).ThrowIfFail());
+        ParametricCurve rail = new ParametricCurve.Function(static t => new(4d - t, DDScalar1<double>.One, DDScalar1<double>.One), ParameterSpan.Validated(2d, 6d).ThrowIfFail());
+
+        (CurvePoint first, CurvePoint second) = Assert.Single(arch.Crossings(rail, 1e-4d).ThrowIfFail());
+
+        Assert.Equal(1d, first.Parameter, 1e-10d);
+        Assert.Equal(3d, second.Parameter, 1e-10d);
+        Close(new(1, 1, 1), first.Position, 1e-10d);
+        Close(first.Position, second.Position, 1e-10d);
+    }
+
+    [Fact]
+    public void NearlyParallelRailsWithTheSamePlanMeetAtTheirChangeOfGrade() {
+        ParametricCurve level = new ParametricCurve.Function(static t => new(t, t, DDScalar1<double>.Zero), ParameterSpan.Validated(0, 8).ThrowIfFail());
+        ParametricCurve slope = new ParametricCurve.Function(static t => new(2d * t, 2d * t, 1e-9d * (t - 1d)), ParameterSpan.Validated(0, 4).ThrowIfFail());
+
+        (CurvePoint first, CurvePoint second) = Assert.Single(level.Crossings(slope, 1e-12d).ThrowIfFail());
+
+        Assert.Equal(2d, first.Parameter, 1e-10d);
+        Assert.Equal(1d, second.Parameter, 1e-10d);
+        Close(new(2, 2, 0), first.Position, 1e-10d);
+        Close(first.Position, second.Position, 1e-12d);
+    }
+
     // --- [OFFSETS]
 
     [Fact]

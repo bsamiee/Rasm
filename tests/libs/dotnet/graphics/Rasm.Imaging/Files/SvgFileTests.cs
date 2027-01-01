@@ -45,7 +45,7 @@ public sealed class SvgFileTests {
 
     [Fact]
     public async Task OpacityOfAGroupHoldsForItsShapesTogether() {
-        VectorDrawing drawing = await Read("""<g opacity=".5"><path d="M0 0H9V9Z"/><path d="M0 0H9V9Z"/></g>""").RunAsync(TestContext.Current.CancellationToken);
+        VectorDrawing drawing = await Read("""<g opacity=".5"><path d="M0 0H9V9Z"/><path d="M0 0H9V9Z"/></g>""").RunTestAsync();
 
         VectorDrawing.Group faded = Assert.Single(Groups(drawing).Filter(static group => group.Opacity < 1f));
         Assert.True(faded.Isolated);
@@ -58,7 +58,7 @@ public sealed class SvgFileTests {
         => SvgFile.Read(Encoding.UTF8.GetBytes($"""<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">{content}</svg>"""), "drawing.svg");
 
     private static async Task<(VectorDrawing.Shape Shape, Matrix3x2 Placement, Seq<VectorMask> Masks)> OnlyAsync(string content) {
-        return Assert.Single(Shapes(await Read(content).RunAsync(TestContext.Current.CancellationToken), Matrix3x2.Identity, []));
+        return Assert.Single(Shapes(await Read(content).RunTestAsync(), Matrix3x2.Identity, []));
 
         static Seq<(VectorDrawing.Shape Shape, Matrix3x2 Placement, Seq<VectorMask> Masks)> Shapes(VectorDrawing drawing, Matrix3x2 around, Seq<VectorMask> masks) {
             Matrix3x2 placement = drawing.Transform * around;

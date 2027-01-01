@@ -32,7 +32,8 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     public Search Highlight { get; init; } = Search.Everything;
     public bool Quiet { get; init; }
 
-    internal Option<Text> Refusal => Refused.Map(error => Form.Refusal(Subject, error));
+    internal Option<Text> Refusal(BuildContext context)
+        => Refused.Filter(_ => Control is not ISlider { Refused: true } slider || !slider.ShowsName(context)).Map(error => Form.Refusal(Subject, error));
     internal View Inline => Tooled(Shown(Control, None));
     private Key Subject => (Key || Control.Key).IfNone(() => new Key.Named(Label));
 
@@ -45,7 +46,8 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
         Option<ISlider> named = Control is ISlider slider && slider.ShowsName(context) ? Some(slider) : None;
         bool within = named.IsSome || Placement == LabelPlacement.Within;
         bool replaced = !within && ReplacesLabel && Refused.IsSome;
-        View label = Quieted(Refusal.Filter(_ => replaced).IfNone(() => new Text(Highlight.Marked(Label, context.Format.Culture)) { Key = Subject.Caption() }) with {
+        Option<Text> refusal = Refusal(context);
+        View label = within && named.IsNone ? Empty : Quieted(refusal.Filter(_ => replaced).IfNone(() => new Text(Highlight.Marked(Label, context.Format.Culture)) { Key = Subject.Caption() }) with {
             Role = LabelRole,
             MaxLines = 1,
             Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(Help) },
@@ -55,7 +57,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
             : Placement == LabelPlacement.Above ? [[Spanned(Tooled(label), columns)], [Spanned(control, columns)]]
             : Tools.IsEmpty ? [[label, control]]
             : [[Spanned(Tooled(new Grid(columns, Seq(label, control))), columns)]];
-        return lines + Refusal.Filter(_ => !replaced && named.IsNone).Map(note => Seq(Spanned(note, columns))).ToSeq();
+        return lines + refusal.Filter(_ => !replaced).Map(note => Seq(Spanned(note, columns))).ToSeq();
     }
 
     internal static Tracks Columns(BuildContext context, Option<Key> shared, Option<float> sized)
@@ -86,7 +88,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
                 Help = Control.Accessibility.Help || Help,
                 LabelledBy = label || Control.Accessibility.LabelledBy,
                 Refused = Control.Accessibility.Refused || Refused,
-                ErrorMessage = Refusal.Bind(static note => note.Key) || Control.Accessibility.ErrorMessage,
+                ErrorMessage = Refused.Map(_ => Slots.Refusal.Under(Subject)) || Control.Accessibility.ErrorMessage,
             },
             StaysWhileHeld = true,
         });

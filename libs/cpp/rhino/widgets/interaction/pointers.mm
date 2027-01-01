@@ -54,23 +54,23 @@ auto modifiers() -> std::uint32_t { return modifiers_of(NSEvent.modifierFlags); 
 
 auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double> { return borrowed(viewport.DisplayPipeline()).transform(dpi_of); }
 
-auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, Clock::time_point now, std::optional<const CRhinoGetPoint&> getter) -> Pointer {
+auto pointer_of(const CRhinoMouseEventArgs& mouse, Clock::time_point now) -> Pointer {
     const ON_2dPoint device{mouse.MousePositionDP()};
-    return pointer_from(device, point, mouse.MouseFrustumLine(), getter, NSApp.currentEvent, now, device, mouse.DpiScale());
+    return Pointer{.point = mouse.MousePosition3d(), .ray = mouse.MouseFrustumLine(), .screen = device, .device = device, .dpi = mouse.DpiScale(), .at = now}.sampled(NSApp.currentEvent);
 }
 
 auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, Clock::time_point now, std::optional<const ON_2iPoint&> window)
     -> std::expected<Pointer, values::Rhino_error> {
     const bool has_window = window && *window != ON_2iPoint::Unset;
-    const auto device = has_window ? port_of(viewport, *window) : std::nullopt;
+    const auto device = window.and_then([&viewport](ON_2iPoint at) { return port_of(viewport, at); });
     const auto projected = [&] {
         ON_Xform screen;
         return point.IsValid() && viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? std::optional{ON_2dPoint{screen * point}} : std::nullopt;
     };
     const ON_2dPoint screen = device.or_else(projected).value_or(ON_2dPoint::UnsetPoint);
     const ON_Line ray = device.and_then([&](ON_2dPoint at) { return ray_at(viewport, at); }).value_or(ON_Line{});
-    Pointer pointer = pointer_from(screen, point, ray, getter, NSApp.currentEvent, now, device, dpi_at(viewport));
-    return require((!has_window || device.has_value()) && (point.IsValid() || pointer.typed.has_value()), values::Rhino_error::declined).transform([&] { return pointer; });
+    auto pointer = Pointer{.point = point, .ray = ray, .screen = screen, .device = device, .dpi = dpi_at(viewport), .at = now}.sampled(NSApp.currentEvent, getter);
+    return require((!has_window || device.has_value()) && (point.IsValid() || pointer.typed.has_value()), values::Rhino_error::declined).transform([&] { return std::move(pointer); });
 }
 
 auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
@@ -83,35 +83,22 @@ auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, Clock::time_po
             const ON_2iPoint window{ON_Round(local.x * dpi), ON_Round((shown.flipped ? local.y : NSHeight(shown.bounds) - local.y) * dpi)};
             return present(port_of(viewport, window), values::Rhino_error::declined).and_then([&](ON_2dPoint at) {
                 return present(ray_at(viewport, at), values::Rhino_error::declined).transform([&](const ON_Line& ray) {
-                    return pointer_from(at, ray.ClosestPointTo(viewport.VP().TargetPoint()), ray, std::nullopt, event, now, at, dpi);
+                    return Pointer{.point = ray.ClosestPointTo(viewport.VP().TargetPoint()), .ray = ray, .screen = at, .device = at, .dpi = dpi, .at = now}.sampled(event);
                 });
             });
         });
 }
 
-auto pointer_from(ON_2dPoint screen,
-    const ON_3dPoint& point,
-    const ON_Line& ray,
-    std::optional<const CRhinoGetPoint&> getter,
-    NSEvent* event,
-    Clock::time_point now,
-    std::optional<ON_2dPoint> device,
-    std::optional<double> dpi) -> Pointer {
+auto Pointer::sampled(this Pointer pointer, NSEvent* event, std::optional<const CRhinoGetPoint&> getter) -> Pointer {
     double number = ON_UNSET_VALUE;
-    const bool typed = getter && getter->NumberPreview(&number) && ON_IsValid(number);
+    const bool preview = getter && getter->NumberPreview(&number) && ON_IsValid(number);
     const NSEventType type = event.type;
-    return {
-        .point = point,
-        .ray = ray,
-        .screen = screen,
-        .snap = getter.and_then([](const CRhinoGetPoint& held) static { return Snap_mark::of(held.SnapEvent()); }),
-        .typed = typed ? std::optional{number} : std::nullopt,
-        .pressure = type == NSEventTypeLeftMouseDragged || type == NSEventTypePressure ? std::optional{static_cast<double>(event.pressure)} : std::nullopt,
-        .device = typed ? std::nullopt : device,
-        .dpi = dpi,
-        .at = now,
-        .modifiers = event == nil ? modifiers() : modifiers_of(event.modifierFlags)
-    };
+    std::ranges::for_each(getter, [&](const CRhinoGetPoint& active) { pointer.snap = Snap_mark::of(active.SnapEvent()); });
+    pointer.typed = preview ? std::optional{number} : std::nullopt;
+    pointer.pressure = type == NSEventTypeLeftMouseDragged || type == NSEventTypePressure ? std::optional{static_cast<double>(event.pressure)} : std::nullopt;
+    std::ranges::for_each(pointer.typed, [&](double) { pointer.device.reset(); });
+    pointer.modifiers = modifiers_of(event == nil ? NSEvent.modifierFlags : event.modifierFlags);
+    return pointer;
 }
 
 // --- [PICKING]

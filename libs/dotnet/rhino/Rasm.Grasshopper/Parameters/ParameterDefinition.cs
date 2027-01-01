@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2;
@@ -46,19 +45,17 @@ public abstract record ValueDefinition<T>(Guid Id) : ObjectDefinition(Id) where 
 }
 
 public sealed record ParameterDefinition<T>(Guid Id) : ValueDefinition<T>(Id) where T : notnull {
-    private static readonly Func<Tree<T>, IO<Tree<T>>> s_identity = static tree => IO.pure(tree);
-
     public Access Access { get; init; } = Access.Item;
     public Option<Tree<T>> Initial { get; init; }
     public Option<Picking<T>> Picking { get; init; }
     public Seq<ParameterModifier<T>> Modifiers { get; init; }
     public Seq<ParameterSetting<T>> Settings { get; init; }
     public Option<Grip<T>> Grip { get; init; }
-    public Func<Tree<T>, IO<Tree<T>>> Collected { get; init; } = s_identity;
+    public Func<Tree<T>, IO<Tree<T>>> Collected { get => Collection.IfNone(static tree => IO.pure(tree)); init => Collection = Some(value); }
     public Option<Action<Tree<T>, DisplayBag, CancellationToken>> Display { get; init; }
     public Func<Bake, Option<Bake>> Bakes { get; init; } = static bake => Some(bake);
 
-    internal bool HandlesCollection => !ReferenceEquals(Collected, s_identity);
+    internal Option<Func<Tree<T>, IO<Tree<T>>>> Collection { get; private init; }
 
     internal override Fin<ObjectFactory> Host<TMarker>()
         => Conversions.Unique(Modifiers.Map(static modifier => modifier.Key) + Settings.Map(static setting => setting.Port.Key), static key => key).Map(_ => Factory<ParameterHost<TMarker, T>>());
@@ -91,7 +88,8 @@ public sealed record ParameterSetting<T, TValue>(Port<TValue> Value, IIcon Icon,
     public Action<IDocumentObject> At(TValue value) => owner => owner.Hold(Value.Saved, value);
 
     internal override Option<Func<T, Fin<T>>> Change(IDocumentObject owner)
-        => Value.Default.Bind(initial => Some(owner.Held(Value.Saved, initial)).Filter(held => !EqualityComparer<TValue>.Default.Equals(held, initial)))
+        => Value.Saved.Read(owner.CustomValues).ToOption().Bind(static opened => opened.Present)
+            .Filter(held => !Value.Default.Exists(initial => Conversions.Same(held, initial)))
             .Map(held => new Func<T, Fin<T>>(item => Apply(item, held)));
 }
 
@@ -104,6 +102,7 @@ public sealed record PinDefinition<T>(Guid Id, T Fallback) : ValueDefinition<T>(
 internal interface IDeclaredParameter : IDragAware {
     public bool CanDrag { get; }
     public bool HasActiveModifiers { get; }
+    public bool HandlesCollection { get; }
     public bool Shades { get; }
     public FrozenSet<string> ValueNames { get; }
 }

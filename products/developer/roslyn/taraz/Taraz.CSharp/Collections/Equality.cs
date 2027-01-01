@@ -220,7 +220,7 @@ public sealed class DroppedComparerRule() : CompilationStartAnalyzer(Descriptors
                 comparers.Omitted(operation) is { Type: INamedTypeSymbol { TypeArguments: [var key] } contract } comparer
                 && !HasComparerRule(key, operation) && HoldsComparer(operation.Type, contract) && Source(operation) is { } source
                 && ComparerContracts.Arguments(operation).Where(argument => ComparerContracts.SelectsKey(argument, comparer)).All(KeepsKey)
-                && host.Flow(source, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(source, origin => origin switch {
+                && host.Flow(analysis, source).ReachingDefinitions(source, origin => origin switch {
                         IInvocationOperation call when Receiver(call) is { } receiver && KeepsElements(call) => receiver,
                         IMemberReferenceOperation read => ComparedInitializer(read, analysis.CancellationToken),
                         _ => null,

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
 
 #include "bench/results.hxx"
@@ -21,6 +22,7 @@
 #include "rhino/session.h"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino_host/evaluated_list.hxx"
+#include "rhino_host/library_session.hxx"
 
 #include "scene.hxx"
 
@@ -38,11 +40,6 @@ constexpr double value_shift = 1.25;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Bounds_pair {
-    ON_BoundingBox updated;
-    ON_BoundingBox restored;
-};
-
 struct Values_case {
     test::Display_list fixture;
     std::vector<double> targets;
@@ -52,9 +49,9 @@ struct Values_case {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto bounds_of(rhino_session& session, rhino_handle list) -> ON_BoundingBox {
+auto bounds_of(const decltype(test::open_session())::value_type& session, rhino_handle list) -> ON_BoundingBox {
     rhino_bounding_box bounds{};
-    return rhino_display_list_bounds_read(&session, list, 0U, {}, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
+    return rhino_display_list_bounds_read(session.get(), list, 0U, {}, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -143,13 +140,10 @@ auto shared_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
         std::move(fixture), [&programs](std::span<const double> values) { return programs | std::views::transform([values](const Shared_program& program) { return program.coordinate(values); }); });
 }
 
-}
-
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto display_list_define(benchmark::State& state) -> void {
-    const auto count = static_cast<std::uint32_t>(state.range(0));
-    std::mt19937 engine{widget_seed ^ count};
+    auto [count, engine] = Workload{state};
     const auto tree = placement_tree(count, engine, true);
     auto fixture = display_list_of(count, list_components, engine, [&](std::uint32_t) {
         const double outer = std::uniform_real_distribution<>{2.5, 6.5}(engine);
@@ -164,7 +158,7 @@ auto shared_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
     auto moved = base;
     std::span{moved.pools}[rhino_display_pool_parts] = {.data = lifted.data(), .count = lifted.size()};
     const double expected_max_z = std::ranges::max(fixture.parts | std::views::transform([](const rhino_part& part) static { return part.origin.z.constant; }));
-    with_registered_list(state, fixture, [&](rhino_session& session, rhino_handle list) {
+    with_registered_list(state, fixture, [&](const auto& session, rhino_handle list) {
         const auto xs = tree.coordinates(fixture.values);
         const auto expected_max_x = std::ranges::max(std::views::zip_transform(
             [](const rhino_primitive& primitive, double x) static {
@@ -177,7 +171,7 @@ auto shared_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
             xs));
         const auto original = bounds_of(session, list);
         const auto defined = measure_batch(state, 2, [&] {
-            return rhino_display_list_define(&session, list, &base, nullptr) == rhino_status_done && rhino_display_list_define(&session, list, &moved, nullptr) == rhino_status_done;
+            return rhino_display_list_define(session.get(), list, &base, nullptr) == rhino_status_done && rhino_display_list_define(session.get(), list, &moved, nullptr) == rhino_status_done;
         });
         const auto current = bounds_of(session, list);
         const double tolerance = ON_SQRT_EPSILON * (original.Diagonal().Length() + lift + 1.0);
@@ -190,26 +184,37 @@ auto shared_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
     });
 }
 
-[[gnu::aligned(128)]] auto display_list_values_set(benchmark::State& state, bool shared) -> void {
-    const auto count = static_cast<std::uint32_t>(state.range(0));
-    std::mt19937 engine{widget_seed ^ count};
-    const Values_case scenario = shared ? shared_case_of(count, engine) : chained_case_of(count, engine);
-    with_registered_list(state, scenario.fixture, [&](rhino_session& session, rhino_handle list) {
+template <auto Scenario>
+[[gnu::aligned(128)]] auto display_list_values_set(benchmark::State& state) -> void {
+    auto [count, engine] = Workload{state};
+    const auto scenario = Scenario(count, engine);
+    with_registered_list(state, scenario.fixture, [&](const auto& session, rhino_handle list) {
         const auto warmed = bounds_of(session, list);
         verify(state, warmed.IsValid(), "could not evaluate initial display-list bounds");
         const auto frame = [&](std::span<const double> values) {
-            const bool changed = rhino_display_list_values_set(&session, list, 0U, values.data(), values.size(), {}) == rhino_status_done;
+            const bool changed = rhino_display_list_values_set(session.get(), list, 0U, values.data(), values.size(), {}) == rhino_status_done;
             return changed ? bounds_of(session, list) : ON_BoundingBox::EmptyBoundingBox;
         };
-        const Bounds_pair last = measure_batch(state, 2, [&] { return Bounds_pair{.updated = frame(scenario.targets), .restored = frame(scenario.fixture.values)}; });
+        const auto [updated, restored] = measure_batch(state, 2, [&] { return std::array{frame(scenario.targets), frame(scenario.fixture.values)}; });
         const double tolerance = ON_SQRT_EPSILON * (std::fabs(scenario.expected_updated.max) + std::fabs(scenario.expected_restored.min) + 1.0);
+        const auto matches = [tolerance](const ON_BoundingBox& bounds, std::ranges::minmax_result<double> expected) {
+            return bounds.IsValid() && std::fabs(bounds.m_min.x - expected.min) <= tolerance && std::fabs(bounds.m_max.x - expected.max) <= tolerance;
+        };
         verify(state,
-            last.updated.IsValid() && last.restored.IsValid() && std::fabs(last.updated.m_min.x - scenario.expected_updated.min) <= tolerance
-                && std::fabs(last.updated.m_max.x - scenario.expected_updated.max) <= tolerance && std::fabs(last.restored.m_min.x - scenario.expected_restored.min) <= tolerance
-                && std::fabs(last.restored.m_max.x - scenario.expected_restored.max) <= tolerance && std::fabs(last.updated.m_max.x - last.restored.m_max.x) > ON_ZERO_TOLERANCE,
+            matches(updated, scenario.expected_updated) && matches(restored, scenario.expected_restored) && std::fabs(updated.m_max.x - restored.m_max.x) > ON_ZERO_TOLERANCE,
             "evaluated display-list extents disagree with independent program results");
-        verify(state, scenario.expected_updated.max, last.updated.m_max.x, tolerance);
+        verify(state, scenario.expected_updated.max, updated.m_max.x, tolerance);
     });
+}
+
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+auto register_lists() -> void {
+    benchmark::RegisterBenchmark("widgets/display_list_define", display_list_define)->ArgName("parts")->Arg(1'024);
+    benchmark::RegisterBenchmark("widgets/display_list_values_set/chained", display_list_values_set<chained_case_of>)->ArgName("parts")->Arg(1'024);
+    benchmark::RegisterBenchmark("widgets/display_list_values_set/shared", display_list_values_set<shared_case_of>)->ArgName("parts")->Arg(1'024);
 }
 
 }

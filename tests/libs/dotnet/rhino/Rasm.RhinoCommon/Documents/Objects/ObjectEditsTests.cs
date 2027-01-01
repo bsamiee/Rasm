@@ -171,8 +171,7 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ASectionAcrossTwoSolidsReturnsTheirDistinctPerimetersInTargetOrderAndLeavesTheActiveDocumentInPlace() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (uint? before, double[] lengths, uint? after) = await RhinoHost.RunAsync((
+        (uint? before, double[] lengths, uint? after) = await RhinoHost.InDocumentAsync(fixtures, static doc =>
             from first in use(static () => Brep.CreateFromBox(new BoundingBox(0, 0, -1, 2, 3, 1)))
             from second in use(static () => Brep.CreateFromBox(new BoundingBox(5, 0, -1, 10, 7, 1)))
             let one = doc.Objects.AddBrep(first)
@@ -180,7 +179,7 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
             let prior = RhinoDoc.ActiveDoc?.RuntimeSerialNumber
             from cuts in ObjectEdits.Sections(doc, new ObjectTarget.Ids([two, one]), Plane.WorldXY, nameof(Plane.WorldXY))
             select (prior, cuts.Map(static cut => double.Round(Assert.IsType<Curve>(cut.Geometry, exactMatch: false).GetLength(), 3, MidpointRounding.ToEven)).ToArray(),
-                RhinoDoc.ActiveDoc?.RuntimeSerialNumber)).Bracket().OnMainThread);
+                RhinoDoc.ActiveDoc?.RuntimeSerialNumber));
 
         Assert.Equal(before, after);
         Assert.Equal([24d, 10d], lengths);

@@ -8,43 +8,26 @@ namespace Taraz.Tests.CSharp.Projections;
 public sealed class QuantityProjectionTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task AReadOfOnlyTheMagnitudeKeepsTheSelectedUnitAndConverter()
-        => VerifyCodeFixAsync(
-            """
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
         using UnitsNet;
         using UnitsNet.Units;
 
         internal static class Survey {
             internal static QuantityValue Width(Length length, LengthUnit unit) =>
-                {|TNET0209:length.ToUnit(unit).Value|};
+                {{edit("{|TNET0209:length.ToUnit(unit).Value|}", "length.As(unit)")}};
 
             internal static QuantityValue Distance(Length length, UnitSystem system) =>
-                {|TNET0209:length.ToUnit(system).Value|};
+                {{edit("{|TNET0209:length.ToUnit(system).Value|}", "length.As(system)")}};
 
             internal static QuantityValue TemperatureIn(UnitConverter converter, Temperature measure, TemperatureUnit unit) =>
-                {|TNET0209:converter.ConvertToUnit(measure, unit).Value|};
+                {{edit("{|TNET0209:converter.ConvertToUnit(measure, unit).Value|}", "converter.ConvertValue(measure, unit)")}};
 
             internal static QuantityValue Custom(UnitConverter converter, Angle angle, AngleUnit unit) =>
-                {|TNET0209:angle.ToUnit(unit, converter).Value|};
+                {{edit("{|TNET0209:angle.ToUnit(unit, converter).Value|}", "angle.As(unit, converter)")}};
         }
         """,
-            """
-        using UnitsNet;
-        using UnitsNet.Units;
-
-        internal static class Survey {
-            internal static QuantityValue Width(Length length, LengthUnit unit) =>
-                length.As(unit);
-
-            internal static QuantityValue Distance(Length length, UnitSystem system) =>
-                length.As(system);
-
-            internal static QuantityValue TemperatureIn(UnitConverter converter, Temperature measure, TemperatureUnit unit) =>
-                converter.ConvertValue(measure, unit);
-
-            internal static QuantityValue Custom(UnitConverter converter, Angle angle, AngleUnit unit) =>
-                angle.As(unit, converter);
-        }
-        """);
+        });
 
     [Fact]
     public Task KeepsQuantitiesAndUnprovenConstruction()

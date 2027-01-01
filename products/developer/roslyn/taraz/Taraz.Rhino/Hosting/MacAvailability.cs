@@ -25,8 +25,8 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
         const string Guard = "guard it with `!OperatingSystem.IsMacOS()`";
         ImmutableArray<ISymbol> headlessTests = host.Members("P:Rhino.RhinoApp.IsRunningHeadless");
         bool isLibrary = host.Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary;
-        bool isPlugIn = !plugInTypes.IsEmpty
-            && CallGraph.Types(host.Compilation.Assembly.GlobalNamespace).Any(type => BaseTypesAndSelf(type).Any(ancestor => IsOneOf(ancestor, plugInTypes)));
+        Lazy<bool> isPlugIn = new(() => CallGraph.Types(host.Compilation.Assembly.GlobalNamespace)
+            .Any(type => type.TypeKind is TypeKind.Class && BaseTypesAndSelf(type).Any(ancestor => IsOneOf(ancestor, plugInTypes))));
         ImmutableDictionary<ISymbol, (string Fact, string Remedy)> limits = new[] {
             (Members: host.Members("O:Rhino.DocObjects.Tables.NamedViewTable.RestoreWithAspectRatio"),
                 Fact: "asserts and aborts Rhino when a docked target's aspect differs from its named view's", Remedy: Guard),
@@ -34,7 +34,7 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
             (Members: host.Members("P:Rhino.Display.RhinoView.Size"), Fact: "resizes nothing", Remedy: Guard),
             (Members: isLibrary ? sdk.ActiveDocument : [], Fact: "sets a target only a headless Rhino reads",
                 Remedy: "pass the document itself or guard it with `RhinoApp.IsRunningHeadless`"),
-            (Members: isPlugIn ? commandLines : [], Fact: "returns only Rhino's .NET startup assembly",
+            (Members: plugInTypes.IsEmpty ? [] : commandLines, Fact: "returns only Rhino's .NET startup assembly",
                 Remedy: host.Type("T:Foundation.NSProcessInfo") is null ? "read an environment variable or a plug-in setting" : "read `NSProcessInfo.ProcessInfo.Arguments`"),
             (Members: documentOpens, Fact: "can return null before the document window opens", Remedy: "wait for document readiness before treating null as a failure"),
         }.SelectMany(static row => row.Members.Select(member => (Member: OriginalDeclaration(member), row.Fact, row.Remedy)))
@@ -71,16 +71,11 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
                 _ => default,
             };
 
-        static ImmutableArray<(bool IsMac, bool IsEveryMac)> Platforms(ISymbol member, INamedTypeSymbol? attribute)
-            => [
-                .. from data in member.GetAttributes()
-                   where IsSame(data.AttributeClass, attribute)
-                   select Platform(data.ConstructorArguments is [{ Value: string platform }] ? platform : ""),
-            ];
-
         static bool IsMacExcluded(ISymbol member, INamedTypeSymbol? supported, INamedTypeSymbol? unsupported)
-            => Platforms(member, unsupported).Any(static platform => platform.IsEveryMac)
-            || (Platforms(member, supported) is { IsEmpty: false } platforms && platforms.All(static platform => !platform.IsMac));
+            => member.GetAttributes() is { IsEmpty: false } attributes
+            && (attributes.Any(data => IsSame(data.AttributeClass, unsupported) && data.ConstructorArguments is [{ Value: string name }] && Platform(name).IsEveryMac)
+                || (supported is not null && attributes.Where(data => IsSame(data.AttributeClass, supported)).DefaultIfEmpty()
+                    .All(static data => data is { ConstructorArguments: [{ Value: string { Length: > 0 } name }] } && !Platform(name).IsMac)));
 
         bool ExcludesMac(IOperation condition, bool outcome)
             => SkipConversions(condition) switch {
@@ -90,7 +85,7 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
                     && Argument(call, 0)?.ConstantValue.Value is string name
                     => outcome ? !Platform(name).IsMac : Platform(name).IsEveryMac && IsOneOf(call.TargetMethod, nameTests),
                 var test when TargetSymbol(test) is { } member => IsOneOf(member, outcome ? otherTests : sdk.MacTests)
-                    || (outcome ? IsMacExcluded(member, supportedGuard, unsupportedGuard) : Platforms(member, supportedGuard).Any(static platform => platform.IsEveryMac)),
+                    || (outcome ? IsMacExcluded(member, supportedGuard, unsupportedGuard) : IsMacExcluded(member, supported: null, supportedGuard)),
                 _ => false,
             };
 
@@ -125,11 +120,7 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
         bool FailsOnNull(IOperation read)
             => (ExplicitParent(read) is IArgumentOperation argument ? argument.Parent : ExplicitParent(read)) switch {
                 ICoalesceOperation { Value: var document, WhenNull: var fallback } => SkipConversions(document) == read && Throws(fallback),
-                IIsPatternOperation { Parent: IConditionalOperation choice, Pattern: var pattern } test when choice.Condition == test
-                    && RhinoCommonSymbols.NullPatternPolarity(pattern) is { } nullIsTrue => ThrowsWhenNull(choice, nullIsTrue),
-                { Parent: IConditionalOperation choice } test when choice.Condition == test
-                    && DataFlow.Compared(test, sdk.Equalities) is (var left, var right, var equal) && IsNullConstant(left) != IsNullConstant(right)
-                    => ThrowsWhenNull(choice, equal),
+                { Parent: IConditionalOperation choice } test when choice.Condition == test && sdk.NullTest(test) is (_, var whenNull) => ThrowsWhenNull(choice, whenNull),
                 _ => false,
             };
 
@@ -146,12 +137,13 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
         return [
             new AnalyzerAction.MemberReference([.. limits.Keys], (operation, analysis)
                 => TargetSymbol(operation) is { } member && limits.TryGetValue(OriginalDeclaration(member), out (string Fact, string Remedy) limit)
-                    && !ContainingSymbols(analysis.ContainingSymbol).Any(container => IsMacExcluded(container, supportedPlatform, unsupportedPlatform))
                     && (operation switch {
                         IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } => write.Target == operation ? write : null,
                         IPropertyReferenceOperation => null,
                         _ => operation,
-                    }) is { } site && IsBroken(member, site, host.Flow(site, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                    }) is { } site && !ContainingSymbols(analysis.ContainingSymbol).Any(container => IsMacExcluded(container, supportedPlatform, unsupportedPlatform))
+                    && (!IsOneOf(member, commandLines) || isPlugIn.Value)
+                    && IsBroken(member, site, host.Flow(analysis, site))
                     ? [Diagnostic.Create(Descriptors.MacGuard, site.Syntax.GetLocation(), site.Syntax, limit.Fact, limit.Remedy)]
                     : []),
         ];

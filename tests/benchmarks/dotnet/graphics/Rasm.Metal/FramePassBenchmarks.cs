@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarking;
@@ -11,8 +12,8 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
-using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
+using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks;
 
@@ -20,20 +21,9 @@ namespace Rasm.Metal.Benchmarks;
 
 public abstract class RendererBenchmarks : MetalBenchmarks<MetalRenderer> {
     protected sealed override IO<MetalRenderer> Open => MetalRenderer.Default;
-
-    private protected static T[] ReadPixels<T>(IMTLTexture texture, int lanes = 1) where T : unmanaged {
-        nuint row = texture.Width * (nuint)lanes;
-        T[] pixels = GC.AllocateUninitializedArray<T>(checked((int)(row * texture.Height)));
-        unsafe {
-            fixed (T* start = pixels)
-                texture.GetBytes((nint)start, row * (nuint)sizeof(T), MTLRegion.Create2D(0, 0, (int)texture.Width, (int)texture.Height), 0);
-        }
-
-        return pixels;
-    }
 }
 
-[BenchmarkCategory("Metal", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Metal", BenchHost.ProcessCounters)]
 public abstract class FramePassBenchmarks : RendererBenchmarks {
     private protected sealed record Pass(Picture Root, int ExpectedStages, Option<Picture> Equivalent = default) {
         internal PixelExtent Output { get; init; } = Extent;
@@ -62,7 +52,14 @@ public abstract class FramePassBenchmarks : RendererBenchmarks {
             root.Read(new Measurement.Percentiles(Fraction.Create(0.01f), Fraction.Create(0.99f)) { Working = Gamut.Acescg }),
             root.Read(new Measurement.Clipping(new LevelRange(0.01f, 0.99f))),
             root.Read(new Measurement.Histogram(HistogramScale.Highlights(binsPerStop: 16, topStop: 8).ThrowIfFail()) { Working = Gamut.Acescg }))
-        .Apply(static (_, _, _, _) => unit).As();
+        .Apply(static (mean, ranks, clipping, histogram) => {
+            int pixels = Extent.FrameLength.ThrowIfFail();
+            DigestValidator.RequireEqual(nameof(mean), pixels, mean.W);
+            DigestValidator.RequireEqual(nameof(clipping), pixels, clipping.Count);
+            DigestValidator.Require(nameof(ranks), ranks is [var low, var high] && low < high);
+            DigestValidator.RequireEqual(nameof(histogram), HistogramScale.Planes, histogram.Count);
+            return histogram.Iter(plane => DigestValidator.RequireEqual(nameof(histogram), pixels, MemoryMarshal.ToEnumerable(plane).Sum(static count => count)));
+        }).As();
 
     private protected abstract Pass PassAt(int slot);
 
@@ -79,17 +76,17 @@ public abstract class FramePassBenchmarks : RendererBenchmarks {
             current.Kill();
         }, state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan)).Run(scope);
         TextureLease Upload(PixelFrame frame) => use(IO.lift(() => renderer.Textures.Leased(frame))).Run(scope);
-        TextureLease AllocateTarget(Pass pass)
-            => use(IO.lift(() => renderer.Textures.Leased(pass.Output, 4, TargetKind.Written, MTLStorageMode.Shared))).Run(scope);
+        IO<TextureLease> Target(Pass pass) => IO.lift(() => renderer.Textures.Leased(pass.Output, PixelSamples.Channels, storage: MTLStorageMode.Shared));
 
         Frame Prepared(int seed, FrameTextures? first = null) {
             Pass pass = PassAt(seed);
+            TextureLease target = use(Target(pass)).Run(scope);
             if (pass.ReusesSource && first is not null)
-                return new(pass, first with { Write = AllocateTarget(pass) });
+                return new(pass, first with { Write = target });
 
             FramePixels source = Source(seed);
             PixelFrame frame = source.Frame.IfNone(static () => throw new InvalidOperationException(nameof(FramePixels.Frame)));
-            return new(pass, new FrameTextures(Upload(frame), AllocateTarget(pass),
+            return new(pass, new FrameTextures(Upload(frame), target,
                 source.Guides.AsIterable().ToFrozenDictionary(static guide => guide.Key, guide => (FrameTexture)Upload(guide.Value))));
         }
 
@@ -112,19 +109,20 @@ public abstract class FramePassBenchmarks : RendererBenchmarks {
 
         _frames = [.. _frames.Select(frame => {
             (Pass pass, FrameTextures textures) = frame;
+            Volatile.Write(ref observedStages, 0);
             using Submission submission = renderer.Submit(pass.Root, textures, pass.Readings.Reads).Run();
             _ = Finished(submission);
             MetalGpuDiagnoser.ExpectCommandBuffers();
             DigestValidator.RequireEqual(nameof(pass.ExpectedStages), pass.ExpectedStages, Volatile.Read(ref observedStages));
-            DigestValidator.Require(nameof(pass.Readings), submission.Measured(pass.Readings).RunSafe().IsSucc);
-            Vector4[] pixels = ReadPixels<Vector4>(textures.Write.Texture);
-            RequireResult(ReadPixels<Vector4>(textures.Read.Texture), pixels);
+            _ = submission.Measured(pass.Readings).Run();
+            Vector4[] pixels = TextureSamples.Read(textures.Write.Texture);
+            RequireResult(TextureSamples.Read(textures.Read.Texture), pixels);
             _ = pass.Equivalent.Iter(reference => {
-                FrameTextures twin = textures with { Write = AllocateTarget(pass) };
-                using Submission check = renderer.Submit(reference, twin).Run();
+                using TextureLease target = Target(pass).Run();
+                using Submission check = renderer.Submit(reference, textures with { Write = target }).Run();
                 _ = Finished(check);
                 MetalGpuDiagnoser.ExpectCommandBuffers();
-                Vector4[] expected = ReadPixels<Vector4>(twin.Write.Texture);
+                Vector4[] expected = TextureSamples.Read(target.Texture);
                 DigestValidator.Require(nameof(pass.Equivalent), pixels.AsSpan().SequenceEqual(expected));
             });
             return frame with { Digest = Plates.Digest(nameof(SubmitNextFrame), pixels), Reference = pass.Approximate ? Some(pixels) : None };
@@ -164,10 +162,10 @@ public abstract class FramePassBenchmarks : RendererBenchmarks {
     protected override void Verify() {
         _ = Retire(submitted: null);
         _ = toSeq(_frames).Iter(frame => {
-            Vector4[] pixels = ReadPixels<Vector4>(frame.Textures.Write.Texture);
+            Vector4[] pixels = TextureSamples.Read(frame.Textures.Write.Texture);
             ulong actual = Plates.Digest(nameof(SubmitNextFrame), pixels);
             DigestValidator.Require(nameof(SubmitNextFrame), frame.Reference.Match(
-                Some: before => before.Zip(pixels, static (prior, current) => {
+                Some: before => before.Length == pixels.Length && before.Zip(pixels, static (prior, current) => {
                     Vector3 error = Vector3.Abs(prior.AsVector3() - current.AsVector3()) / Vector3.Max(Vector3.One, Vector3.Abs(prior.AsVector3()));
                     return prior.W == current.W && float.Max(error.X, float.Max(error.Y, error.Z)) <= 1e-5f;
                 }).All(static close => close),

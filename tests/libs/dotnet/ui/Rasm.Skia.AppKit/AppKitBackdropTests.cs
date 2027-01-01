@@ -16,10 +16,7 @@ namespace Rasm.Skia.AppKit.Tests;
 public sealed class AppKitBackdropTests {
     [Fact]
     public Task ReplacingGlassWithSolidKeepsThePaneAndRemovesTheNativeGlassBeneathIt()
-        => TestHost.RunAsync(static () => {
-            using TestHost.Window window = new(new CGRect(0, 0, 320, 240));
-            using AppKitPaneHost host = new(TimeProvider.System);
-            host.Cover([window.Covered(2u)]).Run();
+        => TestHost.CoverAsync(new CGRect(0, 0, 320, 240), 2u, static (window, host) => {
             SKRect frame = SKRect.Create(20f, 24f, 100f, 60f);
             BackdropShape shape = new(new Backdrop.Glass(GlassStyle.Clear), SKRect.Create(frame.Size),
                 Corners.Round(13f).ThrowIfFail(), CornerCurve.Continuous, host.Appearance.Run().ColorScheme.Ground) { Opacity = 0.25f };
@@ -36,7 +33,7 @@ public sealed class AppKitBackdropTests {
             Assert.Equal(8d, (double)glass.CornerRadius);
             host.Present(pane with { Backdrops = [shape with { Backdrop = new Backdrop.Solid() }] });
 
-            Assert.Same(content, Assert.Single(window.Panes));
+            Assert.Same(content, window.Pane);
         });
 
     [Theory]

@@ -62,10 +62,12 @@ public sealed record ShadeState(bool Selected = false, bool Hidden = false, bool
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class CanvasAppearance {
-    private sealed record Watched(HostEvent<Unit> Changed, Atom<uint> Nudges);
+    private sealed record Watched(HostEvent<Unit> Changed, HostEvent<Unit> Left, Atom<uint> Nudges);
 
     private static readonly ConditionalWeakTable<Canvas, Watched> s_watched = [];
     private static readonly ConditionalWeakTable<CanvasSkin, ToneField.Uniform> s_paper = [];
+    private static readonly IO<FontCatalog> s_catalog = Scopes.Acquired(IO.lift(Typography)).OnMainThread;
+    private static readonly IO<FontCatalog> s_shared = Scopes.PerSession(s_catalog);
 
     private static readonly Lazy<Seq<SKTypeface>> s_fonts = new(static () => {
         _ = StandardFonts.Mono();
@@ -81,21 +83,28 @@ public static class CanvasAppearance {
 
     public static FontCatalog Typography() => new(s_fonts.Value);
 
+    internal static IO<FontCatalog> Fonts => Session.Owner.Bind(static owner => owner.IsSome ? s_shared : s_catalog);
+
     public static HostAppearance Of(HostAppearance platform, Skin skin, Shade shade)
         => Build(platform, skin, shade, skin.Shades[ShadeKind.NormalSelected].Apex);
 
-    public static HostAppearance Of(HostAppearance platform, Skin skin) => Of(platform, skin, ShadeState.Normal);
+    public static HostAppearance Of(HostAppearance platform, Skin skin, ShadeState? state = null) {
+        ShadeState shown = state ?? ShadeState.Normal;
+        return Build(platform, skin, shown.Resolve(skin), skin.Shades[shown.SelectedKind].Apex);
+    }
 
-    public static HostAppearance Of(HostAppearance platform, Skin skin, ShadeState state)
-        => Build(platform, skin, state.Resolve(skin), skin.Shades[state.SelectedKind].Apex);
+    public static HostEvent<Unit> Watch(Canvas canvas) => Events(canvas).Changed;
 
-    public static HostEvent<Unit> Watch(Canvas canvas)
+    private static Watched Events(Canvas canvas)
         => s_watched.GetValue(canvas, static shown => {
             Atom<uint> nudges = Atom(0u);
-            return new Watched((GrasshopperTheme.AppearanceChanged + HostEvent.Of(nudges).Signal()
+            HostEvent<Unit> platform = new(nameof(EtoAppearance), deliver => Scopes.Acquired(EtoAppearance.Watch(shown, IO.lift(() => deliver(unit))).OnMainThread,
+                static held => IO.lift(held.Dispose).OnMainThread).Map(unit));
+            HostEvent<Unit> left = HostEvent.Of<MouseEventArgs>(handler => shown.MouseLeave += handler, handler => shown.MouseLeave -= handler).Signal().Shared();
+            return new Watched((platform + GrasshopperTheme.AppearanceChanged + HostEvent.Of(nudges).Signal()
                 + HostEvent.Of<CanvasPaintEventArgs>(handler => shown.AfterPaintBackground += handler, handler => shown.AfterPaintBackground -= handler)
-                    .Distinct(static _ => unit, paint => Look(shown, paint.Skin)).Signal()).Signal(perTurn: true).Shared(), nudges);
-        }).Changed;
+                    .Distinct(static _ => unit, paint => Look(shown, paint.Skin)).Signal()).Signal(perTurn: true).Shared(), left, nudges);
+        });
 
     public static HostEvent<ShadeState> Watch(Canvas canvas, IDocumentObject owner) {
         IDocumentObject founding = owner.FoundingObject;
@@ -115,17 +124,14 @@ public static class CanvasAppearance {
                     static react => _ => react(unit)).Choose(_ => SetHover(hovered, next: true))
                 + HostEvent.Of<Action, Unit>(handler => responder.MouseLeaveHook += handler, handler => responder.MouseLeaveHook -= handler,
                     static react => () => react(unit)).Choose(_ => SetHover(hovered, next: false))));
-            HostEvent<Unit> canvasLeave = HostEvent.Of<MouseEventArgs>(handler => canvas.MouseLeave += handler, handler => canvas.MouseLeave -= handler)
-                .Choose(_ => SetHover(hovered, next: false));
-            return (Watch(canvas) + objectEvents + interactionEvents + canvasLeave)
-                .Signal(perTurn: true)
-                .Choose(_ => Some(ShadeState.Of(owner, canvas, hovered.Value.Value)))
-                .Distinct(static _ => unit, state => (state, Look(canvas, canvas.Skin)))
-                .Subscribe(deliver);
+            Watched events = Events(canvas);
+            HostEvent<Unit> changes = objectEvents + interactionEvents + events.Left.Choose(_ => SetHover(hovered, next: false));
+            Option<ShadeState> Appearance(Unit _) => Some(ShadeState.Of(owner, canvas, hovered.Value.Value));
+            return (changes.Signal(perTurn: true).Choose(Appearance).Distinct(static _ => unit, static state => state) + events.Changed.Choose(Appearance)).Subscribe(deliver);
         }));
     }
 
-    public static Option<ToneField> Beneath(Skin skin) => Some<ToneField>(s_paper.GetValue(skin.Canvas, CanvasTones));
+    public static ToneField Beneath(Skin skin) => s_paper.GetValue(skin.Canvas, CanvasTones);
 
     internal static void Notify(Canvas canvas)
         => ignore(s_watched.TryGetValue(canvas, out Watched? watched) ? watched.Nudges.Swap(static count => unchecked(count + 1)) : 0u);
@@ -137,12 +143,10 @@ public static class CanvasAppearance {
 
     private static HostAppearance Build(HostAppearance platform, Skin skin, Shade shade, Color accent) {
         Font word = skin.Shape.FontWord;
-        Option<Color> overlay = shade.Overlay switch {
-            { IsAssigned: false } => None,
-            { Hatch: <= 0f } fill => Some(fill.Colour0.WithA(fill.Colour0.A * fill.Alpha)),
-            { Hatch: >= 1f } fill => Some(fill.Colour1.WithA(fill.Colour1.A * fill.Alpha)),
-            var fill => Some(fill.Colour0.WithA(fill.Colour0.A * fill.Alpha).MoveTo(fill.Colour1.WithA(fill.Colour1.A * fill.Alpha), fill.Hatch)),
-        };
+        FillDescription fill = shade.Overlay;
+        Option<Color> overlay = fill.IsAssigned
+            ? Some(fill.Colour0.WithA(fill.Colour0.A * fill.Alpha).MoveTo(fill.Colour1.WithA(fill.Colour1.A * fill.Alpha), fill.Hatch))
+            : None;
         Color baseSurface = skin.Canvas.Foreground.Composite(shade.Apex);
         Color surface = overlay.Fold(baseSurface, static (below, top) => below.Composite(top));
         Color ink = overlay.Fold(baseSurface.Composite(shade.Text), static (below, top) => below.Composite(top));

@@ -27,6 +27,7 @@ using Rasm.Skia.AppKit;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using Rhino.Display;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -52,18 +53,21 @@ internal static class RenderPicture {
     // --- [IMAGES]
 
     public static Func<Size, IO<CameraFrame>> Shown(Workspace workspace, GradedFrame frame, PictureKind kind)
-        => size => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                   from drawn in Render(workspace, frame, kind, extent)
-                   from followed in (kind switch {
-                       PictureKind.Graded graded => Some(graded.Stack),
-                       PictureKind.Stops stops => Some(stops.Stack),
-                       PictureKind.Keyed keyed => Some(keyed.Stack),
-                       PictureKind.Isolated or PictureKind.Film or PictureKind.Channel => None,
-                   }).Filter(_ => workspace.Picture.Frame.Exists(held => ReferenceEquals(held, frame))).Traverse(stack => PictureReading.Drew(workspace.Document, stack)).As()
-                   select Framed(drawn.Picture, drawn.Tones);
+        => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Render(workspace, frame, kind, extent))
+            .Transferring(drawn => (kind switch {
+                PictureKind.Graded graded => Some(graded.Stack),
+                PictureKind.Stops stops => Some(stops.Stack),
+                PictureKind.Keyed keyed => Some(keyed.Stack),
+                PictureKind.Isolated or PictureKind.Film or PictureKind.Channel => None,
+            }).Filter(_ => workspace.Picture.Frame.Exists(held => ReferenceEquals(held, frame)))
+                .Traverse(stack => PictureCache.Of(workspace.Document).Drew(stack)).As().Map(_ => Framed(drawn.Picture, drawn.Tones)),
+                static drawn => IO.lift(drawn.Picture.Dispose));
 
     private static CameraFrame Framed(TextureLease texture, Option<ToneField.Grid> tones = default)
         => new(texture.Detached(), texture) { Tones = tones, ColorSpace = Some(s_srgb) };
+
+    private static IO<CameraFrame> Framed(IO<TextureLease> texture)
+        => texture.Transferring(static lease => IO.lift(() => Framed(lease)), static lease => IO.lift(lease.Dispose));
 
     private static IO<(TextureLease Picture, Option<ToneField.Grid> Tones)> Render(Workspace workspace, GradedFrame frame, PictureKind kind, PixelExtent extent, Option<Rectangle> crop = default) {
         return kind switch {
@@ -85,9 +89,8 @@ internal static class RenderPicture {
     internal static Func<Size, IO<CameraFrame>> Compared(Workspace workspace, GradedFrame frame, CompareSide side)
         => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(bound => side is CompareSide.Model model
             ? Captured(workspace, model.Viewport, frame.Camera, model.Mode, frame.Extent.Fitted(bound))
-            : from under in IO.lift(Under(workspace, frame, side).ToFin(Fault.Of(FinishingReason.Missing, side)))
-              from texture in frame.Run(under, bound, output: Some(ColorEncoding.Srgb))
-              select Framed(texture));
+            : IO.lift(Under(workspace, frame, side).ToFin(Fault.Of(FinishingReason.Missing, side)))
+                .Bind(under => Framed(frame.Run(under, bound, output: Some(ColorEncoding.Srgb)))));
 
     private static Option<FramePicture> Under(Workspace workspace, GradedFrame frame, CompareSide side)
         => side switch {
@@ -105,8 +108,8 @@ internal static class RenderPicture {
         => from bound in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            let extent = frame.Extent.Fitted(bound)
            let key = new PictureKey(workspace.Picture.SourceId, workspace.Picture.Revision, new PictureKind.Graded(stack), UnitRect.Unit, extent) { Comparison = Some(page) }
-           from texture in PictureCache.Of(workspace.Document).GetOrRender(key, () => frame.Run(stack.Supplied(frame.Source.Roles), extent, output: Some(ColorEncoding.Srgb)))
-           select Framed(texture);
+           from picture in Framed(PictureCache.Of(workspace.Document).GetOrRender(key, () => frame.Run(stack.Supplied(frame.Source.Roles), extent, output: Some(ColorEncoding.Srgb))))
+           select picture;
 
     internal static IO<CameraFrame> Styled(Workspace workspace, CameraView camera, ViewportComparison comparison, ViewportStyleChoice choice, Size size)
         => IO.lift((PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height), PixelExtent.Validated(size.Width, size.Height))
@@ -117,8 +120,8 @@ internal static class RenderPicture {
     private static IO<CameraFrame> Captured(Workspace workspace, ViewportTarget target, CameraView camera, Guid mode, PixelExtent extent,
         Option<(DisplayModeDefinition Definition, Option<Guid> Owner)> style = default, Option<ComparisonPage> page = default, Option<StyleRevision> appearance = default) {
         ViewportCapture capture = new(target) { Cameras = [camera with { Pixels = new Size(extent.Width, extent.Height) }], Mode = mode, IncludesPlugInDrawing = false };
-        return Captured(workspace, capture, textures => (capture with { Style = style }).Whole(workspace.Document,
-            tile => tile.Picture((view, _) => view.Upload(textures))), page, appearance).Map(static texture => Framed(texture));
+        return Framed(Captured(workspace, capture, textures => (capture with { Style = style }).Whole(workspace.Document,
+            tile => tile.Picture((view, _) => view.Upload(textures))), page, appearance));
     }
 
     private static IO<TextureLease> Captured(Workspace workspace, ViewportCapture capture, Func<TexturePool, IO<Fin<TextureLease>>> drawn,
@@ -203,7 +206,8 @@ internal static class RenderPicture {
         static int Start(int at, int length) => int.Clamp(at / (PieceSide / 2) * (PieceSide / 2), 0, int.Max(0, length - PieceSide));
     }
 
-    internal static IO<ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
+    internal static IO<ImageSource> Backed(IO<TextureLease> texture)
+        => texture.Transferring(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)), static lease => IO.lift(lease.Dispose));
 
     // --- [PASSES]
 

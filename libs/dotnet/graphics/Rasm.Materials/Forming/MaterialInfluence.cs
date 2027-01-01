@@ -31,9 +31,10 @@ public sealed record MaterialInfluence(SurfaceTexture Steps, MapPlacement Placem
 
     public ReadOnlyMemory2D<float> Values() {
         Span2D<Half> steps = Steps.Texels<Half>();
-        float[] values = GC.AllocateUninitializedArray<float>(steps.Width * steps.Height);
+        float[] values = GC.AllocateUninitializedArray<float>(int.CreateChecked(steps.Length));
         for (int row = 0; row < steps.Height; row++)
             TensorPrimitives.ConvertToSingle(steps.GetRowSpan(row), values.AsSpan(row * steps.Width, steps.Width));
+        GC.KeepAlive(Steps);
         return new(values, steps.Height, steps.Width);
     }
 

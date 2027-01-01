@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Tests.Render.PostEffects;
 public sealed class EffectListTests(Fixtures fixtures) {
     [Fact]
     public async Task AnEffectInASavedFrameRejectsEditsBeforeTryingToOpenTheFile() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("missing.rimage")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("missing.rimage");
         Guid id = Guid.NewGuid();
         using FrameFile file = new(path, new System.Drawing.Size(1, 1), [new EffectEntry(id, nameof(EffectEntry), PostEffectType.ToneMapping, On: true, Shown: true, Selected: false)]);
         EffectListSource source = file;
@@ -27,7 +27,7 @@ public sealed class EffectListTests(Fixtures fixtures) {
     [Fact]
     public async Task RestoringACopiedStackRestoresTheHostSwitchesAndEffectOrder() {
         RhinoDoc doc = await DocumentWithEffectsAsync();
-        (Seq<EffectEntry> before, (EffectEntry First, EffectEntry Second) neighbors, Seq<EffectEntry> after) = await RhinoHost.RunAsync((
+        (Seq<EffectEntry> before, (EffectEntry First, EffectEntry Second) neighbors, Seq<EffectEntry> after) = await RhinoHost.RunOnMainThreadAsync(
             from held in EffectList.Read(doc)
             let pair = held.Zip(held.Tail).First(static pair => pair.First.Stage == pair.Second.Stage && pair.First.Stage is not PostEffectType.ToneMapping)
             from settings in use(() => doc.RenderSettings)
@@ -40,7 +40,7 @@ public sealed class EffectListTests(Fixtures fixtures) {
             })
             from edited in EffectList.Edit(doc, new ListEdit.CopiedFrom(other))
             from copied in EffectList.Read(doc)
-            select (held, pair, copied)).Bracket().OnMainThread);
+            select (held, pair, copied));
 
         Assert.Equal(before.Map(row => row == neighbors.First ? neighbors.Second : row == neighbors.Second ? neighbors.First with { On = !neighbors.First.On, Shown = !neighbors.First.Shown } : row), after);
     }
@@ -56,13 +56,11 @@ public sealed class EffectListTests(Fixtures fixtures) {
         Assert.Equal(held, await RhinoHost.RunAsync(EffectList.Read(doc)));
     }
 
-    private async Task<RhinoDoc> DocumentWithEffectsAsync() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        return await RhinoHost.RunAsync(IO.lift(() => {
+    private Task<RhinoDoc> DocumentWithEffectsAsync()
+        => RhinoHost.InDocumentAsync(fixtures, static doc => IO.lift(() => {
             using File3dm model = Assert.IsType<File3dm>(File3dm.Read(Path.Join(AppContext.BaseDirectory, "Render", "PostEffects", "Effects.3dm")));
             using RenderSettings settings = model.Settings.RenderSettings;
             doc.RenderSettings = settings;
             return doc;
-        }).OnMainThread);
-    }
+        }));
 }

@@ -19,9 +19,9 @@ public enum DepthRegion {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Viewport", "Interface", "macOS")]
+[BenchmarkCategory("Viewport", nameof(RhinoMode.Interface), "macOS")]
 [SupportedOSPlatform("macos")]
-public class DepthReadingBenchmarks {
+public class DepthReadingBenchmarks : OperationBenchmark<ReadOnlyMemory2D<double>> {
     private sealed record ExpectedDepth(Option<Rectangle> Crop, Rectangle Area, int HitX, int HitY, double Depth, ulong Digest) {
         public Unit Check(ReadOnlyMemory2D<double> image, Rectangle area) {
             DigestValidator.RequireEqual(nameof(DepthReading.Area), Area, area);
@@ -32,27 +32,19 @@ public class DepthReadingBenchmarks {
         }
     }
 
-    private RhinoBenchHost.Scope? _scope;
-    private IO<ReadOnlyMemory2D<double>>? _read;
-    private IO<Unit>? _verify;
-
     [ParamsAllValues]
     public DepthRegion Region { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare()
-        => ((_read, _verify), _scope) = RhinoBenchHost.OpenSession(
+        => PrepareWork(
             DisplayBenchHarness.InDocument(document => IO.lift(environment =>
                     new SceneSpec(CurveCount: 512, MeshResolution: 96).Populate(document, environment.Token))
                 .Bind(scene => DisplayBenchHarness.InViewport(document, nameof(DepthReadingBenchmarks), new Size(1_920, 1_080), view => Prepared(document, view),
-                    DisplayModeDescription.ShadedId, Some(scene.Bounds)))),
-            cancellationToken: Cancellation);
+                    DisplayModeDescription.ShadedId, Some(scene.Bounds)))));
 
     [Benchmark]
-    public ReadOnlyMemory2D<double> Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
+    public ReadOnlyMemory2D<double> Read() => Measure();
 
     private IO<(IO<ReadOnlyMemory2D<double>> Read, IO<Unit> Verify)> Prepared(RhinoDoc document, RhinoView view)
         => from warmed in DisplayBenchHarness.WarmUp(view)
@@ -97,7 +89,4 @@ public class DepthReadingBenchmarks {
         => image.TryGetMemory(out ReadOnlyMemory<double> samples)
             ? samples
             : throw new InvalidDataException("The depth image is not contiguous.");
-
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

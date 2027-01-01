@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Execution;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Grasshopper.Solutions;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class UiThreadReadTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UiThreadReadTests : RhinoRuleTest<CallReachabilityRule> {
     private const string Components = """
         using System.Threading.Tasks;
         using Eto.Forms;
@@ -121,8 +119,8 @@ public sealed class UiThreadReadTests : CodeFixVerifier<CallReachabilityRule, Rh
 
     [Fact]
     public Task DispatchProtectsOnlyTheDeferredCallbackUntilItsNextWorkerHandoff()
-        => new CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix> {
-            TestState = { AdditionalFiles = { ("/MemberRoles.Fixture.txt", "O:Dispatch.OnMainThread;UiDispatch") } },
+        => VerifyAsync(new() {
+            MemberRoles = "O:Dispatch.OnMainThread;UiDispatch",
             TestCode = "using LanguageExt;\n" + Components + """
                 internal static class Dispatch {
                     extension<T>(IO<T> work) {
@@ -148,7 +146,7 @@ public sealed class UiThreadReadTests : CodeFixVerifier<CallReachabilityRule, Rh
                     }
                 }
                 """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
 
     [Fact]
     public Task AnimationProgressMustDispatchAControlUpdate()

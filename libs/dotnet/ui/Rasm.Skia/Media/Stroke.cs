@@ -2,6 +2,7 @@ using Rasm.Drafting.Linework;
 using Rasm.Editing.Values;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Media;
@@ -184,7 +185,8 @@ public closed record PathEffect {
         SKPathEffect? Dashed(Dash dash, double unit)
             => SKPathEffect.CreateDash([.. dash.Rhythm.Map(beat => (float)(beat * unit))], (float)(PhaseAt(dash.Phase, dash.Drift, clock, dash.Period) * unit));
 
-        SKPathEffect? Stamped(Stamp stamp, double advance) => SKPathEffect.Create1DPath(stamp.Mark.Path, (float)advance, (float)PhaseAt(stamp.Phase, stamp.Drift, clock, advance), stamp.Style);
+        SKPathEffect? Stamped(Stamp stamp, double advance) => stamp.Mark.Geometry.Drawn().Using(path =>
+            SKPathEffect.Create1DPath(path, (float)advance, (float)PhaseAt(stamp.Phase, stamp.Drift, clock, advance), stamp.Style));
     }
 
     private static bool Moves(float drift) => drift is not 0f && float.IsFinite(drift);

@@ -19,8 +19,8 @@ public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
         ValueSemantics values = host.Table(static start => new ValueSemantics(start));
         Disposal disposal = host.Table(static start => new Disposal(start));
         ImmutableArray<ISymbol> tryLifts = host.Members("O:LanguageExt.Try.lift");
-        ISymbol? bracketFail = host.Members("M:LanguageExt.IO`1.BracketFail").FirstOrDefault();
-        ISymbol? envIOToken = host.Members("F:LanguageExt.EnvIO.Token").FirstOrDefault();
+        ISymbol? bracketFail = host.Member("M:LanguageExt.IO`1.BracketFail");
+        ISymbol? envIOToken = host.Member("F:LanguageExt.EnvIO.Token");
         ImmutableArray<ISymbol> registrations = [.. package.Acquisitions, .. host.Members("O:LanguageExt.Resources.Acquire", "O:LanguageExt.Resources.AcquireAsync")];
         ImmutableArray<ISymbol> blockingReleases = host.Members(MemberRole.BlockingRelease);
         ImmutableArray<ISymbol> suspendingDisposals = host.Members(MemberRole.SuspendingDisposal);
@@ -54,7 +54,6 @@ public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
                 IPropertyReferenceOperation { Type: var result } property => !IsWrite(property) && values.IsPlainData(result),
                 _ => false,
             };
-        bool IsNestedEffect(ITypeSymbol? type) => package.IsEffect(type) && type is INamedTypeSymbol { TypeArguments: [.., var inner] } && package.IsEffect(inner);
         IOperation? CreationSource(IOperation resource, CancellationToken token)
             => package.BoundSource(resource, token) is { } source && package.AcquiredValue(source) is IObjectCreationOperation { Type: var type } && disposal.IsDisposable(type) ? source : null;
         bool IsDeferred(IOperation acquisition, IOperation source)
@@ -63,7 +62,7 @@ public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
                 .Any(function => package.IsEffect(function.Symbol.ReturnType) && DeclaredOperations.DelegateArgument(function) is {
                     Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: ITypeParameterSymbol },
                     Parent: IInvocationOperation { TargetMethod: var method } map,
-                } && InAssemblyOf(method, package.Prelude) && IsNestedEffect(map.Type));
+                } && InAssemblyOf(method, package.Prelude) && package.IsEffect(package.EffectValue(map.Type)));
 
         // --- [RELEASES]
 
@@ -110,7 +109,7 @@ public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
             new AnalyzerAction.MemberReference(package.TryRuns, (operation, analysis) =>
                 operation is IInvocationOperation run && Receiver(run) is { } receiver && SkipConversions(receiver) is IInvocationOperation { Arguments: [{ Value: var callback }] } lift
                 && IsOneOf(lift.TargetMethod, tryLifts) && disposal.ReleasedValue(callback) is { } resource
-                && host.Flow(run, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(resource) is { IsEmpty: false } origins
+                && host.Flow(analysis).ReachingDefinitions(resource) is { IsEmpty: false } origins
                 && origins.All(static origin => origin is IObjectCreationOperation)
                     ? [Diagnostic.Create(Descriptors.TriedDispose, run.Syntax.GetLocation(), run.Syntax, resource.Syntax)]
                     : []),

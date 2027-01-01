@@ -155,8 +155,8 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
             .Bind(body => new S3Upload(owner, key, body, new BlobHeaders(ContentType: MediaTypeNames.Application.Json),
                 HashMap<DigestKind, ContentDigest>(), when, provenance).Sent());
 
-    private IO<StagedSet> Written<T>(StagedSet set, string suffix, T value, StoreCodec<T> codec)
-        => PutJson(Folder(set.StagePrefix, set.StageId) + suffix, value, codec, WriteConditions.Absent).Map(_ => set)
+    private IO<StagedSet> Written<T>(StagedSet set, T value, StoreCodec<T> codec)
+        => PutJson(Folder(set.StagePrefix, set.StageId) + Suffix(set.State.Phase), value, codec, WriteConditions.Absent).Map(_ => set)
             | @catch(static error => !StorageFailure.CanReplay(error) || StorageReason.Taken.IsCauseOf(error) || StorageReason.Conflict.IsCauseOf(error),
                 error => Read(set.StageId, set.StagePrefix)
                 .Bind(found => IO.lift(found.ToFin(error))));
@@ -242,40 +242,35 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
                 Fault.Unless(entries.ForAll(entry => !Reserved(entry.StagedKey[..^(entry.RelativeName.Length + 1)], pointer.Key)), StorageReason.Invalid, pointer.Key))
             .Apply(static (_, _, _, _) => unit).As();
 
-    protected override IO<Option<StagedSet>> Read(Guid stageId, string prefix) {
+    protected override IO<Option<StagedSet>> Read(Guid stageId, string prefix)
+        => Seq(StagePhase.Published, StagePhase.Committed, StagePhase.Sealed, StagePhase.Prepared).PickM(phase => Marker(stageId, prefix, phase));
+
+    private IO<Option<StagedSet>> Marker(Guid stageId, string prefix, StagePhase phase) {
         string folder = Folder(prefix, stageId);
-        return Marker(CompletionSuffix, StagePhase.Published).Bind(terminal => terminal.IsSome
-            ? IO.pure(terminal)
-            : ReadJson(folder + DecisionSuffix, s_decision).Bind(recorded => recorded.Match(
-                Some: journal => journal.Committed.Match(
-                    Some: set => Valid(DecisionSuffix, StagePhase.Committed, set).Map(Some),
-                    None: () => IO.pure(Some(new StagedSet(stageId, prefix, [], new StageState(StagePhase.Discarded))))),
-                None: () => Marker(SealedSuffix, StagePhase.Sealed).Bind(sealedSet => sealedSet.IsSome ? IO.pure(sealedSet) : Marker(PreparedSuffix, StagePhase.Prepared)))));
+        string key = folder + Suffix(phase);
+        return phase is StagePhase.Committed
+            ? ReadJson(key, s_decision).Bind(found => IO.lift(found.Traverse(journal => journal.Committed.Match(
+                Some: Valid, None: () => new StagedSet(stageId, prefix, [], new StageState(StagePhase.Discarded)))).As()))
+            : ReadJson(key, StagedSet.Codec).Bind(found => IO.lift(found.Traverse(Valid).As()));
 
-        IO<Option<StagedSet>> Marker(string suffix, StagePhase phase)
-            => ReadJson(folder + suffix, StagedSet.Codec).Bind(found => found.Traverse(set => Valid(suffix, phase, set)).As());
-
-        IO<StagedSet> Valid(string suffix, StagePhase phase, StagedSet set)
-            => IO.lift(
-                from valid in Fault.Unless(set.State.Phase == phase && set.StageId == stageId
-                    && EntryComparer.Equals(Folder(set.StagePrefix, set.StageId), folder), StorageReason.Corrupt,
-                    (Marker: folder + suffix, Expected: phase, Found: set.State.Phase, set.StageId, set.StagePrefix))
-                from entries in Entries(stageId, prefix, set.Entries.Map(static entry => (entry.RelativeName, entry.DestinationKey)))
-                    .MapFail(error => Fault.Of(StorageReason.Corrupt, (Marker: folder + suffix, error.Message), inner: error))
-                from aligned in Fault.Unless(entries.AsEnumerable().SequenceEqual(set.Entries), StorageReason.Corrupt,
-                    (Marker: folder + suffix, Stored: set.Entries, Resolved: entries))
-                from pointer in set.Pointer.Traverse(held => ValidatePointer(held, entries)).As()
-                    .MapFail(error => Fault.Of(StorageReason.Corrupt, (Marker: folder + suffix, error.Message), inner: error))
-                select set);
+        Fin<StagedSet> Valid(StagedSet set)
+            => Fault.Unless(set.State.Phase == phase && EntryComparer.Equals(Folder(set.StagePrefix, set.StageId), folder),
+                StorageReason.Corrupt, (Marker: key, Expected: phase, Found: set.State.Phase, set.StageId, set.StagePrefix)).Bind(_ => Manifest(set));
     }
+
+    private static string Suffix(StagePhase phase)
+        => phase switch {
+            StagePhase.Prepared => PreparedSuffix,
+            StagePhase.Sealed => SealedSuffix,
+            StagePhase.Committed or StagePhase.Discarded => DecisionSuffix,
+            StagePhase.Published => CompletionSuffix,
+        };
 
     protected override IO<StagedSet> Write(StagedSet set)
         => set.State.Phase switch {
-            StagePhase.Prepared => Written(set, PreparedSuffix, set, StagedSet.Codec),
-            StagePhase.Sealed => Written(set, SealedSuffix, set, StagedSet.Codec),
-            StagePhase.Committed => Planned(set).Bind(decision => Written(set, DecisionSuffix, decision, s_decision)),
-            StagePhase.Published => Written(set, CompletionSuffix, set, StagedSet.Codec),
-            StagePhase.Discarded => Written(set, DecisionSuffix, new StageDecision(None), s_decision),
+            StagePhase.Prepared or StagePhase.Sealed or StagePhase.Published => Written(set, set, StagedSet.Codec),
+            StagePhase.Committed => Planned(set).Bind(decision => Written(set, decision, s_decision)),
+            StagePhase.Discarded => Written(set, new StageDecision(None), s_decision),
         };
 
     protected override IO<Seq<FileReceipt>> SealEntries(Guid stageId, string prefix, Seq<StageEntry> entries, DigestKind digest)
@@ -288,19 +283,13 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
 
     protected override IO<(Seq<FileReceipt> Receipts, Option<Revision> PointerRevision)> Publish(StagedSet committed)
         => from recorded in ReadJson(Folder(committed.StagePrefix, committed.StageId) + DecisionSuffix, s_decision)
-           from accepted in IO.lift(recorded.Filter(held => held.Claims.Count == committed.Entries.Count).ToFin(Fault.Of(StorageReason.Corrupt, committed.StageId)))
+           from accepted in IO.lift(recorded.Filter(held => held.Committed == Some(committed) && held.Claims.Count == committed.Entries.Count
+               && held.Pointer.IsSome == committed.Pointer.IsSome).ToFin(Fault.Of(StorageReason.Corrupt, committed.StageId)))
            from outcomes in committed.Entries.AsEnumerable().Zip(committed.Receipts, accepted.Claims).Index().MapM(owner.Concurrency, row =>
                Copy(committed.StageId, row.Index, row.Item.First, row.Item.Second, row.Item.Third).Try().runFin.As())
-           from receipts in Settled(outcomes)
+           from receipts in Bucket.Settled(outcomes)
            from pointer in committed.Pointer.Traverse(held => Promoted(committed, held, receipts, accepted.Pointer)).As()
            select (receipts, pointer);
-
-    private static IO<Seq<FileReceipt>> Settled(Seq<Fin<FileReceipt>> outcomes) {
-        Seq<Error> errors = outcomes.Choose(static result => result.Match(static _ => Option<Error>.None, Some)).Strict();
-        Seq<FileReceipt> receipts = outcomes.Choose(static result => result.ToOption()).Strict();
-        return errors.IsEmpty ? IO.pure(receipts) : IO.fail<Seq<FileReceipt>>(receipts.IsEmpty
-            ? Error.Many(errors) : new StorageFailure(WriteDisposition.Partial, receipts, Error.Many(errors)));
-    }
 
     private IO<FileReceipt> Copy(Guid stageId, int index, StageEntry entry, FileReceipt receipt, Claim claim) {
         string provenance = string.Create(CultureInfo.InvariantCulture, $"{stageId:N}/{index}");
@@ -361,12 +350,11 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
         string sealedKey = folder + SealedSuffix;
         string decision = folder + DecisionSuffix;
         return from terminal in owner.Head(folder + CompletionSuffix)
-               from journal in terminal.IsSome ? ReadJson(decision, s_decision) : IO.pure(Option<StageDecision>.None)
-               let committed = journal.Bind(static accepted => accepted.Committed)
-               from marker in terminal.IsSome && committed.IsNone ? ReadJson(sealedKey, StagedSet.Codec) : IO.pure(committed)
                from payload in terminal.IsSome
-                   ? IO.pure(marker.Map(sealedSet => sealedSet.Entries.Zip(sealedSet.Receipts)
-                       .Choose(static pair => pair.Second.Revision.Map(revision => (pair.First.StagedKey, revision))).Strict()).IfNone([]))
+                   ? Seq(StagePhase.Committed, StagePhase.Sealed).PickM(phase => Marker(stageId, prefix, phase)
+                           .Map(found => found.Filter(set => set.State.Phase == phase)))
+                       .Map(static marker => marker.ToSeq().Bind(static set => set.Entries.Zip(set.Receipts))
+                           .Choose(static pair => pair.Second.Revision.Map(revision => (pair.First.StagedKey, revision))).Strict())
                    : owner.Listed(new Page(Prefix: folder + '/')).Map(static items => items.Map(static item => (item.Key, item.Revision)))
                from removed in payload.MapM(owner.Concurrency, item => Removed(item.Item1, item.Item2))
                from markers in Seq(prepared, sealedKey).MapM(owner.Concurrency, key => owner.Head(key).Bind(found => found.Traverse(held => Removed(key, held.Blob.Revision)).As()))

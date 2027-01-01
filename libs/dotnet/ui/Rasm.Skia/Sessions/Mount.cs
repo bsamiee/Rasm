@@ -32,6 +32,7 @@ internal sealed record Mount {
     internal StageLayout Laid { get; init; }
     internal Pointers Pointers { get; init; } = Pointers.Idle;
     internal Keyboard Keys { get; init; } = Keyboard.Idle;
+    internal Option<Key> FinishedEditing { get; init; }
     private Timers Timers { get; init; } = Timers.Idle;
     internal Dispatch Dispatch { get; init; } = Dispatch.Empty;
     private HashSet<Seq<Key>> Busy { get; init; }
@@ -45,9 +46,9 @@ internal sealed record Mount {
     public Option<Key> Focused => Keys.Focused.Map(static path => (Key)new Key.Path(path));
     internal Option<(Key Pane, Key Node)> Returns => Keys.Focused.Bind(static path => path.Head.Map(pane => (Pane: pane, Node: (Key)new Key.Path(path))));
 
-    internal Seq<IO<Unit>> Released => Keys.Entering.Map(static session => session.Cancelled).ToSeq()
+    internal Seq<IO<Unit>> Released => Keys.Entering.Map(static session => session.Blurred).ToSeq()
         + Begun.Unheld(Laid.Map).Cancel().Dispatch.Effects
-        + Keys.Recording.Map(static recording => recording.Track.Cancelled()).IfNone([])
+        + Keys.Recording.Map(static recording => recording.Binding.Dropped).IfNone([])
         + Pointers.Leaving(Laid);
 
     public Option<Key> Hovered => Pointers.Hover.Head.Map(static path => (Key)new Key.Path(path));
@@ -127,8 +128,8 @@ internal sealed record Mount {
         (Keyboard keys, Seq<IO<Unit>> effects) = layered.Keys.Committed(layered.Laid.Map, layered.Laid.Openings);
         Mount owned = layered.Routed(layered.Pointers.Pruned(layered.Laid.Map, keys.Entering));
         Pointers pointers = owned.Pointers.Hovering(owned.Laid, Laid, Pointers).Nearing(owned.Laid, Laid, Pointers, keys.Focused);
-        Seq<IO<Unit>> discarded = Keys.Entering.Filter(old => !keys.Entering.Exists(next => next.Field == old.Field))
-            .Map(static session => session.Cancelled).ToSeq();
+        Seq<IO<Unit>> discarded = Keys.Entering.Filter(old => layered.FinishedEditing != Some(old.Field) && !keys.Entering.Exists(next => next.Field == old.Field))
+            .Map(static session => session.Blurred).ToSeq();
         Mount tracked = (owned with {
             Keys = keys,
             Pointers = pointers,
@@ -257,7 +258,7 @@ internal sealed record Mount {
                 true => new FrameSchedule.Frame(),
                 false => Timers.Next(Keys),
             };
-        Mount next = this with { Panes = panes, Pointers = Pointers with { Cursor = cursor }, Dispatch = Dispatch.Empty };
+        Mount next = this with { Panes = panes, Pointers = Pointers with { Cursor = cursor }, Dispatch = Dispatch.Empty, FinishedEditing = None };
         return (next, Dispatch.Settled(prior, next, schedule));
     }
 

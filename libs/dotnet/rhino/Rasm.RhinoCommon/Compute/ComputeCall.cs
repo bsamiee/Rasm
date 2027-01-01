@@ -173,16 +173,21 @@ public static class ComputeCall {
 }
 
 public static class ComputeEndpoints {
-    public static IO<Seq<(string Prefix, Type Operations)>> Registered
-        => IO.lift(static () => Conversions.Rows(HostUtils.GetCustomComputeEndpoints()).Map(static entry => (entry.Item1, entry.Item2)).Strict());
+    private static readonly Lock s_gate = new();
 
-    public static IO<Unit> Register(Type operations, Option<string> prefix = default)
-        => from valid in IO.lift(Fault.Unless(operations is { IsPublic: true, IsInterface: false, IsEnum: false, ContainsGenericParameters: false }, RhinoReason.Invalid, operations))
-           from rows in Registered
-           let folder = ComputeCall.Prefix(operations, prefix)
-           from routed in IO.lift(Fault.Unless(folder.Length > 0 && !folder.AsSpan().ContainsAny('?', '#') && Uri.TryCreate(folder, UriKind.Relative, out _), RhinoReason.Unqualified, folder))
-           from served in rows.Find(row => string.Equals(row.Prefix, folder, StringComparison.OrdinalIgnoreCase)).Match(
-               Some: held => IO.lift(Fault.Unless(held.Operations == operations, RhinoReason.Taken, (folder, operations))),
-               None: () => IO.lift(() => HostUtils.RegisterComputeEndpoint(folder, operations)))
-           select served;
+    public static IO<Seq<(string Prefix, Type Operations)>> Registered => WithEndpoints(static rows => Fin.Succ(rows));
+
+    public static IO<Unit> Register(Type operations, Option<string> prefix = default) {
+        string folder = ComputeCall.Prefix(operations, prefix);
+        return IO.lift(Fault.Unless(operations is { IsPublic: true, IsInterface: false, IsEnum: false, ContainsGenericParameters: false }, RhinoReason.Invalid, operations))
+            >> IO.lift(Fault.Unless(folder.Length > 0 && !folder.AsSpan().ContainsAny('?', '#') && Uri.TryCreate(folder, UriKind.Relative, out _), RhinoReason.Unqualified, folder))
+            >> WithEndpoints(rows => rows.Find(row => string.Equals(row.Prefix, folder, StringComparison.OrdinalIgnoreCase)).Match(
+                Some: held => Fault.Unless(held.Operations == operations, RhinoReason.Taken, (folder, operations)),
+                None: () => Try.lift(() => HostUtils.RegisterComputeEndpoint(folder, operations)).Run()));
+    }
+
+    private static IO<T> WithEndpoints<T>(Func<Seq<(string Prefix, Type Operations)>, Fin<T>> visit)
+        => IO.lift(() => {
+            lock (s_gate) return visit(Conversions.Rows(HostUtils.GetCustomComputeEndpoints()).Map(static entry => (entry.Item1, entry.Item2)).Strict());
+        });
 }

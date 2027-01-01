@@ -26,8 +26,6 @@ public readonly record struct CurvePoint(double Parameter, Vector3D<double> Posi
 }
 
 public closed record ParametricCurve {
-    private readonly record struct Meeting(int First, double FirstAt, int Second, double SecondAt);
-
     private const double Beside = 1e-9d;
 
     public ParameterSpan Domain { get; }
@@ -43,24 +41,25 @@ public closed record ParametricCurve {
         public Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> Terms { get; }
         public Vector3D<double> Drift { get; }
 
-        private Harmonic(Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms, Vector3D<double> drift, ParameterSpan domain, Seq<double> cusps = default)
-            : base(domain, cusps) {
+        private Harmonic(Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms, Vector3D<double> drift, ParameterSpan domain, int arches)
+            : base(domain, arches is 0 ? [] : toSeq(Generate.LinearSpaced(arches + 1, domain.Start, domain.End))) {
             (Terms, Drift) = (terms, drift);
-            _constant = terms.Find(static term => term.Frequency is 0).Map(static term => term.Cosine).IfNone(default(Vector3D<double>));
-            Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> moving = terms.Filter(static term => term.Frequency > 0).Strict();
-            int peak = moving.Map(static term => term.Frequency).Max(0);
-            HashMap<int, (Vector3D<double> Cosine, Vector3D<double> Sine)> byFrequency = peak >= 2 && peak <= 2 * moving.Count && peak <= 65_536
-                ? toHashMap(moving.Map(static term => (term.Frequency, (term.Cosine, term.Sine))))
-                : HashMap<int, (Vector3D<double>, Vector3D<double>)>();
-            _dense = byFrequency.IsEmpty
-                ? []
-                : toSeq(Enumerable.Range(0, peak).Select(offset =>
-                    byFrequency.Find(peak - offset).IfNone((default(Vector3D<double>), default(Vector3D<double>))))).Strict();
+            _constant = terms.FirstOrDefault(static term => term.Frequency is 0).Cosine;
+            int peak = terms.Map(static term => term.Frequency).Max(0);
+            _dense = peak is >= 2 and <= 65_536 && peak <= 2L * (terms.Count - (_constant.IsNonZero ? 1 : 0)) ? Dense() : [];
+
+            Seq<(Vector3D<double> Cosine, Vector3D<double> Sine)> Dense() {
+                FrozenDictionary<int, (Vector3D<double> Cosine, Vector3D<double> Sine)> spectrum = terms.ToFrozenDictionary(static term => term.Frequency, static term => (term.Cosine, term.Sine));
+                return toSeq(Range(0, peak)).Map(offset => spectrum.TryGetValue(peak - offset, out (Vector3D<double> Cosine, Vector3D<double> Sine) pair) ? pair : default).Strict();
+            }
         }
 
         [MethodShape]
         public static Fin<Harmonic> Validated(
             Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms, Vector3D<double> drift = default, Option<ParameterSpan> domain = default)
+            => Spectrum(terms, drift, domain, 0);
+
+        private static Fin<Harmonic> Spectrum(Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms, Vector3D<double> drift, Option<ParameterSpan> domain, int arches)
             => from valid in terms.Map(static (term, index) =>
                    Fault.Unless(term.Frequency >= 0 && term.Cosine.IsFinite && term.Sine.IsFinite, GeometryReason.OutOfRange, term, index)).Traverse(identity).As()
                from steady in Fault.Unless(drift.IsFinite, GeometryReason.OutOfRange, drift)
@@ -72,11 +71,11 @@ public closed record ParametricCurve {
                from finite in Fault.Unless(spectrum.ForAll(static term => term.Cosine.IsFinite && term.Sine.IsFinite), GeometryReason.OutOfRange, spectrum)
                let divisor = spectrum.Fold(0L, static (gcd, term) => Euclid.GreatestCommonDivisor(gcd, term.Frequency))
                from moving in Fault.Unless(divisor > 0L || (drift.IsNonZero && domain.IsSome), GeometryReason.Degenerate, terms)
-               select new Harmonic(spectrum, drift, domain.IfNone(() => ParameterSpan.Of(0d, double.Tau / divisor)));
+               select new Harmonic(spectrum, drift, domain.IfNone(() => ParameterSpan.Of(0d, double.Tau / divisor)), arches);
 
         public static Fin<Harmonic> Cycloid(int arches, double rollingRadius, double arm)
-            => Rolling((arches, 1), rollingRadius, arm).Bind(_ => Cusped(
-                [(0, new(0d, rollingRadius, 0d), default), (1, new(0d, -arm, 0d), new(-arm, 0d, 0d))], new(rollingRadius, 0d, 0d), arches, turns: arches));
+            => Rolling((arches, 1), rollingRadius, arm).Bind(_ => Spectrum(
+                [(0, new(0d, rollingRadius, 0d), default), (1, new(0d, -arm, 0d), new(-arm, 0d, 0d))], new(rollingRadius, 0d, 0d), ParameterSpan.Of(0d, double.Tau * arches), arches));
 
         public static Fin<Harmonic> Epitrochoid((int Fixed, int Rolling) teeth, double rollingRadius, double arm) => Orbiting(teeth, rollingRadius, arm, sense: -1);
         public static Fin<Harmonic> Hypotrochoid((int Fixed, int Rolling) teeth, double rollingRadius, double arm) => Orbiting(teeth, rollingRadius, arm, sense: 1);
@@ -95,16 +94,11 @@ public closed record ParametricCurve {
                let orbit = rollingRadius * ((double)arches / wheel - sense)
                from fits in Fault.Unless(spin <= int.MaxValue, GeometryReason.Count, teeth)
                from moves in Fault.Unless(spin is not 0L && !(spin == -wheel && arm == rollingRadius), GeometryReason.Degenerate, teeth)
-               from made in Cusped([
+               from made in Spectrum([
                    ((int)wheel, new(orbit, 0d, 0d), new(0d, orbit, 0d)),
                    ((int)long.Abs(spin), new(sense * arm, 0d, 0d), new(0d, sense * arm * long.Sign(spin), 0d)),
-               ], default, (int)arches, turns: 1)
+               ], default, ParameterSpan.Of(0d, double.Tau), (int)arches)
                select made;
-
-        private static Fin<Harmonic> Cusped(Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms, Vector3D<double> drift, int arches, int turns) {
-            ParameterSpan domain = ParameterSpan.Of(0d, double.Tau * turns);
-            return Validated(terms, drift, domain).Map(valid => new Harmonic(valid.Terms, drift, domain, toSeq(Generate.LinearSpaced(arches + 1, domain.Start, domain.End))));
-        }
 
         public override Vector3D<T> At<T>(T parameter) => (_dense.IsEmpty ? Summed(parameter) : Recurred(parameter)) + parameter * Drift.To<T>();
 
@@ -250,8 +244,8 @@ public closed record ParametricCurve {
             double at = double.CreateChecked(parameter);
             Vector3D<DDScalar1<double>> jet = Formula(DDScalar1<double>.Variables(at));
             T step = parameter - T.CreateChecked(at);
-            Vector3D<double> third = typeof(T) == typeof(double) || typeof(T) == typeof(DScalar1<double>) || typeof(T) == typeof(DDScalar1<double>) ? default : Third(at);
-            return typeof(T) == typeof(double)
+            Vector3D<double> third = parameter is double or DScalar1<double> or DDScalar1<double> ? default : Third(at);
+            return parameter is double
                 ? new(T.CreateChecked(jet.X.Value), T.CreateChecked(jet.Y.Value), T.CreateChecked(jet.Z.Value))
                 : new(Lifted(jet.X, third.X), Lifted(jet.Y, third.Y), Lifted(jet.Z, third.Z));
 
@@ -262,7 +256,7 @@ public closed record ParametricCurve {
         private Vector3D<double> Third(double at) {
             int panel = int.Clamp(Joins.Count(join => join <= at) - 1, 0, Joins.Count - 2);
             (double start, double end, double inset) = (Joins[panel], Joins[panel + 1], Beside * (Joins[panel + 1] - Joins[panel]));
-            double reach = double.Min(1e-5d * Domain.Length, (end - start) / 4d);
+            double reach = double.Min(double.Cbrt(Precision.DoublePrecision) * double.Max(double.Abs(at), end - start), (end - start) / 4d);
             double before = double.Clamp(at - reach, start + inset, end - reach);
             double after = double.Clamp(at + reach, start + reach, end - inset);
             return (Bend(after) - Bend(before)) / (after - before);
@@ -574,10 +568,11 @@ public closed record ParametricCurve {
             Fault.Unless(maxDepth is >= 0 and <= 20, GeometryReason.OutOfRange, maxDepth))
             .Apply(static (_, _, _) => unit).As()
             .Map(_ => {
+                double cosine = double.Cos(angularTolerance);
                 ImmutableArray<CurvePoint>.Builder points = ImmutableArray.CreateBuilder<CurvePoint>(Joins.Count);
                 points.Add(Evaluate(Joins[0]));
                 foreach ((double start, double end) in Joins.Zip(Joins.Tail)) {
-                    Refine(points, Evaluate(double.Lerp(start, end, Beside)), Evaluate(double.Lerp(start, end, 1d - Beside)), (chordTolerance, double.Cos(angularTolerance)), maxDepth);
+                    Refine(points, Evaluate(double.Lerp(start, end, Beside)), Evaluate(double.Lerp(start, end, 1d - Beside)), (chordTolerance, cosine), maxDepth);
                     points.Add(Evaluate(end));
                 }
 
@@ -586,14 +581,11 @@ public closed record ParametricCurve {
 
     private void Refine(ImmutableArray<CurvePoint>.Builder points, CurvePoint first, CurvePoint last, (double Chord, double Cosine) tolerance, int depth) {
         double middle = double.Lerp(first.Parameter, last.Parameter, 0.5d);
-        if (depth is 0 || middle <= first.Parameter || middle >= last.Parameter)
-            return;
-        CurvePoint between = Evaluate(middle);
-        if (IsStraight(first, between, last, tolerance))
-            return;
-        Refine(points, first, between, tolerance, depth - 1);
-        points.Add(between);
-        Refine(points, between, last, tolerance, depth - 1);
+        if (depth > 0 && middle > first.Parameter && middle < last.Parameter && Evaluate(middle) is var between && !IsStraight(first, between, last, tolerance)) {
+            Refine(points, first, between, tolerance, depth - 1);
+            points.Add(between);
+            Refine(points, between, last, tolerance, depth - 1);
+        }
     }
 
     private static bool IsStraight(CurvePoint first, CurvePoint between, CurvePoint last, (double Chord, double Cosine) tolerance) {
@@ -620,10 +612,12 @@ public closed record ParametricCurve {
 
     // --- [QUERIES]
 
-    public Fin<Bounds> Extent(double chordTolerance)
-        => Sample(chordTolerance).Map(samples => Bounds.FiniteExtent((samples.Map(static at => at.Position)
+    public Fin<Bounds> Extent(double chordTolerance) => Sample(chordTolerance).Map(Extent);
+
+    private Bounds Extent(Seq<CurvePoint> samples)
+        => Bounds.FiniteExtent((samples.Map(static at => at.Position)
             + samples.Zip(samples.Tail).Bind(panel => Seq<Func<Vector3D<double>, double>>(static at => at.X, static at => at.Y, static at => at.Z)
-                .Choose(along => Root(panel.First, panel.Second, at => along(at.Velocity)).Map(root => At(root))))).Strict()));
+                .Choose(along => Root(panel.First, panel.Second, at => along(at.Velocity)).Map(At)))).Strict());
 
     private Option<double> Root(CurvePoint first, CurvePoint last, Func<CurvePoint, double> measure)
         => measure(first) * measure(last) < 0d
@@ -641,52 +635,61 @@ public closed record ParametricCurve {
                .MinBy(at => (at.Position - point).Norm);
 
     public Fin<Seq<(CurvePoint First, CurvePoint Second)>> Crossings(double tolerance)
-        => Sample(tolerance).Map(samples => Crossed(this, samples, samples, tolerance, own: true));
+        => Sample(tolerance).Map(samples => Crossed(this, samples, Indexed(samples, tolerance), tolerance, own: true));
 
     public Fin<Seq<(CurvePoint First, CurvePoint Second)>> Crossings(ParametricCurve other, double tolerance)
         => from first in Sample(tolerance)
            from second in other.Sample(tolerance)
-           select Crossed(other, first, second, tolerance, own: false);
+           select Crossed(other, first, Indexed(second, tolerance), tolerance, own: false);
 
-    private Seq<(CurvePoint First, CurvePoint Second)> Crossed(ParametricCurve other, Seq<CurvePoint> first, Seq<CurvePoint> second, double tolerance, bool own) {
+    private static (Seq<CurvePoint> Points, STRtree<int> Tree) Indexed(Seq<CurvePoint> samples, double tolerance) {
+        STRtree<int> tree = new();
+        toSeq(Range(0, samples.Count - 1)).Iter(index => tree.Insert(Around(samples[index], samples[index + 1], 2d * tolerance), index));
+        tree.Build();
+        return (samples, tree);
+    }
+
+    private static Envelope Around(CurvePoint start, CurvePoint end, double reach) {
+        Envelope box = new(start.Position.X, end.Position.X, start.Position.Y, end.Position.Y);
+        box.ExpandBy(reach);
+        return box;
+    }
+
+    private Seq<(CurvePoint First, CurvePoint Second)> Crossed(ParametricCurve other, Seq<CurvePoint> first,
+        (Seq<CurvePoint> Points, STRtree<int> Tree) second, double tolerance, bool own) {
         double reach = 2d * tolerance;
-        STRtree<(CurvePoint Start, CurvePoint End, int Index)> tree = new();
-        Panels(second).Iter(panel => tree.Insert(Around(panel.Start, panel.End), panel));
-        Seq<(CurvePoint First, CurvePoint Second)> met = Panels(first).Bind(near => toSeq(tree.Query(Around(near.Start, near.End)))
-                .Filter(far => !own || far.Index > near.Index + 1).Choose(far => Met((near.Start, near.End), (far.Start, far.End))))
+        Seq<(CurvePoint First, CurvePoint Second)> met = toSeq(Range(0, first.Count - 1))
+            .Bind(near => toSeq(second.Tree.Query(Around(first[near], first[near + 1], reach))).Filter(far => (!own || far > near + 1)
+                && Overlap(first[near].Position.Z, first[near + 1].Position.Z, second.Points[far].Position.Z, second.Points[far + 1].Position.Z)).Choose(far => Met(near, far)))
             .Filter(pair => !own || Leaves(first, pair.First, pair.Second, reach));
         return toSeq(met.OrderBy(static pair => pair.First.Parameter))
             .Fold(Seq<(CurvePoint First, CurvePoint Second)>(), (held, pair) => held.Exists(prior => Same(prior, pair)) ? held : held.Add(pair));
 
+        bool Overlap(double a, double b, double c, double d)
+            => double.Min(a, b) - reach <= double.Max(c, d) + reach && double.Min(c, d) - reach <= double.Max(a, b) + reach;
+
         bool Same((CurvePoint First, CurvePoint Second) prior, (CurvePoint First, CurvePoint Second) met)
             => (prior.First.Position - met.First.Position).Norm <= reach
-                && ((!Leaves(first, prior.First, met.First, reach) && !Leaves(second, prior.Second, met.Second, reach))
+                && ((!Leaves(first, prior.First, met.First, reach) && !Leaves(second.Points, prior.Second, met.Second, reach))
                     || (own && !Leaves(first, prior.First, met.Second, reach) && !Leaves(first, prior.Second, met.First, reach)));
 
-        static Seq<(CurvePoint Start, CurvePoint End, int Index)> Panels(Seq<CurvePoint> samples)
-            => samples.Zip(samples.Tail).Map(static (panel, index) => (Start: panel.First, End: panel.Second, Index: index)).Strict();
+        Option<(CurvePoint First, CurvePoint Second)> Met(int near, int far) {
+            (double start, double end) = (first[near].Parameter, first[near + 1].Parameter);
+            (double from, double until) = (second.Points[far].Parameter, second.Points[far + 1].Parameter);
+            (double nearStride, double farStride) = (end - start, until - from);
+            return Refined(Evaluate(double.Lerp(start, end, 0.5d)), other.Evaluate(double.Lerp(from, until, 0.5d)), 24);
 
-        Envelope Around(CurvePoint start, CurvePoint end) {
-            Envelope box = new(start.Position.X, end.Position.X, start.Position.Y, end.Position.Y);
-            box.ExpandBy(reach);
-            return box;
-        }
-
-        Option<(CurvePoint First, CurvePoint Second)> Met((CurvePoint Start, CurvePoint End) near, (CurvePoint Start, CurvePoint End) far) {
-            (CurvePoint at, CurvePoint to) = (Evaluate(double.Lerp(near.Start.Parameter, near.End.Parameter, 0.5d)), other.Evaluate(double.Lerp(far.Start.Parameter, far.End.Parameter, 0.5d)));
-            (double nearStride, double farStride) = (near.End.Parameter - near.Start.Parameter, far.End.Parameter - far.Start.Parameter);
-            for (int step = 0; step < 24; step++) {
+            Option<(CurvePoint First, CurvePoint Second)> Refined(CurvePoint at, CurvePoint to, int remaining) {
                 Vector3D<double> gap = at.Position - to.Position;
-                (double a, double b, double c) = (at.Velocity.Dot(at.Velocity), at.Velocity.Dot(to.Velocity), to.Velocity.Dot(to.Velocity));
-                (double d, double e, double determinant) = (at.Velocity.Dot(in gap), to.Velocity.Dot(in gap), a * c - b * b);
-                (double along, double across) = determinant > 0d ? ((b * e - c * d) / determinant, (a * e - b * d) / determinant) : (0d, 0d);
+                (Vector3D<double> left, Vector3D<double> right) = (at.Velocity.Direction, to.Velocity.Direction);
+                Vector3D<double> normal = left.CrossExact(right);
+                double sine = normal.Norm;
+                Vector3D<double> axis = normal.Direction;
+                (double along, double across) = sine > 0d ? (right.CrossExact(gap).Dot(in axis) / sine / at.Speed, left.CrossExact(gap).Dot(in axis) / sine / to.Speed) : (0d, 0d);
                 (double next, double facing) = (Domain.Clamp(at.Parameter + double.Clamp(along, -nearStride, nearStride)), other.Domain.Clamp(to.Parameter + double.Clamp(across, -farStride, farStride)));
-                if (next == at.Parameter && facing == to.Parameter)
-                    break;
-                (at, to) = (Evaluate(next), other.Evaluate(facing));
+                return remaining > 0 && (next != at.Parameter || facing != to.Parameter)
+                    ? Refined(Evaluate(next), other.Evaluate(facing), remaining - 1) : gap.Norm <= tolerance ? Some((at, to)) : None;
             }
-
-            return (at.Position - to.Position).Norm <= tolerance ? Some((at, to)) : None;
         }
     }
 
@@ -699,39 +702,35 @@ public closed record ParametricCurve {
 
     // --- [INTERLACING]
 
-    public static Fin<Seq<(ParametricCurve Strand, bool Over)>> Interlaced(Seq<ParametricCurve> curves, double tolerance) {
-        return from extents in curves.Traverse(curve => curve.Extent(tolerance).Bind(box => box.Inflated(tolerance))).As()
-               from found in toSeq(from first in Enumerable.Range(0, curves.Count)
-                                   from second in Enumerable.Range(first, curves.Count - first)
-                                   where extents[first].Intersects(extents[second])
-                                   select (First: first, Second: second)).Strict().Traverse(pair => Met(pair.First, pair.Second)).As()
-               let meetings = found.Flatten().Strict()
-               let visits = curves.Map((_, curve) => Visits(meetings, curve)).Strict()
-               let ranks = toHashMap(visits.Bind(static along => along.Map(static (visit, rank) => ((visit.Meeting, visit.Second), rank))))
-               let turns = meetings.Map((met, index) => (met.First, met.Second, Turned: int.IsEvenInteger(ranks[(index, false)] + ranks[(index, true)]))).Strict()
-               let flipped = Enumerable.Range(0, curves.Count).Aggregate(HashMap<int, bool>(), (held, curve) => held.ContainsKey(curve) ? held : Spread(turns, held.Add(curve, valueToAdd: false), [curve]))
-               from woven in turns.Map((turn, index) => Fault.Unless(flipped[turn.First] != flipped[turn.Second] == turn.Turned, GeometryReason.Shape, (meetings[index].FirstAt, meetings[index].SecondAt), index)).Traverse(identity).As()
-               from strands in curves.Map((curve, index) => curve.Cut(visits[index].Map(static visit => visit.At).Strict(), tolerance)
-                   .Map(cut => cut.Map((strand, rank) => (Strand: strand, Over: int.IsOddInteger(rank) != flipped[index])))).Traverse(identity).As()
-               select strands.Flatten().Strict();
+    public static Fin<Seq<(ParametricCurve Strand, bool Over)>> Interlaced(Seq<ParametricCurve> curves, double tolerance)
+        => from sampled in curves.Traverse(curve =>
+               from points in curve.Sample(tolerance)
+               from box in curve.Extent(points).Inflated(tolerance)
+               select (Panels: Indexed(points, tolerance), Box: box)).As()
+           let meetings = toSeq(from first in Enumerable.Range(0, curves.Count)
+                                from second in Enumerable.Range(first, curves.Count - first)
+                                where sampled[first].Box.Intersects(sampled[second].Box)
+                                from hit in curves[first].Crossed(curves[second], sampled[first].Panels.Points, sampled[second].Panels, tolerance, first == second)
+                                where (from one in hit.First.Tangent from other in hit.Second.Tangent select double.Abs(one.Dot(other))).Exists(static cosine => cosine < 1d - 1e-6d)
+                                select (First: first, FirstAt: hit.First.Parameter, Second: second, SecondAt: hit.Second.Parameter)).Strict()
+           let stops = meetings.Map(static (met, index) => Seq((Curve: met.First, At: met.FirstAt, Meeting: index, Second: false),
+               (Curve: met.Second, At: met.SecondAt, Meeting: index, Second: true))).Flatten().ToLookup(static stop => stop.Curve)
+           let visits = curves.Map((_, curve) => toSeq(stops[curve].OrderBy(static visit => visit.At)).Strict()).Strict()
+           let ranks = toHashMap(visits.Bind(static along => along.Map(static (visit, rank) => ((visit.Meeting, visit.Second), rank))))
+           let turns = meetings.Map((met, index) => (met.First, met.Second, Turned: int.IsEvenInteger(ranks[(index, false)] + ranks[(index, true)]))).Strict()
+           let neighbors = turns.Bind(static turn => Seq((From: turn.First, To: turn.Second, turn.Turned), (From: turn.Second, To: turn.First, turn.Turned)))
+               .ToLookup(static turn => turn.From, static turn => (turn.To, turn.Turned))
+           let flipped = Enumerable.Range(0, curves.Count).Aggregate(HashMap<int, bool>(), (held, curve) => held.ContainsKey(curve) ? held : Spread(neighbors, held, curve))
+           from woven in turns.Map((turn, index) => Fault.Unless(flipped[turn.First] != flipped[turn.Second] == turn.Turned,
+               GeometryReason.Shape, (meetings[index].FirstAt, meetings[index].SecondAt), index)).Traverse(identity).As()
+           from strands in curves.Map((curve, index) => curve.Cut(visits[index].Map(static visit => visit.At).Strict(), tolerance)
+               .Map(cut => cut.Map((strand, rank) => (Strand: strand, Over: int.IsOddInteger(rank) != flipped[index])))).Traverse(identity).As()
+           select strands.Flatten().Strict();
 
-        Fin<Seq<Meeting>> Met(int first, int second)
-            => (first == second ? curves[first].Crossings(tolerance) : curves[first].Crossings(curves[second], tolerance)).Map(crossings => crossings
-                .Filter(static hit => (from one in hit.First.Tangent from other in hit.Second.Tangent select double.Abs(one.Dot(other))).Exists(static cosine => cosine < 1d - 1e-6d))
-                .Map(hit => new Meeting(first, hit.First.Parameter, second, hit.Second.Parameter)).Strict());
-    }
-
-    private static Seq<(double At, int Meeting, bool Second)> Visits(Seq<Meeting> meetings, int curve)
-        => toSeq(meetings.Map((met, index) => (met.First == curve ? Seq((At: met.FirstAt, Meeting: index, Second: false)) : [])
-            + (met.Second == curve ? Seq((At: met.SecondAt, Meeting: index, Second: true)) : [])).Flatten().OrderBy(static visit => visit.At)).Strict();
-
-    private static HashMap<int, bool> Spread(Seq<(int First, int Second, bool Turned)> turns, HashMap<int, bool> flipped, Seq<int> edge) {
-        HashMap<int, bool> reached = edge.Fold(flipped, (held, curve) => turns.Fold(held, (seen, turn) =>
-            turn.First == curve ? seen.TryAdd(turn.Second, seen[curve] != turn.Turned)
-            : turn.Second == curve ? seen.TryAdd(turn.First, seen[curve] != turn.Turned)
-            : seen));
-        return reached.Count == flipped.Count ? reached : Spread(turns, reached, toSeq(reached.Keys.Where(curve => !flipped.ContainsKey(curve))).Strict());
-    }
+    private static HashMap<int, bool> Spread(ILookup<int, (int To, bool Turned)> neighbors, HashMap<int, bool> flipped, int start)
+        => LanguageExt.List.unfold((Seen: flipped.Add(start, valueToAdd: false), Pending: Seq(start)), state => state.Pending.Head.Map(curve =>
+            neighbors[curve].Aggregate((state.Seen, Pending: state.Pending.Tail), (held, edge) => held.Seen.ContainsKey(edge.To) ? held
+                : (held.Seen.Add(edge.To, held.Seen[curve] != edge.Turned), held.Pending.Add(edge.To))))).Last().Seen;
 
     private Fin<Seq<ParametricCurve>> Cut(Seq<double> visits, double tolerance) {
         (double start, double end, double period) = (Domain.Start, Domain.End, Domain.Length);

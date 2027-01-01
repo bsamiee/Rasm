@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Hosting;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Hosting;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class UnattendedDialogTests : CodeFixVerifier<HostModeRule, RhinoCodeFix, CSharpCodeFixTest<HostModeRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UnattendedDialogTests : RhinoRuleTest<HostModeRule> {
     [Fact]
     public Task RequiresBothUnattendedModesOnEveryPathToAModalCall()
         => VerifyAnalyzerAsync("""
@@ -52,47 +50,31 @@ public sealed class UnattendedDialogTests : CodeFixVerifier<HostModeRule, RhinoC
 
     [Fact]
     public Task FixesBothGuardPolaritiesWithoutChangingWhenTheDialogOpensInteractively()
-        => VerifyCodeFixAsync("""
-        using Eto.Forms;
-        using Rhino;
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using Eto.Forms;
+            using Rhino;
 
-        internal static class Prompts {
-            internal static void MissesBatch(Dialog notice) {
-                if (RhinoApp.IsRunningHeadless) return;
-                {|#0:notice.ShowModal()|};
-            }
+            internal static class Prompts {
+                internal static void MissesBatch(Dialog notice) {
+                    if (RhinoApp.{{edit("IsRunningHeadless", "IsRunningUnattended")}}) return;
+                    {{edit("{|#0:notice.ShowModal()|}", "notice.ShowModal()")}};
+                }
 
-            internal static void MissesHeadless(Dialog notice) {
-                if (RhinoApp.IsRunningBatchMode == false)
-                    {|#1:notice.ShowModal()|};
+                internal static void MissesHeadless(Dialog notice) {
+                    if (RhinoApp.{{edit("IsRunningBatchMode", "IsRunningUnattended")}} == false)
+                        {{edit("{|#1:notice.ShowModal()|}", "notice.ShowModal()")}};
+                }
             }
-        }
-        """,
-        [
-            Diagnostic("TRH0106").WithLocation(0).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningHeadless"),
-            Diagnostic("TRH0106").WithLocation(1).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningBatchMode"),
-        ],
-        """
-        using Eto.Forms;
-        using Rhino;
-
-        internal static class Prompts {
-            internal static void MissesBatch(Dialog notice) {
-                if (RhinoApp.IsRunningUnattended) return;
-                notice.ShowModal();
-            }
-
-            internal static void MissesHeadless(Dialog notice) {
-                if (RhinoApp.IsRunningUnattended == false)
-                    notice.ShowModal();
-            }
-        }
-        """);
+            """,
+        },
+        Diagnostic("TRH0106").WithLocation(0).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningHeadless"),
+        Diagnostic("TRH0106").WithLocation(1).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningBatchMode"));
 
     [Fact]
     public Task ChangingAGuardCannotSuppressUnrelatedWorkInBatchMode()
-        => new CSharpCodeFixTest<HostModeRule, RhinoCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
                 using Eto.Forms;
                 using Rhino;
 
@@ -104,9 +86,5 @@ public sealed class UnattendedDialogTests : CodeFixVerifier<HostModeRule, RhinoC
                     }
                 }
                 """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-            ExpectedDiagnostics = {
-                Diagnostic("TRH0106").WithLocation(0).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningHeadless"),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            Diagnostic("TRH0106").WithLocation(0).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningHeadless"));
 }

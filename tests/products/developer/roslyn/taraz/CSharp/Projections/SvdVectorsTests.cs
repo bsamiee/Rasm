@@ -8,89 +8,53 @@ namespace Taraz.Tests.CSharp.Projections;
 public sealed class SvdVectorsTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task SingularValuesAloneCanDisableVectorsEvenWhenReadSeveralTimes()
-        => VerifyCodeFixAsync(
-            """
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
         using MathNet.Numerics.LinearAlgebra;
         using MathNet.Numerics.LinearAlgebra.Double;
         using MathNet.Numerics.LinearAlgebra.Factorization;
 
         internal static class Spectra {
-            internal static double Norm(DenseMatrix matrix) => matrix.{|TNET0209:Svd(true)|}.L2Norm;
+            internal static double Norm(DenseMatrix matrix) => matrix.{{edit("{|TNET0209:Svd(true)|}", "Svd(false)")}}.L2Norm;
 
             internal static (int, double) Measure(Matrix<double> matrix) {
-                Svd<double> decomposition = matrix.{|TNET0209:Svd(computeVectors: true)|};
+                Svd<double> decomposition = matrix.{{edit("{|TNET0209:Svd(computeVectors: true)|}", "Svd(computeVectors: false)")}};
                 _ = nameof(decomposition.U);
                 return (decomposition.Rank, decomposition.ConditionNumber);
             }
         }
         """,
-            """
-        using MathNet.Numerics.LinearAlgebra;
-        using MathNet.Numerics.LinearAlgebra.Double;
-        using MathNet.Numerics.LinearAlgebra.Factorization;
-
-        internal static class Spectra {
-            internal static double Norm(DenseMatrix matrix) => matrix.Svd(false).L2Norm;
-
-            internal static (int, double) Measure(Matrix<double> matrix) {
-                Svd<double> decomposition = matrix.Svd(computeVectors: false);
-                _ = nameof(decomposition.U);
-                return (decomposition.Rank, decomposition.ConditionNumber);
-            }
-        }
-        """);
+        });
 
     [Fact]
-    public Task DisablesVectorsForTheImplicitDefault()
-        => VerifyCodeFixAsync(
-            """
+    public Task DisablesVectorsForTheImplicitDefault() {
+        static string Spectra(string decomposition) => $$"""
         using MathNet.Numerics.LinearAlgebra;
         using MathNet.Numerics.LinearAlgebra.Factorization;
         using LanguageExt;
 
         internal static class Spectra {
-            internal static int Upcast(Matrix<double> matrix) => ((Svd<double>)matrix.{|TNET0209:Svd()|}).Rank;
+            internal static int Upcast(Matrix<double> matrix) => ((Svd<double>)matrix.{{decomposition}}).Rank;
 
             internal static Fin<double> Condition(Fin<Matrix<double>> source) =>
                 from matrix in source
-                let spectrum = matrix.{|TNET0209:Svd()|}
+                let spectrum = matrix.{{decomposition}}
                 from _ in Prelude.guard<LanguageExt.Common.Error>(spectrum.Rank is 3, LanguageExt.Common.Error.New("Rank"))
                 select spectrum.ConditionNumber;
 
             internal static Finite<int> Record(Finite<Matrix<double>> matrices) =>
                 from matrix in matrices
-                let decomposition = matrix.{|TNET0209:Svd()|}
+                let decomposition = matrix.{{decomposition}}
                 select decomposition.Rank;
         }
 
         internal sealed class Finite<T> {
             public Finite<R> Select<R>(System.Func<T, R> select) => new();
         }
-        """,
-            """
-        using MathNet.Numerics.LinearAlgebra;
-        using MathNet.Numerics.LinearAlgebra.Factorization;
-        using LanguageExt;
+        """;
 
-        internal static class Spectra {
-            internal static int Upcast(Matrix<double> matrix) => ((Svd<double>)matrix.Svd(computeVectors: false)).Rank;
-
-            internal static Fin<double> Condition(Fin<Matrix<double>> source) =>
-                from matrix in source
-                let spectrum = matrix.Svd(computeVectors: false)
-                from _ in Prelude.guard<LanguageExt.Common.Error>(spectrum.Rank is 3, LanguageExt.Common.Error.New("Rank"))
-                select spectrum.ConditionNumber;
-
-            internal static Finite<int> Record(Finite<Matrix<double>> matrices) =>
-                from matrix in matrices
-                let decomposition = matrix.Svd(computeVectors: false)
-                select decomposition.Rank;
-        }
-
-        internal sealed class Finite<T> {
-            public Finite<R> Select<R>(System.Func<T, R> select) => new();
-        }
-        """);
+        return VerifyCodeFixAsync(Spectra("{|TNET0209:Svd()|}"), Spectra("Svd(computeVectors: false)"));
+    }
 
     [Fact]
     public Task KeepsSolvesEscapesQuotedCodeAndOverrides()

@@ -20,6 +20,7 @@ using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Gumballs;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
@@ -55,7 +56,7 @@ internal static class ArchMenu {
     public static (Widget Drawing, Seq<SKRect> Trigger, Seq<ArchState> Targets) At(WidgetState<ArchState> state, RhinoViewport viewport, CalloutViewport view) {
         ArchState current = state.Value;
         Point3d top = Crown(current.Arch);
-        bool open = OpenIn(current.Menu, viewport.Id);
+        bool open = current.MenuIn(viewport.Id);
         CalloutViewport layout = view.Scaled(state.Presence.EffectiveScale);
         return (from theme in state.Theme
                 where current.Leads && (open || viewport.IsVisible(top))
@@ -105,12 +106,10 @@ internal static class ArchMenu {
         return new((picked, point, admitted) => {
             Option<Guid> asked = admitted || viewport || state.PointerViewport;
             return state.Press("Shapes", held => held with {
-                Menu = Conversions.Present(!OpenIn(held.Menu, asked), new ProfileMenu(family, asked)),
+                Menu = Conversions.Present(!held.MenuIn(asked), new ProfileMenu(family, asked)),
             }).Ran(picked, point);
         });
     }
-
-    private static bool OpenIn(Option<ProfileMenu> menu, Option<Guid> viewport) => menu.Exists(held => held.Viewport.ForAll(owner => viewport.ForAll(owner.Equals)));
 
     private static Point3d Crown(Arch arch) => arch.Ring.IsNone ? arch.Top
         : arch.At(new Complex(0d, arch.Envelope.Max(static point => point.Imaginary)));
@@ -140,7 +139,7 @@ internal static class ArchMenu {
             ArchShape shape = available.Map(static next => next[0].Arch.Shape).IfNone(() => arch.Shape.Taking(type));
             return Proposal(Choice(new Key.Named(type.Key).Under(ArchParameters.Type.Key), type.Title, proposed.Match<Readout>(_ => type.Help, static error => ArchReason.Said(error)),
                 available.Map(_ => state.Press(LocalText.Of(type.Title).Local, held => Form(held, type).Map(held.With))), Lettered(selected ? GuideDrawing.Active : s_quiet, size, selected), selected) with {
-                Artwork = Some(Sketch(shape.Profile.Line.Sampled())),
+                Artwork = Some(Sketch(shape.Profile.Line.Sampled(tolerance: ArchStone.Drawn))),
             }, available);
         }).Strict();
 
@@ -194,9 +193,8 @@ internal static class ArchMenu {
         Offer OptionAt(Key key, Readout label, Readout help, Func<ArchState, Fin<ArchState>> change) => Edit(state, style, key, label, help, change, stay: true);
 
         Seq<Offer> crowns = current.Type.Crowns.Filter(crown => crown != current.Crown).Map(crown => {
-            string name = Item.Named(unit, crown).Name;
-            Readout caption = Readout.Of($"{name} crown");
-            return OptionAt(new Key.Named(name).Under(ArchParameters.Crown.Key), caption, caption, held => ArchParameters.Crown.Written(held, crown));
+            Readout caption = Readout.Of($"{Item.Named(unit, crown).Name} crown");
+            return OptionAt(new Key.Named(crown.Key).Under(ArchParameters.Crown.Key), caption, caption, held => ArchParameters.Crown.Written(held, crown));
         });
 
         Seq<Offer> Count(Property<ArchState, int> property, Readout one, Func<Readout, Readout> several) {
@@ -274,15 +272,14 @@ internal static class ArchMenu {
             => Edit(state, style, property.Key, name, help, change, stay: false, reason);
 
         bool keep = placed && (cut || state.Targets.Tail.Exists(held => !WallOpening.Cuts.CutBy(state.Document, held.Owner, held.Arch).IsEmpty));
-        Option<string> split = Conversions.Present(bare, "Every selected arch needs stones");
-        StripTile Move(string name, string help, bool copy) => Action(new Key.Named(name), name, help, None,
+        Option<string> split = Conversions.Present(state.Targets.Exists(static held => held.Arch.HasLines), "Every selected arch needs stones");
+        StripTile Move((string Name, string Help, GumballEdits Edits) motion) => Action(new Key.Named(motion.Name), motion.Name, motion.Help, None,
             new StateEdit((on, at, viewport) => close.Ran(on, at) >> MainLoop.Post((viewport || current.Menu.Bind(static held => held.Viewport)).Traverse(port =>
-                ArchEditing.Transformed(state.Document, state.Targets.Map(static target => target.Owner).Strict(), current.Arch.Span.Frame, port, name, copy,
+                ArchEditing.Transformed(state.Document, state.Targets.Map(static target => target.Owner).Strict(), current.Arch.Span.Frame, port, motion,
                     (transform, shown) => ArchPreview.Transforming(state, transform, shown).In(port))).Map(static _ => unit).As())),
             _ => GuideDrawing.Plan(current.Arch));
         Seq<StripTile> document = !placed ? [] : [
-            Move("Transform", "Move, lift, turn or scale the selected arches by their feet", copy: false),
-            Move("Copy", "Move, turn or scale a copy and keep the selected arches", copy: true),
+            .. ArchEditing.Motions.Map(Move),
             Action(new Key.Named(WallOpening.Definition.EnglishName), cut ? "Restore wall" : "Cut opening",
                 cut ? "Remove this opening and keep other cuts" : "Cut a wall with this arch", None,
                 Run(WallOpening.For(state.Document, current.Owner, restore: cut)), _ => GuideDrawing.Plan(current.Arch)),
@@ -304,7 +301,7 @@ internal static class ArchMenu {
             Change(ArchParameters.Keystone, keyed ? "Remove keystone" : "Add keystone", keyed ? "Level the crown stone" : "Raise and widen the crown stone",
                 Conversions.Present(bare, "A line has no stones"), Key),
             Change(ArchParameters.Thrust, current.Thrust ? "Hide thrust" : "Show thrust", "Line the weight takes through the stones",
-                Conversions.Present(bare, "A line carries nothing"), Pin),
+                Conversions.Present(state.Targets.Exists(static held => held.Arch.StoneBay.IsNone), "A line carries nothing"), Pin),
             .. document.Map(static tile => new Offer(tile)),
         ];
     }

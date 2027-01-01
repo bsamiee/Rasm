@@ -78,16 +78,10 @@ internal closed partial record Frame {
 
     internal Fin<T> Acknowledged<T>() where T : Reply => Replies(1).Bind(static values => Reply.At<T>(values, 0));
 
-    internal static IO<(bool Open, long ByteCount)> Pump(Stream content, PipeWriter output, RemoteLimits limits, Action<Error>? onSourceError = null) {
-        return Effects.FoldWhileM(ChunksAsync(CancellationToken.None), 0L,
-            (total, bytes) => new Chunk(bytes).Written(output, limits).Map(open => open
-                ? Next.Loop<long, (bool Open, long ByteCount)>(checked(total + bytes.Length))
-                : Next.Done<long, (bool Open, long ByteCount)>((false, checked(total + bytes.Length)))),
-            static total => (Open: true, ByteCount: total),
-            onSourceError is null ? null : (_, error) => IO.lift(() => {
-                onSourceError(error);
-                return error;
-            }));
+    internal static IO<bool> Pump(Stream content, PipeWriter output, RemoteLimits limits) {
+        return Effects.FoldWhileM(ChunksAsync(CancellationToken.None), unit,
+            (_, bytes) => new Chunk(bytes).Written(output, limits).Map(static open => open ? Next.Loop<Unit, bool>(unit) : Next.Done<Unit, bool>(value: false)),
+            static _ => true);
 
         async IAsyncEnumerable<ReadOnlyMemory<byte>> ChunksAsync([EnumeratorCancellation] CancellationToken token) {
             using MemoryOwner<byte> buffer = MemoryOwner<byte>.Allocate(limits.ChunkBytes);
@@ -98,12 +92,8 @@ internal closed partial record Frame {
 
     internal static IO<bool> WriteChunks(ReadOnlyMemory<byte> data, PipeWriter output, RemoteLimits? limits = null) {
         RemoteLimits bounded = limits ?? RemoteLimits.Default;
-        return IO.lift(() => Monad.recur(data, remaining =>
-            int.Min(bounded.ChunkBytes, remaining.Length) is > 0 and var count
-                ? new Chunk(remaining[..count]).Written(output, bounded).Map(open => open
-                    ? Next.Loop<ReadOnlyMemory<byte>, bool>(remaining[count..])
-                    : Next.Done<ReadOnlyMemory<byte>, bool>(value: false))
-                : IO.pure(Next.Done<ReadOnlyMemory<byte>, bool>(value: true))).As()).Flatten();
+        return data.IsEmpty ? IO.pure(value: true) : Enumerable.Sequence(0, data.Length - 1, bounded.ChunkBytes)
+            .ForAllM(offset => new Chunk(data.Slice(offset, int.Min(bounded.ChunkBytes, data.Length - offset))).Written(output, bounded));
     }
 
     internal static IO<Frame> Read(PipeReader input, RemoteLimits limits)

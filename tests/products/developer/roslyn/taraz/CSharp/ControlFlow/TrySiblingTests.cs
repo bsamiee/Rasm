@@ -1,4 +1,3 @@
-using Taraz.CSharp;
 using Taraz.CSharp.ControlFlow;
 using Xunit;
 
@@ -9,15 +8,14 @@ namespace Taraz.Tests.CSharp.ControlFlow;
 public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
     [Fact]
     public Task AWrapperCanThrowOnAnotherTypesTryParseFailureWithoutDeclaringItsOwnTryMethod()
-        => new CSharpCodeFixTest<TrySiblingRule, CSharpCodeFix> {
-            TestState = { Sources = {
-                ("/Reading.cs", """
+        => VerifyFilesAsync([
+            ("/Reading.cs", """
                 internal static class Reading {
                     internal static int Count(string text) => {|#0:Numbers.Count(text)|};
                     internal static int OrZero(string text) => Numbers.OrZero(text);
                 }
                 """),
-                ("/Numbers.cs", """
+            ("/Numbers.cs", """
                 using System;
 
                 internal static class Numbers {
@@ -25,23 +23,19 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
                     internal static int OrZero(string text) => int.TryParse(text, out int count) ? count : 0;
                 }
                 """),
-            }, },
-            ExpectedDiagnostics = {
-                Diagnostic("TNET0112").WithLocation(0).WithArguments("Numbers.Count(text)", nameof(int.TryParse)),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        ],
+        Diagnostic("TNET0112").WithLocation(0).WithArguments("Numbers.Count(text)", nameof(int.TryParse)));
 
     [Fact]
     public Task AWrapperInAnotherFileOnlyNeedsTheTryFormWhenItThrows()
-        => new CSharpCodeFixTest<TrySiblingRule, CSharpCodeFix> {
-            TestState = { Sources = {
-                ("/Caller.cs", """
+        => VerifyFilesAsync([
+            ("/Caller.cs", """
                 internal static class Caller {
                     internal static int Read(string value) => {|#0:Lookup.Read(value)|};
                     internal static int Defaulted(string value) => Lookup.Defaulted(value);
                 }
                 """),
-                ("/Lookup.cs", """
+            ("/Lookup.cs", """
                 using System;
 
                 internal static class Lookup {
@@ -51,11 +45,8 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
                     internal static bool TryDefaulted(string value, out int found) => (found = value.Length) > 0;
                 }
                 """),
-            }, },
-            ExpectedDiagnostics = {
-                Diagnostic("TNET0112").WithLocation(0).WithArguments("Lookup.Read(value)", "TryRead"),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        ],
+        Diagnostic("TNET0112").WithLocation(0).WithArguments("Lookup.Read(value)", "TryRead"));
 
     [Fact]
     public Task ReportsMembersThatThrowOnRejectionAndKeepsUnrelatedOrInaccessibleSiblings()
@@ -215,9 +206,8 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
 
     [Fact]
     public Task EveryCallerOfTheEarlyReturnWrapperMustBeAbleToForwardTheSameInputs()
-        => new CSharpCodeFixTest<TrySiblingRule, CSharpCodeFix> {
-            TestState = { Sources = {
-                ("/Reader.cs", """
+        => VerifyFilesAsync([
+            ("/Reader.cs", """
             internal static class Reader {
                 internal static int Take(string text) {
                     if (TryTake(text, out int value)) return value;
@@ -235,17 +225,16 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
                     int.TryParse(text, out value) || int.TryParse(fallback, out value);
             }
             """),
-                ("/Orders.cs", """
+            ("/Orders.cs", """
             internal static class Orders {
                 internal static int Quantity(string text) => {|TNET0112:Reader.Take(text)|};
                 internal static int Chosen(string text, string fallback) => Reader.First(text, fallback);
             }
             """),
-                ("/Inventory.cs", """
+            ("/Inventory.cs", """
             internal static class Inventory {
                 internal static int Remaining(string text) => {|TNET0112:Reader.Take(text)|} - 1;
             }
             """),
-            }, },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        ]);
 }

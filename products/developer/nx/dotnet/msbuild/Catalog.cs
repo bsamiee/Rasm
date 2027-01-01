@@ -42,7 +42,7 @@ internal sealed record Pin(ProjectElement Element, string Written, VersionRange 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static partial class Catalog {
+internal sealed partial class Catalog(HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
     private static readonly Seq<string> s_pinning = Seq("PackageVersion", "GlobalPackageReference");
 
     [GeneratedRegex("""(?<=^|[\r\n])(?<row>[ \t]*<(?:PackageVersion|GlobalPackageReference)\s[^\r\n]*?>)[ \t]*(?=<!--)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
@@ -61,10 +61,9 @@ internal static partial class Catalog {
                .Choose(static entry => entry.Value.GetString() is { } written && written.Split('/') is [var version, var band] && NuGetVersion.TryParse(version, out NuGetVersion? parsed)
                    ? Some(new Manifest(entry.Name, written, parsed, band))
                    : None)
-           from released in Released(root, (pins.Bind(static pin => pin.Ids) + manifests.Map(static manifest => manifest.Package)).Distinct())
-           from settled in IO.lift(() => Settled(root, pins, released))
-           from moved in IO.lift(() => Written(pins.Choose(pin => settled.Find(pin.Element).Filter(version => version != pin.Range.MinVersion).Map(version => (pin, pin.Spelled(version)))), dry))
-           let changes = manifests.Choose(manifest => Newest(manifest, released).Map(version => (Manifest: manifest, Spelled: manifest.Spelled(version))))
+           from catalog in Released(root, (pins.Bind(static pin => pin.Ids) + manifests.Map(static manifest => manifest.Package)).Distinct())
+           from moved in IO.lift(() => Written(catalog.Settled(root, pins), dry))
+           let changes = manifests.Choose(manifest => catalog.Newest(manifest).Map(version => (Manifest: manifest, Spelled: manifest.Spelled(version))))
            from rolled in IO.lift(() => {
                changes.Iter(static move => Console.Out.WriteLine($"{move.Manifest.Id}: {move.Manifest.Written} -> {move.Spelled}"));
                rollback.Filter(_ => !dry && !changes.IsEmpty).Iter(doc => {
@@ -79,13 +78,14 @@ internal static partial class Catalog {
     private static Seq<Pin> Pinned(string solution) {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
         using ProjectCollection collection = new();
+        Func<string, HashMap<EqStringOrdinalIgnoreCase, string, NuGetVersion>> compiler = memoUnsafe(static (string folder) => Compiler(folder));
         Project Load(string path, ImmutableDictionary<string, string> properties)
             => Project.FromFile(path, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context, LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition });
         Seq<(ProjectElement Element, string Written, string Id, Option<Consumer> Consumer)> read =
             from project in Workspace.SolutionProjects(SolutionFile.Parse(solution))
             let outer = Load(project, Workspace.Defaults)
             let locked = Locked(outer)
-            from evaluated in toSeq(outer.GetPropertyValue("TargetFrameworks").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) switch {
+            from evaluated in Workspace.Listed(outer.GetPropertyValue("TargetFrameworks")) switch {
                 { IsEmpty: true } => Seq(outer),
                 var frameworks => frameworks.Map(framework => Load(project, Workspace.Defaults.SetItem("TargetFramework", framework))),
             }
@@ -97,7 +97,7 @@ internal static partial class Catalog {
                 version.UnevaluatedValue is ['$', '(', .. var name, ')'] && evaluated.GetProperty(name) is { Xml: { } property } && Source(evaluated, property) is var source
                     ? (Id: item.EvaluatedInclude, Element: (ProjectElement)source, Written: source.Value)
                     : (Id: item.EvaluatedInclude, Element: version.Xml, Written: version.Xml.Value))).Strict()
-            let consumer = new Consumer(framework, rows.Filter(row => transitive || direct.Contains(row.Id)).Fold(HashMap<EqStringOrdinalIgnoreCase, string, ProjectElement>(), static (pinned, row) => pinned.AddOrUpdate(row.Id, row.Element)), string.Equals(evaluated.GetPropertyValue("IsRoslynComponent"), bool.TrueString, StringComparison.OrdinalIgnoreCase) ? Compiler(evaluated.GetPropertyValue("RoslynTargetsPath")) : [])
+            let consumer = new Consumer(framework, rows.Filter(row => transitive || direct.Contains(row.Id)).Fold(HashMap<EqStringOrdinalIgnoreCase, string, ProjectElement>(), static (pinned, row) => pinned.AddOrUpdate(row.Id, row.Element)), string.Equals(evaluated.GetPropertyValue("IsRoslynComponent"), bool.TrueString, StringComparison.OrdinalIgnoreCase) ? compiler(evaluated.GetPropertyValue("RoslynTargetsPath")) : [])
             from row in rows
             select (row.Element, row.Written, row.Id, Some(consumer).Filter(_ => consumed.Contains(row.Id)));
         return toSeq(read.AsEnumerable().GroupBy(static held => held.Element))
@@ -127,7 +127,7 @@ internal static partial class Catalog {
     }
 
     private static HashMap<NuGetFramework, FrozenSet<string>> Locked(Project project)
-        => Path.Combine(project.DirectoryPath, project.GetPropertyValue("NuGetLockFilePath") is { Length: > 0 } named ? named : PackagesLockFileFormat.LockFileName) switch {
+        => Workspace.LockFile(project.DirectoryPath, project.GetPropertyValue("NuGetLockFilePath")) switch {
             var locked when File.Exists(locked) => toHashMap(PackagesLockFileFormat.Read(locked).Targets
                 .Where(static target => string.IsNullOrEmpty(target.RuntimeIdentifier))
                 .Select(static target => (target.TargetFramework, target.Dependencies.Select(static dependency => dependency.Id).ToFrozenSet(StringComparer.OrdinalIgnoreCase)))),
@@ -136,7 +136,7 @@ internal static partial class Catalog {
 
     // --- [PACKAGES]
 
-    private static IO<HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>>> Released(string root, Seq<string> ids)
+    private static IO<Catalog> Released(string root, Seq<string> ids)
         => IO.liftAsync(async env => {
             ISettings settings = Settings.LoadDefaultSettings(root);
             PackageSourceMapping mapping = PackageSourceMapping.GetPackageSourceMapping(settings);
@@ -148,11 +148,10 @@ internal static partial class Catalog {
             (string Id, Seq<IPackageSearchMetadata> Found)[] found = await Task.WhenAll(ids.Map(async id => (id, toSeq((await Task.WhenAll(feeds
                 .Filter(feed => !mapping.IsEnabled || mapping.GetConfiguredPackageSources(id).Contains(feed.Name, StringComparer.OrdinalIgnoreCase))
                 .Map(feed => feed.Resource.GetMetadataAsync(id, includePrerelease: true, includeUnlisted: true, cache, NullLogger.Instance, env.Token))).ConfigureAwait(false)).SelectMany(static releases => releases)).Strict()))).ConfigureAwait(false);
-            return toHashMap(found.Select(static held => (held.Id, toHashMap(held.Found.AsEnumerable().DistinctBy(static release => release.Identity.Version).Select(static release => (release.Identity.Version, release))))));
+            return new Catalog(toHashMap(found.Select(static held => (held.Id, toHashMap(held.Found.AsEnumerable().DistinctBy(static release => release.Identity.Version).Select(static release => (release.Identity.Version, release)))))));
         });
 
-    private static Option<IPackageSearchMetadata> Release(HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released, string id, NuGetVersion version)
-        => released.Find(id).Bind(versions => versions.Find(version));
+    private HashMap<NuGetVersion, IPackageSearchMetadata> Versions(string id) => released.Find(id).IfNone([]);
 
     private static bool Admitted(IPackageSearchMetadata found, Option<DateTimeOffset> prior)
         => found.IsListed && (!found.Identity.Version.IsPrerelease || (!found.Identity.Version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published)));
@@ -167,32 +166,32 @@ internal static partial class Catalog {
                 .Map(static group => toSeq(group.Packages)),
         };
 
-    private static Option<NuGetVersion> Newest(Manifest manifest, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
-        Option<DateTimeOffset> prior = Release(released, manifest.Package, manifest.Version).Bind(static found => Optional(found.Published));
-        return Optional(released.Find(manifest.Package).ToSeq()
-                .Bind(static versions => versions.Values.ToSeq())
-                .Filter(found => found.Identity.Version > manifest.Version && Admitted(found, prior))
-                .AsEnumerable()
-                .Max(static found => found.Identity.Version));
+    private Option<NuGetVersion> Newest(Manifest manifest) {
+        HashMap<NuGetVersion, IPackageSearchMetadata> versions = Versions(manifest.Package);
+        Option<DateTimeOffset> prior = versions.Find(manifest.Version).Bind(static found => Optional(found.Published));
+        return Optional(versions.Values.Where(found => found.Identity.Version > manifest.Version && Admitted(found, prior)).Max(static found => found.Identity.Version));
     }
 
     // --- [VERSIONS]
 
-    private static Seq<NuGetVersion> Ranked(Pin pin, NuGetVersion current, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
-        bool available = pin.Ids.ForAll(id => Release(released, id, current).IsSome);
-        return toSeq(pin.Ids.Head.Bind(released.Find).ToSeq().Bind(static versions => versions.Keys.ToSeq()).OrderDescending())
-            .Filter(version => (available ? version > current : version != current) && pin.Admits(version))
-            .Filter(version => pin.Packages.ForAll(package => Release(released, package.Id, version).Exists(found =>
-                Admitted(found, Release(released, package.Id, current).Bind(static prior => Optional(prior.Published)))
-                && package.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(package.Id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0)))))
-            .Add(current);
+    private Seq<NuGetVersion> Ranked(Pin pin, NuGetVersion current) {
+        Seq<(string Id, Seq<Consumer> Consumers, HashMap<NuGetVersion, IPackageSearchMetadata> Versions, Option<IPackageSearchMetadata> Prior)> packages =
+            from package in pin.Packages
+            let versions = Versions(package.Id)
+            select (package.Id, package.Consumers, versions, versions.Find(current));
+        bool present = packages.ForAll(static package => package.Prior.IsSome);
+        bool Usable(NuGetVersion version) => packages.ForAll(package => package.Versions.Find(version).Exists(found =>
+            Admitted(found, package.Prior.Bind(static previous => Optional(previous.Published)))
+            && package.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(package.Id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))));
+        return toSeq(packages.Head.ToSeq().Bind(static package => package.Versions.Keys.ToSeq()).OrderDescending())
+            .Filter(version => (version > current || !present) && version != current && pin.Admits(version) && Usable(version)).Add(current);
     }
 
-    private static HashMap<ProjectElement, NuGetVersion> Settled(string root, Seq<Pin> pins, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
+    private Seq<(Pin Pin, string Spelled)> Settled(string root, Seq<Pin> pins) {
         Seq<(Pin Pin, Seq<NuGetVersion> Candidates)> ranked =
             (from pin in pins
              from current in Optional(pin.Range.MinVersion).ToSeq()
-             select (pin, Workspace.Under(pin.Element.ContainingProject.FullPath, root) ? Ranked(pin, current, released) : Seq(current))).Strict();
+             select (pin, Workspace.Under(pin.Element.ContainingProject.FullPath, root) ? Ranked(pin, current) : Seq(current))).Strict();
         ImmutableDictionary<ProjectElement, Seq<NuGetVersion>> candidates = ranked.AsEnumerable().ToImmutableDictionary(static row => row.Pin.Element, static row => row.Candidates);
         ImmutableDictionary<ProjectElement, Seq<NuGetVersion>> solved = LanguageExt.List.unfold(
             Seq((Remaining: ranked.Map(static row => row.Pin), Choices: candidates)),
@@ -200,7 +199,7 @@ internal static partial class Catalog {
                 from version in plan.Choices[pin.Element]
                 let held = plan.Choices.SetItem(pin.Element, Seq(version))
                 let required = (from package in pin.Packages
-                                from found in Release(released, package.Id, version).ToSeq()
+                                from found in Versions(package.Id).Find(version).ToSeq()
                                 from consumer in package.Consumers
                                 from dependencies in Dependencies(found, consumer.Framework).ToSeq()
                                 from dependency in dependencies
@@ -212,7 +211,7 @@ internal static partial class Catalog {
                 where narrowed.All(static row => !row.Value.IsEmpty)
                 select (Remaining: plan.Remaining.Tail, Choices: held.SetItems(narrowed))) + pending.Tail)))
             .FirstOrDefault(static plan => plan.Remaining.IsEmpty).Choices ?? throw new InvalidOperationException("No catalog versions satisfy the dependencies of every pinned package.");
-        return toHashMap(toSeq(solved).Choose(static row => row.Value.Head.Map(version => (row.Key, version))));
+        return ranked.Choose(row => solved[row.Pin.Element].Head.Filter(version => version != row.Pin.Range.MinVersion).Map(version => (row.Pin, row.Pin.Spelled(version))));
     }
 
     // --- [FILES]

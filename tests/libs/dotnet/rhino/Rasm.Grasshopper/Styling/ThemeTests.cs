@@ -107,12 +107,12 @@ public sealed class ThemeTests {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public Task CanvasAppearanceCompositesDisabledShadeOverlayIntoGroundAndInk()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from fonts in use(CanvasAppearance.Typography)
             from platform in HostTheme.Read(fonts)
             let luminance = fun((ShadeState state) => CanvasAppearance.Of(platform, Skin.DefaultDim, state).ColorScheme.Ground.RelativeLuminance)
             from observed in IO.lift(() => Assert.True(luminance(new ShadeState(Disabled: true)) > luminance(ShadeState.Normal)))
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     // --- [ICONS]
 
@@ -126,7 +126,7 @@ public sealed class ThemeTests {
 
     [Fact]
     public Task ComponentIconsTransitionHonoursMotionAndRejectsInvalidOrMissingStates()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from animated in Settings.Animations.Preference.Held(value: true)
             let builder = new Builder(24, 24)
             from stated in IO.lift(() => builder.State("open"))
@@ -140,12 +140,12 @@ public sealed class ThemeTests {
                 Animated<double> shown = Assert.IsType<IconState>(icon.FindState("open")).ValueUx;
                 Assert.Equal((0.25, Motion.EaseOut), (shown.Value1, shown.Motion));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public Task IconTreatmentComposesWithSkinIconFilterWithoutDiscardingIt()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from skin in IO.lift(static () => Skin.DefaultLit.WithIcons(new IconsSkin(IconPalette.GrasshopperDefault, [new Modifier.Saturation(-100)])))
             from icon in IO.lift(Drawn)
             let size = new Size(32, 28)
@@ -165,5 +165,5 @@ public sealed class ThemeTests {
                 Assert.Same(plain, ShadeState.Normal.Drawn(plain));
                 Assert.Equal(plain.WithDisabledFilter().ResolveSpecialColour(Colors.Red), new ShadeState(Disabled: true).Drawn(plain).ResolveSpecialColour(Colors.Red));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 }

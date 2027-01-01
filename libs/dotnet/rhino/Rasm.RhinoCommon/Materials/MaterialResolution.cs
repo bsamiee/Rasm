@@ -111,8 +111,8 @@ file sealed record WornMap(Guid Material, string Name, Size Held, TextureProject
 }
 
 file sealed record WornMaterial(Guid Id, bool IsClear, Seq<WornMap> Maps) {
-    internal static IO<WornMaterial> Read(RhinoDoc doc, RenderMaterial material) {
-        return (material switch {
+    internal static IO<WornMaterial> Read(RhinoDoc doc, RenderMaterial material)
+        => (material switch {
             DesignMaterial design => IO.lift(() => design.Binding.Read().Map(finish => Seq(new WornMap(material.Id, material.Name, new Size(finish.Texels, finish.Texels),
                 finish.IsMapped ? TextureProjectionMode.MappingChannel : TextureProjectionMode.WcsBox, finish.MappingChannel, finish.Projected(finish.Formed).Local(doc))))),
             FormedMaterial formed =>
@@ -131,27 +131,20 @@ file sealed record WornMaterial(Guid Id, bool IsClear, Seq<WornMap> Maps) {
                         : None))
                 .GroupBy(static row => row.Map, static row => row.Picture))
                 .Map(static alike => alike.Key with { Pictures = toSeq(alike.Distinct(StringComparer.Ordinal)).Strict() }).Strict()),
-        }).Map(maps => new WornMaterial(material.Id, IsClear(), maps));
-
-        bool IsClear() {
-            using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
-            return simulated.Transparency > 0d || simulated is { IsPhysicallyBased: true, PhysicallyBased: { Opacity: < 1d } or { Alpha: < 1d } }
-                || Seq(TextureType.Opacity, TextureType.PBR_Alpha).Choose(role => MaterialTexture.Slot(material, role))
-                    .Exists(slot => material.FindChild(slot) is not null && material.ChildSlotOn(slot));
-        }
-    }
+        }).Bind(maps => MaterialSampling.Simulated(material, simulated => new WornMaterial(material.Id,
+            simulated.Transparency > 0d || simulated is { IsPhysicallyBased: true, PhysicallyBased: { Opacity: < 1d } or { Alpha: < 1d } }
+            || Seq(TextureType.Opacity, TextureType.PBR_Alpha).Choose(role => MaterialTexture.Slot(material, role))
+                .Exists(slot => material.FindChild(slot) is not null && material.ChildSlotOn(slot)), maps))).OnMainThread;
 }
 
 // --- [SURFACES]
 
-file readonly record struct Triangle(Point3d A, Point3d B, Point3d C) {
-    internal Vector3d Normal => Vector3d.CrossProduct(B - A, C - A);
-
-    public static Triangle operator *(Transform motion, Triangle at) => new(motion * at.A, motion * at.B, motion * at.C);
-}
-
-file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap, Func<int, Triangle, Triangle>> Chart) {
+file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap, int, Triangle3d, Triangle3d> Chart) {
+    private readonly Point3d[] _points = Shape.Vertices.ToPoint3dArray();
+    private readonly int[] _corners = Shape.Faces.ToIntArray(asTriangles: true);
     internal bool IsMirrored { get; init; }
+
+    internal Triangle3d Triangle(int face) => new(_points[_corners[3 * face]], _points[_corners[3 * face + 1]], _points[_corners[3 * face + 2]]);
 
     internal static BoundingBox Extent(PlacedObject piece) {
         BoundingBox box = piece.Object.Geometry.GetBoundingBox(accurate: false);
@@ -175,7 +168,8 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
                        _ = mesh.Faces.ConvertQuadsToTriangles();
                        _ = mesh.Faces.CullDegenerateFaces();
                    }))
-                   from shape in piece.Placement.IsIdentity ? IO.pure(source) : Scopes.Acquired(Calls.Copied(source, mesh => _ = mesh.Transform(piece.Placement)))
+                   from shape in piece.Placement.IsIdentity ? IO.pure(source) : Scopes.Acquired(Calls.Copied(source))
+                       .Bind(copy => Calls.Accepted(() => copy.Transform(piece.Placement)).Map(_ => copy))
                    let worn = Worn(row.Face)
                    select new ShownSurface(shape, worn.Front, worn.Back, Charts(source, laid, piece.Placement, parameters)) { IsMirrored = piece.Placement.Determinant < 0d })
                select surfaces.Filter(static surface => surface.Shape.Faces.Count > 0).Strict();
@@ -188,28 +182,32 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
             return (Conversions.Unset(front.Map(static material => material.Id)), Conversions.Unset(back.Map(static material => material.Id)));
         }
 
-        static Func<WornMap, Func<int, Triangle, Triangle>> Charts(Mesh source, Seq<TexturePlacement> laid, Transform placement, TextureMapping parameters) {
+        static Func<WornMap, int, Triangle3d, Triangle3d> Charts(Mesh source, Seq<TexturePlacement> laid, Transform placement, TextureMapping parameters) {
             Transform frame = TexturePlacement.Frame(laid).Map(own => own * (placement.TryGetInverse(out Transform back) ? back : Transform.Identity)).IfNone(Transform.Identity);
-            Func<int, Func<int, Triangle, Triangle>> unwrapped = memoUnsafe((int channel) => Unwrapped(source, laid.Find(row => row.Channel == channel), parameters));
-            return map => map.Projection switch {
-                TextureProjectionMode.MappingChannel => unwrapped(map.Channel),
-                TextureProjectionMode.WcsBox => (_, place) => Boxed(frame * place),
-                _ => (_, place) => frame * place,
+            Func<int, Func<int, Triangle3d>> unwrapped = memoUnsafe((int channel) => Unwrapped(source, laid.Find(row => row.Channel == channel), parameters));
+            return (map, index, place) => map.Projection switch {
+                TextureProjectionMode.MappingChannel => unwrapped(map.Channel)(index),
+                TextureProjectionMode.WcsBox => Boxed(Moved(place, frame)),
+                _ => Moved(place, frame),
             };
         }
 
-        static Triangle Boxed(Triangle at) => new(
-            RenderTexture.GetWcsBoxMapping(at.A, at.Normal), RenderTexture.GetWcsBoxMapping(at.B, at.Normal), RenderTexture.GetWcsBoxMapping(at.C, at.Normal));
+        static Triangle3d Boxed(Triangle3d at) {
+            Vector3d normal = Vector3d.CrossProduct(at.B - at.A, at.C - at.A);
+            return new(RenderTexture.GetWcsBoxMapping(at.A, normal), RenderTexture.GetWcsBoxMapping(at.B, normal), RenderTexture.GetWcsBoxMapping(at.C, normal));
+        }
 
-        static Func<int, Triangle, Triangle> Unwrapped(Mesh source, Option<TexturePlacement> laid, TextureMapping parameters) {
+        static Func<int, Triangle3d> Unwrapped(Mesh source, Option<TexturePlacement> laid, TextureMapping parameters) {
             using Mesh copy = source.DuplicateMesh();
             copy.SetTextureCoordinates(laid.Map(static row => row.Mapping).IfNone(parameters), laid.Bind(static row => row.Local).IfNone(Transform.Identity), lazy: false, seamCheck: true);
             (int[] corners, float[] coordinates) = (copy.Faces.ToIntArray(asTriangles: true), copy.TextureCoordinates.ToFloatArray());
-            return coordinates.Length is 0 ? static (_, _) => default : (index, _) => new(At(3 * index), At(3 * index + 1), At(3 * index + 2));
+            return coordinates.Length is 0 ? static _ => default : index => new(At(3 * index), At(3 * index + 1), At(3 * index + 2));
 
             Point3d At(int corner) => new(coordinates[2 * corners[corner]], coordinates[2 * corners[corner] + 1], 0d);
         }
     }
+
+    internal static Triangle3d Moved(Triangle3d at, Transform motion) => new(motion * at.A, motion * at.B, motion * at.C);
 
     internal static IO<Option<ShownSurface>> Ground(RhinoDoc doc, ViewportInfo projection) {
         return RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, Level)
@@ -218,7 +216,7 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
                    Plane plane = Plane.WorldXY with { Origin = new Point3d(0d, 0d, level.Height) };
                    return Scopes.Acquired(Calls.Of(() => Mesh.CreateFromPlane(plane, new Interval(bounds.Min.X, bounds.Max.X), new Interval(bounds.Min.Y, bounds.Max.Y), 1, 1))).Map(mesh => {
                        _ = mesh.Faces.ConvertQuadsToTriangles();
-                       return new ShownSurface(mesh, level.Material, level.Material, _ => (_, place) => level.Frame * place);
+                       return new ShownSurface(mesh, level.Material, level.Material, (_, _, place) => Moved(place, level.Frame));
                    });
                }).As());
 
@@ -263,6 +261,7 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
         double spacing = double.Max(1d, double.Sqrt((double)Pixels.Width * Pixels.Height / int.Max(1, samples)));
         Size grid = new(int.CreateChecked(double.Ceiling(Pixels.Width / spacing)), int.CreateChecked(double.Ceiling(Pixels.Height / spacing)));
         Transform screen = Projection.GetXform(CoordinateSystem.World, CoordinateSystem.Screen);
+        Transform slopes = screen with { M20 = screen.M30, M21 = screen.M31, M22 = screen.M32 };
         (bool parallel, Point3d eye, Vector3d back) = (Projection.IsParallelProjection, Projection.CameraLocation, Projection.CameraZ);
         FrozenSet<uint> clear = Surfaces.Filter(row => Worn.GetValueOrDefault(row.Surface.Front) is { IsClear: true }).Map(static row => row.Number).ToFrozenSet();
 
@@ -301,23 +300,17 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
         int Step(double pixels) => int.CreateSaturating(double.Round(stepsPerOctave * double.Log2(pixels), MidpointRounding.ToEven));
 
         Seq<(WornMap Map, Vector3d Across, Vector3d Up, double Meters)> Laid(ShownSurface surface, int index) {
-            MeshFace face = surface.Shape.Faces[index];
-            Triangle place = new(surface.Shape.Vertices.Point3dAt(face.A), surface.Shape.Vertices.Point3dAt(face.B), surface.Shape.Vertices.Point3dAt(face.C));
+            Triangle3d place = surface.Triangle(index);
             (Vector3d first, Vector3d second) = (place.B - place.A, place.C - place.A);
-            bool front = (place.Normal * (parallel ? back : eye - place.A) > 0d) != surface.IsMirrored;
+            bool front = (Vector3d.CrossProduct(first, second) * (parallel ? back : eye - place.A) > 0d) != surface.IsMirrored;
             return Optional(Worn.GetValueOrDefault(front ? surface.Front : surface.Back)).ToSeq().Bind(static worn => worn.Maps).Choose(map => {
-                Triangle sheet = map.Local * surface.Chart(map)(index, place);
+                Triangle3d sheet = ShownSurface.Moved(surface.Chart(map, index, place), map.Local);
                 (Vector3d along, Vector3d beside) = (sheet.B - sheet.A, sheet.C - sheet.A);
                 double turn = along.X * beside.Y - beside.X * along.Y;
                 (Vector3d across, Vector3d up) = ((first * beside.Y - second * along.Y) / turn, (second * along.X - first * beside.X) / turn);
                 return Conversions.Present(double.Max(across.SquareLength, up.SquareLength) <= maximumStretch * Vector3d.CrossProduct(across, up).Length,
-                    (Map: map, Across: Moved(across), Up: Moved(up), Meters: across.Length * Meters));
+                    (Map: map, Across: slopes * across, Up: slopes * up, Meters: across.Length * Meters));
             }).Strict();
         }
-
-        Vector3d Moved(Vector3d way) => new(
-            screen.M00 * way.X + screen.M01 * way.Y + screen.M02 * way.Z,
-            screen.M10 * way.X + screen.M11 * way.Y + screen.M12 * way.Z,
-            screen.M30 * way.X + screen.M31 * way.Y + screen.M32 * way.Z);
     }
 }

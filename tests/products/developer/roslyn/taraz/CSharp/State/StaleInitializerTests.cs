@@ -8,29 +8,19 @@ namespace Taraz.Tests.CSharp.State;
 public sealed class StaleInitializerTests : CSharpRuleTest<StaleInitializerRule> {
     [Fact]
     public Task RenamingACopyRecomputesDerivedMembersFromItsNewValues()
-        => VerifyCodeFixAsync(
-            """
-        public sealed record Segment(double Start, double End) {
-            public double {|TNET0302:Width|} { get; } = End - Start;
-        }
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            public sealed record Segment(double Start, double End) {
+                public double {{edit("{|TNET0302:Width|} { get; } =", "Width =>")}} End - Start;
+            }
 
-        internal sealed record Job(string Folder, string Stem) {
-            internal string {|TNET0302:Path|} { get; } = Folder + "/" + Stem;
+            internal sealed record Job(string Folder, string Stem) {
+                internal string {{edit("{|TNET0302:Path|} { get; } =", "Path =>")}} Folder + "/" + Stem;
 
-            internal Job Renamed(string stem) => this with { Stem = stem };
-        }
-        """,
-            """
-        public sealed record Segment(double Start, double End) {
-            public double Width => End - Start;
-        }
-
-        internal sealed record Job(string Folder, string Stem) {
-            internal string Path => Folder + "/" + Stem;
-
-            internal Job Renamed(string stem) => this with { Stem = stem };
-        }
-        """);
+                internal Job Renamed(string stem) => this with { Stem = stem };
+            }
+            """,
+        });
 
     [Fact]
     public Task ReportsStoredObjectsWithoutAFixAndKeepsIndependentMembers()

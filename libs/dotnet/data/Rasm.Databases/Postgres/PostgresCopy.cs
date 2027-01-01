@@ -34,7 +34,7 @@ public static class PostgresCopy {
         EntityDescriptor entity = mapping.GetEntityDescriptor(typeof(T));
         return (columns.IsEmpty
                 ? toSeq(entity.Columns).Filter(column => !forImport || !column.SkipOnInsert).Strict()
-                : columns.Traverse(column => entity.Described(column.MemberName)).As())
+                : columns.Traverse(column => entity.Described(column)).As())
             .Bind(selected => Fault.Unless(
                     !selected.IsEmpty
                         && (!forImport || !selected.Exists(static column => column.SkipOnInsert))
@@ -51,29 +51,11 @@ public static class PostgresCopy {
 
     public static Operation<ulong> ImportBinary<T>(IAsyncEnumerable<T> rows, Seq<ColumnRef<T>> columns = default) where T : class
         => ImportBinary((importer, selected) => {
-            Seq<(ColumnDescriptor Column, Option<string> DataTypeName, bool Textual)> bindings = selected.Map(static column => {
-                DbDataType type = column.GetDbDataType(completeDataType: true);
-                Option<string> name = type.DbType switch {
-                    { Length: > 0 } declared when declared.IndexOf('(', StringComparison.Ordinal) is >= 0 and var open
-                        && declared.IndexOf(')', open, StringComparison.Ordinal) is var close && close > open
-                        => Some((declared[..open].TrimEnd() + declared[(close + 1)..]).Trim()),
-                    { Length: > 0 } declared => Some(declared.Trim()),
-                    _ => type.DataType switch {
-                        DataType.BinaryJson => Some("jsonb"),
-                        DataType.Json => Some("json"),
-                        _ => None,
-                    },
-                };
-                return (column, name, type.DataType is DataType.Text or DataType.VarChar or DataType.NVarChar or DataType.Char or DataType.NChar);
-            }).Strict();
-            return IO.liftVAsync(env => rows.AggregateAsync(unit, (_, row, token) => RunRowAsync(row, token), env.Token));
-
-            async ValueTask<Unit> RunRowAsync(T row, CancellationToken token) {
-                await importer.StartRowAsync(token).ConfigureAwait(false);
-                return await bindings.IterM(binding => IO.liftAsync(env => WriteBinaryCellAsync(
-                    importer, binding.Column, binding.DataTypeName, binding.Textual, row, env.Token).ToUnit()))
-                    .RunAsync(token).ConfigureAwait(false);
-            }
+            Seq<Func<T, CancellationToken, Task>> writers = selected.Map(column => Writer<T>(importer, column)).Strict();
+            return rows.FoldWhileM(unit, (_, row) =>
+                from started in IO.liftAsync(env => importer.StartRowAsync(env.Token).ToUnit())
+                from written in writers.IterM(write => IO.liftAsync(env => write(row, env.Token).ToUnit()))
+                select Next.Loop<Unit, Unit>(unit), identity);
         }, columns);
 
     private static Operation<ulong> ImportBinary<T>(Func<NpgsqlBinaryImporter, Seq<ColumnDescriptor>, IO<Unit>> produce, Seq<ColumnRef<T>> columns)
@@ -89,33 +71,39 @@ public static class PostgresCopy {
                         .Using(Copy)), Some(IsolationLevel.ReadCommitted), scope);
             }));
 
-    private static Task WriteBinaryCellAsync<T>(NpgsqlBinaryImporter importer, ColumnDescriptor column, Option<string> typeName, bool textual, T row, CancellationToken token) where T : class
-        => column.GetProviderValue(row) switch {
-            null or DBNull => importer.WriteNullAsync(token),
-            object value => WrittenAsync(importer, typeName, textual, value, token),
+    private static Func<T, CancellationToken, Task> Writer<T>(NpgsqlBinaryImporter importer, ColumnDescriptor column) where T : class {
+        DbDataType type = column.GetDbDataType(completeDataType: true);
+        string? name = type.DbType switch {
+            { Length: > 0 } declared when declared.IndexOf('(', StringComparison.Ordinal) is >= 0 and var open
+                && declared.IndexOf(')', open, StringComparison.Ordinal) is var close && close > open
+                => (declared[..open].TrimEnd() + declared[(close + 1)..]).Trim(),
+            { Length: > 0 } declared => declared.Trim(),
+            _ => type.DataType switch {
+                DataType.BinaryJson => "jsonb",
+                DataType.Json => "json",
+                _ => null,
+            },
         };
-
-    private static Task WrittenAsync(NpgsqlBinaryImporter importer, Option<string> typeName, bool textual, object raw, CancellationToken token) {
-        object unboxed = raw is Enum choice
-            ? textual ? choice.ToString() : Convert.ChangeType(choice, Enum.GetUnderlyingType(choice.GetType()), CultureInfo.InvariantCulture)
-            : raw;
-        object normalized = unboxed switch {
-            ReadOnlyMemory<float> embedding => new Vector(embedding),
-            ImmutableArray<byte> bytes => ImmutableCollectionsMarshal.AsArray(bytes) ?? [],
-            ushort value => (int)value,
-            uint value when !typeName.Exists(static name => name.AsSpan(name.LastIndexOf('.', StringComparison.Ordinal) + 1) is var simple
-                && (simple.Equals("oid", StringComparison.OrdinalIgnoreCase)
-                    || simple.Equals("xid", StringComparison.OrdinalIgnoreCase)
-                    || simple.Equals("cid", StringComparison.OrdinalIgnoreCase)
-                    || simple.StartsWith("reg", StringComparison.OrdinalIgnoreCase))) => (long)value,
-            ulong value when !typeName.Exists(static name => name.AsSpan(name.LastIndexOf('.', StringComparison.Ordinal) + 1) is var simple
-                && (simple.Equals("xid8", StringComparison.OrdinalIgnoreCase)
-                    || simple.Equals("pg_lsn", StringComparison.OrdinalIgnoreCase))) => (decimal)value,
-            _ => unboxed,
+        bool textual = type.DataType is DataType.Text or DataType.VarChar or DataType.NVarChar or DataType.Char or DataType.NChar;
+        ReadOnlySpan<char> simple = name.AsSpan()[(name.AsSpan().LastIndexOf('.') + 1)..];
+        bool unsigned32 = simple.Equals("oid", StringComparison.OrdinalIgnoreCase) || simple.Equals("xid", StringComparison.OrdinalIgnoreCase)
+            || simple.Equals("cid", StringComparison.OrdinalIgnoreCase) || simple.StartsWith("reg", StringComparison.OrdinalIgnoreCase);
+        bool unsigned64 = simple.Equals("xid8", StringComparison.OrdinalIgnoreCase) || simple.Equals("pg_lsn", StringComparison.OrdinalIgnoreCase);
+        return (row, token) => {
+            object? raw = column.GetProviderValue(row);
+            object? unboxed = raw is Enum choice
+                ? textual ? choice.ToString() : Convert.ChangeType(choice, Enum.GetUnderlyingType(choice.GetType()), CultureInfo.InvariantCulture)
+                : raw;
+            object? value = unboxed switch {
+                ReadOnlyMemory<float> embedding => new Vector(embedding),
+                ImmutableArray<byte> bytes => ImmutableCollectionsMarshal.AsArray(bytes) ?? [],
+                ushort number => (int)number,
+                uint number when !unsigned32 => (long)number,
+                ulong number when !unsigned64 => (decimal)number,
+                _ => unboxed,
+            };
+            return name is null ? importer.WriteAsync(value, token) : importer.WriteAsync(value, name, token);
         };
-        return typeName.Match(
-            Some: name => importer.WriteAsync(normalized, name, token),
-            None: () => importer.WriteAsync(normalized, token));
     }
 
     // --- [EXPORTS]

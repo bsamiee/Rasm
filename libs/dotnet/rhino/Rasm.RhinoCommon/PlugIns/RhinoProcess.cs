@@ -36,7 +36,10 @@ public sealed record RhinoStart {
 }
 
 file sealed class ProcessEnd(Action<Unit> ended) : IDisposable {
-    public void Dispose() => ended(unit);
+    private Action<Unit>? _ended = ended;
+
+    internal void Detach() => _ = Interlocked.Exchange(ref _ended, value: null);
+    public void Dispose() => Interlocked.Exchange(ref _ended, value: null)?.Invoke(unit);
 }
 
 public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersion, bool IsHeadless, bool IsBatchMode, bool IsUnattended) {
@@ -45,8 +48,11 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
     private static readonly Atom<bool> s_initialized = Atom(value: false);
     private static readonly AtomHashMap<string, IO<Unit>> s_reloads = AtomHashMap<string, IO<Unit>>();
 
-    public static HostEvent<Unit> Ending { get; } = new(nameof(Ending), static deliver => ApplicationEvents.Closing.Subscribe(deliver)
-        >> IO.lift(() => HostUtils.RegisterStaticIDisposable(new ProcessEnd(deliver))));
+    public static HostEvent<Unit> Ending { get; } = new(nameof(Ending), static deliver => Scopes.Attached(
+        from end in Scopes.Acquired(IO.lift(() => new ProcessEnd(deliver)), static held => IO.lift(held.Detach))
+        from closing in ApplicationEvents.Closing.Subscribe(_ => end.Dispose())
+        from registered in IO.lift(() => HostUtils.RegisterStaticIDisposable(end))
+        select unit));
 
     public static IO<Option<RhinoProcess>> Current
         => IO.lift(static () => HostUtils.RunningInRhino

@@ -8,7 +8,7 @@ namespace Rasm.RhinoCommon.Benchmarks.Modeling.Intersections;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Intersections")]
-public class SpatialSearchBenchmarks {
+public class SpatialSearchBenchmarks : RhinoBenchmark {
     private const int Queries = 512;
 
     private IO<Seq<Seq<int>>>? _search;
@@ -16,9 +16,6 @@ public class SpatialSearchBenchmarks {
 
     [Params(1_024, 4_096, 16_384, 65_536)]
     public int Elements { get; init; }
-
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
@@ -38,7 +35,7 @@ public class SpatialSearchBenchmarks {
     }
 
     [Benchmark]
-    public Seq<Seq<int>> Within() => RhinoBenchHost.Run(DigestValidator.Required(_search), Cancellation);
+    public Seq<Seq<int>> Within() => Run(DigestValidator.Required(_search), Cancellation);
 
     [GlobalCleanup]
     public void Verify()

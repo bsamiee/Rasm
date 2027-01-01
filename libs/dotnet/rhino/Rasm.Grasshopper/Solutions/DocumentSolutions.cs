@@ -9,12 +9,13 @@ using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Parameters.Standard;
-using Grasshopper2.UI;
+using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.Units;
@@ -44,11 +45,35 @@ public sealed record SolvedComponent(Component Component, SolutionReport Report)
         => Conversions.Within(index, Component.Parameters.OutputCount).Bind(_ => Component.Parameters.Output(index).Solved<T>(cancellationToken));
 }
 
+public sealed record OutputDifference(Option<ITree> Before, Option<ITree> After, Seq<Site> Sites) {
+    internal static OutputDifference Between(ITree? before, ITree? after) {
+        ITree left = before ?? Garden.ITreeEmpty();
+        ITree right = after ?? Garden.ITreeEmpty();
+        return new(Optional(before), Optional(after), toSeq(left.Paths.Forwards.Union(right.Paths.Forwards)).Bind(path => {
+            ITwig first = At(left);
+            ITwig last = At(right);
+            return toSeq(Enumerable.Range(0, int.Max(first.LeafCount, last.LeafCount)))
+                .Filter(index => index >= first.LeafCount || index >= last.LeafCount || !IterationInputs.Same(first[index], last[index]))
+                .Map(index => new Site(path, index));
+
+            ITwig At(ITree tree) => tree.Paths.Index(path) is >= 0 and var index ? tree.Twigs[index] : Garden.ITwigEmpty();
+        }).Strict());
+    }
+
+    internal bool Changed => !Sites.IsEmpty || Before.Map(static tree => (tree.Type, tree.Paths)) != After.Map(static tree => (tree.Type, tree.Paths));
+}
+
+internal readonly record struct ModelContext(uint Serial, LengthUnit Units, double Absolute, double Relative, double Angle) {
+    internal static ModelContext Of(RhinoDoc model)
+        => new(model.RuntimeSerialNumber, model.ModelUnits, model.ModelAbsoluteTolerance, model.ModelRelativeTolerance, model.ModelAngleToleranceRadians);
+}
+
 public sealed class DocumentEvaluation {
     private readonly Document _host;
     private readonly Document _inner;
     private readonly FrozenDictionary<string, (IParameter Parameter, ITree Fallback)> _inputs;
     private readonly Seq<(string Name, IParameter Parameter)> _outputs;
+    private Option<ModelContext> _context;
 
     internal DocumentEvaluation(
         Document host,
@@ -60,17 +85,36 @@ public sealed class DocumentEvaluation {
     public Seq<string> Inputs => toSeq(_inputs.Keys).Strict();
     public Seq<string> Outputs => _outputs.Map(static output => output.Name).Strict();
 
+    public IO<Map<string, OutputDifference>> Compare(DocumentEvaluation other, Map<string, ITree> inputs, RhinoDoc? model = null)
+        => from supplied in Known(toHashSet(Inputs + other.Inputs).SymmetricExcept(inputs.Keys).ToSeq().Head)
+           from before in Solve(inputs, model)
+           from after in other.Solve(inputs, model)
+           select before.Outputs.Union(after.Outputs,
+               static (_, first) => OutputDifference.Between(first, after: null),
+               static (_, last) => OutputDifference.Between(before: null, last),
+               static (_, first, last) => OutputDifference.Between(first, last)).Filter(static difference => difference.Changed);
+
     public IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Map<string, ITree> values, RhinoDoc? model = null)
+        => Known(toSeq(values.Keys).Find(name => !_inputs.ContainsKey(name))) >> Solve(values, model);
+
+    private static IO<Unit> Known(Option<string> unknown)
+        => unknown.Match(Some: static name => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, name)), None: static () => unitIO);
+
+    private IO<(Map<string, ITree> Outputs, SolutionReport Report)> Solve(Map<string, ITree> values, RhinoDoc? model)
         => _host.Exclusively(
-            from assigned in IO.lift(() => values.ToSeq().Map(static row => row.Key).Find(name => !_inputs.ContainsKey(name))
-                .Match(Some: static Fin<Unit> (name) => Fault.Of(RhinoReason.Missing, name), None: static () => unit)
-                .Map(_ => toSeq(_inputs)
-                    .Map(row => (row.Value.Parameter, Tree: values.Find(row.Key).IfNone(row.Value.Fallback)))
-                    .Filter(static row => !ReferenceEquals(row.Parameter.PersistentDataWeak, row.Tree))
-                    .Iter(static row => {
-                        row.Parameter.PersistentDataWeak = row.Tree;
-                        row.Parameter.Expire();
-                    }))).OnMainThread
+            from assigned in IO.lift(() => toSeq(_inputs)
+                .Map(row => (row.Value.Parameter, Tree: values.Find(row.Key).IfNone(row.Value.Fallback)))
+                .Filter(static row => !ReferenceEquals(row.Parameter.PersistentDataWeak, row.Tree))
+                .Iter(static row => {
+                    row.Parameter.PersistentDataWeak = row.Tree;
+                    row.Parameter.Expire();
+                })).OnMainThread
+            from context in IO.lift(() => Optional(model).Map(ModelContext.Of)).OnMainThread
+            from refreshed in when(context != _context, IO.lift(() => {
+                _inner.Objects.ExpireAll();
+                _host.Objects.ExpireAll();
+                _context = context;
+            }).OnMainThread).As()
             from report in DocumentSolutions.Solve(_host, SolutionMode.Headless, model, frame: null)
             from evaluated in IO.lift(() => Read(report)).OnMainThread
             select evaluated);
@@ -98,8 +142,41 @@ public sealed class DocumentEvaluation {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentSolutions {
-    private static readonly Lock s_gate = new();
-    private static readonly Atom<(int Depth, bool Prior, Seq<Document> Documents)> s_pause = Atom((0, true, Seq<Document>()));
+    private sealed class SolutionPause {
+        private readonly Lock _gate = new();
+        private (int Depth, bool Prior, Seq<Document> Documents) _state;
+
+        internal bool CanSchedule(Document document) {
+            lock (_gate) {
+                _state = _state.Depth is 0 || _state.Documents.Exists(held => ReferenceEquals(held, document))
+                    ? _state : _state with { Documents = _state.Documents.Add(document) };
+                return _state.Depth is 0 && SolutionServer.EnableSolutions;
+            }
+        }
+
+        internal Seq<Document> Acquire(Seq<Document> documents) {
+            Seq<Document> tracked = documents.Distinct().Strict();
+            lock (_gate) {
+                _state = _state.Depth is 0
+                    ? (1, SolutionServer.EnableSolutions, tracked)
+                    : (_state.Depth + 1, _state.Prior, _state.Documents + tracked);
+                return Enabled(value: false).Return(tracked);
+            }
+        }
+
+        internal Seq<Document> Release() {
+            lock (_gate) {
+                (int depth, bool prior, Seq<Document> held) = _state;
+                _state = depth > 1 ? _state with { Depth = depth - 1 } : default;
+                return depth > 1 ? [] : Enabled(prior).Return(prior ? held.Distinct().Strict() : []);
+            }
+        }
+
+        private static Unit Enabled(bool value)
+            => Try.lift(() => SolutionServer.EnableSolutions = value).Run().Map(static _ => unit).IfFail(static error => Session.Failed(error));
+    }
+
+    private static readonly SolutionPause s_pause = new();
     private static readonly ConcurrentDictionary<CancellationToken, (RhinoDoc? Model, AnimationFrame? Frame)> s_context = new();
 
     public static HostEvent<bool> EnabledChanged { get; } = HostEvent
@@ -108,49 +185,23 @@ public static class DocumentSolutions {
 
     // --- [SCHEDULING]
 
-    internal static void Schedule(Document? document)
-        => Optional(document).Filter(static doc => doc.State is DocumentState.Active && !Deferred(doc) && SolutionServer.EnableSolutions)
-            .Iter(static doc => _ = doc.Solution.Start());
+    internal static void Schedule(Document? document) => Scheduled(document).Iter(static doc => _ = doc.Solution.Start());
 
     public static void Schedule(IDocumentObject root)
-        => (root.Document is { State: DocumentState.Active } document && SolutionServer.EnableSolutions && !Deferred(document)
-            ? new Action(() => document.Solution.DelayedExpire(root))
-            : () => {
-                root.Expire();
-                Schedule(root.Document);
-            })();
+        => Scheduled(root.Document).Match(Some: document => document.Solution.DelayedExpire(root), None: () => {
+            root.Expire();
+            Schedule(root.Document);
+        });
 
-    private static bool Deferred(Document document) {
-        lock (s_gate)
-            return s_pause.Swap(state => state.Depth is 0 || state.Documents.Exists(held => ReferenceEquals(held, document))
-                ? state
-                : state with { Documents = state.Documents.Add(document) }).Depth > 0;
-    }
+    private static Option<Document> Scheduled(Document? document)
+        => Optional(document).Filter(static doc => doc.State is DocumentState.Active && s_pause.CanSchedule(doc));
 
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
-        => (from tracked in IO.lift(Seq<Document> () => documents.Distinct().Strict())
-            from paused in Scopes.Acquired(
-                IO.lift(() => {
-                    lock (s_gate) {
-                        _ = s_pause.Swap(state => state.Depth is 0
-                            ? (1, SolutionServer.EnableSolutions, tracked)
-                            : (state.Depth + 1, state.Prior, state.Documents + tracked));
-                        return Enabled(value: false);
-                    }
-                }),
-                static paused => IO.lift(static Seq<Document> () => {
-                    lock (s_gate) {
-                        (int depth, bool prior, Seq<Document> held) = s_pause.Value;
-                        _ = s_pause.Swap(static state => state.Depth > 1 ? state with { Depth = state.Depth - 1 } : (0, true, []));
-                        return depth > 1 ? [] : Enabled(prior).Return(prior ? held.Distinct().Strict() : []);
-                    }
-                }).Bind(static held => Calls.Each(held.Map(static document => IO.lift(() => { Schedule(document); }))).Map(unit)))
+        => (from tracked in Scopes.Acquired(IO.lift(() => s_pause.Acquire(documents)),
+                static _ => IO.lift(s_pause.Release).Bind(static held => held.Map(static document => IO.lift(() => Schedule(document))).RunEvery()))
             from stopped in IO.lift(() => tracked.Iter(static document => document.Solution.Stop()))
             from value in body
             select value).Bracket();
-
-    private static Unit Enabled(bool value)
-        => Try.lift(() => SolutionServer.EnableSolutions = value).Run().Map(static _ => unit).IfFail(static error => Session.Failed(error));
 
     // --- [HOST_VALUES]
 
@@ -180,10 +231,9 @@ public static class DocumentSolutions {
                     .Choose(slot => Optional(slot.Item).Map(member => (Name: member.UserName, Parameter: parameter(slot.Index))))
                     .Strict(), static port => port.Name, StringComparer.Ordinal);
 
-            return (from inner in Snapshot(document)
+            return (from inner in DefinitionFiles.Snapshot(document)
                     from host in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DefinitionFiles.Close)
-                    from cluster in IO.lift(() => new Cluster { InnerDocument = inner, RelayMessages = false })
-                        .Bind(placed => DocumentEdit.Added(host, placed)).OnMainThread
+                    from cluster in IO.lift(() => DocumentEdit.Added(host, new Cluster { InnerDocument = inner, RelayMessages = false })).OnMainThread
                     from evaluation in IO.lift(() => {
                         cluster.EnsureMaps(out Listen[] listens, out Shout[] shouts);
                         return (Ports(listens, cluster.Parameters.Input), Ports(shouts, cluster.Parameters.Output))
@@ -199,55 +249,56 @@ public static class DocumentSolutions {
 
         public IO<AnimationReport> Capture(Animation animation, IProgress<AnimationProgressEventArgs>? progress = null,
             bool resume = false)
-            => (from caller in cancelToken
-                from live in IO.lift(() => Fault.Unless(!caller.IsCancellationRequested, RhinoReason.Declined, document.Identity))
-                from setup in IO.lift(() => {
-                    Animation authored = GrasshopperIO.IO.Duplicate(animation);
-                    _ = authored.CaptureCanvas && authored.EnsureCanvasRegion(document);
-                    Option<RhinoView> view = authored.CaptureViewport
-                        ? Optional(RhinoDoc.ActiveDoc?.Views.Find(authored.ViewportName, compareCase: false))
-                        : None;
-                    return from ready in Fault.Unless(document.State is not (DocumentState.Closed or DocumentState.Closing), RhinoReason.Unavailable, document.Identity)
-                           from free in Fault.Unless(!document.Animations.IsRunning, RhinoReason.Taken, document.Identity)
-                           from output in Fault.Unless(authored.CaptureViewport || authored.CaptureCanvas, RhinoReason.Invalid, authored.Id)
-                           from tracks in Fault.Unless(authored.ResolveTracks(document).Length > 0, RhinoReason.Missing, authored.Id)
-                           from canvas in Fault.Unless(!authored.CaptureCanvas || ReferenceEquals(Editor.Instance?.Canvas?.Document, document),
-                               RhinoReason.Unavailable, document.Identity)
-                           from target in Fault.Unless(!authored.CaptureViewport || view.IsSome, RhinoReason.Missing, authored.ViewportName)
-                           from verified in Fault.Unless(!resume || AnimationManifest.Read(authored.ResolvedFolder)?.Matches(authored) is true,
-                               RhinoReason.Mismatched, authored.ResolvedFolder)
-                           select (Authored: authored,
-                               Model: view.Bind(static found => Conversions.Serial(found.Document)),
-                               View: view.Map(static found => found.RuntimeSerialNumber));
-                }).OnMainThread
-                let server = document.Animations
-                let authored = setup.Authored
-                let cancel = new Action(() => ignore(ReferenceEquals(server.Running, authored) && fun(server.Cancel)().Return(anything: true)))
-                from docWatch in HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler)
-                    .Choose(args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed
-                        || (authored.CaptureCanvas && args.NewState is not DocumentState.Active), unit))
-                    .Subscribe(_ => cancel())
-                from progressWatch in Optional(progress).Traverse(sink =>
-                    HostEvent.Of<AnimationProgressEventArgs>(handler => server.Progress += handler, handler => server.Progress -= handler)
-                        .Choose(args => Conversions.Present(ReferenceEquals(args.Animation, authored), args))
-                        .Subscribe(sink.Report)).As()
-                from modelWatch in setup.Model.Traverse(model =>
-                    HostEvent.Of<DocumentEventArgs>(static handler => RhinoDoc.ActiveDocumentChanged += handler, static handler => RhinoDoc.ActiveDocumentChanged -= handler)
-                        .Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber != model, unit))
-                        .Subscribe(_ => cancel())).As()
-                from viewWatch in setup.View.Traverse(viewSerial =>
-                    HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler)
-                        .Choose(args => Conversions.Present(args.View.RuntimeSerialNumber == viewSerial, unit))
-                        .Subscribe(_ => cancel())).As()
-                from cancelReg in Scopes.Acquired(IO.lift(() => caller.UnsafeRegister(static stop => ((Action)stop!)(), cancel)))
-                from started in IO.lift(() => server.Run(authored, resume)).OnMainThread
-                from report in IO.liftAsync(() => started).Uninterrupted.Ensuring(IO.lift(() => Animations.RestoreNative(authored)).OnMainThread)
-                select report).Bracket();
+            => document.Exclusively(from caller in cancelToken
+                                    from live in IO.lift(() => Fault.Unless(!caller.IsCancellationRequested, RhinoReason.Declined, document.Identity))
+                                    from setup in IO.lift(() => {
+                                        Animation authored = GrasshopperIO.IO.Duplicate(animation);
+                                        _ = authored.CaptureCanvas && authored.EnsureCanvasRegion(document);
+                                        Option<RhinoView> view = authored.CaptureViewport ? Optional(AnimationServer.FindView(authored.ViewportName)) : None;
+                                        return from free in Fault.Unless(!document.Animations.IsRunning, RhinoReason.Taken, document.Identity)
+                                               from output in Fault.Unless(authored.CaptureViewport || authored.CaptureCanvas, RhinoReason.Invalid, authored.Id)
+                                               from tracks in Fault.Unless(authored.ResolveTracks(document).Length > 0, RhinoReason.Missing, authored.Id)
+                                               from canvas in Fault.Unless(!authored.CaptureCanvas || AnimationServer.ResolveCanvas(document) is not null,
+                                                   RhinoReason.Unavailable, document.Identity)
+                                               from target in Fault.Unless(!authored.CaptureViewport || view.IsSome, RhinoReason.Missing, authored.ViewportName)
+                                               from verified in Fault.Unless(!resume || AnimationManifest.Read(authored.ResolvedFolder)?.Matches(authored) is true,
+                                                   RhinoReason.Mismatched, authored.ResolvedFolder)
+                                               select (Authored: authored,
+                                                   Model: view.Bind(static found => Conversions.Serial(found.Document)),
+                                                   View: view.Map(static found => found.RuntimeSerialNumber));
+                                    }).OnMainThread
+                                    let server = document.Animations
+                                    let authored = setup.Authored
+                                    from stop in use(() => CancellationTokenSource.CreateLinkedTokenSource(caller))
+                                    from watched in (ViewportPreview.Unavailable(document, setup.View, authored.CaptureCanvas)
+                                        + setup.Model.Match(Some: model => DocumentEvents.Activated.Choose(args => Conversions.Present(args.DocumentSerialNumber != model, unit))
+                                            + DocumentEvents.Closing.Marks().Choose(serial => Conversions.Present(serial == model, unit)), None: HostEvent.Empty<Unit>))
+                                        .Subscribe(_ => stop.Cancel())
+                                    from progressWatch in Optional(progress).Traverse(sink =>
+                                        HostEvent.Of<AnimationProgressEventArgs>(handler => server.Progress += handler, handler => server.Progress -= handler)
+                                            .Choose(args => Conversions.Present(ReferenceEquals(args.Animation, authored), args))
+                                            .Subscribe(sink.Report)).As()
+                                    from report in (
+                                        from started in IO.lift(() => {
+                                            stop.Token.ThrowIfCancellationRequested();
+                                            return server.Run(authored, resume);
+                                        }).OnMainThread
+                                        from registration in use(() => stop.Token.UnsafeRegister(_ => Optional(server.Running)
+                                            .Filter(running => ReferenceEquals(running, authored)).Iter(_ => server.Cancel()), state: null))
+                                        from finished in IO.liftAsync(() => started)
+                                        select finished).Bracket().Ensuring(IO.lift(() => Animations.RestoreNative(authored)).OnMainThread).Uninterrupted
+                                    select report);
 
         public IO<T> Animate<T>(Animation animation, Func<AnimationEvaluation, IO<T>> use, RhinoDoc? model = null, Seq<AnimationKey> keys = default, bool live = false)
             => IO.lift(() => GrasshopperIO.IO.Duplicate(animation)).OnMainThread.Bind(authored => live
-                ? document.Exclusively(OpenEvaluation(document, authored, SolutionMode.Regular, use, model, keys))
-                : Snapshot(document).Bind(graph => OpenEvaluation(graph, authored, SolutionMode.Headless, use, model, keys)).Bracket());
+                ? document.Exclusively(IO.lift(() => Fault.Unless(!document.Animations.IsRunning, RhinoReason.Taken, document.Identity)
+                    .Map(_ => {
+                        document.Solution.Stop();
+                        return AnimationServer.HaltTimers(document);
+                    })).OnMainThread.Using(
+                        _ => OpenEvaluation(document, authored, SolutionMode.Regular, use, model, keys),
+                        static timers => IO.lift(() => AnimationServer.RestoreTimers(timers)).OnMainThread))
+                : DefinitionFiles.Snapshot(document).Bind(graph => OpenEvaluation(graph, authored, SolutionMode.Headless, use, model, keys)).Bracket());
 
         // --- [PREVIEW]
 
@@ -381,17 +432,7 @@ public static class DocumentSolutions {
     internal static HostEvent<SolutionEventArgs> Stopped(Document document)
         => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler, handler => document.Solution.SolutionStopped -= handler);
 
-    // --- [COPIES]
-
-    internal static IO<Document> Snapshot(Document document)
-        => Scopes.Acquired(IO.lift(() => {
-            GrasshopperIO.DataBase.Node node = GrasshopperIO.DataBase.Node.Create(nameof(Document));
-            document.Store(node, FileContents.Small | FileContents.Projection);
-            Document copy = new(node);
-            copy.Display.Enabled = false;
-            return copy;
-        }).OnMainThread,
-            DefinitionFiles.Close);
+    // --- [EVALUATION]
 
     private static IO<T> OpenEvaluation<T>(Document graph, Animation authored, SolutionMode mode, Func<AnimationEvaluation, IO<T>> use, RhinoDoc? model, Seq<AnimationKey> keys)
         => (from needsSolve in IO.lift(() => authored.Bindings.Any(binding => binding.Enabled

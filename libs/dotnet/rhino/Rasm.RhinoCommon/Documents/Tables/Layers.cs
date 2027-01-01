@@ -5,10 +5,12 @@ using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.DocObjects.Tables;
+using Rhino.DocObjects.Custom;
+using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
@@ -21,18 +23,24 @@ public sealed record LayerViewportOverride(
     Option<bool> Visible = default,
     Option<bool> PersistentVisibility = default,
     Option<bool> VisibleInNewDetails = default) {
-    public static LayerViewportOverride Of(Layer layer, Guid viewport)
-        => layer.HasPerViewportSettings(viewport)
-            ? new(
-                Conversions.Present(layer.PerViewportColor(viewport)),
-                Conversions.Present(layer.PerViewportPlotColor(viewport)),
-                Some(Tables.PlotWeight.FromHost(layer.PerViewportPlotWeight(viewport))),
-                Some(layer.PerViewportIsVisible(viewport)),
-                Some(layer.PerViewportPersistentVisibility(viewport)),
-                Some(layer.PerViewportIsVisibleInNewDetails))
-            : new(VisibleInNewDetails: Some(layer.PerViewportIsVisibleInNewDetails));
+    public static LayerViewportOverride Of(Layer layer, Guid viewport, bool includeNewDetails = true) {
+        nint source = Native.ConstPointer(layer);
+        LayerViewportOverride settings = new(
+            Read(Layer.PerViewportSettings.Color, layer.PerViewportColor).Bind(Conversions.Present),
+            Read(Layer.PerViewportSettings.PlotColor, layer.PerViewportPlotColor).Bind(Conversions.Present),
+            Read(Layer.PerViewportSettings.PlotWeight, layer.PerViewportPlotWeight).Map(Tables.PlotWeight.FromHost),
+            Read(Layer.PerViewportSettings.Visible, layer.PerViewportIsVisible),
+            Read(Layer.PerViewportSettings.PersistentVisibility, layer.PerViewportPersistentVisibility),
+            includeNewDetails ? Some(layer.PerViewportIsVisibleInNewDetails) : None);
+        GC.KeepAlive(layer);
+        return settings;
 
-    internal void Apply(Layer staged, Guid viewport) {
+        Option<T> Read<T>(Layer.PerViewportSettings field, Func<Guid, T> value)
+            => UnsafeNativeMethods.ON_Layer_HasPerViewportSettings(source, viewport, (uint)field) ? Some(value(viewport)) : None;
+    }
+
+    internal void Apply(Layer staged, Guid viewport, bool replace) {
+        if (replace) staged.DeletePerViewportSettings(viewport);
         Color.Iter(color => staged.SetPerViewportColor(viewport, color));
         PlotColor.Iter(color => staged.SetPerViewportPlotColor(viewport, color));
         PlotWeight.Iter(weight => staged.SetPerViewportPlotWeight(viewport, weight.ToHost()));
@@ -45,25 +53,23 @@ public sealed record LayerViewportOverride(
 public sealed class Layers : CurrentTable<Layer> {
     public static Layers Table { get; } = new();
 
-    private Layers() { }
+    private Layers() : base(
+        new(static doc => doc.Layers, Copying(static (row, source) => row.CopyAttributesFrom(source)), static doc => doc.Layers.GetUnusedLayerName(),
+            static (doc, row) => doc.Layers.Add(row), static (doc, row, index) => doc.Layers.Modify(row, index, quiet: true),
+            Reference: Some(static (RhinoDoc doc, Layer row) => doc.Layers.AddReferenceLayer(row)),
+            Restore: Some(static (RhinoDoc doc, int index) => doc.Layers.Undelete(index)),
+            Purge: Some(static (RhinoDoc doc, Layer row) => doc.Layers.Purge(row.Index, quiet: true))),
+        static doc => doc.Layers.CurrentLayerIndex, static (doc, index) => doc.Layers.SetCurrentLayerIndex(index, quiet: true)) { }
 
     // --- [ROWS]
 
     public override IEqualityComparer<string> Names => StringComparer.OrdinalIgnoreCase;
 
-    protected override RhinoDocCommonTable<Layer> Host(RhinoDoc doc) => doc.Layers;
     protected internal override Seq<Layer> Live(RhinoDoc doc) => toSeq(doc.Layers.GetSorted()).Map(index => doc.Layers[index]).Filter(static row => !row.IsDeleted).Strict();
     protected override string Key(Layer row) => row.FullPath;
     protected override (Option<string> Above, string Name) Place(string key) => (Conversions.Present(Layer.GetParentName(key)), Layer.GetLeafName(key));
     protected override Option<Guid> Parent(Layer row) => Conversions.Present(row.ParentLayerId);
     protected override Seq<Step<Layer>> At(Guid parent, string name) => base.At(parent, name).Add(Step.Set(static (Layer row) => row.ParentLayerId, parent));
-
-    protected override IO<Option<Layer>> Located(RhinoDoc doc, ComponentRef<Layer> address, bool deleted)
-        => address switch {
-            string path when deleted => IO.lift(() => Conversions.Rows(doc.Layers).Find(layer => layer.IsDeleted && Names.Equals(layer.FullPath, path))).OnMainThread,
-            string path => IO.lift(() => Conversions.Present(doc.Layers.FindByFullPath(path, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index)))).OnMainThread,
-            Guid or int => base.Located(doc, address, deleted),
-        };
 
     internal static Seq<Layer> Lineage(Layer layer) => toSeq(LanguageExt.List.unfold(layer, static held => Optional(held.ParentLayer(rootLevelParent: false)))).Strict();
 
@@ -90,9 +96,6 @@ public sealed class Layers : CurrentTable<Layer> {
         return row => used.Value.Contains(row.Id);
     }
 
-    protected override int CurrentIndex(RhinoDoc doc) => doc.Layers.CurrentLayerIndex;
-    protected override bool Activate(RhinoDoc doc, int index) => doc.Layers.SetCurrentLayerIndex(index, quiet: true);
-
     protected override IO<Unit> Opened(RhinoDoc doc, Layer row)
         => Lineage(row).Rev().IterM(layer => Put(doc, layer.Id, [
             Step.Set(static (Layer held) => held.IsVisible, value: true),
@@ -101,38 +104,51 @@ public sealed class Layers : CurrentTable<Layer> {
 
     // --- [WRITES]
 
-    protected override Option<Func<RhinoDoc, Layer, int>> Reference => Some<Func<RhinoDoc, Layer, int>>(static (doc, row) => doc.Layers.AddReferenceLayer(row));
-    protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.Layers.Undelete(index));
-    protected override Option<Func<RhinoDoc, Layer, bool>> Purge => Some<Func<RhinoDoc, Layer, bool>>(static (doc, row) => doc.Layers.Purge(row.Index, quiet: true));
-
     protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort => Some<Func<RhinoDoc, Seq<int>, Fin<Unit>>>(static (doc, indices) => {
         doc.Layers.Sort(indices);
         return unit;
     });
 
-    protected override Layer Copy(Layer live) {
-        Layer staged = new();
-        staged.CopyAttributesFrom(live);
-        return staged;
-    }
-
     protected override Layer Fresh() => Layer.GetDefaultLayerProperties();
-    protected override string FreeName(RhinoDoc doc) => doc.Layers.GetUnusedLayerName();
-    protected override int Insert(RhinoDoc doc, Layer row) => doc.Layers.Add(row);
-    protected override bool Write(RhinoDoc doc, Layer row, int index) => doc.Layers.Modify(row, index, quiet: true);
 
     // --- [CONTENT]
+
+    private static unsafe Fin<uint> Viewports(Layer source, Layer? destination = null)
+        => Native.Value<uint>(source.Id, crc => NativeMethods.rhino_layer_viewports_set((ON_Layer*)Native.ConstPointer(source),
+            destination is null ? null : (ON_Layer*)Native.NonConstPointer(destination), crc), source, destination);
+
+    private static Fin<T> Isolated<T>(Layer source, Func<Option<Layer>, Fin<T>> take) {
+        if (!source.HasPerViewportSettings(Guid.Empty)) return take(None);
+        using Layer copy = new();
+        using Layer isolated = new();
+        isolated.ClearId();
+        UserData.Copy(source, copy);
+        while (UnsafeNativeMethods.ON_Object_FirstUserData(Native.NonConstPointer(copy)) is var item && item != nint.Zero) {
+            if (!UnsafeNativeMethods.ON_Object_AttachUserData(Native.NonConstPointer(isolated), item, detachIfNeeded: true)) {
+                if (UnsafeNativeMethods.ON_Object_FirstUserData(Native.NonConstPointer(copy)) != item) UnsafeNativeMethods.ON_Object_Delete(item);
+                return Fault.Of(RhinoReason.Declined, source.Id);
+            }
+
+            if (isolated.HasPerViewportSettings(Guid.Empty)) return take(Some(isolated));
+            isolated.UserData.Purge();
+        }
+
+        return Fault.Of(RhinoReason.Missing, source.Id);
+    }
 
     protected override Seq<(Func<Layer, object?> Read, Func<Layer, Step<Layer>> Take)> Contents => [
         (static row => row.GetPersistentLocking(),
             static prior => Step.Write<Layer>(row => IO.lift(() => row.SetPersistentLocking(prior.GetPersistentLocking())))),
         Nested(static row => row.GetCustomSectionStyle(), static (row, style) => row.SetCustomSectionStyle(style)),
-        (static row => ComponentContent.OpenViewportIds().Filter(row.HasPerViewportSettings).Map(viewport => (viewport, LayerViewportOverride.Of(row, viewport))).Strict(),
-            static prior => Step.Write<Layer>(row => IO.lift(() => ComponentContent.OpenViewportIds().Iter(viewport => {
-                row.DeletePerViewportSettings(viewport);
-                _ = Conversions.Present(prior.HasPerViewportSettings(viewport), viewport).Iter(held => LayerViewportOverride.Of(prior, held).Apply(row, held));
-            })))),
-        Texts(static row => row.GetUserStrings(), static row => row),
+        (static row => Native.Available ? Viewports(row).ThrowIfFail()
+            : Isolated(row, static held => held.Traverse(static layer => RhinoArchive.Serialized(layer, new SerializationOptions { WriteUserData = true })).As()).ThrowIfFail(),
+            static prior => Step.Write<Layer>(row => IO.lift(() => Native.Available
+                ? Viewports(prior, row).Map(static _ => unit)
+                : Isolated(prior, held => {
+                    row.DeletePerViewportSettings(Guid.Empty);
+                    held.Iter(layer => UserData.Copy(layer, row));
+                    return Fault.Unless(row.HasPerViewportSettings(Guid.Empty) == held.IsSome, RhinoReason.Declined, row.Id);
+                })))),
     ];
 
     protected override Unit Settle(RhinoDoc doc, Option<Layer> live, Layer staged, Func<Guid, Option<Layer>> rows)
@@ -147,16 +163,15 @@ public sealed class Layers : CurrentTable<Layer> {
                 (false, true) => (shows && !hidden, locks || closed, shows, locks),
                 (false, false) => (visible && !hidden, locked || closed, shows || (visible && hidden), locks && (locked || !closed)),
             };
-            Action persist = above.IsSome
-                ? () => {
+            above.Match(
+                Some: _ => {
                     staged.SetPersistentVisibility(visible);
                     staged.SetPersistentLocking(locked);
-                }
-            : () => {
-                staged.UnsetPersistentVisibility();
-                staged.UnsetPersistentLocking();
-            };
-            persist();
+                },
+                None: () => {
+                    staged.UnsetPersistentVisibility();
+                    staged.UnsetPersistentLocking();
+                });
         });
 
     // --- [MIGRATION]
@@ -210,16 +225,10 @@ public static class LayerSteps {
     public static Step<Layer> Linetype(RhinoDoc doc, LinetypeRef linetype)
         => Step.Write<Layer>(row => linetype.Resolve(doc).Bind(index => IO.lift(() => { row.LinetypeIndex = index; })));
 
-    public static Step<Layer> Material(RhinoDoc doc, Option<Guid> renderMaterialId) {
-        return Step.Write<Layer>(row => renderMaterialId.Traverse(Indexed).As().Bind(index => IO.lift(() => { row.RenderMaterialIndex = Conversions.Unset(index); })));
-
-        IO<int> Indexed(Guid id)
-            => (from writable in IO.lift(() => Fault.Unless(
-                    doc.UndoRecordingIsActive || !doc.UndoRecordingEnabled || toSeq(doc.Materials).Exists(held => !held.IsDeleted && held.RenderMaterialInstanceId == id), RhinoReason.Missing, id))
-                from scratch in use(static () => new ObjectAttributes())
-                from styled in AttributeSteps.Material(doc, id).Run(scratch)
-                select styled.MaterialIndex).Bracket();
-    }
+    public static Step<Layer> Material(RhinoDoc doc, Option<Guid> renderMaterialId)
+        => Step.Write<Layer>(row => renderMaterialId.Traverse(id => IO.lift(() => doc.UndoRecordingIsActive || !doc.UndoRecordingEnabled)
+            .Bind(create => Contents.MaterialIndex(doc, id, create))).As()
+            .Bind(index => IO.lift(() => { row.RenderMaterialIndex = Conversions.Unset(index); })).OnMainThread);
 
     public static Step<Layer> SectionStyle(RhinoDoc doc, Option<ComponentRef<SectionStyle>> reference)
         => Step.Write<Layer>(row => reference.Traverse(address => SectionStyles.Table.Find(doc, address)).As().Bind(style => IO.lift(() => {
@@ -251,9 +260,9 @@ public static class LayerSteps {
             if (persistent) row.SetPersistentLocking(locked);
         }));
 
-    public static Step<Layer> InViewport(Guid viewport, LayerViewportOverride style)
+    public static Step<Layer> InViewport(Guid viewport, LayerViewportOverride style, bool replace = false)
         => Step.Write<Layer>(row => IO.lift(() => Fault.Unless(viewport != Guid.Empty, RhinoReason.Invalid, viewport).Map(_ => {
-            style.Apply(row, viewport);
+            style.Apply(row, viewport, replace);
             return unit;
         })));
 }

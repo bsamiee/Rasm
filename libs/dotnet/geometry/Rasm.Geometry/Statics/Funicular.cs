@@ -10,8 +10,10 @@ internal sealed class Loading(Seq<Load> loads, Complex origin, double length, do
     public double Length { get; } = length;
     public double Weight { get; } = weight;
 
-    public Seq<(Complex Force, double Moment)> Carried { get; } = loads.Scan((Force: Complex.Zero, Moment: 0d), (sum, load) =>
-        (sum.Force + load.Force / weight, sum.Moment + ((load.At - origin) / length).Cross(load.Force / weight))).Strict();
+    public Seq<(Complex Force, double Moment)> Carried { get; } = loads.Scan((Force: Complex.Zero, Moment: 0d), (sum, load) => {
+        Complex force = load.Force / weight;
+        return (sum.Force + force, sum.Moment + ((load.At - origin) / length).Cross(force));
+    }).Strict();
 
     public Complex Local(Complex point) => (point - Origin) / Length;
 }

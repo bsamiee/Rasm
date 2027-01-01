@@ -3,11 +3,15 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="PinBoundPackages" AfterTargets="_GetProjectReferenceVersions" Condition="'@(BindingHeader)' != '' or '$(InterfaceLibrary)' != ''"> <!-- Packages hand C records to each other and to one native library, and nothing compares two layouts of a record at run time -->
+    <Target Name="GetBoundPackageVersion" Condition="'@(BindingHeader)' != ''" DependsOnTargets="_GetProjectVersion" Returns="@(_ProjectReferenceWithVersion)" />
+
+    <Target Name="PinBoundPackages" AfterTargets="_GetProjectReferenceVersions" Condition="'@(BindingHeader)' != '' or '$(InterfaceLibrary)' != ''">
+        <MSBuild Projects="@(_ProjectReferencesFromAssetsFile)" Targets="GetBoundPackageVersion" SkipNonexistentTargets="true" SkipNonexistentProjects="true">
+            <Output TaskParameter="TargetOutputs" ItemName="_BoundPackage" />
+        </MSBuild>
         <ItemGroup>
-            <_ProjectReferencesWithVersions Condition="$([System.IO.File]::ReadAllText('%(FullPath)').Contains('&lt;BindingHeader '))">
-                <ProjectVersion>[%(ProjectVersion)]</ProjectVersion>
-            </_ProjectReferencesWithVersions>
+            <_ProjectReferencesWithVersions Remove="@(_BoundPackage)" />
+            <_ProjectReferencesWithVersions Include="@(_BoundPackage)" ProjectVersion="[%(_BoundPackage.ProjectVersion)]" />
         </ItemGroup>
     </Target>
 </Project>

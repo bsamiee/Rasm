@@ -20,9 +20,6 @@ namespace Rasm.RhinoCommon.PlugIns.Notices;
 public static class Notice {
     private static readonly Preference<IO<Unit>> s_messages = Display(IO.lift(StatusBar.ClearMessagePane));
 
-    private static readonly Preference<Option<string>> s_badges = Preference.Of(IO.lift(static () => Optional(Application.Instance.BadgeLabel)),
-        static value => IO.lift(() => { Application.Instance.BadgeLabel = value.ValueUnsafe(); }));
-
     public static IO<Unit> Tell(string text) => IO.lift(() => RhinoApp.WriteLine(LocalText.Of(text).Local)).OnMainThread;
 
     // --- [STATUS_BAR]
@@ -79,7 +76,8 @@ public static class Notice {
 
     // --- [DESKTOP]
 
-    public static IO<Unit> Badge(string label) => s_badges.Held(Some(label)).OnMainThread;
+    public static IO<Unit> Badge(string label) => IO.lift(static () => Application.Instance)
+        .Bind(app => Scopes.Changed(app, static current => current.BadgeLabel, _ => label)).OnMainThread;
 
     public static IO<Unit> Tray(CommandPresentation presentation, Seq<Seq<CommandItem<IO<Unit>>>> items, Option<CommandItem<IO<Unit>>> primary = default)
         => Scopes.Owned(Trayed(presentation, items, primary)).Map(static _ => unit).OnMainThread;

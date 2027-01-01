@@ -75,7 +75,7 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
             };
             if (value is null || Resources(operation).ToArray() is not [_, ..] resources) return [];
 
-            DataFlow flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            DataFlow flow = host.Flow(analysis);
             ImmutableArray<(IOperation Resource, ISymbol? Variable)> released = [
                 .. from resource in resources
                    where Outlives(operation, resource.Scope, flow)
@@ -102,7 +102,7 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
 
         private static bool IsReleased(IOperation origin, ImmutableArray<IOperation> released)
             => released.Any(resource => (origin.Syntax == resource.Syntax && origin.Kind == resource.Kind)
-                || (origin is IParameterReferenceOperation { Parameter: var parameter } && IsSame(Variable(resource), parameter)));
+                || (OriginVariable(origin) is IParameterSymbol parameter && IsSame(OriginVariable(resource), parameter)));
 
         private static IConditionalOperation? ChoiceOn(IOperation resource, IOperation condition)
             => SkipConversions(resource) is IConditionalOperation choice && IsSameValue(SkipConversions(choice.Condition), SkipConversions(condition)) ? choice : null;
@@ -189,8 +189,8 @@ public sealed class AdvancedBufferViewRule() : CompilationStartAnalyzer(Descript
             && Root(use) is var body
             && flow.Before(use, step => step is IInvocationOperation call && (call.Syntax == acquisition.Syntax || AdvancesWriter(call, receiver, body, flow)))
                 .Nearest.Any(step => step.Syntax != acquisition.Syntax && flow.Reaches(step, use, next => next.Syntax == acquisition.Syntax));
-        IEnumerable<Diagnostic> Find(IOperation? view, IOperation use, OperationAnalysisContext analysis)
-            => view is not null && IsAdvanced(view, use, host.Flow(use, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+        IEnumerable<Diagnostic> Find(IOperation? view, OperationAnalysisContext analysis)
+            => view is not null && IsAdvanced(view, analysis.Operation, host.Flow(analysis))
                 ? [Diagnostic.Create(Descriptors.AdvancedBufferView, view.Syntax.GetLocation(), view.Syntax)]
                 : [];
         ImmutableArray<OperationKind> writes = [
@@ -199,10 +199,10 @@ public sealed class AdvancedBufferViewRule() : CompilationStartAnalyzer(Descript
 
         return advances.IsEmpty ? [] : [
             new AnalyzerAction.MemberReference(host.Members($"O:{span}.{nameof(Span<>.Clear)}", $"O:{span}.{nameof(Span<>.Fill)}"), (operation, analysis)
-                => Find((operation as IInvocationOperation)?.Instance, operation, analysis)),
+                => Find((operation as IInvocationOperation)?.Instance, analysis)),
             new AnalyzerAction.MemberReference(views.Copies, (operation, analysis)
-                => Find(operation is IInvocationOperation { Arguments: [{ Value: var destination }] } ? destination : null, operation, analysis)),
-            new AnalyzerAction.Operation(writes, (operation, analysis) => Find(WrittenView(operation, analysis.ContainingSymbol, views.Writable), operation, analysis)),
+                => Find(operation is IInvocationOperation { Arguments: [{ Value: var destination }] } ? destination : null, analysis)),
+            new AnalyzerAction.Operation(writes, (operation, analysis) => Find(WrittenView(operation, analysis.ContainingSymbol, views.Writable), analysis)),
         ];
     }
 

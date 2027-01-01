@@ -110,8 +110,14 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     // --- [LAYING]
 
-    public IO<Seq<Point3d>> Repeats(RhinoDoc doc, PlacedObject placed, Seq<Point3d> triangles) {
-        if (triangles.Count % 3 is not 0) return IO.fail<Seq<Point3d>>(Fault.Of(RhinoReason.Mismatched, triangles.Count));
+    public IO<Seq<Point3d>> Repeats(RhinoDoc doc, PlacedObject placed, Seq<Point3d> triangles)
+        => triangles.Count % 3 is 0 ? Placement(placed).Bind(laid => Repeats(doc, laid, triangles)).Bracket()
+            : IO.fail<Seq<Point3d>>(Fault.Of(RhinoReason.Mismatched, triangles.Count));
+
+    internal IO<TexturePlacement> Placement(PlacedObject placed)
+        => TexturePlacement.Of(placed, MappingChannel).Bind(laid => IO.lift(laid.ToFin(Fault.Of(RhinoReason.Missing, MappingChannel))));
+
+    internal IO<Seq<Point3d>> Repeats(RhinoDoc doc, TexturePlacement placement, Seq<Point3d> triangles) {
         const double Inset = 0.1d;
         Seq<(Point3d, Vector3d)> samples = toSeq(triangles.Chunk(3)).Bind(static corners => {
             Vector3d sum = (Vector3d)corners[0] + (Vector3d)corners[1] + (Vector3d)corners[2];
@@ -119,15 +125,13 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             _ = normal.Unitize();
             return toSeq(corners).Map(corner => (Point3d.Origin + (1d - 3d * Inset) * (Vector3d)corner + Inset * sum, normal)).Strict();
         }).Strict();
-        return (from laid in TexturePlacement.Of(placed, MappingChannel)
-                from placement in IO.lift(laid.ToFin(Fault.Of(RhinoReason.Missing, MappingChannel)))
-                from local in IO.lift(() => Projected(Formed).Local(doc)).OnMainThread
-                from found in placement.Evaluate(samples)
-                select toSeq(found.Chunk(3)).Bind(read => {
-                    Seq<Vector3d> inner = toSeq(read).Map(row => (Vector3d)(local * row.Texture)).Strict();
-                    Vector3d sum = inner[0] + inner[1] + inner[2];
-                    return inner.Map(at => Point3d.Origin + (at - Inset * sum) / (1d - 3d * Inset)).Strict();
-                }).Strict()).Bracket();
+        return from local in IO.lift(() => Projected(Formed).Local(doc)).OnMainThread
+               from found in placement.Evaluate(samples)
+               select toSeq(found.Chunk(3)).Bind(read => {
+                   Seq<Vector3d> inner = toSeq(read).Map(row => (Vector3d)(local * row.Texture)).Strict();
+                   Vector3d sum = inner[0] + inner[1] + inner[2];
+                   return inner.Map(at => Point3d.Origin + (at - Inset * sum) / (1d - 3d * Inset)).Strict();
+               }).Strict();
     }
 
     public IO<Seq<Mesh>> Repeated(RhinoDoc doc, Seq<ReachedSurface> surfaces)
@@ -135,15 +139,14 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from shape in surface.Placed.Object.Geometry.DuplicateFaces(surface.Faces)
             from corners in MeshRequest.TriangleCorners(shape, MeshType.Render)
             from repeats in Repeats(doc, surface.Placed, corners)
-            from mesh in Scopes.Acquired(IO.lift(() => {
-                Mesh laid = new();
-                laid.Vertices.UseDoublePrecisionVertices = true;
-                laid.Vertices.AddVertices(corners);
-                _ = laid.TextureCoordinates.AddRange([.. repeats.Map(static at => new Point2f(at.X, at.Y))]);
-                _ = laid.Faces.AddFaces(toSeq(Range(0, corners.Count / 3)).Map(static index => new MeshFace(3 * index, 3 * index + 1, 3 * index + 2)));
-                _ = laid.Transform(surface.Placed.Placement);
-                return laid;
-            }))
+            from mesh in Scopes.Acquired(IO.lift(static () => new Mesh()))
+            from vertices in IO.lift(() => {
+                mesh.Vertices.UseDoublePrecisionVertices = true;
+                mesh.Vertices.AddVertices(corners);
+            })
+            from mapped in Calls.Accepted(() => mesh.TextureCoordinates.AddRange([.. repeats.Map(static at => new Point2f(at.X, at.Y))]))
+            from faces in IO.lift(() => mesh.Faces.AddFaces(toSeq(Range(0, corners.Count / 3)).Map(static index => new MeshFace(3 * index, 3 * index + 1, 3 * index + 2))))
+            from moved in Calls.Accepted(() => mesh.Transform(surface.Placed.Placement))
             select mesh).OnMainThread;
 
     public IO<Seq<Option<Transform>>> Lying(RhinoDoc doc, PlacedObject placed, Seq<Rectangle3d> parts) {
@@ -212,21 +215,20 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     // --- [RHINO_MATERIALS]
 
     public override IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default)
-        => Scopes.Transfer(Contents.Create(doc, new ContentSource.Type(typeof(DesignMaterial).GUID), name || Some(Title)), content =>
-            from material in IO.lift(() => Conversions.Cast<DesignMaterial>(content, this))
-            from preview in IO.lift(() => {
+        => Created(doc, name).Map<RenderMaterial>(identity);
+
+    internal IO<DesignMaterial> Created(RhinoDoc doc, Option<string> name)
+        => Contents.Create<DesignMaterial>(doc, new ContentSource.Type(typeof(DesignMaterial).GUID), name || Some(Title), material =>
+            IO.lift(() => {
                 material.DefaultPreviewSize = Quantities.As(Width, doc.ModelUnits);
                 material.Tags = string.Join(';', Design.Steps.Map(static step => step.Kind).Distinct());
-            })
-            from filed in Filed
-            from stated in material.Binding.Change(_ => filed)
-            select (RenderMaterial)material).OnMainThread;
+            }) >> Write(material));
 
     public override IO<Unit> Write(RenderMaterial material)
-        => (from held in material is FormedMaterial { DocumentOwner: { } doc } formed ? formed.Restored(doc) : IO.lift(() => Conversions.Cast<DesignMaterial>(material, material.Id))
-            from filed in Filed
-            from stated in held.Binding.Change(_ => filed)
-            select unit).OnMainThread;
+        => IO.lift(() => material is FormedMaterial { DocumentOwner: { } doc } formed ? formed.Restored(doc) : IO.lift(Conversions.Cast<DesignMaterial>(material, material.Id)))
+            .Flatten().Bind(Write).OnMainThread;
+
+    private IO<Unit> Write(DesignMaterial material) => Filed.Bind(filed => material.Binding.Change(_ => filed)).Map(unit);
 
     public IO<MaterialFinish> Filed
         => Design.Images.Exists(static image => image.Picture.IsSome)

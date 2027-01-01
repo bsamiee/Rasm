@@ -114,7 +114,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                 Unbatched<TRow>(nameof(Import), scope),
                 ClickHouseTypes.ValidateFormat(format),
                 ClickHouseTypes.TableName(entity),
-                columns.Traverse(column => entity.Described(column.MemberName)
+                columns.Traverse(column => entity.Described(column)
                     .Bind(static held => ClickHouseTypes.ValidateIdentifier(held.ColumnName).Map(ClickHouseTypes.Quoted))).As())
             .Apply((_, _, validFormat, table, selected) => Run(typeof(TRow), source
                 .Using(stream => IO.liftAsync(env => database.Source.GetClient().InsertRawStreamAsync(

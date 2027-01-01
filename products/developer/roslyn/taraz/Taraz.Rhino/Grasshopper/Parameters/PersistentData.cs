@@ -29,7 +29,7 @@ public sealed class CollapsedTreeRule() : CompilationStartAnalyzer(Descriptors.C
         return [
             new AnalyzerAction.MemberReference(persistentData, (operation, analysis)
                 => operation is IPropertyReferenceOperation { Instance: { } parameter, Parent: ISimpleAssignmentOperation { Target: var target, Value: var value } } && target == operation
-                && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis) is var flow
                 && flow.ReachingDefinitions(value).OfType<IInvocationOperation>().FirstOrDefault(call => IsOneOf(call.TargetMethod, singlePathTrees) && Argument(call, 0) is { } list
                     && flow.ReachingDefinitions(list, step => step is IInvocationOperation query && IsOneOf(query.TargetMethod, elementSteps) ? Receiver(query) : null)
                         .Any(origin => FromParameter(origin, items, parameter, flow))

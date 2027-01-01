@@ -13,6 +13,7 @@ endif()
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
+include(interface.cmake)
 file(GLOB_RECURSE portable CONFIGURE_DEPENDS "*.cpp")
 file(GLOB_RECURSE processor CONFIGURE_DEPENDS "processor/*.cpp")
 list(REMOVE_ITEM portable ${processor})
@@ -35,7 +36,7 @@ if(TARGET rasm-scheduling)
 endif()
 add_library(${PROJECT_NAME}-processor SHARED ${portable})
 foreach(library IN LISTS libraries)
-    target_interface(${library} SHADER_FUNCTIONS fields/stages.metal)
+    target_interface(${library} SHADER_FUNCTIONS ${shader_functions})
     target_exports(${library} material_)
     target_link_libraries(
         ${library}
@@ -83,18 +84,12 @@ if(TARGET rasm-scheduling)
     target_sources(${PROJECT_NAME} PRIVATE ${metal_host})
     target_link_libraries(${PROJECT_NAME} PRIVATE rasm-reconstruction-frames rasm-scheduling)
     target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
-    set(stages "")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${kernels})
-    foreach(kernel IN LISTS kernels)
-        file(STRINGS "${kernel}" stated REGEX "^MATERIAL_(STAGE|LOSS|BREAK)\\(" LIMIT_COUNT 1)
-        if(stated)
-            list(APPEND stages "${kernel}")
-        endif()
-    endforeach()
+    material_interface(${kernels})
     target_metal_archive(${PROJECT_NAME} FROM pipelines.jq TIMINGS compilation.tsv SOURCES ${kernels} ${functions})
     target_metallib(
         ${PROJECT_NAME}
-        INTERFACE interface.h ${stages}
+        INTERFACE ${interface_headers}
         FROM graphics/shading
         KERNELS ${PROJECT_NAME} rasm-reconstruction rasm-scheduling-abi rasm-shading
         SOURCES ${relief}

@@ -28,15 +28,19 @@ public sealed record Palette {
     internal Palette(Seq<PaletteColor> colors) => Colors = colors.Strict();
 
     public static Palette Of(Unicolour color, params ReadOnlySpan<Unicolour> others) {
-        Unicolour[] colors = [color, .. others];
-        return Mixed(toSeq(colors).Map(static held => (held, 1d)));
+        Seq<Unicolour> colors = [color, .. others];
+        float share = (float)(1d / colors.Count);
+        return new Palette(colors.Map(held => new PaletteColor(held, share)));
     }
 
-    public static Fin<Palette> Of(Seq<(Unicolour Color, double Share)> mix)
-        => Fault.Unless(
-                mix.ForAll(static part => part.Share is >= 0d and < double.PositiveInfinity) && mix.Sum(static part => part.Share) is > 0d and < double.PositiveInfinity,
-                ImagingReason.Range, mix.Map(static part => part.Share))
-            .Map(_ => Mixed(mix.Filter(static part => part.Share > 0d)));
+    public static Fin<Palette> Of(Seq<(Unicolour Color, double Share)> mix) {
+        Seq<double> shares = mix.Map(static part => part.Share);
+        return from positive in Fault.Unless(shares.ForAll(static share => share is >= 0d and < double.PositiveInfinity), ImagingReason.Range, shares)
+               let total = Enumerable.Sum(shares)
+               from finite in Fault.Unless(total is > 0d and < double.PositiveInfinity, ImagingReason.Range, shares)
+               select new Palette(toSeq(mix.Filter(static part => part.Share > 0d).OrderByDescending(static part => part.Share))
+                   .Map(part => new PaletteColor(part.Color, (float)(part.Share / total))));
+    }
 
     public static Fin<Palette> Of(Seq<PaletteColor> colors)
         => colors.Filter(static color => color.Share is > 0f and < float.PositiveInfinity).Strict() switch {
@@ -69,11 +73,6 @@ public sealed record Palette {
     private static Seq<PaletteColor> Shared(Seq<PaletteColor> colors) {
         float whole = colors.Sum(static color => color.Share);
         return toSeq(colors.OrderByDescending(static color => color.Share)).Map(color => color with { Share = color.Share / whole });
-    }
-
-    private static Palette Mixed(Seq<(Unicolour Color, double Share)> mix) {
-        double total = mix.Sum(static part => part.Share);
-        return new Palette(toSeq(mix.OrderByDescending(static part => part.Share)).Map(part => new PaletteColor(part.Color, (float)(part.Share / total))));
     }
 }
 

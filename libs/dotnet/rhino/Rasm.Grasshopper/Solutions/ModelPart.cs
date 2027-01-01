@@ -3,12 +3,15 @@ using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Display;
 using Grasshopper2.Types.Assistant;
+using QuikGraph;
+using QuikGraph.Algorithms.VertexColoring;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Render.Materials;
 using Rhino.DocObjects;
 using Rhino.Render;
+using SuperLinq;
 
 namespace Rasm.Grasshopper.Solutions;
 
@@ -25,20 +28,17 @@ public sealed record PartBlock(DefinitionMetadata Metadata, Seq<ModelPart> Membe
 
     internal string Named(Option<PartMaterial> around) => around.Filter(_ => Follows).Map(worn => $"{Metadata.Name} {worn.Name}").IfNone(Metadata.Name);
 
-    private PartBlock In(Option<PartMaterial> around)
-        => around.IsSome && Follows
-            ? new(Metadata with { Name = Named(around) }, Members.Map(member => member.Follows ? member with { Material = around } : member).Strict())
-            : this;
-
     internal static Seq<PartBlock> Within(Seq<ModelPart> parts) {
-        Seq<PartBlock> placed = Unrepeated(toSeq(parts.Choose(static part => part.Shape switch {
+        Seq<PartBlock> placed = toSeq(parts.Choose(static part => part.Shape switch {
             BlockPlacement { Block: var block } => Some((Block: block, part.Material)),
             GeometryBase => None,
         }).GroupBy<(PartBlock Block, Option<PartMaterial> Material), PartBlock>(static row => row.Block, ReferenceEqualityComparer.Instance))
-            .Bind(static rows => toSeq(rows.Select(static row => row.Material).Distinct()).Map(rows.Key.In)));
-        return Unrepeated(placed.Bind(static block => Within(block.Members)) + placed);
-
-        static Seq<PartBlock> Unrepeated(Seq<PartBlock> blocks) => toSeq(blocks.AsEnumerable().Distinct<PartBlock>(ReferenceEqualityComparer.Instance)).Strict();
+            .Bind(static rows => rows.Key.Follows
+                ? toSeq(rows.Select(static row => row.Material).Distinct()).Map(around => around.IsNone ? rows.Key :
+                    new PartBlock(rows.Key.Metadata with { Name = rows.Key.Named(around) },
+                        rows.Key.Members.Map(member => member.Follows ? member with { Material = around } : member).Strict()))
+                : Seq(rows.Key)).Strict();
+        return toSeq((placed.Bind(static block => Within(block.Members)) + placed).DistinctBy(static block => block, ReferenceEqualityComparer.Instance)).Strict();
     }
 }
 
@@ -53,27 +53,29 @@ public sealed record ModelPart(PartShape Shape) {
     public Option<MaterialPlacement> Placement { get; init; }
     public Seq<Step<ObjectAttributes>> Attributes { get; init; }
 
-    internal Seq<PartMaterial> Materials => (Material.ToSeq() + Faces.Map(static face => face.Material)).Strict();
+    internal Seq<PartMaterial> Materials => Material.ToSeq() + Faces.Map(static face => face.Material);
     internal bool Follows => Material.IsNone && (!Faces.IsEmpty || Sheet.IsSome || Shape is BlockPlacement { Block.Follows: true });
 
     internal Option<(Option<string> Body, MaterialPlacement At)> Sheet
-        => Placement.Filter(static at => at.Shape is not TextureMappingType.None).Map(at => (Materials.Head.Map(static material => material.Name), at));
+        => Placement.Filter(static at => at.Shape is not TextureMappingType.None)
+            .Map(at => ((Material || Faces.Head.Map(static face => face.Material)).Map(static material => material.Name), at));
 
     internal Option<UnitsNet.Length> Width(PartMaterial material)
         => Sheet.Bind(sheet => sheet.At.Width || material.Appearance.Repeat || Materials.Choose(static other => other.Appearance.Repeat).Head);
 
-    internal MaterialUse Use(PartMaterial material) => new(material.Name, Sheet.Map(static sheet => Channel(sheet.At)), Width(material));
-
-    internal static int Channel(MaterialPlacement placement)
-        => placement.Shape is TextureMappingType.OcsMapping ? 0 : placement.Channel.IfNone(static () => TexturePlacement.AvailableChannel());
+    internal MaterialUse Use(PartMaterial material) => new(material.Name, Sheet.Map(static sheet => sheet.At.ChannelOn()), Width(material));
 
     internal static HashMap<MaterialUse, int> Channels(Seq<ModelPart> parts) {
-        Seq<Seq<MaterialUse>> mixed = parts.Filter(static part => part.Placement.Exists(static at => at.IsMeasured && at.Shape is not TextureMappingType.OcsMapping))
-            .Map(static part => part.Materials.Map(part.Use).Distinct().Strict()).Filter(static uses => uses.Map(static use => use.Width).Distinct().Count > 1).Strict();
-        ILookup<MaterialUse, MaterialUse> beside = mixed.Bind(static uses => uses.Bind(use => uses.Filter(other => other.Width != use.Width).Map(other => (Use: use, Other: other))))
-            .ToLookup(static pair => pair.Use, static pair => pair.Other);
-        return mixed.Flatten().Distinct().Fold(HashMap<MaterialUse, int>(), (held, use) =>
-            held.Add(use, Enumerable.Range(0, int.MaxValue).Except(toSeq(beside[use]).Choose(held.Find)).First()));
+        Seq<Seq<MaterialUse>> mixed = parts.Filter(static part => !part.Faces.IsEmpty && part.Placement.Exists(static at => at.IsMeasured && at.Shape is not TextureMappingType.OcsMapping))
+            .Map(static part => part.Materials.Map(part.Use).Distinct().Strict()).Filter(static uses => uses.Exists(use => use.Width != uses[0].Width)).Strict();
+        if (mixed.IsEmpty) return [];
+        UndirectedGraph<MaterialUse, SEquatableEdge<MaterialUse>> conflicts = new();
+        _ = conflicts.AddVertexRange(mixed.Flatten());
+        _ = conflicts.AddEdgeRange(mixed.SelectMany(static uses => uses.Subsets(2)).Where(static pair => pair[0].Width != pair[1].Width)
+            .Select(static pair => new SEquatableEdge<MaterialUse>(pair[0], pair[1])).Distinct());
+        VertexColoringAlgorithm<MaterialUse, SEquatableEdge<MaterialUse>> channels = new(conflicts);
+        channels.Compute();
+        return toHashMap(channels.Colors.Select(static row => (row.Key, row.Value.GetValueOrDefault())));
     }
 }
 
@@ -97,7 +99,8 @@ internal sealed record PlacedShape(ModelPart Part, GeometryBase Shape, Transform
         };
     }
 
-    internal GeometryBase Moved() => Motion.IsIdentity ? Shape : Calls.Copied(Shape, copy => copy.Transform(Motion)).RunSafe().IfFail(Shape);
+    internal GeometryBase Moved()
+        => Motion.IsIdentity ? Shape : EditStage.Geometry<GeometryBase>().Apply(Shape, [Step.Transformed<GeometryBase>(Motion)]).RunSafe().IfFail(Shape);
 
     // --- [SURFACES]
 

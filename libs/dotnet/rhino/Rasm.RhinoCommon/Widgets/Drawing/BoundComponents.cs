@@ -46,8 +46,8 @@ public abstract class BoundComponents {
         public override Seq<double> Values => _values.Value;
         internal override Seq<ComponentRow> Rows => _rows.Value;
 
-        public override Fin<IO<Unit>> Written(ReadOnlySpan<double> values, EditPhase phase) => DecodedValue(toSeq(values.ToArray())).Map(value => bound.Write(phase, value));
-        public override Fin<StagedEdit> Prepared(ReadOnlySpan<double> values) => DecodedValue(toSeq(values.ToArray())).Bind(bound.Prepared);
+        public override Fin<IO<Unit>> Written(ReadOnlySpan<double> values, EditPhase phase) => DecodedValue([.. values]).Map(value => bound.Write(phase, value));
+        public override Fin<StagedEdit> Prepared(ReadOnlySpan<double> values) => DecodedValue([.. values]).Bind(bound.Prepared);
         internal override Fin<Seq<double>> Canonical(Seq<double> values) => DecodedValue(values).Map(value => schema.Split(bound.Domain, value).Strict());
 
         private Fin<T> DecodedValue(Seq<double> values) => schema.Joined(bound.Domain, bound.Value, values);

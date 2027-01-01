@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Results;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Grasshopper.Parameters;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class DroppedTreeEditTests : CodeFixVerifier<CallResultRule, RhinoCodeFix, CSharpCodeFixTest<CallResultRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class DroppedTreeEditTests : RhinoRuleTest<CallResultRule> {
     [Fact]
     public Task OnlyTheLastEditOfADiscardedChainLosesItsResult()
         => VerifyAnalyzerAsync("""

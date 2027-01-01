@@ -13,7 +13,7 @@ namespace Rasm.Metal.Benchmarks;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Metal", "Shot", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Metal", "Shot", BenchHost.ProcessCounters)]
 public class ShotBenchmarks : RendererBenchmarks {
     private const int Frames = 16;
     private const double Rate = 24d;

@@ -49,7 +49,7 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
 
     internal IO<Option<PinnedFile>> OpenPinned(FilePath path)
         => (from confined in IO.lift(() => Address.Confined(path))
-            from opened in NativeFiles.OffUi(IO.lift(path.OpenRead)).Transferring(stream =>
+            from opened in IO.lift(path.OpenRead).OffUi.Transferring(stream =>
                 from stamp in IO.lift(() => FileStamp.Of(stream.SafeFileHandle, path))
                 from matched in Metadata(path, stream, stamp)
                 from entry in matched.Map(IO.pure).IfNone(() => HashedStream(stream, DigestKind.Xxh128).Map(hashed =>
@@ -173,7 +173,7 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
                     durable || seal.IsSome ? Address.Durability : Flushing,
                     found.Filter(_ => when.Exists(static held => held is Precondition.Matching)).Match(Some: Unchanged, None: static () => unitIO),
                     Recorded(meta).Bind(held => held.Exists(latest => latest.Current.Revision == revision)
-                        ? previousSidecar.Match(Some: kept => Record(meta, kept), None: () => NativeFiles.OffUi(Unrecorded(meta)))
+                        ? previousSidecar.Match(Some: kept => Record(meta, kept), None: () => Unrecorded(meta).OffUi)
                         : unitIO),
                     Touched(target.Folder, receipt).Bind(_ => accepted?.Invoke(entry) ?? unitIO),
                     receipt)
@@ -196,8 +196,8 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
     }
 
     private IO<Unit> Deleted(FilePath path)
-        => NativeFiles.OffUi(IO.lift(() => File.Delete(path)).Bind(_ => FilePublication.AfterClaim(
-            IO.lift(Beside(path, FolderAddress.Meta)).Bind(meta => Unrecorded(meta)), path)));
+        => IO.lift(() => File.Delete(path)).Bind(_ => FilePublication.AfterClaim(
+            IO.lift(Beside(path, FolderAddress.Meta)).Bind(meta => Unrecorded(meta)), path)).OffUi;
 
     private IO<Unit> Touched(FolderPath folder, object? receipt = null)
         => batch.Traverse(held => held.SwapIO(state => (state.Folders.TryAdd(folder), receipt is null ? state.Receipts : state.Receipts.Add(receipt))))

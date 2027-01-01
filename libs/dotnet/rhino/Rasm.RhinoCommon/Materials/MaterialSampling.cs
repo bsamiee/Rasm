@@ -12,6 +12,7 @@ using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
 using SkiaSharp;
@@ -135,9 +136,30 @@ public static class MaterialSampling {
 
     // --- [SLOTS]
 
+    internal static Seq<TextureType> Roles { get; } = s_channels.Map(static channel => channel.Role).Strict();
     internal static Seq<MaterialProperty> Properties { get; } = s_channels.Bind(static channel => channel.Sources).Distinct().Strict();
 
     internal static bool Floating(TextureType role) => s_byRole.GetValueOrDefault(role) is { Floating: true };
+
+    internal static IO<T> Simulated<T>(RenderMaterial material, Func<Material, T> read)
+        => Scopes.Acquired(Calls.Of(() => material.ToMaterial(RenderTexture.TextureGeneration.Skip))).Map(read).Bracket().OnMainThread;
+
+    internal static Vector3 Linear(Color4f color, float gamma) {
+        Color4f light = gamma is 1f ? color : Color4f.ApplyGamma(new Color4f(float.Max(color.R, 0f), float.Max(color.G, 0f), float.Max(color.B, 0f), color.A), gamma);
+        return new(light.R, light.G, light.B);
+    }
+
+    internal static IO<Func<double, double, Vector4>> Samples(RenderTexture texture, float gamma, int width, int height)
+        => (from evaluator in Scopes.Acquired(Calls.Of(() => texture.CreateEvaluator(RenderTexture.TextureEvaluatorFlags.Normal)))
+            from ready in Calls.Accepted(evaluator.Initialize)
+            let power = texture.IsLinear() ? 1f : gamma
+            let dx = new Vector3d(1d / width, 0d, 0d)
+            let dy = new Vector3d(0d, 1d / height, 0d)
+            select fun((double u, double v) => {
+                Color4f color = default;
+                return evaluator.GetColor(new Point3d(u, v, 0d), dx, dy, ref color)
+                    ? new Vector4(Linear(color, power), 1f) : throw Fault.Of(RhinoReason.Declined, (nameof(TextureEvaluator.GetColor), u, v)).ToErrorException();
+            })).OnMainThread;
 
     public static Fin<Seq<PropertyFidelity>> Losses(MaterialMaps maps)
         => PropertyFidelity.Of("Rhino", maps, static property => s_channels.Fold((Kept: 0u, Reduced: 0u, Reason: Option<string>.None), (held, channel) => channel switch {
@@ -155,8 +177,8 @@ public static class MaterialSampling {
     public static IO<PhysicalMaterial> Import(MaterialMaps maps, Option<RhinoDoc> document = default)
         => from gamma in MaterialBake.Decoding(document)
            from identity in IO.lift(() => maps.Digest(MaterialBake.Digest().Text(MaterialListing.Current.Digest).Text(nameof(MaterialMaps))).GetCurrentHashAsUInt128()).OffMainThread
-           from bake in MaterialBake.Kept(new MaterialBake([], 0d) {
-               Identity = identity, Width = maps.Pitch.Map(pitch => (pitch * maps.Extent.Width).Meters.ToDouble()).IfNone(0d), Gamma = gamma,
+           from bake in MaterialBake.Kept(new MaterialBake([], 0d, gamma.Color) {
+               Identity = identity, Width = maps.Pitch.Map(pitch => (pitch * maps.Extent.Width).Meters.ToDouble()).IfNone(0d), TextureGamma = gamma.Texture,
            }, IO.pure(maps))
            from material in IO.lift(() => bake.Surface(bake.SlotsFor(displacement: true), TextureProjection.From(maps), scale: 1d)).OnMainThread
            select material;
@@ -238,36 +260,30 @@ public static class MaterialSampling {
             }
             from slot in Of(channel.Role)
             select (property, channel, slot, channel.Beside.Bind(Of))).Strict();
-        return from shared in toSeq(rows.Choose(static row => row.Beside).DistinctBy(static slot => slot.Role)).Strict().MapM(slot => picture(slot).Map(frame => (slot.Role, Frame: frame)))
-               from read in rows.MapM(row => Sample(shared, row))
-               from texel in IO.lift(PixelExtent.Validated(1, 1))
-               let shape = read.Choose(static row => row.Varying).Head.Map(static plane => (plane.Extent, plane.Window)).IfNone((texel, new Rectangle(0, 0, 1, 1)))
+        return from shared in toSeq(rows.Choose(static row => row.Beside).DistinctBy(static slot => slot.Role)).Strict()
+                   .MapM(slot => Picture(slot).Map(frame => (slot.Role, frame))).Map(static frames => toHashMap(frames))
+               from read in rows.MapM(row => Plane(row, shared))
+               let shape = read.Choose(static row => row.Varying).Head.Map(static plane => (plane.Extent, plane.Window)).IfNone((PixelExtent.Single, new Rectangle(0, 0, 1, 1)))
                from maps in IO.lift(() => MaterialMaps.Of(MaterialValues.Empty,
-                   read.Map(row => row.Varying.IfNone(() => PropertyPlane.Of(row.Property, shape.Extent, shape.Window, _ => row.Level))).Strict())).OffMainThread
+                   read.Map(row => row.Varying.IfNone(() => PropertyPlane.Even(row.Property, shape.Extent, shape.Window, row.Level))).Strict())).OffMainThread
                select maps;
 
         Option<MaterialSlot> Of(TextureType role) => slots.Find(slot => slot.Role == role);
 
-        IO<(MaterialProperty Property, Vector4 Level, Option<PropertyPlane> Varying)> Sample(Seq<(TextureType Role, Option<PixelFrame> Frame)> shared,
-            (MaterialProperty Property, Channel Channel, MaterialSlot Slot, Option<MaterialSlot> Beside) row)
-            => from own in Picture(shared, row.Slot)
-               from beside in row.Beside.Traverse(slot => Picture(shared, slot)).As()
-               from plane in IO.lift(() => Plane(row, own, beside.Bind(identity))).OffMainThread
-               select plane;
+        IO<Option<PixelFrame>> Picture(MaterialSlot slot) => slot.Textured ? picture(slot) : IO.pure(Option<PixelFrame>.None);
 
-        IO<Option<PixelFrame>> Picture(Seq<(TextureType Role, Option<PixelFrame> Frame)> held, MaterialSlot slot)
-            => held.Find(row => row.Role == slot.Role).Match(Some: static row => IO.pure(row.Frame), None: () => picture(slot));
-
-        Fin<(MaterialProperty Property, Vector4 Level, Option<PropertyPlane> Varying)> Plane(
-            (MaterialProperty Property, Channel Channel, MaterialSlot Slot, Option<MaterialSlot> Beside) row, Option<PixelFrame> own, Option<PixelFrame> beside) {
-            (Vector4 level, Vector4 other) = (Level(row.Slot), row.Beside.Map(Level).IfNone(Vector4.One));
-            (Func<int, Vector4> read, Func<int, Vector4> next) = (Texels(own, level), Texels(beside, other));
-            return (own || beside).Traverse(shape => Fault.Unless(Seq(own, beside).Somes().ForAll(frame => (frame.Extent, frame.Window) == (shape.Extent, shape.Window)), RhinoReason.Mismatched, row.Property)
-                    .Map(_ => PropertyPlane.Of(row.Property, shape.Extent, shape.Window, index => row.Channel.Restore(spans, read(index), next(index))))).As()
-                .Map(plane => (row.Property, row.Channel.Restore(spans, level, other), plane));
+        IO<(MaterialProperty Property, Vector4 Level, Option<PropertyPlane> Varying)> Plane(
+            (MaterialProperty Property, Channel Channel, MaterialSlot Slot, Option<MaterialSlot> Beside) row, HashMap<TextureType, Option<PixelFrame>> shared) {
+            Option<PixelFrame> beside = row.Beside.Bind(slot => shared[slot.Role]);
+            IO<Option<PixelFrame>> source = shared.Find(row.Slot.Role).Match(Some: IO.pure, None: () => Picture(row.Slot));
+            return source.Bind(own => IO.lift(() => {
+                (Vector4 level, Vector4 other) = (new Vector4(row.Slot.Rgb, 1f), new Vector4(row.Beside.Map(static slot => slot.Rgb).IfNone(Vector3.One), 1f));
+                (Func<int, Vector4> read, Func<int, Vector4> next) = (Texels(own, level), Texels(beside, other));
+                return (own || beside).Traverse(shape => Fault.Unless(Seq(own, beside).Somes().ForAll(frame => (frame.Extent, frame.Window) == (shape.Extent, shape.Window)), RhinoReason.Mismatched, row.Property)
+                        .Map(_ => PropertyPlane.Of(row.Property, shape.Extent, shape.Window, index => row.Channel.Restore(spans, read(index), next(index))))).As()
+                    .Map(plane => (row.Property, row.Channel.Restore(spans, level, other), plane));
+            }).OffMainThread);
         }
-
-        static Vector4 Level(MaterialSlot slot) => slot.Level is [var red, var green, var blue, ..] ? new Vector4(red, green, blue, 1f) : Vector4.One;
 
         static Func<int, Vector4> Texels(Option<PixelFrame> frame, Vector4 level) => frame.Match<Func<int, Vector4>>(Some: static held => index => held[index], None: () => _ => level);
     }
@@ -277,7 +293,6 @@ public static class MaterialSampling {
     internal static MaterialTexture Sampled(TextureType role, FilePath file, TextureProjection projection, UnitsNet.Length heightSpan, UnitsNet.Length scatteringRadius)
         => MaterialTexture.Image(role, file) with {
             IsNormalMap = role is TextureType.Bump or TextureType.PBR_ClearcoatBump,
-            Linear = Some(!MaterialTexture.Colored(role)),
             Projection = Some(projection),
             Amount = Some<Either<double, UnitsNet.Length>>(role switch {
                 TextureType.PBR_Displacement => heightSpan,
@@ -300,7 +315,8 @@ public static class MaterialSampling {
 
     public static Fin<SKImage> Shown(PixelFrame picture)
         => picture.Straight.Converted(ColorEncoding.Srgb).Bind(static shown => {
-            SKImageInfo info = new(shown.Size.Width, shown.Size.Height, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb());
+            using SKColorSpace space = SKColorSpace.CreateSrgb();
+            SKImageInfo info = new(shown.Size.Width, shown.Size.Height, SKColorType.RgbaF32, SKAlphaType.Unpremul, space);
             return Optional(SKImage.FromPixelCopy(info, MemoryMarshal.AsBytes(shown.Block), info.RowBytes)).ToFin(Fault.Of(RhinoReason.Unreadable, shown.Size));
         });
 }

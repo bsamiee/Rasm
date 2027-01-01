@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO.Hashing;
@@ -59,7 +60,8 @@ internal sealed record LaneSamples(int Lane, Point Corner, Seq<Rectangle> Seen, 
 
     internal bool Crosses(int y) => Seen.Exists(part => y >= part.Top && y < part.Bottom);
 
-    internal void Read(int y, int x, Span2D<float> texels, int column) {
+    internal void Read<T>(int y, int x, Span<T> target, int column) where T : unmanaged {
+        Span2D<float> texels = MemoryMarshal.Cast<T, float>(target).AsSpan2D(target.Length, Unsafe.SizeOf<T>() / sizeof(float));
         foreach (Rectangle part in Seen) {
             (int from, int until) = (int.Max(x, part.Left), int.Min(x + texels.Height, part.Right));
             if (y < part.Top || y >= part.Bottom || from >= until) continue;
@@ -154,7 +156,7 @@ public sealed class PropertyPlane {
                 block[0, at] = value((y - window.Y) * window.Width + x - window.X + at);
         })[0];
 
-    internal static PropertyPlane Even(MaterialProperty property, PixelExtent extent, Rectangle window, Vector4 value)
+    public static PropertyPlane Even(MaterialProperty property, PixelExtent extent, Rectangle window, Vector4 value)
         => new(property.Channel, extent, window, [.. Enumerable.Range(0, property.Channel.Lanes).Select(lane => LaneSamples.Even(lane, window, value[lane]))]);
 
     internal static Seq<PropertyPlane> Of(Seq<TexelChannel> channels, PixelExtent extent, Rectangle window, Action<int, int, Span2D<Vector4>> fill) {
@@ -230,16 +232,23 @@ public sealed class PropertyPlane {
     }
 
     public PixelReader Stream => new(Extent, Window, new PixelContent.Values(), region => IO.lift(() => PixelExtent.Validated(region.Width, region.Height).Map(size =>
-        new PixelFrame(region.Location, size, Extent, new PixelContent.Values(), block => {
-            Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block);
+        new PixelFrame(region.Location, size, Extent, new PixelContent.Values(), (y, x, pixels) => {
             pixels.Fill(Vector4.UnitW);
-            for (int row = 0; row < region.Height; row++)
-                Read(region.Y + row, region.X, pixels.Slice(row * region.Width, region.Width));
+            Read(y, x, pixels);
         }))));
 
     internal void Read(int y, int x, Span<Vector4> texels) {
         foreach (LaneSamples held in Samples)
-            held.Read(y, x, MemoryMarshal.Cast<Vector4, float>(texels).AsSpan2D(texels.Length, 4), held.Lane);
+            held.Read(y, x, texels, held.Lane);
+    }
+
+    public void CopyTo(Span2D<Vector4> target, int first = 0) {
+        foreach (LaneSamples held in Samples) {
+            long column = (long)first + held.Lane;
+            if (column < 0 || column >= Vector128<float>.Count) continue;
+            for (int y = int.Max(0, Window.Top); y < int.Min(target.Height, Window.Bottom); y++)
+                held.Read(y, 0, target.GetRowSpan(y), (int)column);
+        }
     }
 
     private SpanOwner<Vector4> Line(int y) {
@@ -249,11 +258,13 @@ public sealed class PropertyPlane {
     }
 
     public ReadOnlyMemory2D<float> Lane(int lane = 0) {
+        ArgumentOutOfRangeException.ThrowIfNegative(lane);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(lane, Channel.Lanes);
+        ImmutableArray<LaneSamples> samples = Samples.RemoveAll(held => held.Lane != lane);
         Memory2D<float> copied = new(new float[checked(Window.Width * Window.Height)], Window.Height, Window.Width);
         _ = Parallel.For(0, Window.Height, row => {
-            foreach (LaneSamples held in Samples.Where(samples => samples.Lane == lane))
-                held.Read(Window.Y + row, Window.X, copied.Span.GetRowSpan(row).AsSpan2D(Window.Width, 1), 0);
+            foreach (LaneSamples held in samples)
+                held.Read(Window.Y + row, Window.X, copied.Span.GetRowSpan(row), 0);
         });
         return copied;
     }
@@ -279,20 +290,26 @@ public sealed class PropertyPlane {
 internal sealed unsafe class MappedLanes {
     private readonly string _path;
     private readonly Option<FileStamp> _stamp;
-    private readonly Func<int, ReadOnlySpan<byte>> _start;
+    private readonly Map<string, string> _fields;
+    private readonly Func<byte[], int> _offset;
     private readonly FrozenDictionary<(MaterialProperty Property, int Lane), (ImmutableArray<long> Starts, Func<int, ReadOnlySpan<float>> Rows)> _lanes;
 
     internal Point DisplayOrigin { get; }
-    internal Map<string, string> Fields { get; }
 
     internal MappedLanes(string path, Point displayOrigin, Map<string, string> fields, int width, Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)> lanes) {
         Option<FileStamp> stamp = FileStamp.At(path);
         using MemoryMappedFile file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, mapName: null, capacity: 0L, MemoryMappedFileAccess.Read);
         MemoryMappedViewAccessor view = file.CreateViewAccessor(0L, 0L, MemoryMappedFileAccess.Read);
-        (_path, _stamp, DisplayOrigin, Fields) = (path, stamp, displayOrigin, fields);
-        _start = length => new ReadOnlySpan<byte>((byte*)view.SafeMemoryMappedViewHandle.DangerousGetHandle(), length);
+        (_path, _stamp, DisplayOrigin, _fields) = (path, stamp, displayOrigin, fields);
+        long first = lanes.Min(static lane => lane.Starts.Min());
+        _offset = header => first is > 0 and <= int.MaxValue ? Bytes(0, (int)first).IndexOf(header) : -1;
         _lanes = lanes.ToFrozenDictionary(static lane => (lane.Property, lane.Lane), lane => (lane.Starts,
-            (Func<int, ReadOnlySpan<float>>)(row => new ReadOnlySpan<float>((byte*)view.SafeMemoryMappedViewHandle.DangerousGetHandle() + lane.Starts[row], width))));
+            (Func<int, ReadOnlySpan<float>>)(row => MemoryMarshal.Cast<byte, float>(Bytes(lane.Starts[row], checked(width * sizeof(float)))))));
+
+        ReadOnlySpan<byte> Bytes(long start, int length)
+            => start >= 0 && start <= view.Capacity - length
+                ? new ReadOnlySpan<byte>((byte*)view.SafeMemoryMappedViewHandle.DangerousGetHandle() + view.PointerOffset + start, length)
+                : throw new InvalidDataException(path);
     }
 
     internal static bool Reaches(string path) => !OperatingSystem.IsWindows() && new DriveInfo(path).DriveType is not DriveType.Network;
@@ -302,20 +319,36 @@ internal sealed unsafe class MappedLanes {
             Some: held => new LaneSamples(lane, window.Location, [window], held.Least[lane], held.Most[lane], _lanes[(channel.Property, lane)].Rows),
             None: () => new LaneSamples(lane, window.Location, [window], float.NegativeInfinity, float.PositiveInfinity, _lanes[(channel.Property, lane)].Rows).Measured()))]);
 
-    internal bool Holds(Seq<PropertyPlane> planes)
-        => _stamp.IsSome && FileStamp.At(_path) == _stamp
-            && planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane.Property, samples.Lane))).ToFrozenSet().SetEquals(_lanes.Keys);
+    internal Option<BlobSource> Patched(Seq<PropertyPlane> planes, Map<string, string> fields, string name)
+        => from held in _fields.Find(name)
+           from next in fields.Find(name)
+           where _fields.SetItem(name, next) == fields && _stamp.IsSome && FileStamp.At(_path) == _stamp
+           let samples = planes.Bind(static plane => toSeq(plane.Samples).Map(lane => (Plane: plane, Lane: lane))).Strict()
+           where samples.Map(static row => (row.Plane.Property, row.Lane.Lane)).ToFrozenSet().SetEquals(_lanes.Keys)
+           let bytes = Encoding.UTF8.GetBytes(next)
+           where bytes.Length == Encoding.UTF8.GetByteCount(held)
+           let offset = Offset(name, held, bytes.Length)
+           where offset >= 0
+           select (BlobSource)new BlobSource.PathWriter(target => Save(target, samples, bytes, offset));
 
-    internal IO<Unit> Save(FilePath target, Seq<PropertyPlane> planes, (string Held, string Next) header) => IO.lift(() => {
+    private int Offset(string name, string held, int length) {
+        byte[] header = [.. Encoding.UTF8.GetBytes($"{name}\0string\0"), .. new byte[sizeof(int)], .. Encoding.UTF8.GetBytes(held)];
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(header.Length - length - sizeof(int)), length);
+        int start = _offset(header);
+        GC.KeepAlive(this);
+        return start < 0 ? start : start + header.Length - length;
+    }
+
+    private IO<Unit> Save(FilePath target, Seq<(PropertyPlane Plane, LaneSamples Lane)> lanes, byte[] header, int offset) => IO.lift(() => {
         File.Copy(_path, target.To(), overwrite: true);
         using SafeFileHandle file = File.OpenHandle(target.To(), FileMode.Open, FileAccess.ReadWrite);
-        RandomAccess.Write(file, Encoding.UTF8.GetBytes(header.Next), _start((int)_lanes.Values.Min(static lane => lane.Starts[0])).IndexOf(Encoding.UTF8.GetBytes(header.Held)));
-        foreach ((PropertyPlane plane, LaneSamples samples) in planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane, samples)))) {
+        RandomAccess.Write(file, header, offset);
+        foreach ((PropertyPlane plane, LaneSamples samples) in lanes) {
             (ImmutableArray<long> starts, Func<int, ReadOnlySpan<float>> rows) = _lanes[(plane.Property, samples.Lane)];
             foreach (Rectangle part in ReferenceEquals(samples.Rows, rows) && samples.Gain is 1f && samples.Corner == plane.Window.Location ? [] : samples.Seen) {
                 _ = Parallel.For(part.Top, part.Bottom, y => {
                     using SpanOwner<float> line = SpanOwner<float>.Allocate(part.Width);
-                    samples.Read(y, part.X, line.Span.AsSpan2D(part.Width, 1), 0);
+                    samples.Read(y, part.X, line.Span, 0);
                     RandomAccess.Write(file, MemoryMarshal.AsBytes(line.Span), starts[y - plane.Window.Y] + (long)sizeof(float) * (part.X - plane.Window.X));
                 });
             }

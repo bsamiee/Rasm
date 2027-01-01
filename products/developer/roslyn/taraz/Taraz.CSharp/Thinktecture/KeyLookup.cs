@@ -82,15 +82,14 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
                 : [];
 
         internal bool IsKnownKey(IInvocationOperation call, INamedTypeSymbol owner, IOperation key, OperationAnalysisContext analysis) {
-            DataFlow flow = host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            DataFlow flow = host.Flow(analysis);
             return !Catching(call).Any(clause => clause.ExceptionType is null || (clause.ExceptionType is INamedTypeSymbol caught
                 && (InheritsFrom(_scanFailure, caught) || InheritsFrom(_lookupFailure, caught))))
                 && flow.Guarded(call, (condition, outcome) => outcome && SkipConversions(condition) is IInvocationOperation test
                     && IsSame(test.TargetMethod.ContainingType, owner) && generated.IsGenerated(test.TargetMethod)
                     && OverridesOrImplements(test.TargetMethod, contract => IsOneOf(contract, generated.TryGets))
                     && Argument(test, 0) is { } checkedKey && SymbolEqualityComparer.Default.Equals(checkedKey.Type, key.Type)
-                    && flow.SameOrigin(checkedKey, key, static property => property is { IsReadOnly: true, GetMethod: { } getter }
-                        && IsNonVirtual(getter) && HasBackingField(property)));
+                    && flow.SameOrigin(checkedKey, key, DeclaredOperations.IsStable));
         }
 
         // --- [EQUALITY]

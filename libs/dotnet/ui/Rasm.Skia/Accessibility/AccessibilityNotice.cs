@@ -49,8 +49,8 @@ public closed record AccessibilityNotice {
         AccessibilityChangeKind pane = changes.Fold(
             AccessibilityNode.SameElements(was.Roots, now.Roots) ? AccessibilityChangeKind.None : AccessibilityChangeKind.Structure,
             static (held, change) => held | (change.Details & AccessibilityChangeKind.Geometry));
-        return changes.Map(static change => new Changed(change.Element, change.Details & ~AccessibilityChangeKind.Geometry)).Add(new Changed(None, pane))
-                .Filter(static change => change.Details is not AccessibilityChangeKind.None).Map<AccessibilityNotice>(static change => change)
+        return changes.Map(static change => (Element: Some(change.Element), Details: change.Details & ~AccessibilityChangeKind.Geometry)).Add((None, pane))
+                .Filter(static change => change.Details is not AccessibilityChangeKind.None).Map<AccessibilityNotice>(static change => new Changed(change.Element, change.Details))
             + toSeq(changes.Choose(static change => change.Said).DistinctBy(static said => said.Text, StringComparer.Ordinal)).Map<AccessibilityNotice>(static said => said);
     }
 
@@ -67,7 +67,8 @@ public closed record AccessibilityNotice {
             | Differing(static node => node.Properties.Expanded, AccessibilityChangeKind.Expanded)
             | Differing(static node => node.Enabled, AccessibilityChangeKind.Enabled)
             | Differing(static node => (node.Actions, node.NamedActions), AccessibilityChangeKind.Actions)
-            | Differing(static node => (node.Properties.LabelledBy, node.Properties.Linked), AccessibilityChangeKind.Relations)
+            | Differing(static node => (node.Properties.LabelledBy, node.Properties.DescribedBy, node.Properties.ErrorMessage,
+                node.Properties.Controls, node.Properties.Owns), AccessibilityChangeKind.Relations)
             | Differing(static node => (node.Properties.Live, node.Properties.StatusText), AccessibilityChangeKind.Live, always: spoken)
             | Differing(static node => (node.Properties.PositionInSet, node.Properties.SetSize, node.Properties.Level, node.Properties.MultiSelectable, node.CanSelect),
                 AccessibilityChangeKind.Collection)
@@ -79,7 +80,8 @@ public closed record AccessibilityNotice {
                 node.Properties.SelectedCount,
                 node.Items.Filter(static item => item.Selected).Map(static item => item.FullPath),
                 node.Properties.ActiveDescendant,
-                node.Text().Selection.Map(static selection => (selection.Anchor, selection.Focus, selection.Affinity, selection.Marked, selection.Clauses))), AccessibilityChangeKind.Selection);
+                (node.Properties.Selection.IsSome ? node.Text().Selection : None)
+                    .Map(static selection => (selection.Anchor, selection.Focus, selection.Affinity, selection.Marked, selection.Clauses))), AccessibilityChangeKind.Selection);
 
         AccessibilityChangeKind Differing<T>(Func<AccessibilityNode, T> read, AccessibilityChangeKind kind, bool always = false)
             => always || !EqDefault<T>.Equals(read(prior), read(next)) ? kind : AccessibilityChangeKind.None;

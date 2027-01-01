@@ -46,7 +46,7 @@ public sealed record ViewportStyle : IDomains<ViewportStyle> {
     internal bool IsEmpty => this == s_empty;
 
     public Differences<ViewportStyle> Changes() => Differences.Between(s_empty, this);
-    public ViewportStyle Without(Key field) => Changes().Rows.Find(row => row.Key == field).Map(row => row.Without(this).ThrowIfFail()).IfNone(this);
+    public ViewportStyle Without(Key field) => Changes().Rows.Find(row => row.Key == field).Traverse(row => row.Without(this)).As().ThrowIfFail().IfNone(this);
 
     public ViewportStyle Rebased(ViewportStyle from, ViewportStyle onto)
         => Differences.Between(from, onto).Except(Differences.Between(from, this)).Over(this).ThrowIfFail();
@@ -58,13 +58,14 @@ public sealed record ViewportStyle : IDomains<ViewportStyle> {
         Seq<(Key Group, Property<ViewportStyle, Option<bool>> Visible)> off = ModeSettings.Switches.Filter(held => held.Visible.Read(this).Flatten() == Some(value: false)).Strict();
         Seq<Difference<ViewportStyle>> stated = Changes().Rows.Strict();
         HashSet<Key> keys = toHashSet(stated.Map(static row => row.Key));
-        return toHashSet(stated.Filter(row => off.Exists(held => row.Key != held.Visible.Key && row.Key.Within(held.Group)) || Overruled(row)).Map(static row => row.Key));
+        return stated.Traverse(Inactive).As().Map(static fields => toHashSet(fields.Somes())).ThrowIfFail();
 
-        bool Overruled(Difference<ViewportStyle> row) {
-            ViewportStyle alone = row.Over(s_empty).ThrowIfFail();
-            ViewportStyle implied = alone.Implied();
-            return implied != alone && Differences.Between(alone, implied).Rows.Exists(needed => keys.Contains(needed.Key) && needed.Over(this).ThrowIfFail() != this);
-        }
+        Fin<Option<Key>> Inactive(Difference<ViewportStyle> row)
+            => off.Exists(held => row.Key != held.Visible.Key && row.Key.Within(held.Group)) ? Some(row.Key)
+                : from alone in row.Over(s_empty)
+                  let implied = alone.Implied()
+                  select Conversions.Present(implied != alone && Differences.Between(alone, implied).Rows
+                      .Exists(needed => keys.Contains(needed.Key) && needed.Share(this) != Some(1d)), row.Key);
     }
 
     internal ViewportStyle Implied() {
@@ -92,7 +93,7 @@ public sealed record ViewportStyle : IDomains<ViewportStyle> {
         };
     }
 
-    public static IO<ViewportStyle> Read(DisplayModeDescription mode) => ModeStore.Style(mode);
+    public static IO<ViewportStyle> Read(DisplayModeDescription mode) => ModeStore.Shown(mode).Map(static shown => shown.Style);
 
     public StylePalette Palette()
         => new(
@@ -168,10 +169,11 @@ public sealed record ViewportBackground {
 
     internal static ViewportBackground Read(DisplayPipelineAttributes attributes) {
         attributes.GetFill(out Color topLeft, out Color bottomLeft, out Color topRight, out Color bottomRight);
-        return attributes.FillMode switch {
-            DisplayPipelineAttributes.FrameBufferFillMode.SolidColor => Of(topLeft) with { Source = attributes.FillMode },
-            DisplayPipelineAttributes.FrameBufferFillMode.Gradient2Color => Of(topLeft, bottomLeft) with { Source = attributes.FillMode },
-            _ => new() { TopLeft = topLeft, TopRight = topRight, BottomLeft = bottomLeft, BottomRight = bottomRight, Source = attributes.FillMode },
+        DisplayPipelineAttributes.FrameBufferFillMode source = attributes.FillMode;
+        return source switch {
+            DisplayPipelineAttributes.FrameBufferFillMode.SolidColor => Of(topLeft) with { Source = source },
+            DisplayPipelineAttributes.FrameBufferFillMode.Gradient2Color => Of(topLeft, bottomLeft) with { Source = source },
+            _ => new() { TopLeft = topLeft, TopRight = topRight, BottomLeft = bottomLeft, BottomRight = bottomRight, Source = source },
         };
     }
 
@@ -185,14 +187,9 @@ public sealed record ViewportBackground {
         };
 
     internal void Apply(DisplayPipelineAttributes attributes) {
-        ViewportBackground held = Read(attributes);
-        (this with {
-            TopLeft = TopLeft || held.TopLeft,
-            TopRight = TopRight || held.TopRight,
-            BottomLeft = BottomLeft || held.BottomLeft,
-            BottomRight = BottomRight || held.BottomRight,
-        }).Corners.Filter(fill => held.Corners != Some(fill)).Iter(fill => attributes.SetFill(fill.TopLeft, fill.BottomLeft, fill.TopRight, fill.BottomRight));
-        attributes.FillMode = Source.IfNone(attributes.FillMode);
+        _ = (TopLeft || BottomLeft || TopRight || BottomRight).Bind(_ => Read(attributes).Corners)
+            .Iter(fill => attributes.SetFill(TopLeft.IfNone(fill.TopLeft), BottomLeft.IfNone(fill.BottomLeft), TopRight.IfNone(fill.TopRight), BottomRight.IfNone(fill.BottomRight)));
+        _ = Source.Iter(source => attributes.FillMode = source);
     }
 }
 
@@ -328,6 +325,7 @@ public sealed record ViewportVisibility {
     public Option<bool> TangentSeams { get; init; }
     public Option<bool> FlatFaceIsocurves { get; init; }
     public Option<bool> Lights { get; init; }
+    public Option<bool> Grips { get; init; }
     public Option<bool> ClippingPlanes { get; init; }
     public Option<bool> Text { get; init; }
     public Option<bool> Annotations { get; init; }
@@ -488,7 +486,8 @@ public sealed record ViewportLines {
     internal Option<Color> Ink => s_lines.Choose(line => line.Read(this)).Filter(static line => line is { IsHidden: false, IsFixed: true }).Choose(static line => line.Color).Head;
 
     public ViewportLines Each(Func<ViewportLineStyle, ViewportLineStyle> change)
-        => s_lines.Fold(this, (lines, line) => line.Read(lines).Filter(static held => held != s_empty).Map(held => line.Written(lines, change(held)).ThrowIfFail()).IfNone(lines));
+        => s_lines.FoldM(this, (lines, line) => line.Read(lines).Filter(static held => held != s_empty)
+            .Match(Some: held => line.Written(lines, change(held)), None: () => lines)).As().ThrowIfFail();
 
     internal ViewportLines Implied() {
         Option<bool> colored = (IsocurvesU.Color || IsocurvesV.Color).Map(static _ => true);
@@ -514,9 +513,10 @@ public sealed record ViewportLight(Vector3d Direction, Color Diffuse) {
     public Color Specular { get; init => field = value.Unnamed(); } = Diffuse.Unnamed();
     public double Intensity { get; init; } = 1d;
 
-    internal static Option<Seq<ViewportLight>> Read(Seq<(Guid Id, Light Light)> lights)
-        => Conversions.Present(lights.ForAll(static row => row.Light.LightStyle is LightStyle.CameraDirectional), lights.Map(static row =>
-            new ViewportLight(row.Light.Direction, row.Light.Diffuse) { Specular = row.Light.Specular, Intensity = row.Light.Intensity }).Strict());
+    internal static Option<Seq<ViewportLight>> Read(Seq<Light> lights)
+        => lights.ForAll(static light => light.LightStyle is LightStyle.CameraDirectional)
+            ? Some(lights.Map(static light => new ViewportLight(light.Direction, light.Diffuse) { Specular = light.Specular, Intensity = light.Intensity }).Strict())
+            : None;
 
     internal Light Geometry(Guid id) {
         Vector3d direction = Direction;
@@ -695,6 +695,11 @@ public enum PaintingMedium {
     Pastel,
 }
 
+[AttributeUsage(AttributeTargets.Property)]
+internal sealed class MediumAttribute(PaintingMedium medium) : Attribute {
+    public PaintingMedium Medium { get; } = medium;
+}
+
 public enum PaintingTone {
     Off,
     Sepia,
@@ -703,6 +708,8 @@ public enum PaintingTone {
 }
 
 public sealed record ViewportPainting {
+    private static readonly ViewportPainting s_empty = new();
+
     public Option<bool> Enabled { get; init; }
     public Option<PaintingMedium> Medium { get; init; }
     public Option<PaintingTone> Tone { get; init; }
@@ -767,70 +774,67 @@ public sealed record ViewportPainting {
 
     [Range(0d, 1d)][Display(Name = "Comic sky hatching")] public Option<float> ComicSky { get; init; }
 
-    public Option<Color> WatercolorSkyTop { get; init => field = value.Unnamed(); }
-    public Option<Color> WatercolorSkyBottom { get; init => field = value.Unnamed(); }
+    [Medium(PaintingMedium.Watercolor)] public Option<Color> WatercolorSkyTop { get; init => field = value.Unnamed(); }
+    [Medium(PaintingMedium.Watercolor)] public Option<Color> WatercolorSkyBottom { get; init => field = value.Unnamed(); }
 
-    [Range(0d, 1.5d)] public Option<float> WatercolorPigment { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 1.5d)] public Option<float> WatercolorPigment { get; init; }
 
-    [Range(0d, 1d)] public Option<float> WatercolorWashSteps { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 1d)] public Option<float> WatercolorWashSteps { get; init; }
 
-    [Range(0d, 2d)] public Option<float> WatercolorBleed { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 2d)] public Option<float> WatercolorBleed { get; init; }
 
-    [Range(0d, 2d)] public Option<float> WatercolorTexture { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 2d)] public Option<float> WatercolorTexture { get; init; }
 
-    [Range(0d, 1d)] public Option<float> WatercolorPencilLines { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 1d)] public Option<float> WatercolorPencilLines { get; init; }
 
-    [Range(0d, 2d)] public Option<float> WatercolorLineStrength { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 2d)] public Option<float> WatercolorLineStrength { get; init; }
 
-    [Range(0d, 1d)][Display(Name = "Watercolor paper grain")] public Option<float> WatercolorPaper { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 1d)][Display(Name = "Watercolor paper grain")] public Option<float> WatercolorPaper { get; init; }
 
-    [Range(0d, 3d)] public Option<float> WatercolorSplatter { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 3d)] public Option<float> WatercolorSplatter { get; init; }
 
-    [Range(0.25d, 2d)] public Option<float> WatercolorSplatterReach { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0.25d, 2d)] public Option<float> WatercolorSplatterReach { get; init; }
 
-    [Range(0d, 2d)][Display(Name = "Watercolor deckled edge")] public Option<float> WatercolorDeckle { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 2d)][Display(Name = "Watercolor deckled edge")] public Option<float> WatercolorDeckle { get; init; }
 
-    [Range(0d, 2d)] public Option<float> WatercolorBackground { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 2d)] public Option<float> WatercolorBackground { get; init; }
 
-    [Range(0d, 1d)] public Option<float> WatercolorLooseness { get; init; }
+    [Medium(PaintingMedium.Watercolor)][Range(0d, 1d)] public Option<float> WatercolorLooseness { get; init; }
 
-    [Range(0.5d, 2.5d)][Display(Name = "Oil brush size")] public Option<float> OilBrush { get; init; }
+    [Medium(PaintingMedium.Oil)][Range(0.5d, 2.5d)][Display(Name = "Oil brush size")] public Option<float> OilBrush { get; init; }
 
-    [Range(0d, 2d)][Display(Name = "Oil relief")] public Option<float> OilImpasto { get; init; }
+    [Medium(PaintingMedium.Oil)][Range(0d, 2d)][Display(Name = "Oil relief")] public Option<float> OilImpasto { get; init; }
 
-    [Range(0.5d, 4d)][Display(Name = "Oil bristles")] public Option<float> OilBristle { get; init; }
+    [Medium(PaintingMedium.Oil)][Range(0.5d, 4d)][Display(Name = "Oil bristles")] public Option<float> OilBristle { get; init; }
 
-    [Range(0d, 2d)] public Option<float> OilLooseness { get; init; }
+    [Medium(PaintingMedium.Oil)][Range(0d, 2d)] public Option<float> OilLooseness { get; init; }
 
-    [Range(0d, 2d)][Display(Name = "Oil color richness")] public Option<float> OilRichness { get; init; }
+    [Medium(PaintingMedium.Oil)][Range(0d, 2d)][Display(Name = "Oil color richness")] public Option<float> OilRichness { get; init; }
 
-    [Range(0d, 2d)] public Option<float> OilDetail { get; init; }
+    [Medium(PaintingMedium.Oil)][Range(0d, 2d)] public Option<float> OilDetail { get; init; }
 
-    [Range(0d, 1d)][Display(Name = "Oil canvas texture")] public Option<float> OilCanvas { get; init; }
+    [Medium(PaintingMedium.Oil)][Range(0d, 1d)][Display(Name = "Oil canvas texture")] public Option<float> OilCanvas { get; init; }
 
-    [Range(0d, 2d)] public Option<float> CharcoalHatching { get; init; }
+    [Medium(PaintingMedium.Charcoal)][Range(0d, 2d)] public Option<float> CharcoalHatching { get; init; }
 
-    [Range(0d, 2d)] public Option<float> CharcoalSmudge { get; init; }
+    [Medium(PaintingMedium.Charcoal)][Range(0d, 2d)] public Option<float> CharcoalSmudge { get; init; }
 
-    [Range(0d, 2d)][Display(Name = "Charcoal line weight")] public Option<float> CharcoalLines { get; init; }
+    [Medium(PaintingMedium.Charcoal)][Range(0d, 2d)][Display(Name = "Charcoal line weight")] public Option<float> CharcoalLines { get; init; }
 
-    [Range(0d, 1d)] public Option<float> CharcoalPaper { get; init; }
+    [Medium(PaintingMedium.Charcoal)][Range(0d, 1d)] public Option<float> CharcoalPaper { get; init; }
 
-    [Range(0d, 2d)][Display(Name = "Charcoal paper texture")] public Option<float> CharcoalTexture { get; init; }
+    [Medium(PaintingMedium.Charcoal)][Range(0d, 2d)][Display(Name = "Charcoal paper texture")] public Option<float> CharcoalTexture { get; init; }
 
-    [Range(0d, 1d)] public Option<float> PastelLooseness { get; init; }
+    [Medium(PaintingMedium.Pastel)][Range(0d, 1d)] public Option<float> PastelLooseness { get; init; }
 
-    [Range(0d, 3d)] public Option<float> PastelPaper { get; init; }
+    [Medium(PaintingMedium.Pastel)][Range(0d, 3d)] public Option<float> PastelPaper { get; init; }
 
-    [Range(0d, 2d)][Display(Name = "Pastel paper texture")] public Option<float> PastelTexture { get; init; }
+    [Medium(PaintingMedium.Pastel)][Range(0d, 2d)][Display(Name = "Pastel paper texture")] public Option<float> PastelTexture { get; init; }
 
     internal ViewportPainting Implied() {
-        Option<PaintingMedium> medium = Medium || ModeSettings.MediumOf(this);
-        return this with {
-            Enabled = Enabled || Conversions.Present(this != new ViewportPainting(), value: true),
-            Medium = medium,
-            Paint = Paint || medium.Map(static _ => true),
-        };
+        bool stated = this != s_empty;
+        Option<PaintingMedium> medium = Medium || (stated ? Differences.Between(s_empty, this).Rows.Choose(static row => ModeSettings.Media.Find(row.Key)).Head : None);
+        return this with { Enabled = Enabled || Conversions.Present(stated, value: true), Medium = medium, Paint = Paint || medium.Map(static _ => true) };
     }
 }
 

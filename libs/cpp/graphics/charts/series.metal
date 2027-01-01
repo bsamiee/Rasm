@@ -348,7 +348,7 @@ static inline auto summary(const Bucket_sum whole, const uint length, const floa
 // --- [LINES]
 
 static inline auto line_at(const device uint* const offsets, const uint lines, const uint slot) -> uint {
-    return partition_point<16U>(0U, lines, [&](const uint line) { return offsets[line + 1U] <= slot; });
+    return partition_point<16U>(0U, lines - 1U, [&](const uint line) { return offsets[line + 1U] <= slot; });
 }
 
 static inline auto readings(const chart_sample sample, const device chart_bucket& bucket) -> packed_float4 {

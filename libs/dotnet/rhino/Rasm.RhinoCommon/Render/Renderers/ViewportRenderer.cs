@@ -1,5 +1,4 @@
 using System.Drawing;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Events;
@@ -14,7 +13,7 @@ namespace Rasm.RhinoCommon.Render.Renderers;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ViewportRender {
-    internal static readonly Atom<HashMap<Guid, ViewportRender>> s_running = Atom(HashMap<Guid, ViewportRender>());
+    private static readonly Atom<HashMap<(uint Document, Guid Viewport), ViewportRender>> s_running = Atom(HashMap<(uint, Guid), ViewportRender>());
 
     private readonly Func<Func<RenderControl, RenderControl>, IO<Unit>> _steer;
 
@@ -25,8 +24,12 @@ public sealed record ViewportRender {
 
     public IO<Unit> Control(Func<RenderControl, RenderControl> change) => _steer(change);
 
+    internal IO<Unit> Register((uint Document, Guid Viewport) key)
+        => Scopes.Acquired(s_running.SwapIO(map => map.AddOrUpdate(key, this)).Map(unit),
+            _ => s_running.SwapIO(map => map.Find(key).Exists(row => ReferenceEquals(row, this)) ? map.Remove(key) : map).Map(unit));
+
     public static IO<Option<ViewportRender>> In(RhinoDoc doc, ViewportTarget viewport)
-        => Viewports.With(doc, viewport, static row => IO.lift(() => s_running.Value.Find(row.Viewport.Id)));
+        => Viewports.With(doc, viewport, row => IO.lift(() => s_running.Value.Find((doc.RuntimeSerialNumber, row.Viewport.Id))));
 }
 
 internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEngine : IDefined<RenderEngine> {
@@ -58,7 +61,11 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
 
     public override bool StartRenderer(int w, int h, RhinoDoc doc, ViewInfo view, ViewportInfo viewportInfo, bool forCapture, RenderWindow renderWindow) {
         Option<DisplayPipelineAttributes> attributes = _attributes.Value.Map(static held => held.Value);
-        return Session.Run(Started(new RenderTarget.Viewport(viewportInfo.Id, attributes, forCapture), new Size(w, h), doc, renderWindow, IO.pure((view, viewportInfo)),
+        Size size = new(w, h);
+        return Session.Run(Started(size, doc, renderWindow,
+            from sized in IO.lift(() => renderWindow.SetSize(size))
+            from display in attributes.Traverse(held => use(() => new DisplayPipelineAttributes(held))).As()
+            select (view, viewportInfo, new RenderTarget.Viewport(viewportInfo.Id, display, forCapture)),
             Conversions.Present(MaxPasses > 0, MaxPasses) | attributes.Bind(static held => Conversions.Present(held.RealtimeRenderPasses > 0, held.RealtimeRenderPasses)), None)).IsSucc;
     }
 
@@ -67,24 +74,20 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
     public override void GetRenderSize(out int width, out int height) => (width, height) = Running.Map(static progress => (progress.Size.Width, progress.Size.Height)).IfNone((0, 0));
 
     internal IO<Unit> Started(
-        RenderTarget.Viewport target, Size size, RhinoDoc doc, RenderWindow window, IO<(ViewInfo View, ViewportInfo Viewport)> lent, Option<int> limit,
+        Size size, RhinoDoc doc, RenderWindow window, IO<(ViewInfo View, ViewportInfo Viewport, RenderTarget.Viewport Target)> lent, Option<int> limit,
         Option<Func<RenderProgress, IO<Unit>>> native)
         => Scopes.Replace(_loops,
             from held in lent
-            from shown in IO.lift(() => CameraView.Of(held.View, doc))
-            from camera in IO.lift(() => CameraView.Of(held.Viewport, size, shown.Unit, shown.Blur))
-            from loop in RenderLoop.Started(new RenderOpening(s_engine, doc, target, window, held.View, camera) {
+            from camera in IO.lift(() => CameraView.Of(held.View, doc, Some(held.Viewport), Some(size)))
+            from loop in RenderLoop.Started(new RenderOpening(s_engine, doc, held.Target, window, held.View, camera) {
                 Limit = limit,
-                DrawsObjects = Some(native.IsSome),
-                Frame = ComputeViewportCrc,
-                Shown = native.IfNone(() => _ => IO.lift(SignalRedraw)),
+                ViewportCrc = ComputeViewportCrc,
+                Shown = _ => native.Match(Some: show => MainLoop.Post(IO.lift(() => Running).Bind(active => active.Traverse(show).As().Map(unit))), None: () => IO.lift(SignalRedraw)),
             })
-            from attached in unless(native.IsSome, Attached(loop)).As()
-            let render = new ViewportRender(s_mode.Id, IO.lift(() => loop.Progress), Controlled)
-            from registered in unless(target.ForCapture, Scopes.Acquired(
-                ViewportRender.s_running.SwapIO(map => map.AddOrUpdate(target.Id, render)).Map(unit),
-                _ => ViewportRender.s_running.SwapIO(map => map.Find(target.Id).Exists(row => ReferenceEquals(row, render)) ? map.Remove(target.Id) : map).Map(unit))).As()
-            select loop).Scoped().Map(unit);
+            from attached in native.Match(Some: show => show(loop.Progress), None: () => Attached(loop))
+            let render = new ViewportRender(s_mode.Id, IO.lift(() => loop.Progress), change => Controlled(loop, native.IsSome, change))
+            from registered in unless(held.Target.ForCapture, render.Register((doc.RuntimeSerialNumber, held.Target.Id))).As()
+            select loop).OnMainThread.Scoped().Map(unit);
 
     private IO<Unit> Attached(RenderLoop loop)
         => from hud in (
@@ -190,16 +193,18 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
 
     internal IO<Unit> Steered(Func<RenderControl, RenderControl> change) => Changed((held, now) => held.With(change(held.Control), now)).Map(unit);
 
-    private IO<Unit> Controlled(Func<RenderControl, RenderControl> change)
-        => from asked in IO.lift(() => Running.Map(held => (From: held.Control, To: change(held.Control))))
-           from steered in Steered(change)
-           from told in unless(s_mode.DrawsObjects && Native.Available, asked.ToSeq().Bind(held => Seq<(bool Differs, Action Tell)>(
-                   (held.From.Paused != held.To.Paused, () => Paused = held.To.Paused),
-                   (held.From.Locked != held.To.Locked, () => Locked = held.To.Locked),
-                   (held.From.Effects != held.To.Effects, () => PostEffectsOn = held.To.Effects),
-                   (held.From.Limit != held.To.Limit, () => MaxPasses = Conversions.Unset(held.To.Limit))))
-               .Filter(static row => row.Differs).IterM(static row => IO.lift(row.Tell))).As()
-           select unit;
+    private IO<Unit> Controlled(RenderLoop loop, bool native, Func<RenderControl, RenderControl> change)
+        => (from active in IO.lift(() => Fault.Unless(_loops.Value.Exists(owned => ReferenceEquals(owned.Value, loop)), RhinoReason.Unavailable, s_mode.Id))
+            let prior = loop.Progress.Control
+            let requested = change(prior)
+            from steered in loop.Change((held, now) => held.With(requested, now))
+            let next = loop.Progress.Control
+            from told in unless(native,
+                when(prior.Paused != next.Paused, IO.lift(() => ignore(Paused = next.Paused))).As()
+                >> when(prior.Locked != next.Locked, IO.lift(() => ignore(Locked = next.Locked))).As()
+                >> when(prior.Effects != next.Effects, IO.lift(() => ignore(PostEffectsOn = next.Effects))).As()
+                >> when(prior.Limit != next.Limit, IO.lift(() => ignore(MaxPasses = Conversions.Unset(next.Limit)))).As()).As()
+            select unit).OnMainThread;
 
     private IO<bool> Changed(Func<RenderProgress, NodaTime.Instant, RenderProgress> change)
         => IO.lift(() => _loops.Value).Bind(active => active.Traverse(owned => owned.Value.Change(change)).As()).Map(static changed => changed.IsSome);

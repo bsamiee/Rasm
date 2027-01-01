@@ -57,8 +57,7 @@ public closed record Spacing {
     public static Spacing Greville { get; } = new Plain(nameof(Greville), static curve => {
         using NurbsCurve? converted = curve is NurbsCurve ? null : curve.ToNurbsCurve();
         return curve is NurbsCurve nurbs ? toSeq(nurbs.GrevilleParameters())
-            : Conversions.Required(converted).Bind(path => Calls.Each(toSeq(path.GrevilleParameters()), (greville, index) =>
-                Fault.Unless(curve.GetCurveParameterFromNurbsFormParameter(greville, out double t), RhinoReason.Declined, greville, index).Map(_ => t)));
+            : Conversions.Required(converted).Bind(path => CurveMeasure.NurbsForm.Parameters(curve, toSeq(path.GrevilleParameters())));
     });
 
     public static Spacing Inflections { get; } = new Plain(nameof(Inflections), static curve =>

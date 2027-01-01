@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using CoreImage;
 using Foundation;
 using ImageIO;
+using Microsoft.Win32.SafeHandles;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using UniformTypeIdentifiers;
@@ -12,7 +13,13 @@ namespace Rasm.Imaging.Files;
 
 [SupportedOSPlatform("macos26.0")]
 internal static class AppleFiles {
-    private sealed record Original(Func<NSDictionary, CIImage?> Image, Func<CGImageSource?> Source);
+    private sealed record Original(Func<NSDictionary, CIImage?> Image, Func<CGImageSource?> Source) {
+        internal IO<CIImage> Open(Func<NSDictionary> options, string name)
+            => use(IO.lift(() => {
+                using NSDictionary properties = options();
+                return Optional(Image(properties)).ToFin(Fault.Of(ImagingReason.Unreadable, name));
+            }));
+    }
 
     internal static Seq<string> Extensions()
         => toSeq(CGImageSource.TypeIdentifiers).Choose(static identifier => Optional(identifier).Bind(static held => Optional(UTType.CreateFromIdentifier(held)))
@@ -20,17 +27,16 @@ internal static class AppleFiles {
 
     internal static IO<OpenedImage> Image(ImageBytes bytes, string name)
         => from original in bytes switch {
-            FileStream file => use(() => NSUrl.FromFilename(file.Name)).Map(static address => new Original(options => CIImage.FromUrl(address, options), () => CGImageSource.FromUrl(address))),
+            SafeFileHandle => use(() => NSUrl.FromFilename(Path.GetFullPath(name))).Map(static address => new Original(options => CIImage.FromUrl(address, options), () => CGImageSource.FromUrl(address))),
             ReadOnlyMemory<byte> data => use(() => CoreImageFrames.Copied(data.Span)).Map(static held => new Original(options => CIImage.FromData(held, options), () => CGImageSource.FromData(held))),
         }
            from metadata in Described(original, name)
            select OpenedImage.Of(metadata, reading => Pixels(original, name).Map(pixels => reading.Values ? pixels.As(new PixelContent.Values()) : pixels));
 
     private static IO<PixelReader> Pixels(Original original, string name)
-        => from plain in use(static () => new NSDictionary())
-           from stored in use(IO.lift(() => Optional(original.Image(plain)).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
-           from image in use(IO.lift(() => Optional(original.Image(new CIImageInitializationOptions { ApplyOrientationProperty = true }.Dictionary)).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
-           let gamut = stored.ColorSpace is { IsWideGamutRgb: true } ? Gamut.DisplayP3 : Gamut.StandardRgb
+        => from gamut in original.Open(static () => new NSDictionary(), name)
+               .Map(static stored => stored.ColorSpace is { IsWideGamutRgb: true } ? Gamut.DisplayP3 : Gamut.StandardRgb).Bracket()
+           from image in original.Open(static () => new CIImageInitializationOptions { ApplyOrientationProperty = true }.Dictionary, name)
            let encoding = image.ContentHeadroom > 1f ? ColorEncoding.Linear(gamut) : new ColorEncoding(gamut, Transfer.Gamma.Srgb)
            from space in AppleColorSpaces.Of(encoding)
            from extent in IO.lift(PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))

@@ -54,11 +54,12 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
             lock (_gate) _closed = true;
         }
 
-        private unsafe Fin<Unit> Reported(int rows)
-            => Native.Available
-                ? Native.Value<bool>(pipeline, proceed => NativeMethods.rhino_post_effect_report((IRhRdkPostEffectPipeline*)pipeline.CppPointer, rows, proceed), pipeline)
-                    .Bind(static resumed => resumed ? Fin.Succ(unit) : Errors.Cancelled)
-                : Try.lift(() => ((IProgress<int>)pipeline).Report(rows)).Run();
+        private Fin<Unit> Reported(int rows)
+            => Fault.Unless(rows >= 0, RhinoReason.OutOfRange, rows).Bind(_ => Try.lift(() => {
+                bool proceed = UnsafeNativeMethods.IRhRdkPostEffectPipeline_ReportProgress(pipeline.CppPointer, rows);
+                GC.KeepAlive(pipeline);
+                return proceed;
+            }).Run()).Bind(static proceed => proceed ? Fin.Succ(unit) : Errors.Cancelled);
     }
 
     private static readonly Atom<Option<EffectDefinition<TState>>> s_prepared = Atom(Option<EffectDefinition<TState>>.None);
@@ -124,7 +125,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                 from frame in Frame(pipeline, rect, progress.Report)
                 from read in use(Calls.Of(() => pipeline.GetChannelForRead(rgba)))
                 from write in use(Calls.Of(() => pipeline.GetChannelForWrite(rgba)))
-                from custom in Guides(pipeline, customs, (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened), rect)))
+                from custom in Guides(pipeline, customs, (opened, channel) => IO.lift(() => channel.Read<byte>(opened, rect)))
                 from fills in IO.lift(writes.Traverse(channel => RenderChannel.Blank(channel, rect).Map(pixels => (channel.Id, pixels)))
                     .As().Map(static rows => toHashMap(rows)))
                 from ran in Accelerated(pipeline)
@@ -142,18 +143,18 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                from guides in Guides(pipeline, standards, Rgba)
                from ran in cpu(state, frame, new(samples, output, guides, custom, fills))
                from written in Native.Available
-                   ? IO.lift(() => RenderChannel.Pixels<float>(RenderChannel.Rgba, Pipelines.Source(write), rect, output))
+                   ? IO.lift(() => RenderChannel.Rgba.Write<float>(write, rect, output))
                    : Calls.Of(write.CPU).Bind(target => IO.lift(() => RenderChannel.Written(target, rect, output)))
                select true;
 
         IO<Memory2D<float>> Rgba(PostEffectChannel channel, RenderChannel.Standard standard)
-            => (Native.Available ? IO.lift(() => RenderChannel.Exact(standard, Pipelines.Source(channel), rect))
-                    : Calls.Of(channel.CPU).Bind(held => IO.lift(() => RenderChannel.Exact(held, rect))))
-                .Bind(samples => IO.lift(RenderChannel.Interleaved(rect.Width, [samples])));
+            => (Native.Available ? IO.lift(() => standard.Read<float>(channel, rect))
+                    : Calls.Of(channel.CPU).Bind(held => IO.lift(() => RenderChannel.Stored(held, rect))))
+                .Bind(samples => IO.lift(RenderChannel.Interleaved(rect.Width, [samples], standard.Wireframe)));
 
         IO<PostEffectChannel> Filled(RenderChannel.Custom channel, Memory2D<byte> pixels)
             => from written in use(Calls.Of(() => pipeline.GetChannelForWrite(channel.Id)))
-               from sent in IO.lift(() => RenderChannel.Pixels<byte>(channel, Pipelines.Source(written), rect, pixels))
+               from sent in IO.lift(() => channel.Write<byte>(written, rect, pixels))
                select written;
     }
 
@@ -247,23 +248,19 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     }
 }
 
-file sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, ICollapsibleSection, ICollapsibleSection2, ICollapsibleSection3 where TState : notnull {
-    private readonly PostEffectType _stage;
-    private readonly EffectDefinition<TState> _definition;
-    private readonly Func<RhinoDoc, StateSource<TState>, HostView.Section> _build;
+file sealed class EffectSection<TState>(PostEffect effect, EffectDefinition<TState> definition, Func<RhinoDoc, StateSource<TState>, HostView.Section> build)
+    : EtoPostEffectCollapsibleSection, ICollapsibleSection, ICollapsibleSection2, ICollapsibleSection3 where TState : notnull {
+    private readonly PostEffectType _stage = effect.PostEffectType;
     private Option<(HostView.Section View, HostedSection Hosted)> _built;
     private Option<ICollapsibleSectionHolder2> _holder;
 
-    public override Guid PostEffectId { get; }
-
-    internal EffectSection(PostEffect effect, EffectDefinition<TState> definition, Func<RhinoDoc, StateSource<TState>, HostView.Section> build)
-        => (PostEffectId, _stage, _definition, _build) = (effect.Id, effect.PostEffectType, definition, build);
+    public override Guid PostEffectId { get; } = effect.Id;
 
     private Option<(HostView.Section View, HostedSection Hosted)> Built => _built = _built || Resolved();
     private HostEvent<Unit> Edited => SectionModels.DataChanged(this, ProviderIds.RdkRenderingPostEffects);
 
     private IO<Seq<TState>> Read => IO.lift(() => Optional(GetParameter(EffectList.StateParameter, defaultValue: null))
-        .Map(value => Conversions.Cast<string>(value, PostEffectId).Bind(_definition.Decoded)).IfNone(() => _definition.Start)).Map(static held => Seq(held));
+        .Map(value => Conversions.Cast<string>(value, PostEffectId).Bind(definition.Decoded)).IfNone(() => definition.Start)).Map(static held => Seq(held));
 
     private StateSource<TState> State
         => StateSource.Of(
@@ -271,7 +268,7 @@ file sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, IColl
             Edited.Feed,
             commit => from values in Read
                       from next in IO.lift(values.Traverse(commit.Change).As())
-                      from written in next.Head.Traverse(value => Calls.Accepted(() => SetParameter(EffectList.StateParameter, _definition.Encoded(value)))).As()
+                      from written in next.Head.Traverse(value => Calls.Accepted(() => SetParameter(EffectList.StateParameter, definition.Encoded(value)))).As()
                       select unit);
 
     private Option<(HostView.Section View, HostedSection Hosted)> Resolved()
@@ -280,7 +277,7 @@ file sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, IColl
                     .Bind(static rendering => Optional(RhinoDoc.FromRuntimeSerialNumber(rendering.RhinoDocumentId()))),
                 subject: (PostEffectId, typeof(RhinoDoc)))))
             .ToOption()
-            .Map(doc => (Document: doc, View: _build(doc, State)))
+            .Map(doc => (Document: doc, View: build(doc, State)))
             .Map(built => (built.View, new HostedSection(this, built.View, IO.pure(new RowScope(built.View.Identity, Some(built.Document))), Some(Edited), () => Excluded)));
 
     // --- [IDENTITY]
@@ -336,7 +333,4 @@ file static class Pipelines {
                from texture in Conversions.Required(Runtime.GetINativeObject<IMTLTexture>(held.TextureHandleMetal(), owns: true), subject: channel.Id)
                select texture;
     }
-
-    public static unsafe rhino_channel_source Source(PostEffectChannel channel)
-        => new() { source = (void*)channel.CppPointer, channel = channel.Id, kind = rhino_channel_source_kind.effect };
 }

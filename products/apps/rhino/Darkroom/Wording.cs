@@ -212,7 +212,7 @@ internal static class Wording {
             CoverageSource.Distance { Near: var near, Far: var far } => Span(near, far, 0d, layer.Inverted, ("Part.WithinDistance", "Part.BeyondDistance", "Vary.Range")),
             CoverageSource.Elevation { Low: var low, High: var high } => Span(low, high, double.NegativeInfinity, layer.Inverted, ("Where.Below", "Where.Above", "Where.Heights")),
             CoverageSource.Light { LuminanceRamp: true } => Either("Where.TowardShadows", "Where.TowardHighlights"),
-            CoverageSource.Light { Levels: var levels } => (float.IsFinite(levels.Low), float.IsFinite(levels.High)) switch {
+            CoverageSource.Light { Levels: var levels } => (levels.Lower.IsSome, levels.Upper.IsSome) switch {
                 (true, false) => Either("Where.Darker", "Where.Brighter"),
                 (false, true) => Either("Where.Brighter", "Where.Darker"),
                 _ => Either("Where.Ends", "Where.Midtones"),

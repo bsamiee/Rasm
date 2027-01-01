@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
 using Rasm.Skia.Panels;
 using Rhino;
@@ -151,7 +152,7 @@ internal static class CameraMotion {
 
     internal static IO<CameraPath> Walk(RhinoDoc doc, CameraPath path)
         => Picking(doc, Prompt.Of(Wording.Write(LocalText.Culture, "Camera.PickGround"),
-            new ObjectRequest(ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.SubD | ObjectType.Mesh) { Maximum = None }).Ask(doc))
+            new ObjectRequest(SurfaceTarget.Shapes) { Maximum = None }).Ask(doc))
             .Map(static picks => picks.Map(static pick => pick.ObjectId).Distinct().Strict())
             .Bind(ground => IO.lift<CameraPath>(() => path is CameraPath.AboveGround walk ? walk with { Ground = ground } : new CameraPath.AboveGround(path, ground,
                 Quantities.As(UnitsNet.Length.FromMeters(1.65d), doc.ModelUnits), Quantities.As(UnitsNet.Length.FromMeters(0.75d), doc.ModelUnits))).OnMainThread);
@@ -220,7 +221,7 @@ internal static class CameraMotion {
     internal static StateSource<AnimationSeries> Of(RhinoDoc doc, Guid entry) {
         IO<(Workspace Workspace, QueuedRender Entry, AnimationSeries Series)> held =
             from workspace in Workspace.Read(doc)
-            from view in IO.lift(workspace.Queue.Entries.Find(found => found.Id == entry).ToFin(Fault.Of(FinishingReason.Missing, entry)))
+            from view in IO.lift(workspace.Queue.Find(entry).ToFin(Fault.Of(FinishingReason.Missing, entry)))
             from series in IO.lift(view.Series.ToFin(Fault.Of(FinishingReason.NoAnimation, view.Label)))
             select (workspace, view, series);
         return StateSource.Of(held.Map(static row => row.Series), ViewList.Of(doc).Changed, commit =>
@@ -269,7 +270,7 @@ internal static class CameraMotion {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class CameraCommands {
-    internal static CommandDefinition Camera { get; } = new("DarkroomCamera", static run => GradeCommands.Worked(run, "Command.Camera",
+    internal static IO<Unit> Camera(CommandRun run) => GradeCommands.Worked(run, "Command.Camera",
         ("Add", Workspace.Read(run.Document).Bind(static workspace => CameraMotion.Add(workspace, None))),
         ("Set", Moving(run, (_, entry, _) => run.Edit(Wording.Write(LocalText.Culture, "Command.Set"), CameraMotion.Of(run.Document, entry.Id), series => Settings(series, run.Document.ModelUnits), [
                 .. CameraMotion.Steps.Map(static step => Stepped(step.Name, step.Change)),
@@ -282,7 +283,7 @@ internal static class CameraCommands {
             Workspace.Write(workspace.Document, view => view with { Entry = Some(entry.Id) }) >> CameraNavigation.Play(workspace, entry, series))),
         ("Stop", CameraNavigation.Stop(run.Document)),
         ("Frame", Moving(run, (workspace, entry, series) => Entered(run, CameraNavigation.Standing(workspace, entry, series)))),
-        ("Remove", Moving(run, static (workspace, entry, _) => CameraMotion.Stilled(workspace.Document, entry.Id))))) { Refusal = GradeCommands.Refused };
+        ("Remove", Moving(run, static (workspace, entry, _) => CameraMotion.Stilled(workspace.Document, entry.Id))));
 
     private static Seq<Property<AnimationSeries>> Settings(AnimationSeries series, LengthUnit unit)
         => CameraMotion.Settings(series.Sequence.Kind) + series.Sequence.Kind.Paths().Bind(path => CameraMotion.Settings(path, unit)) + CameraMotion.Timing;

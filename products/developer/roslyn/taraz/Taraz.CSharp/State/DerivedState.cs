@@ -44,7 +44,7 @@ public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptor
                        select new MemberFact.PassedToBase(record, parameter, input, site),
                 IDeconstructionAssignmentOperation { Target: ITupleOperation targets, Value: var value } assignment
                     when analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.PropertySet }
-                    && !host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                    && !host.Flow(analysis)
                         .Before(Root(operation), step => step.Syntax == assignment.Syntax).FromEntry
                     => from target in targets.Descendants(static part => part is ITupleOperation).OfType<IMemberReferenceOperation>()
                        where target.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
@@ -161,7 +161,7 @@ public sealed class UnassignedMemberReadRule() : CompilationStartAnalyzer(Descri
                         is not IInvocationOperation { TargetMethod: { MethodKind: MethodKind.Constructor, ContainingType: var chained } } || !IsSame(chained, type))
                     && graph.From(member, analysis.CancellationToken).SelectMany(static members => members)
                         .Where(state => IsUninitialized(state, type, analysis.CancellationToken)).Distinct(SymbolEqualityComparer.Default).ToImmutableArray() is { IsEmpty: false } candidates
-                    && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     && candidates.FirstOrDefault(state => flow.Before(read, write => write switch {
                         IAssignmentOperation { Target: var target } => (target is ITupleOperation
                             ? target.Descendants().Where(static part => part is not ITupleOperation && part.Parent is ITupleOperation)

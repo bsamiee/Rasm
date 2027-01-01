@@ -659,6 +659,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
+        <PackageVersion Include="Microsoft.macOS"                                      Version="$(MicrosoftmacOSPackageVersion)" Condition="'$(MicrosoftmacOSPackageVersion)' != ''" />
         <PackageVersion Include="Microsoft.macOS.Ref.net10.0_26.0"                        Version="26.0.11017" />                        <!-- AppKit and Metal bindings at the assembly version Rhino for Mac loads, compile-time only -->
         <PackageVersion Include="Microsoft.Win32.SystemEvents"                            Version="$(DotNetRuntimeVersion)" />           <!-- Display, power, and session change notifications System.Drawing.Common subscribes to -->
         <PackageVersion Include="Microsoft.WindowsDesktop.App.Ref"                        Version="$(DotNetRuntimeLine)" />              <!-- WPF and Windows Forms reference assemblies for compiling Rhino for Windows code on any OS -->
@@ -847,8 +848,8 @@
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.Linux"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for Linux -->
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.macOS"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for macOS -->
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.Win32"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for Windows -->
-        <PackageVersion Include="Meziantou.Framework.Unicode"                             Version="2.0.21" />                            <!-- Unicode levels, joining, case, breaks, and script runs with no runtime or native tables -->
-        <PackageVersion Include="Meziantou.Framework.Unicode.Dictionaries"                Version="1.0.10" />                            <!-- Words of Thai, Lao, Khmer, Burmese, Chinese, and Japanese, from the lists of ICU -->
+        <PackageVersion Include="Meziantou.Framework.Unicode"                             Version="3.0.0" />                             <!-- Unicode levels, joining, case, breaks, and script runs with no runtime or native tables -->
+        <PackageVersion Include="Meziantou.Framework.Unicode.Dictionaries"                Version="1.0.11" />                            <!-- Words of Thai, Lao, Khmer, Burmese, Chinese, and Japanese, from the lists of ICU -->
         <PackageVersion Include="SkiaSharp.HarfBuzz"                                      Version="4.159.0" />                           <!-- Shaped text drawing on Skia canvases -->
     </ItemGroup>
 

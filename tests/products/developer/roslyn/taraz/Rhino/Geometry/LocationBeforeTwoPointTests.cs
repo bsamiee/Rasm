@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Documents;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Geometry;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class LocationBeforeTwoPointTests : CodeFixVerifier<InvalidatedValueRule, RhinoCodeFix, CSharpCodeFixTest<InvalidatedValueRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class LocationBeforeTwoPointTests : RhinoRuleTest<InvalidatedValueRule> {
     [Fact]
     public Task EverySuccessfulProjectionMustRestoreTheAffectedCamera()
         => VerifyAnalyzerAsync("""

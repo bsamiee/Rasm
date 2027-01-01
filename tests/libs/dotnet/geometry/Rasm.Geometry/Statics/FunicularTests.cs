@@ -19,6 +19,47 @@ public sealed class FunicularTests {
         => Expect.FailedReason(Load.Region(Straight([new(1, 2), new(4, 6)]), 1d), GeometryReason.OutOfRange);
 
     [Fact]
+    public void CrossingOrNestedOpeningsCannotSupplyAWeightEvenWithPositiveNetArea() {
+        Seq<ArcVertex> wall = ArcPolygon.Rectangle(0, 0, 8, 6).Shell;
+        ArcPolygon crossed = new(wall, [Straight([new(1, 1), new(6, 5), new(1, 5), new(4, 1)]).Shell]);
+        ArcPolygon nested = new(wall, [ArcPolygon.Rectangle(1, 1, 7, 5).Shell, ArcPolygon.Rectangle(2, 2, 4, 4).Shell]);
+
+        Assert.All(Seq(crossed, nested), static region => {
+            Assert.True(region.Area > 0d);
+            Assert.False(region.IsSimple(1e-9d));
+            Expect.FailedReason(Load.Region(region, 1d), GeometryReason.Shape);
+        });
+    }
+
+    [Fact]
+    public void APlateWithAnEccentricOpeningRetainsItsWeightAndCentroidAtSurveyCoordinates() {
+        const double Scale = 1d / 128d;
+        Complex origin = new(10_000_000, -20_000_000);
+        ArcPolygon ring = new(ArcPolygon.Rectangle(-4, -4, 4, 4).Shell, [[new(1d, 1d), new(3d, 1d)]]);
+        ArcPolygon placed = ring.Placed(origin, Scale);
+        const double Area = (64d - double.Pi) * Scale * Scale;
+
+        Load load = Load.Region(placed, 2d).ThrowIfFail();
+
+        Assert.True(placed.IsSimple(1e-7d));
+        Assert.Equal(Area, placed.Area, 1e-15d);
+        Expect.Close(new Complex(0, -2d * Area), load.Force, 1e-15d);
+        Expect.Close(origin - 2d * Scale * double.Pi / (64d - double.Pi), load.At, double.BitIncrement(origin.Real) - origin.Real);
+    }
+
+    [Theory]
+    [InlineData(-1d)]
+    [InlineData(1d)]
+    public void RevolvingEitherSemicircleGivesTheSameWeightPerRadianAndMirroredCentroids(double side) {
+        ArcPolygon section = new([new(new(0, 1), side), new(new(0, 5))]);
+
+        Load load = Load.Region(section, 3d, revolved: true).ThrowIfFail();
+
+        Expect.Close(new Complex(0, -16), load.Force, 1e-12);
+        Expect.Close(new Complex(side * 3d * double.Pi / 8d, 3d), load.At, 1e-12);
+    }
+
+    [Fact]
     public void AFiniteAreaAndDensityCannotAuthorizeAnInfiniteForce() => Expect.FailedReason(Load.Weight(double.MaxValue, Complex.Zero, 2), GeometryReason.OutOfRange);
 
     [Fact]
@@ -53,12 +94,11 @@ public sealed class FunicularTests {
                 Funicular polygon = Funicular.Through(loads, Complex.Zero, new(10d, rise), thrust).ThrowIfFail();
 
                 Assert.Equal(thrust, polygon.Horizontal, 1e-12);
-                Assert.All(loads.Map(static (load, index) => (Load: load, Index: index)), row => {
-                    Expect.Close(row.Load.Force, polygon.Forces[row.Index + 1] - polygon.Forces[row.Index], 1e-9);
-                    Assert.Equal(0d, Offline(polygon.Vertices[row.Index + 1], row.Load.At, row.Load.Force), 1e-9);
+                Assert.All(loads, (load, index) => {
+                    Expect.Close(load.Force, polygon.Forces[index + 1] - polygon.Forces[index], 1e-9);
+                    Assert.Equal(0d, Offline(polygon.Vertices[index + 1], load.At, load.Force), 1e-9);
                 });
-                Assert.All(polygon.Forces.Map(static (force, index) => (Force: force, Index: index)), row =>
-                    Assert.Equal(0d, Offline(polygon.Vertices[row.Index + 1], polygon.Vertices[row.Index], row.Force), 1e-9));
+                Assert.All(polygon.Forces, (force, index) => Assert.Equal(0d, Offline(polygon.Vertices[index + 1], polygon.Vertices[index], force), 1e-9));
             });
 
     [Fact]

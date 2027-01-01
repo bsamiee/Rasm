@@ -1,7 +1,7 @@
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Enumerables;
 using ProjNet.CoordinateSystems.Transformations;
@@ -63,12 +63,15 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             });
 
         internal override void Unprojected(Span<Vector2> square) {
-            square.Projected(Length(PhysicalAxis.Vertical), static (half, at) => {
-                Vector2 ray = at - new Vector2(half);
-                float turn = half * float.Atan2Pi(ray.Y, ray.X);
-                return new Vector2(turn - float.Floor(turn), 2f * ray.Length());
-            });
+            square.Projected(this, static (plane, at) => plane.PolarCoordinates(at));
             Valued(square);
+        }
+
+        internal Vector2 PolarCoordinates(Vector2 unit) {
+            float half = Length(PhysicalAxis.Vertical);
+            Vector2 ray = unit - new Vector2(half);
+            float turn = half * float.Atan2Pi(ray.Y, ray.X);
+            return new Vector2(turn - float.Floor(turn), ray.Length() / half);
         }
 
         internal override void GridLine(SKPathBuilder path, PlotFrame frame, Pen pen, PhysicalAxis held, float at, AxisRange across)
@@ -151,10 +154,13 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
         private static Action<Span<Vector2>> Transformed(MathTransform transform)
             => points => {
-                using SpanOwner<XY> placed = SpanOwner<XY>.Allocate(points.Length);
-                TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<Vector2, float>(points), MemoryMarshal.Cast<XY, double>(placed.Span));
-                transform.Transform(placed.Span);
-                TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<XY, double>(placed.Span), MemoryMarshal.Cast<Vector2, float>(points));
+                using SpanOwner<XY> rented = points.Length > Axis.Pocket ? SpanOwner<XY>.Allocate(points.Length) : SpanOwner<XY>.Empty;
+                Span<XY> placed = points.Length > Axis.Pocket ? rented.Span : stackalloc XY[points.Length];
+                Span<double> coordinates = MemoryMarshal.Cast<XY, double>(placed);
+                Span<float> values = MemoryMarshal.Cast<Vector2, float>(points);
+                TensorPrimitives.ConvertTruncating(values, coordinates);
+                transform.Transform(placed);
+                TensorPrimitives.ConvertTruncating(coordinates, values);
             };
     }
 
@@ -204,13 +210,6 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         };
 
     internal float Fraction(PhysicalAxis along, float value) => Ruler(along).Fraction(value);
-
-    internal bool Contains(PhysicalAxis along, Option<AxisRange> band, float value) {
-        Axis axis = Ruler(along);
-        return axis.Contains(band.IfNone(axis.Domain), value);
-    }
-
-    internal (float Low, float High)[] Spans(PhysicalAxis along, Option<AxisRange> band) => band.Match(Some: held => Ruler(along).Spans(held.From, held.To), None: static () => [(0f, 1f)]);
 
     internal float Length(PhysicalAxis along)
         => this switch {
@@ -308,25 +307,21 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     private void OnAxes(Span<Vector2> points, Action<Axis, Span<float>> map) {
         if (points.IsEmpty) return;
-        using SpanOwner<float> rented = SpanOwner<float>.Allocate(points.Length > Axis.Pocket ? points.Length : 0);
-        Span<float> room = points.Length > Axis.Pocket ? rented.Span : stackalloc float[Axis.Pocket];
-        OnAxis(PhysicalAxis.Horizontal, points, room[..points.Length], map);
-        OnAxis(PhysicalAxis.Vertical, points, room[..points.Length], map);
-    }
-
-    private void OnAxis(PhysicalAxis along, Span<Vector2> points, Span<float> lane, Action<Axis, Span<float>> map) {
-        RefEnumerable<float> held = RefEnumerable<float>.DangerousCreate(
-            ref Unsafe.Add(ref MemoryMarshal.GetReference(MemoryMarshal.Cast<Vector2, float>(points)), along.Key), points.Length, 2);
-        held.CopyTo(lane);
-        map(Ruler(along), lane);
-        held.TryCopyFrom(lane);
+        using SpanOwner<float> rented = points.Length > Axis.Pocket ? SpanOwner<float>.Allocate(points.Length) : SpanOwner<float>.Empty;
+        Span<float> lane = points.Length > Axis.Pocket ? rented.Span : stackalloc float[points.Length];
+        Span2D<float> coordinates = MemoryMarshal.Cast<Vector2, float>(points).AsSpan2D(points.Length, 2);
+        foreach (PhysicalAxis along in PhysicalAxis.Items) {
+            scoped RefEnumerable<float> column = coordinates.GetColumn(along.Key);
+            column.CopyTo(lane);
+            map(Ruler(along), lane);
+            lane.CopyTo(column);
+        }
     }
 
     // --- [DRAWING]
 
     internal virtual void GridLine(SKPathBuilder path, PlotFrame frame, Pen pen, PhysicalAxis held, float at, AxisRange across)
-        => Interpolation.Linear.Edges(path, frame.Edge([held.With(new Vector2(across.From), at), held.With(new Vector2(across.To), at)], closed: false, pen),
-            Interpolation.Chords, closed: false);
+        => Interpolation.Linear.Edges(path, frame.Edge([held.With(new Vector2(across.From), at), held.With(new Vector2(across.To), at)], closed: false, pen), closed: false);
 
     internal virtual void Enclose(SKPathBuilder path, PlotFrame frame, Pen pen, (float Low, float High)[] across, (float Low, float High)[] up)
         => System.Array.ForEach(across, x => System.Array.ForEach(up, y => {
@@ -336,7 +331,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
                 ring.Projected(pen, static (held, at) => held.Snapped(at));
                 path.AddPoly(ring, close: true);
             } else Interpolation.Linear.Edges(path, frame.Walked([new(x.Low, y.Low), new(x.High, y.Low), new(x.High, y.High), new(x.Low, y.High)],
-                closed: true, pen), Interpolation.Chords, closed: true);
+                closed: true, pen), closed: true);
         }));
 }
 

@@ -39,9 +39,6 @@ namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct List;
-struct List_snapshot;
-
 struct Press {
     std::uint32_t part;
     bool faulted;
@@ -301,11 +298,7 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
 
 auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void;
 
-auto freeze(List& list) noexcept -> void;
-
 auto freeze(List& list, std::span<const std::uint32_t> components) noexcept -> void;
-
-auto restore(List& list) noexcept -> void;
 
 auto restore(List& list, std::span<const std::uint32_t> components) noexcept -> void;
 
@@ -325,7 +318,7 @@ inline auto selected(const List_snapshot& list [[clang::lifetimebound]], Evaluat
 
 // --- [REDEFINITION]
 
-auto notify_redefinition(List& list, Clock::time_point now) -> void;
+auto notify_redefinition(List& list, Clock::time_point now) noexcept -> void;
 
 // --- [READERS]
 

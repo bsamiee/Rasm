@@ -154,10 +154,7 @@ struct Frame_pipeline final : CRhinoDisplayPipeline {
 };
 
 struct Frame {
-    CRhinoViewport viewport = [] static {
-        ON::Begin();
-        return CRhinoViewport{};
-    }();
+    CRhinoViewport viewport{};
     Frame_pipeline pipeline{[this] -> CRhinoViewport& {
         REQUIRE(test::Top_view{.port = {200, 200}, .pixels_per_unit = 10.0, .eye = 20.0, .depth = {1.0, 40.0}}.bind(viewport));
         return viewport;

@@ -16,6 +16,11 @@ public sealed class ValueHistoryTests {
     private HistoryBinding History(params Seq<ValueBinding> bindings)
         => new(Guid.NewGuid(), nameof(Exposure), Monoid.combine(bindings), IO.lift(_clock.GetCurrentInstant));
 
+    private (HistoryBinding History, IO<Seq<Exposure.Manual>> Read) Cameras(params Seq<Exposure.Manual> cameras) {
+        Seq<StateSource<Exposure.Manual>> states = cameras.Map(static camera => StateSource.Held(camera)).Strict();
+        return (History(states.Map((state, index) => ValueBinding.Of("camera", Guid.NewGuid(), cameras[index], state)).Strict()), StateSource.Merged(states).Read);
+    }
+
     // --- [UNDO_POINTS]
 
     [Fact]
@@ -50,54 +55,45 @@ public sealed class ValueHistoryTests {
     public Task APartialPresetKeepsEachCamerasBiasAndUndoRestoresEachOriginalGain()
         => Gen.Int.Select(Gen.Int, static (gain, bias) => new Exposure.Manual(gain, bias)).Array[2, 12]
             .Select(Gen.Int).SampleAsync(async (cameras, gain) => {
-                CancellationToken token = TestContext.Current.CancellationToken;
-                Seq<StateSource<Exposure.Manual>> states = toSeq(cameras).Map(static camera => StateSource.Held(camera)).Strict();
-                IO<Seq<Exposure.Manual>> selection = StateSource.Merged(states).Read;
-                HistoryBinding history = History(states.Map((state, index) => ValueBinding.Of("camera", Guid.NewGuid(), cameras[index], state)).Strict());
-                ValueDiff changed = await history.Commit(ValueSet.Fields("camera", new { Gain = gain }), []).RunAsync(token);
+                (HistoryBinding history, IO<Seq<Exposure.Manual>> selection) = Cameras(toSeq(cameras));
+                ValueDiff changed = await history.Commit(ValueSet.Fields("camera", new { Gain = gain }), []).RunTestAsync();
                 Assert.Equal(cameras.Count(camera => camera.Gain != gain), changed.Changes.Count);
-                Assert.Equal(cameras.Select(camera => camera with { Gain = gain }), await selection.RunAsync(token));
-                await history.Undo.RunAsync(token);
-                Assert.Equal(cameras, await selection.RunAsync(token));
+                Assert.Equal(cameras.Select(camera => camera with { Gain = gain }), await selection.RunTestAsync());
+                await history.Undo.RunTestAsync();
+                Assert.Equal(cameras, await selection.RunTestAsync());
             });
 
     [Fact]
     public async Task RevertingOneFieldIsItselfUndoableWithoutLosingALaterChangeToItsSibling() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        Exposure.Manual initial = new(2, 3);
-        StateSource<Exposure.Manual> state = StateSource.Held(initial);
-        HistoryBinding history = History(ValueBinding.Of("camera", Guid.NewGuid(), initial, state));
-        await history.Commit(ValueSet.Fields("camera", new Exposure.Manual(7, 5)), []).RunAsync(token);
-        await history.Commit(ValueSet.Fields("camera", new Exposure.Manual(7, 11)), []).RunAsync(token);
+        (HistoryBinding history, IO<Seq<Exposure.Manual>> selection) = Cameras(new Exposure.Manual(2, 3));
+        await history.Commit(ValueSet.Fields("camera", new Exposure.Manual(7, 5)), []).RunTestAsync();
+        await history.Commit(ValueSet.Fields("camera", new Exposure.Manual(7, 11)), []).RunTestAsync();
 
-        await history.Revert(EntryKey.Named("camera", nameof(Exposure.Manual.Gain))).RunAsync(token);
-        Assert.Equal(new Exposure.Manual(2, 11), Assert.Single(await state.Read.RunAsync(token)));
-        await history.Undo.RunAsync(token);
-        Assert.Equal(new Exposure.Manual(7, 11), Assert.Single(await state.Read.RunAsync(token)));
+        await history.Revert(EntryKey.Named("camera", nameof(Exposure.Manual.Gain))).RunTestAsync();
+        Assert.Equal(new Exposure.Manual(2, 11), Assert.Single(await selection.RunTestAsync()));
+        await history.Undo.RunTestAsync();
+        Assert.Equal(new Exposure.Manual(7, 11), Assert.Single(await selection.RunTestAsync()));
     }
 
     [Fact]
     public async Task ANewEditAfterUndoCannotMergeIntoTheEditBeforeTheBranchOrResurrectTheDiscardedFuture() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         Exposure.Manual initial = new(1, 100);
-        StateSource<Exposure.Manual> state = StateSource.Held(initial);
-        HistoryBinding history = History(ValueBinding.Of("camera", Guid.NewGuid(), initial, state));
+        (HistoryBinding history, IO<Seq<Exposure.Manual>> selection) = Cameras(initial);
         Exposure.Manual branch = initial with { Gain = 5 };
-        await history.Commit(ValueSet.Fields("camera", branch), []).RunAsync(token);
-        await history.Commit(ValueSet.Fields("camera", branch with { Bias = 400 }), []).RunAsync(token);
-        await history.Undo.RunAsync(token);
-        await history.Commit(ValueSet.Fields("camera", branch with { Gain = 13 }), []).RunAsync(token);
-        Assert.Equal(ValueDiff.Unchanged, await history.Redo.RunAsync(token));
-        Assert.Equal(branch with { Gain = 13 }, Assert.Single(await state.Read.RunAsync(token)));
-        await history.Undo.RunAsync(token);
-        Assert.Equal(branch, Assert.Single(await state.Read.RunAsync(token)));
-        await history.Undo.RunAsync(token);
-        Assert.Equal(initial, Assert.Single(await state.Read.RunAsync(token)));
+        await history.Commit(ValueSet.Fields("camera", branch), []).RunTestAsync();
+        await history.Commit(ValueSet.Fields("camera", branch with { Bias = 400 }), []).RunTestAsync();
+        await history.Undo.RunTestAsync();
+        await history.Commit(ValueSet.Fields("camera", branch with { Gain = 13 }), []).RunTestAsync();
+        Assert.Equal(ValueDiff.Unchanged, await history.Redo.RunTestAsync());
+        Assert.Equal(branch with { Gain = 13 }, Assert.Single(await selection.RunTestAsync()));
+        await history.Undo.RunTestAsync();
+        Assert.Equal(branch, Assert.Single(await selection.RunTestAsync()));
+        await history.Undo.RunTestAsync();
+        Assert.Equal(initial, Assert.Single(await selection.RunTestAsync()));
     }
 
     [Fact]
     public async Task RecordingAnExternalEditRequiresOneTargetAndUndoLeavesItsTwinAlone() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         Guid edited = Guid.NewGuid();
         StateSource<int> first = StateSource.Held(7);
         StateSource<int> second = StateSource.Held(7);
@@ -105,10 +101,10 @@ public sealed class ValueHistoryTests {
 
         await Expect.FailReasonAsync(history.Commit(Change(None)), RhinoReason.Mismatched);
         await Expect.FailReasonAsync(history.Commit(Change(Guid.NewGuid())), RhinoReason.Missing);
-        Assert.Equal(ValueHistory.Initial, await history.History.RunAsync(token));
-        await history.Commit(Change(edited)).RunAsync(token);
-        await history.Undo.RunAsync(token);
-        Assert.Equal(Seq(7, 2), await StateSource.Merged(Seq(first, second)).Read.RunAsync(token));
+        Assert.Equal(ValueHistory.Initial, await history.History.RunTestAsync());
+        await history.Commit(Change(edited)).RunTestAsync();
+        await history.Undo.RunTestAsync();
+        Assert.Equal(Seq(7, 2), await StateSource.Merged(Seq(first, second)).Read.RunTestAsync());
 
         static ValueDiff Change(Option<Guid> target) => ValueSet.Fields("gain", 2, target: target).Diff(ValueSet.Fields("gain", 7, target: target));
     }

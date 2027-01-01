@@ -31,7 +31,7 @@ internal sealed class LiveSignal(GraphicsStream stream) : IDisposable {
     }
 
     internal Fin<TextureLease> Picture(TexturePool pool, PixelExtent extent)
-        => _picture.Filter(held => held.Shape.Extent == extent).Match(Some: Fin.Succ, None: () => pool.Leased(extent, channels: 4, TargetKind.Written).Map(made => {
+        => _picture.Filter(held => held.Shape.Extent == extent).Match(Some: Fin.Succ, None: () => pool.Leased(extent, channels: 4).Map(made => {
             _picture.Iter(static held => held.Dispose());
             _picture = made;
             return made;

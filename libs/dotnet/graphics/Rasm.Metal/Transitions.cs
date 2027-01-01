@@ -22,7 +22,7 @@ public enum TransitionReading {
 
 public static class Transitions {
     extension(Transition transition) {
-        public NodaTime.Duration Duration(PixelExtent extent) => NodaTime.Duration.FromSeconds(Seconds(transition.Record(0f).scene, extent));
+        public NodaTime.Duration Duration(PixelExtent extent) => NodaTime.Duration.FromSeconds(Seconds(transition.Record(0f).scene, extent).ThrowIfFail());
 
         private effect_transition Record(TransitionMoment moment) {
             shading_color_pixel light = new() { alpha = shading_color_alpha.premultiplied };
@@ -32,9 +32,12 @@ public static class Transitions {
         }
     }
 
-    private static unsafe float Seconds(effect_transition_scene scene, PixelExtent extent)
+    private static unsafe Fin<float> Seconds(effect_transition_scene scene, PixelExtent extent)
         => scene.wipe.speed > 0f
-            ? ((delegate* unmanaged[Cdecl]<effect_transition_scene*, float, float, float>)NativeMethods.Export(nameof(Planners.effect_transition_duration)))(&scene, extent.Width, extent.Height)
+            ? GraphicsSession.Export(nameof(Planners.effect_transition_duration)).Map(address => {
+                effect_transition_scene wipe = scene;
+                return ((delegate* unmanaged[Cdecl]<effect_transition_scene*, float, float, float>)address)(&wipe, extent.Width, extent.Height);
+            })
             : scene.timing.seconds;
 
     extension(Picture first) {
@@ -51,13 +54,13 @@ public static class Transitions {
                select (run.Picture(), (run.Rows(1).Read<effect_transition_shard>(), run.Rows(2).Read<effect_transition_shard_pose>()).Apply(Parts).As());
 
         private Fin<(PlannedOperation Plan, UInt128 Version)> Stated(Picture second, PixelExtent extent, Transition transition, TransitionMoment moment, Seq<effect_transition_role> written) {
-            effect_transition stated = transition.Record(moment);
-            float seconds = Seconds(stated.scene, extent);
-            stated.scene.timing.seconds = seconds;
-            stated.scene.timing.rate = moment.Rate.IfNone(seconds > 0f ? 1f / seconds : 0f);
+            effect_transition record = transition.Record(moment);
             Seq<TransitionGuide> missing = transition.Missing(moment);
-            return from timed in Fault.Unless(moment.Progress is >= 0f and <= 1f, ImagingReason.Range, moment.Progress)
+            return from seconds in Seconds(record.scene, extent)
+                   from timed in Fault.Unless(moment.Progress is >= 0f and <= 1f, ImagingReason.Range, moment.Progress)
                    from guided in Fault.Unless(missing.IsEmpty, ImagingReason.Missing, missing)
+                   let timing = record.scene.timing with { seconds = seconds, rate = moment.Rate.IfNone(seconds > 0f ? 1f / seconds : 0f) }
+                   let stated = record with { scene = record.scene with { timing = timing } }
                    select (PlannedOperation.Of(nameof(Planners.effect_transition_plan), _ => stated, written, [
                        (effect_transition_role.first, first), (effect_transition_role.second, second),
                        (effect_transition_role.motion, moment.Motion.Map(static held => held.Vectors)), (effect_transition_role.returning, moment.Returning.Map(static held => held.Vectors)),

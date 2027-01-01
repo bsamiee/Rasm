@@ -3,15 +3,16 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Platforms">
-        <RuntimeIdentifiers />
         <SupportedPlatforms Condition="'$(SupportedPlatforms)' == ''">macOS</SupportedPlatforms>
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Application" Condition="'$(NETCoreSdkRuntimeIdentifier)' == '$(MacOSRuntimeIdentifier)'">
         <TargetFramework>$(ToolTargetFramework)-macos</TargetFramework>
+        <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
+        <ArtifactsPivots>$(Configuration.ToLowerInvariant())_$(RuntimeIdentifier)_$(DotNetRuntimeVersion)</ArtifactsPivots>
         <ApplicationId>com.$(MSBuildProjectName.ToLowerInvariant())</ApplicationId>
         <RunWithOpen>false</RunWithOpen>
-        <TrimMode>copy</TrimMode>
+        <LinkMode>None</LinkMode>
         <EnableDiagnostics>true</EnableDiagnostics>
         <DynamicRegistrationSupported Condition="'$(TestHost)' == 'appkit'">false</DynamicRegistrationSupported>
         <ValidateXcodeVersion>false</ValidateXcodeVersion>
@@ -24,7 +25,6 @@
         <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
         <OutputType>Library</OutputType>
         <EmbedMetalLibrary />
-        <RuntimeIdentifier />
         <IsTestApplication>false</IsTestApplication>
         <IsTestProject>false</IsTestProject>
         <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
@@ -34,8 +34,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Workloads" Condition="'$(MacOSHostTargets)' != ''">
-        <_WorkloadFeed Include="dotnet$([MSBuild]::GetTargetFrameworkVersion('$(ToolTargetFramework)', 1));darc-pub-dotnet-macios-2147c129" />
-        <NxWorkload Include="macos" Sources="https://api.nuget.org/v3/index.json;@(_WorkloadFeed->'https://pkgs.dev.azure.com/dnceng/public/_packaging/%(Identity)/nuget/v3/index.json')" />
+        <NxWorkload Include="macos" Sources="nuget.org;dotnet$([MSBuild]::GetTargetFrameworkVersion('$(ToolTargetFramework)', 1));macios" />
     </ItemGroup>
 
     <ItemGroup Label="Test Host" Condition="'$(IsTestApplication)' == 'true'">

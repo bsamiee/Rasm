@@ -7,7 +7,8 @@ using Rasm.Storage.Caching;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
-using Rasm.Storage.Serialization;
+using Rasm.Storage.Tests.Contracts;
+using Rasm.Storage.Tests.Files;
 using Rasm.Storage.Watching;
 using Rasm.Testing;
 using Rasm.Traversals;
@@ -17,10 +18,8 @@ namespace Rasm.Storage.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class OperationTests(Fixtures fixtures) {
+public sealed class OperationTests(Fixtures fixtures) : StoreTests(static _ => ValueTask.FromResult<StoreAddress>(new MemoryAddress(8))) {
     private sealed record Lot(int Number);
-
-    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(1));
 
     [Fact]
     public void OrdinalIgnoreCasePagingUsesOneOrderingAcrossTheCursorAndLimit()
@@ -34,8 +33,7 @@ public sealed class OperationTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AnUnsupportedLastOperationPreventsTheFirstFactoryFromRunning() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await new MemoryAddress(8).Open(s_now).RunAsync(token);
+        await using Store store = await OpenAsync();
         TaskCompletionSource invoked = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Operation<int> fill = Cache.Entry<int, int>("counts", 1).GetOrAdd(() => IO.lift(() => { invoked.SetResult(); return 1; }));
         Operation<int> plan = Operation.Apply(fill.Map<Func<Option<BlobMeta>, int>>(static value => _ => value), Blob.Head("image")).As();
@@ -48,8 +46,7 @@ public sealed class OperationTests(Fixtures fixtures) {
     [InlineData(true)]
     [InlineData(false)]
     public async Task OneContendedAtomicChangeCanBeRetriedOnEitherSideOfAPureRead(bool first) {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await new MemoryAddress(8).Open(s_now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1)))).RunAsync(token);
+        await using Store store = await OpenAsync(new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1))));
         Atom<int> attempts = Atom(0);
         Operation<int> write = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => Execution.Direct(attempts.SwapIO(static count => count + 1)
             .Bind(attempt => attempt is 1 ? IO.fail<int>(new StorageFailure(WriteDisposition.NotStarted, first, Fault.Of(StorageReason.Contended, first))) : IO.pure(attempt))));
@@ -57,7 +54,7 @@ public sealed class OperationTests(Fixtures fixtures) {
         Operation<int> plan = first
             ? Operation.Apply(write.Map<Func<int, int>>(static x => y => x - y), read).As()
             : Operation.Apply(read.Map<Func<int, int>>(static x => y => y - x), write).As();
-        Assert.Equal(-3, await store.Run(plan).RunAsync(token));
+        Assert.Equal(-3, await store.Run(plan).RunTestAsync());
     }
 
     [Theory]
@@ -65,8 +62,7 @@ public sealed class OperationTests(Fixtures fixtures) {
     [InlineData(Replay.Idempotent)]
     [InlineData(Replay.Once)]
     public async Task AFallibleSiblingCannotReplayACommittedChange(Replay replay) {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await new MemoryAddress(8).Open(s_now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(2)))).RunAsync(token);
+        await using Store store = await OpenAsync(new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(2))));
         Atom<int> applied = Atom(0);
         Operation<bool> change = Operation.For<StoreInterpreter, bool>(Replay.Atomic, (_, _) => Execution.Direct(applied.SwapIO(static count => count + 1).Map(static _ => true), static value => value));
         Operation<bool> read = Operation.For<StoreInterpreter, bool>(replay, (_, _) => Execution.Direct(IO.fail<bool>(Fault.Of(StorageReason.Contended, 2))));
@@ -78,13 +74,12 @@ public sealed class OperationTests(Fixtures fixtures) {
     [Fact(Timeout = 15000)]
     public async Task AnEditReloadsAllCommittedRowsAndAnOlderWatchReadCannotRevertThem() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FolderAddress address = new(FolderPath.From(folder.FullName).ThrowIfFail());
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        FolderAddress address = await fixtures.FolderAsync();
+        await using Store store = await address.Open(Now).RunAsync(token);
         const string Collection = "rows";
-        StoreCodec<int> codec = new StoreCodec<int>.MsgPack();
+        DocumentSet<int> records = new(Collection, Number, WriteVersion: 1);
         Operation<Seq<Stored<Unit>>> list = Document.List(Collection);
-        _ = await store.Run(Seq("a", "b").Traverse(key => new DocumentSet<int>(Collection, codec, WriteVersion: 1).Put(key, 0)).As()).RunAsync(token);
+        _ = await store.Run(Seq("a", "b").Traverse(key => records.Put(key, 0)).As()).RunAsync(token);
         ChangeNotice notice = new(Collection, "a", ChangeKind.Upserted, None, Instant.FromUnixTimeSeconds(1));
         TaskCompletionSource captured = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<Unit> resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -116,8 +111,8 @@ public sealed class OperationTests(Fixtures fixtures) {
             _ = await view.Start(subscription, IO.fail<WatchSubscription>(Errors.Closed)).RunAsync(token);
             await captured.Task.WaitAsync(token);
 
-            _ = await store.Run(new DocumentSet<int>(Collection, codec, WriteVersion: 3).Put("b", 2)).RunAsync(token);
-            _ = await view.Apply(static _ => new DocumentSet<int>(Collection, new StoreCodec<int>.MsgPack(), WriteVersion: 2).Put("a", 1).Map(static _ => unit)).RunAsync(token);
+            _ = await store.Run((records with { WriteVersion = 3 }).Put("b", 2)).RunAsync(token);
+            _ = await view.Apply(_ => (records with { WriteVersion = 2 }).Put("a", 1).Map(static _ => unit)).RunAsync(token);
             Seq<Stored<Unit>> refreshed = (await view.Read.RunAsync(token)).Value;
             resume.SetResult(unit);
             nextNotice.SetResult(notice);
@@ -138,9 +133,8 @@ public sealed class OperationTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ACustomRetryPredicateCannotReplayAnAmbiguousWrite() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(1)), RetryWhen: Some<Func<Error, bool>>(static _ => true));
-        await using Store store = await new MemoryAddress(8).Open(s_now, policy).RunAsync(token);
+        await using Store store = await OpenAsync(policy);
         Atom<int> attempts = Atom(0);
         Operation<int> change = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => Execution.Direct(attempts.SwapIO(static value => value + 1)
             .Bind(static attempt => IO.fail<int>(new StorageFailure(WriteDisposition.Unknown, attempt, Fault.Of(StorageReason.Unavailable, attempt))))));
@@ -150,9 +144,8 @@ public sealed class OperationTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ACustomRetryFindsALaterCauseAndStopsOnAnUnselectedTransientFailure() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(2)), RetryWhen: Some(StorageReason.TimedOut.IsCauseOf));
-        await using Store store = await new MemoryAddress(8).Open(s_now, policy).RunAsync(token);
+        await using Store store = await OpenAsync(policy);
         Atom<int> attempts = Atom(0);
         Operation<int> read = Operation.For<StoreInterpreter, int>(Replay.Idempotent, (_, _) => Execution.Direct(attempts.SwapIO(static value => value + 1)
             .Bind(static attempt => IO.fail<int>(attempt is 1

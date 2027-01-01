@@ -22,7 +22,7 @@ public sealed class SingleUseInstanceRule() : CompilationStartAnalyzer(Descripto
         return [
             new AnalyzerAction.MemberReference(host.Members("O:Grasshopper2.Types.Shapes.Region.ContainsFast"), (operation, analysis)
                 => operation is IInvocationOperation { Instance: { } instance } test
-                    && host.Flow(test, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(instance) is [var creation]
+                    && host.Flow(analysis).ReachingDefinitions(instance) is [var creation]
                     && IsOneOf(TargetSymbol(creation), regions) && Usages(creation) is var reads
                     && reads.Select(InstanceCall).OfType<IInvocationOperation>().ToImmutableArray() is [var only] && only == test
                     && reads.All(read => InstanceCall(read) == test ? !IsRepeated(read, creation)
@@ -32,7 +32,7 @@ public sealed class SingleUseInstanceRule() : CompilationStartAnalyzer(Descripto
                     : []),
             new AnalyzerAction.MemberReference(frameWriters, (operation, analysis)
                 => operation is IInvocationOperation write && Argument(write, 0) is { } buffer
-                    && host.Flow(write, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     && flow.ReachingDefinitions(buffer) is [var creation]
                     && (creation is IArrayCreationOperation || IsOneOf(TargetSymbol(creation), allocators)) && Usages(creation) is var reads
                     && FirstAncestor<ILoopOperation>(creation, loop => loop.Syntax.Span.Contains(write.Syntax.Span)) is not null

@@ -1,5 +1,4 @@
 using Rasm.Editing;
-using Rasm.Editing.Properties;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
@@ -18,7 +17,7 @@ public sealed class ChoiceFieldTests(RasterFixture ui) {
     public void DismissingTheSecondEqualTokenKeepsTheFirstAndAnyLaterAdditions() {
         Atom<Seq<Edit<Seq<string>>>> edits = Atom(Seq<Edit<Seq<string>>>());
         Seq<string> names = ["oak", "ash", "oak"];
-        ChoiceField<string> tokens = new(new Bound<Seq<string>>(Pane, "Trees", Some(names), Observe(edits)) { Settable = true });
+        ChoiceField<string> tokens = new(Recorded(Pane, "Trees", Some(names), edits));
         View dismiss = Flattened(tokens, ui.Context).Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))[2];
 
         _ = Assert.IsType<Interaction.Press>(Assert.Single(dismiss.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run();

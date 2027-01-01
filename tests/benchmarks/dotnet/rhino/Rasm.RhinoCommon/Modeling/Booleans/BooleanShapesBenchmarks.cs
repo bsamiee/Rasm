@@ -9,14 +9,13 @@ namespace Rasm.RhinoCommon.Benchmarks.Modeling.Booleans;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Booleans")]
-public class BooleanShapesBenchmarks {
+public class BooleanShapesBenchmarks : RhinoBenchmark {
     private const double Length = 600d;
     private const double Width = 300d;
     private const double Height = 250d;
     private const double Joint = 6d;
     private const double Shift = 2d;
 
-    private RhinoBenchHost.Scope? _scope;
     private Seq<Operands> _joints;
     private BooleanShapes<Brep>? _cut;
     private int _place;
@@ -24,26 +23,26 @@ public class BooleanShapesBenchmarks {
     [Params(45, 180)]
     public int Stones { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare() {
         int moved = Stones / 2;
-        (_joints, _scope) = RhinoBenchHost.OpenSession(
+        _place = 0;
+        _joints = Open(
             from stones in toSeq(Range(0, Stones)).MapM(static at => use(() => Brep.CreateFromBox(new BoundingBox(at * Length, 0d, 0d, (at + 1) * Length, Width, Height))))
             from joints in toSeq(Range(1, Stones - 1)).MapM(static at => use(() => Slab(at * Length)))
             from shifted in use(() => Slab(moved * Length + Shift))
+            from released in Scopes.Released(() => Interlocked.Exchange(ref _cut, value: null)?.Dispose())
             select Seq(new Operands([.. stones], [.. joints]), new Operands([.. stones], [.. joints.Map((joint, at) => at == moved - 1 ? shifted : joint)])),
-            cancellationToken: Cancellation);
-        _cut = DigestValidator.Required(_scope).Run(new GeometryBoolean(SetOperation.Difference).Attempt<Brep>(ModelGrid.Model, _joints[0]));
-        Verify();
+            (operands, cancellation) => {
+                _cut = Run(new GeometryBoolean(SetOperation.Difference).Attempt<Brep>(ModelGrid.Model, operands[0]), cancellation);
+                Verify();
+            });
     }
 
     [Benchmark]
     public BooleanShapes<Brep> Updated() {
         _place = 1 - _place;
-        return _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_cut).Updated(ModelGrid.Model, _joints[_place]));
+        return _cut = RunScoped(DigestValidator.Required(_cut).Updated(ModelGrid.Model, _joints[_place]));
     }
 
     private static Brep Slab(double center) => Brep.CreateFromBox(new BoundingBox(center - Joint / 2d, -Joint, -Joint, center + Joint / 2d, Width + Joint, Height + Joint));
@@ -61,8 +60,5 @@ public class BooleanShapesBenchmarks {
     }
 
     [GlobalCleanup]
-    public void Release() {
-        using BooleanShapes<Brep>? remaining = Interlocked.Exchange(ref _cut, value: null);
-        RhinoBenchHost.CloseSession(ref _scope);
-    }
+    public void Release() => CloseSession();
 }

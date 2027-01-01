@@ -45,34 +45,24 @@ internal static class DisplayBenchHarness {
     }
 
     internal static IO<T> InDocument<T>(Func<RhinoDoc, IO<T>> prepare)
-        => Prepared(RhinoBenchHost.Native, _ => Prepared(
-            Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Interface), RhinoProcess.Closed), prepare)).OnMainThread;
+        => (RhinoProcess.Native >> Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Interface), RhinoProcess.Closed).Bind(prepare)).OnMainThread;
 
     internal static IO<T> InViewport<T>(
         RhinoDoc doc, string title, Size size, Func<RhinoView, IO<T>> prepare,
         Guid? mode = null, Option<BoundingBox> bounds = default, DefinedViewportProjection projection = DefinedViewportProjection.Perspective)
-        => Prepared(RhinoProcess.Floating(doc, title, projection, size),
-            view => Configured(view, title, mode, bounds) >> prepare(view)).OnMainThread;
+        => RhinoProcess.Floating(doc, title, projection, size)
+            .Bind(view => Configured(view, title, mode, bounds) >> prepare(view)).OnMainThread;
 
     internal static IO<double> WarmUp(RhinoView view, int frames = 24, double angleRadians = 0.03)
         => IO.lift(() => view.SpeedTest(frames, freezeDrawList: false, direction: 0, angleRadians)).OnMainThread;
 
     internal static IO<Unit> Audited(RhinoDoc doc, string phase, IO<Unit> verify)
-        => Calls.Each(Seq(verify,
+        => Seq(verify,
                 IO.lift(() => RhinoProcess.Audit(doc)).OnMainThread.Map(audit => audit.Valid
                     ? unit
                     : throw new InvalidOperationException($"RhinoDoc.Audit failed {phase}:{Environment.NewLine}{audit.Log}")),
-                RhinoProcess.Faults.Checked(phase, Console.Error.WriteLine)))
-            .Map(unit);
-
-    private static IO<T> Prepared<TResource, T>(IO<TResource> opened, Func<TResource, IO<T>> prepare)
-        => from parent in IO.env
-           from scopes in Scopes.Acquired(IO.lift(() => (Resource: parent.LocalResources, Payload: parent.LocalResources)),
-               static scopes => IO.lift(scopes.Payload.DisposeResources)
-                   .Ensuring(IO.lift(scopes.Resource.DisposeResources)).OnMainThread)
-           from resource in opened.Scoped(Some(scopes.Resource))
-           from prepared in prepare(resource).Scoped(Some(scopes.Payload))
-           select prepared;
+                RhinoProcess.Faults.Checked(phase, Console.Error.WriteLine))
+            .RunEvery();
 
     private static IO<Unit> Configured(RhinoView view, string title, Guid? mode, Option<BoundingBox> bounds)
         => (from viewport in IO.lift(() => view.MainViewport)

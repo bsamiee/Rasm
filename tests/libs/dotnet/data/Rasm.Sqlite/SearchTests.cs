@@ -1,6 +1,5 @@
 using CsCheck;
 using LinqToDB.Data;
-using LinqToDB.Mapping;
 using Microsoft.Data.Sqlite;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
@@ -14,36 +13,34 @@ namespace Rasm.Sqlite.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class RemoteSearchTests(Fixtures fixtures) : SearchTests("unicode61", VectorIndexKind.DiskAnn, VectorQuantization.Int8) {
-    protected override async ValueTask<StoreAddress> AddressAsync(StoreSchema schema) {
-        RemoteCatalog catalog = RemoteCatalog.Empty.WithType(new StoreCodec<Sheet>.MsgPack()).WithType(new StoreCodec<Point>.MsgPack()).WithType(new StoreCodec<Passage>.MsgPack());
-        return await Wire.ServeAsync(fixtures, new SqliteAddress(Schema: schema), Now, catalog);
-    }
-}
+public sealed class RemoteSearchTests(Fixtures fixtures) : SearchTests("unicode61", VectorIndexKind.DiskAnn, VectorQuantization.Int8, async schema =>
+    await Wire.ServeAsync(fixtures, new SqliteAddress(Schema: schema), StoreTests.FixedTime,
+        RemoteCatalog.Empty.WithType(new StoreCodec<Sheet>.MsgPack())
+            .Bind(static catalog => catalog.WithType(new StoreCodec<Point>.MsgPack()))
+            .Bind(static catalog => catalog.WithType(new StoreCodec<Passage>.MsgPack())).ThrowIfFail()));
 
-public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode61", VectorIndexKind.DiskAnn, VectorQuantization.Int8) {
+public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode61", VectorIndexKind.DiskAnn, VectorQuantization.Int8,
+    static schema => ValueTask.FromResult<StoreAddress>(new SqliteAddress(Schema: schema))) {
     private sealed record Label(string? Code, string Body);
     private sealed record Memo(int Id, string Body, string Title);
-
-    protected override ValueTask<StoreAddress> AddressAsync(StoreSchema schema) => ValueTask.FromResult<StoreAddress>(new SqliteAddress(Schema: schema));
 
     [Fact]
     public async Task InspectionFindsMissingExternalContentAndRebuildingRestoresOnlyLiveHits() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        FilePath path = FilePath.From(await fixtures.PathAsync("search.db")).ThrowIfFail();
+        FilePath path = await fixtures.DatabaseAsync("search.db");
         SqliteAddress database = new(path, Sheets);
-        await using (Store seed = await database.Open(Now).RunAsync(token)) {
+        await using (Store seed = await database.Open(StoreTests.FixedTime).RunAsync(token)) {
             _ = await seed.Run(Tables.Write<Sheet>(WriteMode.Insert, [new(1, "oak", "tree"), new(2, "oak", "wood")])).RunAsync(token);
             _ = await seed.Run(Tables.Delete(Filter.Of(static (Sheet row) => row.Id == 2))).RunAsync(token);
         }
 
-        await using (SqliteConnection db = new(new SqliteConnectionStringBuilder { DataSource = path.To(), Pooling = false }.ConnectionString)) {
+        await using (SqliteConnection db = path.Connection()) {
             await db.OpenAsync(token);
             await using SqliteCommand erase = new("INSERT INTO words(words) VALUES('delete-all')", db);
             _ = await erase.ExecuteNonQueryAsync(token);
         }
 
-        await using Store store = await database.Open(Now).RunAsync(token);
+        await using Store store = await database.Open(StoreTests.FixedTime).RunAsync(token);
         Seq<MaintenanceStep> findings = await store.Run(new Maintenance().Run(inspect: true)).RunAsync(token);
         Assert.Contains(findings, static step => step is MaintenanceStep.Finding { Subject: "words", Remedy.IsSome: true });
         SearchRequest oak = new(SearchQuery.Parse("oak").ThrowIfFail());
@@ -51,7 +48,7 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         _ = await store.Run(SearchIndex.Rebuild<Sheet>()).RunAsync(token);
         Assert.Equal(1, Assert.Single(await store.Run(SearchIndex.Query<Sheet>(oak, 2)).RunAsync(token)).Value.Id);
 
-        await using SqliteConnection external = new(new SqliteConnectionStringBuilder { DataSource = path.To(), Pooling = false }.ConnectionString);
+        await using SqliteConnection external = path.Connection();
         await external.OpenAsync(token);
         await using SqliteCommand remove = new("DROP TRIGGER words_ai; DROP TABLE words", external);
         _ = await remove.ExecuteNonQueryAsync(token);
@@ -67,43 +64,39 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
 
     [Fact]
     public async Task IndexingExistingTextKeysPreservesRowIdsAndRequiresKeys() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        FilePath path = FilePath.From(await fixtures.PathAsync("labels.db")).ThrowIfFail();
-        static StoreSchema Labels(Seq<SchemaSpec<Label>> specs) => StoreSchema.Empty.Entity(static map => map
-            .HasAttribute(new TableAttribute("labels") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Code), specs);
+        FilePath path = await fixtures.DatabaseAsync("labels.db");
+        static StoreSchema Labels(Seq<SchemaSpec<Label>> specs) => StoreSchema.Empty.Table("labels", static row => row.Code, specs);
 
         Operation<long[]> identities = SqliteAddress.Session(static db => IO.liftAsync(env =>
             db.QueryToArrayAsync<long>("SELECT rowid FROM labels ORDER BY rowid", env.Token)));
         long[] before;
-        await using (Store seed = await new SqliteAddress(path, Labels([])).Open(Now).RunAsync(token)) {
-            _ = await seed.Run(Tables.Write<Label>(WriteMode.Insert, [new("gone", "wood"), new("kept", "oak")])).RunAsync(token);
-            _ = await seed.Run(Tables.Delete(Filter.Of(static (Label row) => row.Code == "gone"))).RunAsync(token);
-            before = await seed.Run(identities).RunAsync(token);
+        await using (Store seed = await new SqliteAddress(path, Labels([])).Open(StoreTests.FixedTime).RunTestAsync()) {
+            _ = await seed.Run(Tables.Write<Label>(WriteMode.Insert, [new("gone", "wood"), new("kept", "oak")])).RunTestAsync();
+            _ = await seed.Run(Tables.Delete(Filter.Of(static (Label row) => row.Code == "gone"))).RunTestAsync();
+            before = await seed.Run(identities).RunTestAsync();
         }
 
         StoreSchema indexed = Labels([new SchemaSpec<Label>.Bm25("label_words", [(ColumnRef.Of(static (Label row) => row.Body), 1d)], "unicode61")]);
-        await using Store store = await new SqliteAddress(path, indexed).Open(Now).RunAsync(token);
-        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
-        Assert.Equal(before, await store.Run(identities).RunAsync(token));
+        await using Store store = await new SqliteAddress(path, indexed).Open(StoreTests.FixedTime).RunTestAsync();
+        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunTestAsync();
+        Assert.Equal(before, await store.Run(identities).RunTestAsync());
         _ = await Expect.FailReasonAsync(store.Run(Tables.Write<Label>(WriteMode.Insert, [new(Code: null, "oak")])), StorageReason.Invalid);
-        Assert.Equal(new Label("kept", "oak"), Assert.Single(await store.Run(Tables.Select<Label>()).RunAsync(token)));
+        Assert.Equal(new Label("kept", "oak"), Assert.Single(await store.Run(Tables.Select<Label>()).RunTestAsync()));
     }
 
     [Fact]
     public async Task ChangingTheSourceOfAGeneratedIndexedColumnReindexesTheRow() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        StoreSchema memos = StoreSchema.Empty.Entity(static map => map
-                .HasAttribute(new TableAttribute("memos") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id), [
-                new SchemaSpec<Memo>.Stored("lowered", ColumnRef.Of(static (Memo row) => row.Title), "lower(Body)"),
-                new SchemaSpec<Memo>.Bm25("memo_words", [(ColumnRef.Of(static (Memo row) => row.Title), 1d)], "unicode61"),
-            ]);
-        await using Store store = await new SqliteAddress(Schema: memos).Open(Now).RunAsync(token);
-        _ = await store.Run(Tables.Write<Memo>(WriteMode.Insert, [new(1, "Oak", "")])).RunAsync(token);
-        _ = await store.Run(Tables.Write<Memo>(WriteMode.Upsert, [new(1, "Elm", "")])).RunAsync(token);
+        StoreSchema memos = StoreSchema.Empty.Table("memos", static row => row.Id, [
+            new SchemaSpec<Memo>.Stored("lowered", ColumnRef.Of(static (Memo row) => row.Title), "lower(Body)"),
+            new SchemaSpec<Memo>.Bm25("memo_words", [(ColumnRef.Of(static (Memo row) => row.Title), 1d)], "unicode61"),
+        ]);
+        await using Store store = await OpenAsync(memos);
+        _ = await store.Run(Tables.Write<Memo>(WriteMode.Insert, [new(1, "Oak", "")])).RunTestAsync();
+        _ = await store.Run(Tables.Write<Memo>(WriteMode.Upsert, [new(1, "Elm", "")])).RunTestAsync();
         SearchRequest elm = new(SearchQuery.Parse("elm").ThrowIfFail());
         SearchRequest oak = new(SearchQuery.Parse("oak").ThrowIfFail());
-        Assert.Equal(1, Assert.Single(await store.Run(SearchIndex.Query<Memo>(elm, 2)).RunAsync(token)).Value.Id);
-        Assert.Empty(await store.Run(SearchIndex.Query<Memo>(oak, 2)).RunAsync(token));
+        Assert.Equal(1, Assert.Single(await store.Run(SearchIndex.Query<Memo>(elm, 2)).RunTestAsync()).Value.Id);
+        Assert.Empty(await store.Run(SearchIndex.Query<Memo>(oak, 2)).RunTestAsync());
     }
 
     [Theory]
@@ -112,18 +105,17 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
     public Task BinaryQuantizationRefusesEveryIncompleteByteBeforeOpeningTheIndex(VectorIndexKind kind)
         => Gen.Int[1, 16].Select(Gen.Int[1, 7]).SampleAsync(async (bytes, remainder) => {
             SqliteAddress address = new(Schema: Points(kind, VectorQuantization.Bit, 8 * bytes + remainder));
-            _ = await Expect.FailReasonAsync(address.Open(Now), StorageReason.Invalid);
+            _ = await Expect.FailReasonAsync(address.Open(StoreTests.FixedTime), StorageReason.Invalid);
         }, iter: 12);
 
     [Fact]
     public async Task ReplacingAVectorRemovesItsOldNeighborAndDeletingTheReplacementLeavesNoGhost() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await new SqliteAddress(Schema: Points(VectorIndexKind.Flat, VectorQuantization.Float32, dimensions: 2)).Open(Now).RunAsync(token);
-        _ = await store.Run(Tables.Write<Point>(WriteMode.Insert, [new(1, Visible: true, new float[] { 0, 0 }), new(2, Visible: true, new float[] { 1, 0 })])).RunAsync(token);
-        _ = await store.Run(Tables.Write<Point>(WriteMode.Upsert, [new(1, Visible: true, new float[] { 3, 4 })])).RunAsync(token);
-        _ = await store.Run(Tables.Delete(Filter.Of(static (Point row) => row.Id == 2))).RunAsync(token);
+        await using Store store = await OpenAsync(Points(VectorIndexKind.Flat, VectorQuantization.Float32, dimensions: 2));
+        _ = await store.Run(Tables.Write<Point>(WriteMode.Insert, [new(1, Visible: true, new float[] { 0, 0 }), new(2, Visible: true, new float[] { 1, 0 })])).RunTestAsync();
+        _ = await store.Run(Tables.Write<Point>(WriteMode.Upsert, [new(1, Visible: true, new float[] { 3, 4 })])).RunTestAsync();
+        _ = await store.Run(Tables.Delete(Filter.Of(static (Point row) => row.Id == 2))).RunTestAsync();
         SearchRequest origin = new(Nearest: new ReadOnlyMemory<float>(new float[2]));
-        Hit<Point> hit = Assert.Single(await store.Run(SearchIndex.Query<Point>(origin, 2)).RunAsync(token));
+        Hit<Point> hit = Assert.Single(await store.Run(SearchIndex.Query<Point>(origin, 2)).RunTestAsync());
         Assert.Equal(1, hit.Value.Id);
         Assert.Equal(1d / 6d, hit.Score, 10);
     }

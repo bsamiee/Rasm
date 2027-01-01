@@ -66,16 +66,16 @@ struct Ruler_cell {
 };
 
 struct Ruler_station {
-    double value;
-    bool major;
+    double value{};
+    bool major{};
+    std::uint8_t line_count{};
+    double along{};
 };
 
 struct Marks {
     std::optional<Marks_key> key{};
     std::optional<Lettered_majors> majors{};
     std::vector<ON_Line> lines{};
-    std::vector<double> line_positions{};
-    std::vector<bool> major{};
     std::vector<Ruler_cell> cells{};
     std::vector<Mark> labels{};
     std::optional<std::size_t> tick_graduation{};

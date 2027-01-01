@@ -4,6 +4,7 @@
 
     <PropertyGroup Label="Records">
         <_RecordOutputDir Condition="'$(NativeGenerationDirectory)' != ''">$(NativeGenerationDirectory)records/</_RecordOutputDir>
+        <ListingManifest>$(_RecordOutputDir)listing.inputs</ListingManifest>
         <_ParametersRoot>$(NativeIncludeRoot)data/parameters/</_ParametersRoot>
         <ListingScript>$(_ParametersRoot)listing/listing.sh</ListingScript>
         <_ShadingRoot>$(NativeIncludeRoot)graphics/shading/</_ShadingRoot>
@@ -11,39 +12,42 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Inputs" Condition="'@(RecordHeader)' != ''">
+        <_RecordDeclaration Include="@(RecordHeader);@(RecordPreset)" Header="$([MSBuild]::MakeRelative('$(NativeIncludeRoot)', '%(FullPath)'))" />
+        <ListingInput Include="$(_ParametersRoot)**/*.h;$(_ParametersRoot)**/*.json;$(_ParametersRoot)**/*.jq;$(ListingScript);$(_ParametersRoot)listing/measurements.c.in" />
+        <ListingInput Include="$(_ShadingRoot)**/*.h;$(_ShadingRoot)**/*.json;$(_ShadingRoot)**/*.jq;$(MSBuildThisFileFullPath)" />
+        <ListingInput Include="@(_RecordDeclaration)" Exclude="@(ListingInput)" />
+        <UpToDateCheckInput Include="@(ListingInput);$(MSBuildThisFileDirectory)Records.jq" />
+        <NxRuntimeInput Include="clang -dumpversion;jq --version" />
+        <_GeneratorTool Include="clang;jq" Generator="Records" />
+    </ItemGroup>
+
     <ItemGroup Label="Generated Sources" Condition="'@(RecordHeader)' != '' and '$(_RecordOutputDir)' != ''">
         <_RecordSpace Include="@(RecordHeader->'%(Namespace)'->Distinct())" Exclude="@(RecordSpace)" Form="$(RecordForm)" Namespace="$(RecordNamespace)" Usings="$(RecordUsings)" />
         <_RecordSpace Include="@(RecordSpace)" />
-        <RecordListing Include="$(_RecordOutputDir)records.json" Condition="'@(RecordListing)' == ''" Producer="ListRecords" />
+        <RecordListing Include="$(_RecordOutputDir)records.json" Condition="'@(RecordListing)' == ''" Package="@(_RecordDeclaration->'%(FullPath)')" />
         <_RecordSource Include="@(_RecordSpace->'$(_RecordOutputDir)%(Identity).g.cs')" />
         <Compile Include="@(_RecordSource)" />
         <NxOutput Include="@(_RecordSource)" />
-        <FileWrites Include="@(_RecordSource);@(RecordListing);$(_RecordOutputDir)headers;$(_RecordOutputDir)types" />
-    </ItemGroup>
-
-    <ItemGroup Label="Inputs" Condition="'@(RecordHeader)' != ''">
-        <_RecordDeclaration Include="@(RecordHeader);@(RecordPreset)" Header="$([MSBuild]::MakeRelative('$(NativeIncludeRoot)', '%(FullPath)'))" />
-        <ListingInput Include="$(_ParametersRoot)**/*;$(_ShadingRoot)**/*.h;$(_ShadingRoot)**/*.json" />
-        <_RecordInput Include="@(_RecordDeclaration);@(RecordHeader->'%(RootDir)%(Directory)%(Filename).json'->Exists());@(ListingInput);$(MSBuildThisFileFullPath)" />
-        <UpToDateCheckInput Include="@(_RecordInput);$(MSBuildThisFileDirectory)Records.jq" />
-        <NxRuntimeInput Include="clang -dumpversion;jq --version" />
+        <FileWrites Include="@(_RecordSource);@(RecordListing);$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(ListingManifest)" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ListRecordHeaders" Condition="'@(RecordHeader)' != ''">
+    <Target Name="ListRecordHeaders" DependsOnTargets="ResolveGeneratorTools" Condition="'@(RecordHeader)' != '' and '$(_RecordOutputDir)' != ''">
         <Error Condition="'%(RecordHeader.Namespace)' == ''" Text="$(MSBuildProjectName) states no Namespace for %(RecordHeader.Identity)" />
         <WriteLinesToFile File="$(_RecordOutputDir)headers" Lines="@(_RecordDeclaration->'%(Namespace) %(Header)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <WriteLinesToFile File="$(_RecordOutputDir)types" Lines="@(RecordType->'%(Declaration) %(Identity) %(Looks) %(Fallible) %(Space)');@(RecordEnumeration->'%(Declaration) %(Identity)');@(RecordName->'%(Declaration) %(Identity) name')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(ListingManifest)" Lines="@(_GeneratorBuild->WithMetadataValue('Generator', 'Records'));@(ListingInput->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="ListRecords" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != ''"
-        Inputs="@(_RecordInput);$(_RecordOutputDir)headers" Outputs="$(_RecordOutputDir)records.json">
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="bash &quot;$(ListingScript)&quot; records.json &quot;$(NativeIncludeRoot)&quot; &quot;@(_RecordDeclaration->'%(FullPath)', ';')&quot; graphics/shading" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
-        <Touch Files="$(_RecordOutputDir)records.json" />
+    <Target Name="ListRecords" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(_RecordOutputDir)' != ''"
+        Inputs="@(ListingInput);@(ListingDigest);$(ListingManifest);$(_RecordOutputDir)headers" Outputs="@(RecordListing)">
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment);@(ListingDigest->'%(Variable)=%(FullPath)')" Command="bash &quot;$(ListingScript)&quot; &quot;%(RecordListing.FullPath)&quot; &quot;$(NativeIncludeRoot)&quot; &quot;%(RecordListing.Package)&quot; graphics/shading" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
+        <Touch Files="@(RecordListing)" />
     </Target>
 
-    <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="@(RecordListing->'%(Producer)')" Condition="'@(RecordHeader)' != '' and '$(_RecordOutputDir)' != ''"
+    <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="ListRecords" Condition="'@(RecordHeader)' != '' and '$(_RecordOutputDir)' != ''"
         Inputs="@(RecordListing);$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(_ParametersRoot)listing/declarations.jq;$(MSBuildThisFileDirectory)Records.jq;$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs">
         <PropertyGroup>
             <_RecordScratch>$([System.IO.Path]::GetRandomFileName())</_RecordScratch>

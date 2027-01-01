@@ -8,7 +8,7 @@ namespace Rasm.Materials.Metal.Benchmarks;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Metal", "MaterialInfluence", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Metal", "MaterialInfluence", BenchHost.ProcessCounters)]
 public class MaterialInfluenceBenchmarks : MaterialBenchmarks {
     [Params("pointing.mortar.body.color", "wall.units.joint", "wall.kiln.temperature")]
     public string Control { get; init; } = "";

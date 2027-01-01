@@ -40,9 +40,9 @@ internal static class ArchWidget {
     public static WidgetDefinition<ArchState> Review { get; } = Over(ArchParts.Controls, proposed: true);
 
     public static WidgetDefinition<ArchState> Opening { get; } = Over(
-        ArchParts.Controls.Filter(static handle => handle.Value.Key != ArchParameters.Depth.Key), proposed: true, opening: true);
+        ArchParts.Controls.Filter(static handle => handle.Value.Key != ArchParameters.Depth.Key), proposed: true);
 
-    private static WidgetDefinition<ArchState> Over(Seq<PropertyHandle<ArchState>> handles, bool proposed = false, bool opening = false) {
+    private static WidgetDefinition<ArchState> Over(Seq<PropertyHandle<ArchState>> handles, bool proposed = false) {
         WidgetDefinition<ArchState> controls = new(handles);
         Widget Handles(WidgetState<ArchState> state) => controls.Of(state).Styled(s_figures);
         Widget Model(WidgetState<ArchState> state) {
@@ -51,10 +51,9 @@ internal static class ArchWidget {
                 Some: draft => ArchPreview.Drafted(arch.Arch, draft),
                 None: () => state.Held ? ArchPreview.Contour(arch.Placed, ArchPreview.Previous) + Monoid.combine(state.Targets.Map(static held => ArchPreview.Preview(held.Arch)))
                     : proposed ? ArchPreview.Preview(arch.Arch, settled: true)
-                    : arch is { Touched: true, Thrust: true, Arch.Ring.IsSome: true, Menu.IsNone: true } ? ArchPreview.XRay(arch.Arch) : Widget.Empty);
+                    : arch is { Touched: true, Thrust: true, Arch.StoneBay.IsSome: true, Menu.IsNone: true } ? ArchPreview.XRay(arch.Arch) : Widget.Empty);
             return outline + (arch.Menu.IsNone ? Handles(state) : Widget.Empty)
                 + (arch is { Draft.IsNone: true, Touched: true } ? ThrustSolutions.PreparePlaces(arch) : Widget.Empty)
-                + (opening ? GuideDrawing.Opening(arch.Arch) : Widget.Empty)
                 + (state.Document.IsHeadless && arch.Draft.IsSome ? Crown(state, None) : Widget.Empty);
         }
 
@@ -62,16 +61,15 @@ internal static class ArchWidget {
             Widget crown = Crown(state, DraftingAids.Current(row.Viewport));
             return CalloutViewport.Of(row.Viewport).Map(screen => {
                 ArchState arch = state.Value;
-                bool open = arch.Menu.Exists(menu => menu.Viewport.ForAll(id => id == screen.Id));
                 (Widget menu, Seq<SKRect> trigger, Seq<ArchState> shown) = state.Field.IsNone && !state.Held && arch.Draft.IsNone
                     ? ArchMenu.At(state, row.Viewport, screen) : (Widget.Empty, [], state.Targets);
                 Seq<SKRect> plates = menu.OccupiedIn(screen.Id);
                 ArchDetail view = new(arch, row.Viewport, screen, trigger + plates);
-                bool modal = open && !plates.IsEmpty;
+                bool modal = !plates.IsEmpty && arch.MenuIn(screen.Id);
                 Widget controlsHere = modal ? Widget.Empty : crown + (arch.Menu.IsSome ? Handles(state) : Widget.Empty);
-                Widget pressure = modal ? Monoid.combine(shown.Filter(static target => target.Touched && target.Thrust && target.Arch.Ring.IsSome)
+                Widget pressure = modal ? Monoid.combine(shown.Filter(static target => target.Touched && target.Thrust && target.Arch.StoneBay.IsSome)
                     .Map(static target => ThrustDrawing.Preview(target.Arch))).Passive() : Pressure(state, view);
-                Widget retained = arch is { Touched: true, Thrust: true, Arch.Ring.IsSome: true, Menu.IsSome: true }
+                Widget retained = arch is { Touched: true, Thrust: true, Arch.StoneBay.IsSome: true, Menu.IsSome: true }
                     && !state.Held && !proposed && (!modal || shown.Exists(row => row.Owner == arch.Owner && row.Arch == arch.Arch))
                     ? ArchPreview.XRay(arch.Arch) : Widget.Empty;
                 return retained + controlsHere + pressure + menu;
@@ -93,7 +91,7 @@ internal static class ArchWidget {
         bool approaching = local && !state.Held && current.Arch.Ring.IsSome && (ArchParts.HoveredStone(state.Hovered).IsSome
             || state.Hovered.Exists(key => key.Within(state.Of(ArchParameters.Ring).Key) || key.Within(state.Of(ArchParameters.Foot).Key)));
         Seq<ArchState> targets = (current.Thrust, comparing, approaching) switch {
-            (true, false, _) => state.Targets.Filter(static target => target.Touched && target.Arch.Ring.IsSome),
+            (true, false, _) => state.Targets.Filter(static target => target.Touched && target.Arch.StoneBay.IsSome),
             (_, true, _) => state.Targets,
             (_, _, true) => [current],
             _ => [],

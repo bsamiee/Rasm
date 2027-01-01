@@ -79,6 +79,8 @@ public sealed partial class ControlKind {
 }
 
 internal sealed record DrawnAppearance : RowAppearance {
+    private static readonly DrawnAppearance s_empty = new();
+
     public Option<Option<Icon>> Icon { get; init; }
     public Option<ItemPicture> Picture { get; init; }
     public Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> Presentation { get; init; }
@@ -99,7 +101,7 @@ internal sealed record DrawnAppearance : RowAppearance {
         };
 
     internal static DrawnAppearance Of(Option<RowAppearance> stated)
-        => stated.Bind(static held => held is DrawnAppearance own ? Some(own) : None).IfNone(static () => new DrawnAppearance());
+        => stated.Bind(static held => held is DrawnAppearance own ? Some(own) : None).IfNone(s_empty);
 }
 
 internal abstract record StateProjection<TResult> where TResult : notnull {

@@ -1,4 +1,5 @@
 using System.IO.Hashing;
+using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
@@ -17,11 +18,20 @@ internal static class TextureStorage {
             && texture.StorageMode is MTLStorageMode.Shared or MTLStorageMode.Managed or MTLStorageMode.Private
             && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(required));
 
-        internal bool Drawn => texture.Usage.HasFlag(MTLTextureUsage.RenderTarget) && !texture.Usage.HasFlag(MTLTextureUsage.ShaderWrite);
+        internal bool Drawn => texture.FramebufferOnly || (texture.Usage & (MTLTextureUsage.RenderTarget | MTLTextureUsage.ShaderWrite)) is MTLTextureUsage.RenderTarget;
+
+        internal bool Presentable => texture.PixelFormat is MTLPixelFormat.RGBA32Float or MTLPixelFormat.RGBA16Float or MTLPixelFormat.RGBA8Unorm or MTLPixelFormat.BGRA8Unorm;
+
+        internal bool Writable(IMTLDevice device, MTLTextureType type = MTLTextureType.k2D)
+            => texture.Drawn ? texture.Supports(device, MTLTextureUsage.RenderTarget, type) : texture.Presentable && texture.Supports(device, MTLTextureUsage.ShaderWrite, type);
 
         internal Fin<PixelExtent> Dimensions => PixelExtent.Validated((int)texture.Width, (int)texture.Height);
 
         internal MTLSize DispatchSize => new((nint)texture.Width, (nint)texture.Height, (nint)nuint.Max(texture.Depth, texture.ArrayLength));
+
+        internal IO<IMTLTexture> Viewed(MTLTextureType type, int slice, object? subject = null)
+            => use(IO.lift(() => Optional(texture.CreateTextureView(texture.PixelFormat, type, new NSRange(0, 1), new NSRange(slice, 1)))
+                .ToFin(Fault.Of(MetalReason.Refused, subject ?? (texture.PixelFormat, texture.ArrayLength, slice)))));
 
         private IMTLTexture Allocation => texture.ParentTexture?.Allocation ?? texture;
     }

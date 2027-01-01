@@ -132,7 +132,7 @@ internal sealed record Openings {
 
     private Option<Completion> Completed(HitMap map, TextSession session)
         => from field in Optional(session.Field as Key.Path)
-           from view in map.Triggers.Find(held => held.Opening.Matching.IsSome && field.Segments.StartsWith(new Key.Path(held.Anchor).Segments))
+           from view in map.Triggers.Find(held => held.Opening.Matching.IsSome && field.Matched(held.Anchor).IsSome)
            from match in view.Opening.Matching
            select Completing.Filter(held => ReferenceEquals(held.Opening, view.Opening) && string.Equals(held.Text, session.Selection.Text, StringComparison.Ordinal))
                .IfNone(() => new Completion(view.Anchor, view.Opening, session.Selection.Text, match(session.Selection.Text)));

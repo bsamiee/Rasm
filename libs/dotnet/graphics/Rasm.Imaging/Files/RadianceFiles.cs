@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Text;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using DotNext.IO;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 
@@ -24,12 +25,11 @@ internal static class RadianceFiles {
             }
         }
 
-        public Fin<PixelContent> Content
+        public Fin<Gamut> Chromaticities
             => Find(Primaries).Match(
                 Some: static text => LutText.Numbers(text).Bind(static held => Gamut.Of(toSeq(held).Map(static at => (double)at)).ToOption())
                     .ToFin(Fault.Of(ImagingReason.Malformed, (Primaries, text))),
-                None: static () => Gamut.StandardRgb)
-                .Map<PixelContent>(static gamut => new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.Linear(gamut)));
+                None: static () => Gamut.StandardRgb);
 
         public Fin<Vector3> Gain
             => Variables.Filter(static row => row.Key is Exposure or Correction)
@@ -49,7 +49,8 @@ internal static class RadianceFiles {
         private int _known;
 
         internal Option<PixelDamage> Fill(Rectangle region, Matrix4x4 light, Memory2D<Vector4> canvas, CancellationToken token) {
-            (int low, int high) = header.Lines.Name is 'X' ? (region.Left, region.Right) : (region.Top, region.Bottom);
+            (int low, int high, int start, int end) = header.Lines.Name is 'X'
+                ? (region.Left, region.Right, region.Top, region.Bottom) : (region.Top, region.Bottom, region.Left, region.Right);
             int first = header.Lines.Ascends ? low : header.Lines.Count - high;
             int width = header.Samples.Count;
             using MemoryOwner<byte> owner = MemoryOwner<byte>.Allocate(checked(4 * width));
@@ -61,11 +62,9 @@ internal static class RadianceFiles {
 
                 ReadOnlySpan<byte> coded = owner.Span;
                 int across = header.Lines.Ascends ? line : header.Lines.Count - 1 - line;
-                for (int sample = 0; sample < width; sample++) {
-                    int along = header.Samples.Ascends ? sample : width - 1 - sample;
+                for (int along = start; along < end; along++) {
+                    int sample = header.Samples.Ascends ? along : width - 1 - along;
                     (int y, int x) = header.Lines.Name is 'X' ? (along, across) : (across, along);
-                    if (!region.Contains(x, y)) continue;
-
                     byte exponent = coded[3 * width + sample];
                     Vector3 stored = new Vector3(coded[sample] + 0.5f, coded[width + sample] + 0.5f, coded[2 * width + sample] + 0.5f) * (exponent is 0 ? 0f : float.ScaleB(1f, exponent - 136));
                     pixels[y - region.Top, x - region.Left] = new Vector4(Vector3.Transform(stored, light), 1f);
@@ -91,6 +90,7 @@ internal static class RadianceFiles {
         }
     }
 
+    private const string Signature = "#?RADIANCE\n";
     private const string Format = "FORMAT";
     private const string Rgbe = "32-bit_rle_rgbe";
     private const string Xyze = "32-bit_rle_xyze";
@@ -104,55 +104,57 @@ internal static class RadianceFiles {
 
     private static readonly SearchValues<char> s_breaks = SearchValues.Create("\0\r\n");
 
-    internal static bool Detected(ReadOnlySpan<byte> header) => header.StartsWith("#?"u8);
-
     private static bool Reserved(string key) => key is Format or Software or Captured or Universal or Exposure or Correction or Primaries;
 
     // --- [READING]
 
     internal static IO<OpenedImage> Image(ImageBytes bytes, string path)
-        => from stream in use(() => PictureFile.Reader(bytes))
+        => from stream in use(bytes.Open)
            from header in IO.lift(() => Opened(stream, path))
            let lines = new Scanlines(stream, header)
            select OpenedImage.Of(header.Metadata, reading => IO.lift(Pixels(lines, header, path, reading)));
 
     private static Fin<PixelReader> Pixels(Scanlines lines, Header header, string path, ImageReading reading)
-        => from stated in header.Content
+        => from gamut in header.Chromaticities
            from gain in header.Gain
            from space in header.Find(Format).IfNone(Rgbe) switch {
                Rgbe => Fin.Succ(Matrix4x4.Identity),
-               Xyze => stated.Encoding.Map(static encoding => encoding.Gamut.FromXyz).IfNone(Matrix4x4.Identity),
+               Xyze => gamut.FromXyz,
                var other => Fault.Of(ImagingReason.Unsupported, (path, other)),
            }
            from extent in header.Lines.Name is 'X'
                ? PixelExtent.Validated(header.Lines.Count, header.Samples.Count) : PixelExtent.Validated(header.Samples.Count, header.Lines.Count)
            let light = space * Matrix4x4.CreateScale(gain)
-           let content = reading.Values ? new PixelContent.Values() : stated
+           let content = reading.Values ? (PixelContent)new PixelContent.Values() : new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.Linear(gamut))
            select PixelReader.Decoded(extent, content, path, reading.Partial, (region, canvas, token) => lines.Fill(region, light, canvas, token).AsEnumerable());
 
     private static Fin<Header> Opened(Stream stream, string path) {
-        Seq<string> lines = toSeq(Enumerable.InfiniteSequence(0, 1).Select(_ => Line()).TakeWhile(static line => line.Length > 0)).Strict();
+        Seq<(string Key, string Value)> variables = toSeq(Enumerable.InfiniteSequence(0, 1).Select(_ => Line()).TakeWhile(static line => line.Length > 0))
+            .Filter(static line => line[0] is not '#')
+            .Choose(static line => line.Split('=', 2) is [{ Length: > 0 } key, var value] ? Some((Key: key.Trim(), Value: value.Trim())) : None).Strict();
         string resolution = Line();
-        return from first in Axis(resolution, 0)
-               from second in Axis(resolution, 1)
+        string[] parts = resolution.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return from first in Axis(0)
+               from second in Axis(2)
                from crossed in Fault.Unless(first.Name != second.Name, ImagingReason.Malformed, resolution)
-               let variables = lines.Filter(static line => line[0] is not '#')
-                   .Choose(static line => line.Split('=', 2) is [{ Length: > 0 } key, var value] ? Some((Key: key.Trim(), Value: value.Trim())) : None).Strict()
                select new Header(variables, first, second);
 
         string Line() => Encoding.UTF8.GetString([.. Enumerable.InfiniteSequence(0, 1).Select(_ => stream.ReadByte())
             .TakeWhile(static next => next is not ('\n' or -1)).Select(static next => (byte)next)]).TrimEnd('\r');
 
-        Fin<(char Name, bool Ascends, int Count)> Axis(string text, int at)
-            => text.Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: 4 } parts && parts[2 * at] is [('+' or '-') and var sign, ('X' or 'Y') and var name]
-                && int.TryParse(parts[2 * at + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int count) && count > 0
+        Fin<(char Name, bool Ascends, int Count)> Axis(int at)
+            => parts.Length is 4 && parts[at] is [('+' or '-') and var sign, ('X' or 'Y') and var name]
+                && int.TryParse(parts[at + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int count) && count > 0
                     ? (name, (sign is '+') == (name is 'X'), count)
-                    : Fault.Of(ImagingReason.Malformed, (path, text));
+                    : Fault.Of(ImagingReason.Malformed, (path, resolution));
     }
 
     private static bool Scanline(Stream stream, Span<byte> planes, int width) {
         Span<byte> opening = stackalloc byte[4];
-        return stream.ReadAtLeast(opening, opening.Length, throwOnEndOfStream: false) >= opening.Length && (opening is [2, 2, < 128, _] && width >= 8 ? (opening[2] << 8 | opening[3]) == width && Components(stream, planes, width) : Pixels(stream, planes, width, opening));
+        return stream.ReadAtLeast(opening, opening.Length, throwOnEndOfStream: false) == opening.Length
+            && (opening is [2, 2, < 128, _] && width is >= 8 and <= short.MaxValue
+                ? (opening[2] << 8 | opening[3]) == width && Components(stream, planes, width)
+                : Pixels(stream, planes, width, opening));
     }
 
     private static bool Components(Stream stream, Span<byte> planes, int width) {
@@ -163,11 +165,10 @@ internal static class RadianceFiles {
                 int count = code > LongestLiteral ? code - LongestLiteral : code;
                 if (count < 1 || count > plane.Length) return false;
 
-                int value = code > LongestLiteral ? stream.ReadByte() : 0;
-                if (value < 0) return false;
-
-                plane[..count].Fill((byte)value);
-                if (code <= LongestLiteral && stream.ReadAtLeast(plane[..count], count, throwOnEndOfStream: false) < count) return false;
+                if (code <= LongestLiteral) {
+                    if (stream.ReadAtLeast(plane[..count], count, throwOnEndOfStream: false) < count) return false;
+                } else if (stream.ReadByte() is >= 0 and var value) plane[..count].Fill((byte)value);
+                else return false;
 
                 plane = plane[count..];
             }
@@ -180,16 +181,16 @@ internal static class RadianceFiles {
         int shift = 0;
         for (int at = 0; at < width;) {
             bool repeats = pixel is [1, 1, 1, _];
-            int count = repeats ? pixel[3] << shift : 1;
-            if (count > width - at || (repeats && at is 0) || shift > 16) return false;
+            long count = repeats ? (long)pixel[3] << shift : 1;
+            if (count > width - at || (repeats && (at is 0 || shift > 24))) return false;
 
             for (int component = 0; component < 4; component++) {
                 Span<byte> plane = planes.Slice(component * width, width);
-                plane.Slice(at, count).Fill(repeats ? plane[at - 1] : pixel[component]);
+                plane.Slice(at, (int)count).Fill(repeats ? plane[at - 1] : pixel[component]);
             }
 
             shift = repeats ? shift + 8 : 0;
-            at += count;
+            at += (int)count;
             if (at < width && stream.ReadAtLeast(pixel, pixel.Length, throwOnEndOfStream: false) < pixel.Length) return false;
         }
 
@@ -199,19 +200,26 @@ internal static class RadianceFiles {
     // --- [WRITING]
 
     internal static IO<Unit> Written(PictureFile.Raster file, FileMetadata metadata, Stream stream)
-        => from linear in IO.lift(Fault.Unless(file.Pixels.Content.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, file.Pixels.Content))
-           from valid in IO.lift(metadata.Fields.ToSeq().Find(static field => field.Key.Length is 0 || field.Key[0] is '#' || field.Key.Contains('=', StringComparison.Ordinal)
-                   || Reserved(field.Key) || field.Key.AsSpan().ContainsAny(s_breaks) || field.Value.AsSpan().ContainsAny(s_breaks))
-               .Match<Fin<Unit>>(Some: static field => Fault.Of(ImagingReason.Malformed, field.Key), None: static () => unit))
-           let universal = metadata with { Created = metadata.Created.Map(static created => created.ToUniversalTime()) }
-           from opened in PictureFile.Sent(stream, Encoding.UTF8.GetBytes(string.Concat(Seq(
-                   Seq("#?RADIANCE"),
-                   Stated(Software, metadata.Software), Stated(Captured, metadata.Stamp), Stated(Universal, universal.Stamp),
-                   metadata.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"),
-                   Stated(Primaries, file.Pixels.Content.Encoding.Map(static encoding => string.Join(' ', encoding.Gamut.Coordinates.Map(static at => ((float)at).ToString(CultureInfo.InvariantCulture))))))
-               .Flatten().Map(static line => $"{line}\n"))))
-           from written in RasterFiles.Written(file, FileMetadata.Empty, stream)
-           select written;
+        => (from linear in IO.lift(Fault.Unless(file.Pixels.Content.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, file.Pixels.Content))
+            from valid in IO.lift(metadata.Fields.ToSeq().Find(static field => field.Key.Length is 0 || field.Key[0] is '#' || field.Key.Contains('=', StringComparison.Ordinal)
+                    || Reserved(field.Key) || field.Key.AsSpan().ContainsAny(s_breaks) || field.Value.AsSpan().ContainsAny(s_breaks))
+                .Match<Fin<Unit>>(Some: static field => Fault.Of(ImagingReason.Malformed, field.Key), None: static () => unit))
+            let universal = metadata with { Created = metadata.Created.Map(static created => created.ToUniversalTime()) }
+            from opened in PictureFile.Sent(stream, Encoding.UTF8.GetBytes(Signature + string.Concat(Seq(
+                    Stated(Software, metadata.Software), Stated(Captured, metadata.Stamp), Stated(Universal, universal.Stamp),
+                    metadata.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"),
+                    Stated(Primaries, file.Pixels.Content.Encoding.Map(static encoding => string.Join(' ', encoding.Gamut.Coordinates.Map(static at => ((float)at).ToString(CultureInfo.InvariantCulture))))))
+                .Flatten().Map(static line => $"{line}\n"))))
+            from body in use(() => {
+                int remaining = Signature.Length;
+                return Stream.CreateWritable((bytes, destination) => {
+                    int skipped = int.Min(bytes.Length, remaining);
+                    remaining -= skipped;
+                    destination.Write(bytes[skipped..]);
+                }, stream, static destination => destination.Flush(), static (destination, token) => destination.FlushAsync(token));
+            })
+            from written in RasterFiles.Written(file, FileMetadata.Empty, body)
+            select written).Bracket();
 
     private static Seq<string> Stated(string key, Option<string> value) => value.Map(held => $"{key}={held}").ToSeq();
 }

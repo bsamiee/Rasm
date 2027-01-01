@@ -39,61 +39,52 @@ internal static class PhysicalEditor {
 
     // --- [MAPS]
 
-    private static readonly Group<MaterialTexture> s_image = new(
-        Row.Of<MaterialTexture, FilePath>("Image", static map => map.File, static (map, file) => map.WithImage(file),
-            static _ => new Domain<FilePath>.File(new FileRules(FileChoice.Open))) with { Shown = static map => map.File.IsSome },
-        Row.Of<MaterialTexture, double>("Amount", static map => map.Amount.Bind(static value =>
-                value.Match(Left: static amount => Some(amount), Right: static _ => None)),
-            static (map, amount) => map with { Amount = Some<Either<double, UnitsNet.Length>>(amount) },
-            static _ => new Domain<double>.Measured(s_amount)) with { Shown = static map => map.Amount.Exists(static value => value.IsLeft) },
-        Row.Of<MaterialTexture, double>("Distance", static map => map.Amount.Bind(static value => value.ToOption()).Map(static length => length.Meters.ToDouble()),
-            static (map, meters) => map with { Amount = Some<Either<double, UnitsNet.Length>>(UnitsNet.Length.FromMeters(Quantities.Exact(meters))) },
-            static _ => new Domain<double>.Measured(Scale.Length)) with { Shown = static map => map.Amount.Exists(static value => value.IsRight) },
-        Row.Of<MaterialTexture, bool>("Linear data", static map => map.Linear, static (map, value) => map with { Linear = Some(value) })
-            with { Shown = static map => map.Linear.IsSome },
-        Row.Of<MaterialTexture, bool>("Use alpha", static map => map.UseAlpha, static (map, value) => map with { UseAlpha = Some(value) })
-            with { Shown = static map => map.UseAlpha.IsSome });
-
-    private static Seq<Row<T>> Axes<T>(string name, Func<T, Vector3d> read, Func<T, Vector3d, T> write, Func<T, Scale>? scale = null) where T : notnull
-        => Seq("U", "V", "W").Map<Row<T>>((axis, index) => Row.Of<T, double>($"{name} {axis}",
-            state => Some(read(state)[index]), (state, value) => write(state, index switch {
-                0 => read(state) with { X = value },
-                1 => read(state) with { Y = value },
-                _ => read(state) with { Z = value },
-            }), state => new Domain<double>.Measured(scale?.Invoke(state) ?? Scale.Free)));
+    private static Seq<Row<T>> Axes<T>(Expression<Func<T, Vector3d>> read, Func<T, Scale>? scale = null, string? name = null) where T : TextureProjection {
+        Property<T, Vector3d> member = Property.Of(read);
+        return Seq("U", "V", "W").Map<Row<T>>((axis, index) => Row.Of(Row.Of<Vector3d, double>($"{name ?? member.Name} {axis}",
+            vector => Some(vector[index]), (vector, value) => {
+                vector[index] = value;
+                return vector;
+            }).Member.Under(member) with { Domain = state => new Domain<double>.Measured(scale?.Invoke(state) ?? Scale.Free) }));
+    }
 
     private static Group<MaterialTexture> Mapping<T>(Seq<Row<T>> fields) where T : TextureProjection
-        => new Group<T>(fields).Under<MaterialTexture>(static map => map.Projection.Bind(static pose => pose is T held ? Some(held) : None),
+        => new Group<T>(fields).Under<MaterialTexture>(static map => map.Projection.Bind(static pose => Optional(pose as T)),
             static (map, projection) => map with { Projection = Some<TextureProjection>(projection) });
 
     private static readonly Seq<Group<MaterialTexture>> s_fields = [
-        s_image,
+        new(
+            Row.Of<MaterialTexture, FilePath>("Image", static map => map.File, static (map, file) => map.WithImage(file),
+                static _ => new Domain<FilePath>.File(new FileRules(FileChoice.Open))) with { Shown = static map => map.File.IsSome },
+            Row.Of<MaterialTexture, double>("Amount", static map => map.Amount.Bind(static value => value.Swap().ToOption()),
+                static (map, amount) => map with { Amount = Some<Either<double, UnitsNet.Length>>(amount) },
+                static _ => new Domain<double>.Measured(s_amount)) with { Shown = static map => map.Amount.Exists(static value => value.IsLeft) },
+            Row.Of<MaterialTexture, double>("Distance", static map => map.Amount.Bind(static value => value.ToOption()).Map(static length => length.Meters.ToDouble()),
+                static (map, meters) => map with { Amount = Some<Either<double, UnitsNet.Length>>(UnitsNet.Length.FromMeters(Quantities.Exact(meters))) },
+                static _ => new Domain<double>.Measured(Scale.Length)) with { Shown = static map => map.Amount.Exists(static value => value.IsRight) },
+            Row.Of(Property.Of(static (MaterialTexture map) => map.Linear).Inside()) with { Name = "Linear data", Shown = static map => map.Linear.IsSome },
+            Row.Of(Property.Of(static (MaterialTexture map) => map.UseAlpha).Inside()) with { Name = "Use alpha", Shown = static map => map.UseAlpha.IsSome }),
         Mapping([
             Row.Of(Property.Of(static (TextureProjection.Mapped map) => map.Channel) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(1d)) }),
-            .. Axes<TextureProjection.Mapped>(nameof(TextureProjection.Mapped.Repeat), static map => map.Repeat, static (map, repeat) => map with { Repeat = repeat }),
-            .. Axes<TextureProjection.Mapped>(nameof(TextureProjection.Mapped.Offset), static map => map.Offset, static (map, offset) => map with { Offset = offset }),
+            .. Axes(static (TextureProjection.Mapped map) => map.Repeat),
+            .. Axes(static (TextureProjection.Mapped map) => map.Offset),
         ]),
         Mapping([
             Distance<TextureProjection.Boxed>(static map => map.Width, Scale.Length.Above(double.Epsilon)),
             Distance<TextureProjection.Boxed>(static map => map.Height, Scale.Length.Above(double.Epsilon)),
             Distance<TextureProjection.Boxed>(static map => map.Depth, Scale.Length.Above(double.Epsilon)),
-            .. Axes<TextureProjection.Boxed>("Offset", static box => box.OffsetMeters,
-                static (box, offset) => box with { OffsetMeters = offset }, static _ => Scale.Length),
+            .. Axes(static (TextureProjection.Boxed box) => box.OffsetMeters, static _ => Scale.Length, nameof(TextureProjection.Mapped.Offset)),
         ]),
         Mapping([
             Row.Of<TextureProjection.Projected, TextureProjectionMode>("Projection", static view => Some(view.Mode)),
-            Row.Of<TextureProjection.Projected, TextureEnvironmentMappingMode>("Environment", static view => view.Environment,
-                static (view, environment) => view with { Environment = Some(environment) }) with { Shown = static view => view.Environment.IsSome },
-            .. Axes<TextureProjection.Projected>(nameof(TextureProjection.Projected.Repeat), static view => view.Repeat,
-                static (view, repeat) => view with { Repeat = repeat }),
-            .. Axes<TextureProjection.Projected>(nameof(TextureProjection.Projected.Offset), static view => view.Offset,
-                static (view, offset) => view with { Offset = offset },
+            Row.Of(Property.Of(static (TextureProjection.Projected view) => view.Environment).Inside()) with { Shown = static view => view.Environment.IsSome },
+            .. Axes(static (TextureProjection.Projected view) => view.Repeat),
+            .. Axes(static (TextureProjection.Projected view) => view.Offset,
                 static view => view.Mode is TextureProjectionMode.Wcs or TextureProjectionMode.WcsBox ? Scale.Length : Scale.Free),
         ]),
         Mapping([
-            Row.Of<TextureProjection, TextureWrapType>(nameof(TextureProjection.Wrap), static pose => Some(pose.Wrap), static (pose, wrap) => pose with { Wrap = wrap }),
-            .. Axes<TextureProjection>(nameof(TextureProjection.Rotation), static pose => pose.Rotation,
-                static (pose, rotation) => pose with { Rotation = rotation }, static _ => Scale.Angle),
+            Row.Of(static (TextureProjection pose) => pose.Wrap),
+            .. Axes(static (TextureProjection pose) => pose.Rotation, static _ => Scale.Angle),
         ]),
     ];
 
@@ -133,19 +124,12 @@ internal static class PhysicalEditor {
 
     // --- [CONTROLS]
 
-    private static Option<MaterialFinish> Source(StudioState state)
-        => state.Physical.Bind(_ => state.Stored).Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id)))
-            .Bind(static material => MaterialFinish.Of(material).ToOption().Bind(identity));
-
-    private static readonly Group<StudioState> s_source = new(
-        Row.Run<StudioState>("Edit Source Design", static state => Source(state)
-            .Map(finish => StudioState.Draft(state.Document, finish, state.Name)).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))) with {
-            Shown = static state => Source(state).IsSome,
-            Help = "Open a draft of the design these maps were baked from.",
-        });
-
     internal static Seq<Group<StudioState>> Groups { get; } = [
-        s_source,
+        new(Row.Run<StudioState>("Edit Source Design", static state => state.Held.Source
+            .Map(finish => StudioState.Draft(state.Document, finish, state.Name)).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))) with {
+            Shown = static state => state.Held.Source.IsSome,
+            Help = "Open a draft of the design these maps were baked from.",
+        }),
         InStudio(new Group<PhysicalMaterial>(
             Color(static material => material.BaseColor),
             Level(static material => material.Roughness),

@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
+using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Units;
 using RectangleBinPacking;
@@ -36,7 +38,7 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
              from sheet in Scopes.Acquired(new Unfolding { Up = Up, Crease = Crease, RoundCorners = false }.Run(conditions, part))
              let pieces = sheet.Pieces.Index().ToLookup(static row => row.Item, static row => row.Index)
              from corners in Flattened(conditions.Tolerances, part, sheet, pieces)
-             let packed = Packed(pieces, corners)
+             from packed in IO.lift(() => Packed(pieces, corners))
              let places = laid.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index)
              from atlas in Calls.Of(() => Laid(held[0], points, triangles.SelectMany((triangle, index) => triangle.Corners.Select((vertex, at) =>
                  (Vertex: vertex, At: places.TryGetValue(index, out int place) ? (Point2f)packed.Corners[3 * place + at] : new Point2f(-1f, -1f))))))
@@ -121,24 +123,34 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
 
     // --- [PACKING]
 
-    private (Point2d[] Corners, (int Width, int Height) Texels) Packed(ILookup<int, int> pieces, Point2d[] corners) {
+    internal static Fin<(int Width, int Height, ImmutableArray<Rectangle> Places)> Packed(ImmutableArray<Size> sizes, FreeRectChoiceHeuristic packing = FreeRectChoiceHeuristic.RectBottomLeftRule)
+        => Fault.Unless(!sizes.IsEmpty, RhinoReason.Missing, nameof(sizes)).Bind(_ => {
+            int width = sizes is [var only] ? only.Width
+                : int.Max(sizes.Max(static size => size.Width), int.CreateSaturating(double.Ceiling(double.Sqrt(sizes.Sum(static size => (double)size.Width * size.Height)))));
+            MaxRectsBinPack bin = new(width, int.CreateSaturating(sizes.Sum(static size => (long)size.Height)), allowRotations: false);
+            Rectangle[] places = sizes.Index().OrderByDescending(static row => int.Max(row.Item.Width, row.Item.Height))
+                .ToArrayByIndex(sizes.Length, static row => row.Index, row => {
+                    Rect place = bin.Insert(row.Item.Width, row.Item.Height, packing);
+                    return new Rectangle(place.X, place.Y, place.Width, place.Height);
+                });
+            return Fault.Unless(places.All(static place => place.Height > 0), RhinoReason.Unavailable, packing)
+                .Map(_ => (width, places.Max(static place => place.Bottom), ImmutableCollectionsMarshal.AsImmutableArray(places)));
+        });
+
+    private Fin<(Point2d[] Corners, (int Width, int Height) Texels)> Packed(ILookup<int, int> pieces, Point2d[] corners) {
         int Texels(double length) => checked((int)double.Ceiling(length / Texel) + 2 * Gutter + 1);
 
-        (int[] Indices, Point2d Least, int Width, int Height)[] charts = [.. pieces.Select(piece => {
+        (int[] Indices, Point2d Least, Size Size)[] charts = [.. pieces.Select(piece => {
             int[] indices = [.. piece.SelectMany(static face => Enumerable.Range(3 * face, 3))];
             BoundingBox box = new(indices.Select(index => new Point3d(corners[index].X, corners[index].Y, 0d)));
-            return (indices, new Point2d(box.Min), Texels(box.Max.X - box.Min.X), Texels(box.Max.Y - box.Min.Y));
-        }).OrderByDescending(static chart => int.Max(chart.Item3, chart.Item4))];
-        int width = int.Max(charts.Max(static chart => chart.Width), checked((int)double.Ceiling(double.Sqrt(charts.Sum(static chart => (double)chart.Width * chart.Height)))));
-        MaxRectsBinPack bin = new(width, int.CreateSaturating(charts.Sum(static chart => (long)chart.Height)), allowRotations: false);
-        ((int[] Indices, Point2d Least, int Width, int Height) Chart, Rect Place)[] placed =
-            [.. charts.Select(chart => (chart, bin.Insert(chart.Width, chart.Height, Packing)))];
-        int height = placed.Max(static row => row.Place.Bottom);
-        Point2d[] laid = placed.SelectMany(row => row.Chart.Indices.Select(corner => {
-            Vector2d at = (corners[corner] - row.Chart.Least) / Texel + new Vector2d(Gutter + 0.5d, Gutter + 0.5d);
-            return (Index: corner, Point: new Point2d((row.Place.X + at.X) / width, (row.Place.Y + at.Y) / height));
-        })).ToArrayByIndex(corners.Length, static row => row.Index, static row => row.Point);
-        return (laid, (width, height));
+            return (indices, new Point2d(box.Min), new Size(Texels(box.Max.X - box.Min.X), Texels(box.Max.Y - box.Min.Y)));
+        })];
+        return Packed([.. charts.Select(static chart => chart.Size)], Packing).Map(sheet => (
+            charts.SelectMany((chart, index) => chart.Indices.Select(corner => {
+                Vector2d at = (corners[corner] - chart.Least) / Texel + new Vector2d(Gutter + 0.5d, Gutter + 0.5d);
+                Rectangle place = sheet.Places[index];
+                return (Index: corner, Point: new Point2d((place.X + at.X) / sheet.Width, (place.Y + at.Y) / sheet.Height));
+            })).ToArrayByIndex(corners.Length, static row => row.Index, static row => row.Point), (sheet.Width, sheet.Height)));
     }
 
     private static Mesh Laid(Mesh source, Point3d[] points, IEnumerable<(int Vertex, Point2f At)> corners) {

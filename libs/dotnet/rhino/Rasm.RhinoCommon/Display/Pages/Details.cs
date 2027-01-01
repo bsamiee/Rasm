@@ -104,8 +104,8 @@ public sealed record DetailState(
     public DetailState Except(DetailState held)
         => new(Name.Filter(name => held.Name != name), Scale.Filter(scale => held.Scale != scale),
             ProjectionLocked.Filter(locked => held.ProjectionLocked != locked), Active.Filter(active => held.Active != active),
-            Layers.Map(layers => layers.Map((layer, style) => Details.Except(style, held.Layers.Bind(stored => stored.Find(layer))
-                .IfNone(static () => new LayerViewportOverride(Visible: true, PersistentVisibility: true)))).Filter(Details.States)).Filter(static layers => !layers.IsEmpty));
+            Layers.Map(layers => layers.Map((layer, style) => held.Layers.Bind(stored => stored.Find(layer))
+                .Map(current => Details.Except(style, current)).IfNone(style)).Filter(Details.States)).Filter(static layers => !layers.IsEmpty));
 }
 
 public closed record DetailSource {
@@ -143,7 +143,7 @@ public static class Details {
 
     public static IO<Seq<DetailHatch>> Hatches(RhinoDoc doc, Guid detail) => Seen(doc, detail).Map(static seen => seen.Hatches);
 
-    internal static IO<(Seq<DetailHatch> Hatches, Seq<string> SectionStyles)> Seen(RhinoDoc doc, Guid detail)
+    internal static IO<(Seq<DetailHatch> Hatches, Seq<string> SectionStyles, Seq<ClippingPlaneObject> Planes)> Seen(RhinoDoc doc, Guid detail)
         => (from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail)
             let viewport = found.Geometry.Viewport.Id
             from pieces in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
@@ -152,18 +152,18 @@ public static class Details {
             }))).Bind(static rows => Instances.Placed(rows))
             let drawn = pieces.Filter(piece => piece.Shows(viewport))
                 .Choose(static piece => Optional(piece.Object.Geometry as Hatch).Map(hatch => (piece.Owner.Id, hatch.PatternIndex, SectionPen: Option<PlotWeight>.None)))
-            from planes in IO.lift(() => Cutting(doc, found.Object).Map(static plane => plane.Id).Strict())
+            from planes in IO.lift(() => Cutting(doc, found.Object))
             from cut in planes.IsEmpty
                 ? IO.pure(Seq<(PlacedObject Piece, ClippingPlaneObject Plane, Seq<Brep> Fills, ResolvedStyle Style)>())
-                : ClippingPlanes.FillsStyled(doc, new ObjectTarget.Ids(planes), viewport)
+                : ClippingPlanes.FillsStyled(doc, new ObjectTarget.Ids(planes.Map(static plane => plane.Id).Strict()), viewport)
             let worn = cut.Filter(static row => row.Style.Visible).Strict()
             let filled = worn.Map(static row =>
                 (row.Piece.Owner.Id, PatternIndex: row.Style.Section.HatchIndex, SectionPen: Some(PlotWeight.FromHost(row.Style.Section.HatchPatternPlotWeightMillimeters))))
             select ((drawn + filled).Distinct().Choose(row => Optional(doc.HatchPatterns.FindIndex(row.PatternIndex))
                 .Map(pattern => new DetailHatch(row.Id, pattern, row.SectionPen, FollowsPaper(doc, pattern)))).Strict(),
-                worn.Map(static row => row.Style.Section.Name).Distinct().Strict())).Bracket().OnMainThread;
+                worn.Map(static row => row.Style.Section.Name).Distinct().Strict(), planes)).Bracket().OnMainThread;
 
-    internal static Seq<ClippingPlaneObject> Cutting(RhinoDoc doc, DetailViewObject detail) {
+    private static Seq<ClippingPlaneObject> Cutting(RhinoDoc doc, DetailViewObject detail) {
         using DisplayModeDescription? mode = detail.Viewport.DisplayMode;
         return mode is { DisplayAttributes.UseSectionStyles: true }
             ? Conversions.Rows(doc.Objects.FindClippingPlanesForViewport(detail.Viewport, includeHidden: true))
@@ -180,8 +180,9 @@ public static class Details {
            from boundary in use(Calls.Of(() => geometry.Boundary))
            from scaled in Calls.Accepted(() => boundary.Transform(Transform.Scale(Point3d.Origin, LengthUnit.Scale(in LengthUnit.Millimeters, in page))))
            from viewport in projection
-           let styles = toHashMap(layers.Map(layer => (layer.Id, Except(Shown(layer, viewport.Id), new LayerViewportOverride(
-               layer.Color, layer.PlotColor, PlotWeight.FromHost(layer.PlotWeight), Visible: true, PersistentVisibility: true, layer.PerViewportIsVisibleInNewDetails))))).Filter(States)
+           let view = viewport.Id
+           let styles = toHashMap(layers.Filter(layer => layer.HasPerViewportSettings(view))
+               .Map(layer => (layer.Id, LayerViewportOverride.Of(layer, view, includeNewDetails: false)))).Filter(States)
            select new DetailReading(id, state with { Layers = Some(styles) }, boundary, viewport);
 
     private static Fin<DetailState> State(DetailView geometry, ObjectAttributes attributes, Option<bool> active)
@@ -192,10 +193,6 @@ public static class Details {
     private static Seq<Layer> Live(RhinoDoc doc) => Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Strict();
 
     // --- [LAYERS]
-
-    private static LayerViewportOverride Shown(Layer layer, Guid viewport)
-        => new(layer.PerViewportColor(viewport), layer.PerViewportPlotColor(viewport), PlotWeight.FromHost(layer.PerViewportPlotWeight(viewport)),
-            layer.PerViewportIsVisible(viewport), layer.PerViewportPersistentVisibility(viewport), layer.PerViewportIsVisibleInNewDetails);
 
     internal static LayerViewportOverride Except(LayerViewportOverride wanted, LayerViewportOverride held) {
         return new(Unheld(wanted.Color, held.Color), Unheld(wanted.PlotColor, held.PlotColor), Unheld(wanted.PlotWeight, held.PlotWeight),
@@ -229,7 +226,7 @@ public static class Details {
             let page = Optional(found.Object.ParentPageView).ToFin(Fault.Of(RhinoReason.Missing, detail))
             from parallel in IO.lift(Fault.Unless(change.Scale.IsNone || found.Geometry.IsParallelProjection, RhinoReason.Unsupported, detail))
             from layers in toSeq(wanted.Layers.IfNone([]).AsIterable()).MapM(row =>
-                Layers.Table.Find(doc, row.Key).Map(layer => (layer.Id, Style: Except(row.Value, Shown(layer, viewport)))))
+                Layers.Table.Find(doc, row.Key).Map(layer => (layer.Id, Style: Except(row.Value, LayerViewportOverride.Of(layer, viewport)))))
             from shaped in boundary.Traverse(outline => Shaped(doc, found.Geometry, outline)).As()
             from scaled in change.Scale.Traverse(scale => Calls.Accepted(() => {
                 LengthUnit page = doc.PageUnits;

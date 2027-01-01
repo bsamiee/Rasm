@@ -1,4 +1,6 @@
 using System.Globalization;
+using Rasm.Unicode;
+using SkiaSharp;
 using Xunit;
 
 namespace Rasm.Typography.Tests;
@@ -7,6 +9,39 @@ namespace Rasm.Typography.Tests;
 
 public sealed class TextLayoutTests {
     private static readonly TextStyle s_face = new() { Size = 13f };
+
+    [Theory]
+    [InlineData("e\u0301")]
+    [InlineData("🇫🇷")]
+    [InlineData("👩🏽‍🚀")]
+    public void AMaskedGraphemeTakesOneCellAndKeepsItsWholeSourceRange(string grapheme) {
+        using FontCatalog fonts = new();
+        TextStyle mask = s_face with { Replacement = '|' };
+        TextLayout reference = fonts.Layout(["abc"], mask, CultureInfo.InvariantCulture);
+        TextLayout layout = fonts.Layout([$"a{grapheme}b"], mask, CultureInfo.InvariantCulture);
+        int end = 1 + grapheme.Length;
+
+        Assert.Equal(reference.Size.Width, layout.Size.Width, 0.05f);
+        Assert.Equal(3, layout.Glyphs.Sum(static held => held.Run.Glyphs.Length));
+        Assert.All(Enumerable.Range(1, grapheme.Length), offset => Assert.Equal((1, end), layout.CharacterRange(offset)));
+        Seq<int> boundaries = TextBoundaries.Graphemes(layout.Text);
+        Assert.Equal(1..end, TextBoundaries.Covering(boundaries, 2..^1));
+        Assert.Equal(1..end, TextBoundaries.Covering(boundaries, 1..^2));
+        SKRect cell = Assert.Single(layout.Selection(1, end));
+        Assert.Equal(1, Assert.Single(layout.CharacterAt(new SKPoint(cell.MidX, cell.MidY)).ToSeq()));
+        Assert.Equal(reference.Caret(2).Primary.Left, layout.Caret(end).Primary.Left, 0.05f);
+    }
+
+    [Fact]
+    public void ParagraphDirectionChangesAfterBothCharactersOfABreak() {
+        using FontCatalog fonts = new();
+        const string Text = "A برج\r\nبرج A";
+        TextLayout layout = fonts.Layout([Text], s_face, CultureInfo.InvariantCulture);
+        int next = Text.IndexOf('\n', StringComparison.Ordinal) + 1;
+
+        Assert.All(Enumerable.Range(0, next), offset => Assert.Equal(TextDirection.LeftToRight, layout.DirectionAt(offset)));
+        Assert.All(Enumerable.Range(next, Text.Length - next), offset => Assert.Equal(TextDirection.RightToLeft, layout.DirectionAt(offset)));
+    }
 
     [Fact]
     public void AJustifiedLineWithoutSpacesFillsItsWidthAndTheLastLineKeepsItsOwn() {

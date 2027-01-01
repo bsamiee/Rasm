@@ -20,7 +20,7 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
 
     private async Task<(JsonNode Root, string Path)> WrittenAsync(MaterialMaps maps, Option<MaterialShape> shape = default) {
         string path = await fixtures.PathAsync("written.gltf");
-        _ = await new GltfMaterials { Shape = shape }.Write(maps, path).RunAsync(TestContext.Current.CancellationToken);
+        _ = await new GltfMaterials { Shape = shape }.Write(maps, path).RunTestAsync();
         return (JsonNode.Parse(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken))!, path);
     }
 
@@ -28,14 +28,14 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
         byte[] data = await File.ReadAllBytesAsync(Path.ChangeExtension(path, ".bin"), TestContext.Current.CancellationToken);
         JsonNode primitive = root["meshes"]![0]!["primitives"]![0]!;
         uint[] corners = Viewed<uint>(primitive["indices"]!);
-        return primitive["attributes"]!.AsObject().SelectMany(attribute => corners.Select(corner => (attribute.Key, Lanes: Lanes(attribute.Value!, (int)corner))))
+        return (from attribute in primitive["attributes"]!.AsObject()
+                let accessor = attribute.Value!
+                let values = Viewed<float>(accessor)
+                let width = values.Length / (int)root["accessors"]![(int)accessor]!["count"]!
+                from corner in corners
+                let start = (int)corner * width
+                select (attribute.Key, Lanes: values[start..(start + width)]))
             .ToLookup(static row => row.Key, static row => row.Lanes, StringComparer.Ordinal);
-
-        float[] Lanes(JsonNode accessor, int vertex) {
-            float[] values = Viewed<float>(accessor);
-            int width = values.Length / (int)root["accessors"]![(int)accessor]!["count"]!;
-            return values[(vertex * width)..((vertex + 1) * width)];
-        }
 
         T[] Viewed<T>(JsonNode accessor) where T : unmanaged {
             JsonNode view = root["bufferViews"]![(int)root["accessors"]![(int)accessor]!["bufferView"]!]!;
@@ -44,13 +44,13 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
     }
 
     private static async Task<material_texel> ReturnedAsync(string path, int x = 0)
-        => Assert.Single(await new GltfMaterials().Read(path).RunAsync(TestContext.Current.CancellationToken)).Maps.Sample(new(x, 0))
+        => (await new GltfMaterials().ReadSingleAsync(path)).Maps.Sample(new(x, 0))
             .IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample)));
 
     private async Task<material_texel> ReadAsync(string material, string extension = "KHR_materials_unlit") {
         string path = await fixtures.PathAsync("foreign.gltf");
         await File.WriteAllTextAsync(path, $$"""{ "asset": { "version": "2.0" }, "extensionsUsed": ["{{extension}}"], "materials": [{{material}}] }""", TestContext.Current.CancellationToken);
-        return Assert.Single(await new GltfMaterials().Read(path).RunAsync(TestContext.Current.CancellationToken)).Maps.Values.Texel;
+        return (await new GltfMaterials().ReadSingleAsync(path)).Maps.Values.Texel;
     }
 
     // --- [WRITING]
@@ -71,12 +71,8 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AMeshStandsAtItsPlaceInMetersWithTheTangentsItsDirectionNeeds() {
-        MeshBody body = new(new Vector3[] { Vector3.Zero, new(1000f, 0f, 0f), new(0f, 1000f, 0f) }, new uint[] { 0, 1, 2 }) {
-            Frame = new(0.001f, 0f, 0f, 0f, 0f, 0f, -0.001f, 0f, 0f, 0.001f, 0f, 0f, 0f, 0f, 0f, 1f), Origin = (4d, 5d, 6d),
-            Normals = new(new[] { Vector3.UnitZ }, new uint[] { 0, 0, 0 }), Coordinates = new(new[] { Vector2.Zero, Vector2.UnitX, Vector2.UnitY }),
-        };
         MaterialMaps brushed = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Anisotropy, [0.5f, 0f])).ThrowIfFail();
-        (JsonNode root, string path) = await WrittenAsync(brushed, Some(MaterialShape.Mesh(body)));
+        (JsonNode root, string path) = await WrittenAsync(brushed, Some(MaterialFiles.Triangle((4d, 5d, 6d))));
 
         ILookup<string, float[]> corners = await CornersAsync(root, path);
         Assert.Equal(Seq(4f, 5f, 6f), Listed(root["nodes"]![0]!["translation"]));

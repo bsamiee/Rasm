@@ -12,35 +12,33 @@ namespace Rasm.Grasshopper.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum CanvasAppearanceMode {
-    FollowRhino = 0,
-    Light = 1,
-    Dark = 2,
-}
+public enum CanvasAppearanceMode { FollowRhino, Light, Dark }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GrasshopperSettings {
+    private static readonly ConditionalWeakTable<Settings.Setting, object> s_preferences = [];
 
     // --- [CHOICES]
 
-    public static Preference<CanvasAppearanceMode> CanvasAppearance { get; } = Choice<CanvasAppearanceMode>(Settings.CanvasAppearance);
-    public static Preference<Language> PrimaryLanguage { get; } = Choice<Language>(Settings.PrimaryUiLang);
+    public static Preference<CanvasAppearanceMode> CanvasAppearance { get; } = Choice(
+        Settings.CanvasAppearance, static () => (CanvasAppearanceMode)Settings.CanvasAppearance.Value, static mode => (int)mode);
+    public static Preference<Language> PrimaryLanguage { get; } = Choice(
+        Settings.PrimaryUiLang, static () => Settings.PrimaryUiLanguage, static language => (int)language);
 
-    extension<T>(Settings.Setting<T> setting) where T : notnull {
-        public Preference<T> Preference => setting.Stated(identity, static value => value);
-
-        private Preference<TOut> Stated<TOut>(Func<T, TOut> to, Func<TOut, Fin<T>> from) where TOut : notnull
-            => Preference.Of(
-                IO.lift(() => to(setting.Value)),
-                value => IO.lift(() => from(value).Map(held => ignore(setting.Value = held))),
-                Some(HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal()));
+    extension(Settings.Setting setting) {
+        internal HostEvent<Unit> Changes => HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler, setting.Name).Signal();
     }
 
-    private static Preference<T> Choice<T>(Settings.Setting<int> setting) where T : struct, Enum
-        => setting.Stated(
-            static stored => Unsafe.BitCast<int, T>(stored) is var held && Enum.IsDefined(held) ? held : Enum.GetValues<T>()[0],
-            static value => Conversions.Known(value).Map(static known => Unsafe.BitCast<T, int>(known)));
+    extension<T>(Settings.Setting<T> setting) where T : notnull {
+        public Preference<T> Preference => (Preference<T>)s_preferences.GetValue(setting, _ => Preference.Of(
+            IO.lift(() => setting.Value).OnMainThread, value => IO.lift(() => ignore(setting.Value = value)).OnMainThread,
+            Some(setting.Changes), Some<Func<T, T, bool>>((left, right) => setting.ValuesEqual(left, right))));
+    }
+
+    private static Preference<T> Choice<T>(Settings.Setting<int> setting, Func<T> read, Func<T, int> write) where T : struct, Enum
+        => Preference.Of(IO.lift(read).OnMainThread, value => IO.lift(() => Conversions.Known(value).Map(known => ignore(setting.Value = write(known)))).OnMainThread,
+            Some(setting.Changes));
 
     // --- [LANGUAGE]
 
@@ -53,8 +51,7 @@ public static class GrasshopperSettings {
             string.Equals(Translation.LanguageCode(language), culture.TwoLetterISOLanguageName, StringComparison.OrdinalIgnoreCase));
 
     public static IO<Unit> FollowRhinoLanguage
-        => IO.lift(static () => LanguageOf(LocalText.Culture).IfNone(Language.English))
-            .Bind(static wanted => PrimaryLanguage.Read.Bind(held => unless(held == wanted, PrimaryLanguage.Write(wanted)).As())).OnMainThread;
+        => IO.lift(static () => LanguageOf(LocalText.Culture).IfNone(Language.English)).Bind(PrimaryLanguage.Write).OnMainThread;
 
     // --- [EVENTS]
 
@@ -80,15 +77,15 @@ public static class RibbonRules {
         public IO<NamedRules> LoadRules(string name) => IO.lift(() => Read(Folder(tabs), tabs.DefaultRules ?? Rules.Empty, name)).OnMainThread;
 
         public IO<Unit> SaveRules(NamedRules rules)
-            => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(rules.Name) && !rules.Predefined, RhinoReason.Invalid, rules.Name)
-                .Bind(_ => Fault.Unless(rules.WithName(FileName(rules.Name)).Store(Folder(tabs)), RhinoReason.Unwritable, rules.Name))).OnMainThread;
+            => IO.lift(() => Fault.Unless(!rules.Predefined, RhinoReason.Invalid, rules.Name)
+                .Bind(_ => Fault.Unless(!Settings.SandBox && rules.WithName(FileName(rules.Name)).Store(Folder(tabs)), RhinoReason.Unwritable, rules.Name))).OnMainThread;
 
         public IO<bool> DeleteRules(string name)
             => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(name) && !new NamedRules(name, Rules.Empty).Predefined, RhinoReason.Invalid, name)
-                .Map(_ => Path.Join(Folder(tabs).Folder, FileName(name)))
-                .Bind(path => Settings.SandBox || !File.Exists(path)
+                .Map(_ => (Root: Folder(tabs), File: FileName(name)))
+                .Bind(entry => Settings.SandBox || !File.Exists(Path.Join(entry.Root.Folder, entry.File))
                     ? false
-                    : Try.lift(() => File.Delete(path)).Run().Map(static _ => true).MapFail(error => Fault.Of(RhinoReason.Unwritable, name, inner: error)))).OnMainThread;
+                    : Try.lift(() => entry.Root.SetText(entry.File, text: null)).Run().Map(static _ => true).MapFail(error => Fault.Of(RhinoReason.Unwritable, name, inner: error)))).OnMainThread;
 
         public IO<Unit> Arrange(Rules rules)
             => IO.lift(() =>
@@ -100,8 +97,19 @@ public static class RibbonRules {
 
         // --- [LAYOUT]
 
+        internal void ApplyLayout(string name) {
+            SettingsFolder folder = Folder(tabs);
+            Rules defaults = tabs.DefaultRules ?? Rules.Empty;
+            NamedRules chosen = Read(folder, defaults, name).ThrowIfFail();
+            Rules expanded = Expanded(folder, defaults, chosen.Rules, [chosen.Name]).ThrowIfFail();
+            tabs.CurrentRuleSetName = chosen.Name;
+            tabs.LoadedRules = expanded;
+            tabs.ApplyLoadedRules();
+            tabs.PerformTabLayout();
+        }
+
         public IO<Unit> WithRows(int rows)
-            => IO.lift(() => Fault.Unless(rows > 0, RhinoReason.OutOfRange, rows)).Bind(_ => Scopes.Changed(() => tabs.RowCount, count => tabs.RowCount = count, rows));
+            => IO.lift(() => Fault.Unless(rows > 0, RhinoReason.OutOfRange, rows)).Bind(_ => Scopes.Changed(tabs, static control => control.RowCount, _ => rows));
 
         public IO<Unit> WithMarker(Guid item)
             => Scopes.Acquired(IO.lift(() => tabs.DrawMarker(item)).OnMainThread, _ => IO.lift(tabs.ClearMarker).OnMainThread);
@@ -126,8 +134,9 @@ public static class RibbonRules {
             _ when string.IsNullOrWhiteSpace(name) => Fault.Of(RhinoReason.Invalid, name),
             _ when StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.DefaultRules) => new NamedRules(name, defaults),
             _ when StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.NothingRules) => new NamedRules(name, Rules.Empty),
-            _ => Try.lift(() => Optional(folder.GetText(FileName(name))).ToFin(Fault.Of(RhinoReason.Missing, name)).Map(_ => NamedRules.Load(folder, FileName(name)))).Run()
-                .MapFail(error => error.IsExceptional ? Fault.Of(RhinoReason.Unreadable, name, inner: error) : error),
+            _ => FileName(name) is var file && File.Exists(Path.Join(folder.Folder, file))
+                ? Try.lift(() => NamedRules.Load(folder, file)).Run().MapFail(error => Fault.Of(RhinoReason.Unreadable, name, inner: error))
+                : Fault.Of(RhinoReason.Missing, name),
         };
 
     private static string FileName(string name) => name.EndsWith(NamedRules.Extension, StringComparison.OrdinalIgnoreCase) ? name : name + NamedRules.Extension;

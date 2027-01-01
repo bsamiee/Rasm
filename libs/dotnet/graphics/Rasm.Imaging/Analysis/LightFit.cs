@@ -1,6 +1,7 @@
 using System.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using MathNet.Numerics.LinearAlgebra.Double;
+using MathNet.Numerics.LinearAlgebra.Factorization;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -48,7 +49,7 @@ public sealed partial record LightRigDistribution {
 internal sealed class LightFit {
     private readonly record struct Glow(int Scale, int Row, int Column);
     private sealed record Scale(double Sharpness, Matrix<double> Down, Matrix<double> Across, Matrix<double> Power);
-    private sealed record Fitted(Arr<Glow> Glows, Seq<double[]> Shares, Seq<Matrix<double>> Left, double Error);
+    private sealed record Fitted(Arr<Glow> Glows, Seq<double[]> Shares, Seq<Matrix<double>> Residuals, double Error);
 
     private readonly record struct Glare(Vector2 At, Vector3 Light) {
         internal float Level => Vector3.Dot(Gamut.StandardRgb.Luminance, Light);
@@ -111,8 +112,8 @@ internal sealed class LightFit {
             .Filter(group => group.Level > minimumShare * _lit).Take(lamps).Map(group => Sun(group.Cells, group.Level)).Strict();
         Fitted even = Solved([]);
         Fitted found = Lit(even, lamps - suns.Count, minimumShare * even.Error);
-        return (Fit(0), (suns + toSeq(found.Glows.AsEnumerable().Index()).Map(row =>
-            (Center: Place(row.Item.Row, row.Item.Column), Sharpness: (float)_scales[row.Item.Scale].Sharpness, Light: Fit(row.Index + 1)))).Strict());
+        return (Fit(0), (suns + toSeq(found.Glows).Map((glow, index) =>
+            (Center: Place(glow.Row, glow.Column), Sharpness: (float)_scales[glow.Scale].Sharpness, Light: Fit(index + 1)))).Strict());
 
         Vector3 Fit(int at) => new((float)found.Shares[0][at], (float)found.Shares[1][at], (float)found.Shares[2][at]);
     }
@@ -143,13 +144,13 @@ internal sealed class LightFit {
     }
 
     private Glow Brightest(Fitted held)
-        => toSeq(_scales.AsEnumerable().Index()).Map(row => {
-            Matrix<double> gain = held.Left
-                .Map(plane => Seen(row.Item.Down, plane.PointwiseMultiply(_weight), row.Item.Across).PointwiseMaximum(0d).PointwisePower(2d))
+        => _scales.Map((scale, index) => {
+            Matrix<double> gain = held.Residuals
+                .Map(plane => Seen(scale.Down, plane, scale.Across).PointwiseMaximum(0d).PointwisePower(2d))
                 .AsEnumerable().Aggregate(static (sum, lane) => sum + lane)
-                .PointwiseDivide(row.Item.Power);
+                .PointwiseDivide(scale.Power);
             (int down, int across, double most) = gain.EnumerateIndexed().MaxBy(static cell => cell.Item3);
-            return (Glow: new Glow(row.Index, down, across), Gain: most);
+            return (Glow: new Glow(index, down, across), Gain: most);
         }).MaxBy(static found => found.Gain).Glow;
 
     // --- [LIGHT]
@@ -160,22 +161,26 @@ internal sealed class LightFit {
         Seq<Matrix<double>> weighted = shapes.Map(shape => shape.PointwiseMultiply(_weight)).Strict();
         Matrix<double> shared = Matrix<double>.Build.Dense(shapes.Count, shapes.Count, (row, column) => Dot(weighted[row], shapes[column]));
         Matrix<double> steadied = shared + Matrix<double>.Build.DiagonalIdentity(shapes.Count) * (1e-9d * shared[0, 0]);
+        Cholesky<double> factor = steadied.Cholesky();
         Arr<int> active = [.. Enumerable.Range(0, shapes.Count)];
-        Seq<double[]> shares = _light.Map(plane => Shared(steadied, [.. weighted.Map(shape => Dot(shape, plane))], active)).Strict();
-        Seq<Matrix<double>> left = _light.Zip(shares).Map(row => toSeq(shapes.AsEnumerable().Index()).Fold(row.First, (plane, shape) => plane - shape.Item * row.Second[shape.Index])).Strict();
-        return new(glows, shares, left, left.Sum(plane => Dot(plane.PointwiseMultiply(_weight), plane)));
-    }
+        Seq<double[]> shares = _light.Map(plane => Shared([.. weighted.Map(shape => Dot(shape, plane))], active)).Strict();
+        Seq<(Matrix<double> Weighted, double Error)> residuals = _light.Zip(shares, (light, amounts) => {
+            Matrix<double> left = shapes.Zip(toSeq(amounts)).Fold(light, static (plane, shape) => plane - shape.First * shape.Second);
+            Matrix<double> residual = left.PointwiseMultiply(_weight);
+            return (residual, Dot(residual, left));
+        }).Strict();
+        return new(glows, shares, residuals.Map(static row => row.Weighted).Strict(), residuals.Sum(static row => row.Error));
 
-    private static double[] Shared(Matrix<double> shared, double[] seen, Arr<int> kept) {
-        Matrix<double> active = kept.Count == seen.Length ? shared : Matrix<double>.Build.Dense(kept.Count, kept.Count, (row, column) => shared[kept[row], kept[column]]);
-        DenseVector observations = kept.Count == seen.Length ? new DenseVector(seen) : DenseVector.Create(kept.Count, row => seen[kept[row]]);
-        MathNet.Numerics.LinearAlgebra.Vector<double> solved = active.Cholesky().Solve(observations);
-        int least = solved.MinimumIndex();
-        return solved[least] switch {
-            < 0d when kept.Count > 1 => Shared(shared, seen, kept.RemoveAt(least)),
-            < 0d => new double[seen.Length],
-            _ when kept.Count == seen.Length => [.. solved],
-            _ => DenseVector.OfIndexedEnumerable(seen.Length, kept.AsEnumerable().Zip(solved)).Values,
-        };
+        double[] Shared(double[] seen, Arr<int> kept) {
+            MathNet.Numerics.LinearAlgebra.Vector<double> solved = kept.Count == seen.Length ? factor.Solve(new DenseVector(seen))
+                : Matrix<double>.Build.Dense(kept.Count, kept.Count, (row, column) => steadied[kept[row], kept[column]]).Cholesky().Solve(DenseVector.Create(kept.Count, row => seen[kept[row]]));
+            int least = solved.MinimumIndex();
+            return solved[least] switch {
+                < 0d when kept.Count > 1 => Shared(seen, kept.RemoveAt(least)),
+                < 0d => new double[seen.Length],
+                _ when kept.Count == seen.Length => [.. solved],
+                _ => DenseVector.OfIndexedEnumerable(seen.Length, kept.AsEnumerable().Zip(solved)).Values,
+            };
+        }
     }
 }

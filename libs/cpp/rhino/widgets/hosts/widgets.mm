@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <cwctype>
 #include <expected>
-#include <flat_map>
+#include <flat_set>
 #include <format>
 #include <functional>
 #include <map>
@@ -23,7 +23,6 @@
 #include <boost/scope/scope_exit.hpp>
 
 #include "data/outcomes/borrowed.hxx"
-#include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "rhino/arguments.hxx"
@@ -100,7 +99,7 @@ struct Object_binding {
     std::weak_ptr<Widgets> widgets;
     std::weak_ptr<Grips> registry;
     ON_UuidList associated;
-    std::flat_map<unsigned int, std::reference_wrapper<CRhinoObject>> members{};
+    std::flat_set<unsigned int> members{};
     Transforms transforms{};
     std::optional<Replaced_object> departure{};
     ON_UUID grips;
@@ -111,6 +110,7 @@ struct Object_binding {
     Membership membership{Membership::attached};
     bool follows;
     bool deletable;
+    bool inserting{true};
     bool editing{};
 
     auto hosted() const -> bool { return membership != Membership::released; }
@@ -118,6 +118,16 @@ struct Object_binding {
     auto live() const -> bool { return membership == Membership::attached || membership == Membership::detached; }
 
     auto owns(const CRhinoObject& candidate) const -> bool { return candidate.DocumentRuntimeSerialNumber() == document && (ON_UuidIsNil(object) || object == candidate.ModelObjectId()); }
+
+    auto member(std::optional<unsigned int> serial = {}) const -> std::optional<const CRhinoObject&> {
+        const auto* const found = serial ? CRhinoObject::FromRuntimeSerialNumber(document, *serial) : CRhinoObject::FromId(document, object);
+        return borrowed(found != nullptr && members.contains(found->RuntimeSerialNumber()) ? found : nullptr);
+    }
+
+    auto hosted_list() const -> std::optional<List_access> {
+        auto shown = hosted() ? access_of(display, list) : std::nullopt;
+        return shown && (inserting || shown->state->hosts.find(host)) ? std::move(shown) : std::nullopt;
+    }
 
     template <std::invocable Work>
     auto edit(Work perform) -> std::invoke_result_t<Work> {
@@ -129,18 +139,10 @@ struct Object_binding {
 
 namespace {
 
-auto hosted_list(const Object_binding& binding) -> std::optional<List_access> { return binding.hosted() ? access_of(binding.display, binding.list) : std::nullopt; }
-
-auto active_object(const Object_binding& binding) -> std::optional<CRhinoObject&> {
-    return borrowed(CRhinoObject::FromId(binding.document, binding.object)).and_then([&binding](const CRhinoObject& object) {
-        return data::outcomes::find(binding.members, object.RuntimeSerialNumber()).transform([](const auto& member) static -> CRhinoObject& { return member.get(); });
-    });
-}
-
 // --- [EVENTS]
 
 auto raise(Object_binding& binding, rhino_display_event_kind kind, const ON_Xform& xform) -> void {
-    std::ranges::for_each(hosted_list(binding), [&](const List_access& shown) {
+    std::ranges::for_each(binding.hosted_list(), [&](const List_access& shown) {
         const auto send = [&] { notify(*shown.list, {.xform = xform, .object = {.document = binding.document, .id = std::bit_cast<rhino_uuid>(binding.object)}, .kind = kind}); };
         kind == rhino_display_event_kind_transformed ? binding.edit(send) : send();
     });
@@ -180,7 +182,7 @@ auto reconcile(const std::weak_ptr<Object_binding>& held) -> void {
     const auto hosted = borrowed(live.get()).and_then([](Object_binding& bound) { return borrowed(bound.live() ? &bound : nullptr); });
     std::ranges::for_each(hosted, [](Object_binding& bound) {
         const bool edited = bound.departure.transform([](Replaced_object& left) { return std::exchange(left.edited, false); }).value_or(false);
-        const Membership next = active_object(bound) ? Membership::attached : bound.members.empty() || edited ? Membership::removed : Membership::detached;
+        const Membership next = bound.member() ? Membership::attached : bound.members.empty() || edited ? Membership::removed : Membership::detached;
         const Membership previous = std::exchange(bound.membership, next);
         const auto left = next == previous ? std::nullopt : departures.encode(next);
         std::ranges::for_each(left, [&bound](rhino_display_event_kind kind) {
@@ -192,24 +194,18 @@ auto reconcile(const std::weak_ptr<Object_binding>& held) -> void {
 
 auto restore_added(const std::weak_ptr<Object_binding>& binding, unsigned int serial, bool enable_grips) -> void {
     const auto live = binding.lock();
-    const auto active = live && live->hosted() ? active_object(*live) : std::nullopt;
-    const auto added = active.and_then([serial](CRhinoObject& object) { return borrowed(object.RuntimeSerialNumber() == serial ? &object : nullptr); });
-    std::ranges::for_each(added, [&](CRhinoObject& object) {
+    const auto current = [&] {
+        const auto active = live && live->hosted_list() ? live->member() : std::nullopt;
+        return active.and_then([serial](const CRhinoObject& object) { return borrowed(object.RuntimeSerialNumber() == serial ? &object : nullptr); });
+    };
+    std::ranges::for_each(current(), [&](const CRhinoObject& object) {
         auto left = std::exchange(live->departure, std::nullopt);
-        const bool gripped = !left || left->grips;
-        const auto restore = [&object](CRhinoCopyGripsHelper& saved) {
-            saved.RestoreGripStatus(&object);
-            return object.GripsOn();
-        };
-        const auto enable = [&object] {
-            object.EnableGrips(true);
-            return object.IsSelected();
-        };
-        const int initial = object.GripsOn();
-        const int grips = initial == 0 && left && left->grips ? restore(*left->grips) : initial;
-        const int selected = enable_grips && gripped && grips == 0 ? enable() : object.IsSelected();
-        const auto persistence = left.and_then([selected](const Replaced_object& departed) { return departed.selected != 0 && selected == 0 ? std::optional{departed.selected == 2} : std::nullopt; });
-        std::ranges::for_each(persistence, [&object](bool persistent) { object.Select(true, true, persistent); });
+        const auto grips = left.and_then([&](Replaced_object& prior) { return prior.grips && object.GripsOn() == 0 ? borrowed(&*prior.grips) : std::nullopt; });
+        std::ranges::for_each(grips, [&](CRhinoCopyGripsHelper& saved) { saved.RestoreGripStatus(const_cast<CRhinoObject*>(&object)); });
+        const auto enable = current().and_then([&](const CRhinoObject& active) { return borrowed(enable_grips && (!left || left->grips) && active.GripsOn() == 0 ? &active : nullptr); });
+        std::ranges::for_each(enable, [](const CRhinoObject& active) { const_cast<CRhinoObject&>(active).EnableGrips(true); });
+        const auto select = current().and_then([&](const CRhinoObject& active) { return borrowed(left && left->selected != 0 && active.IsSelected() == 0 ? &active : nullptr); });
+        std::ranges::for_each(select, [&](const CRhinoObject& active) { active.Select(true, true, left->selected == 2); });
     });
 }
 
@@ -217,23 +213,23 @@ auto restore_added(const std::weak_ptr<Object_binding>& binding, unsigned int se
 
 class Object_host final : public Host {
 public:
-    explicit Object_host(std::shared_ptr<Object_binding> binding) noexcept
+    explicit Object_host(std::shared_ptr<Object_binding> binding)
         : Host{std::vector{binding->list}}, binding_{std::move(binding)} {}
 
     ~Object_host() override {
         values::contain([this] {
             binding_->membership = Membership::released;
             const auto retire = [binding = binding_](Clock::time_point) {
-                const auto purge = [&](CRhinoDoc& doc) {
-                    const auto members = binding->members | std::views::keys | std::ranges::to<std::vector>();
-                    return std::ranges::fold_left(members, true, [&](bool retired, unsigned int serial) {
-                        const auto found = binding->members.find(serial);
-                        auto* object = found == binding->members.end() ? nullptr : &found->second.get();
-                        const bool removed = object == nullptr || doc.PurgeObject(object);
-                        return removed && retired;
+                const auto purge = [&](bool retired, unsigned int serial) {
+                    const auto removed = values::open_document(binding->document).transform([&](CRhinoDoc& doc) {
+                        const auto held = binding->member(serial);
+                        const auto* object = held ? &*held : nullptr;
+                        return object == nullptr || doc.PurgeObject(const_cast<CRhinoObject*&>(object));
                     });
+                    return removed.value_or(true) && retired;
                 };
-                return values::open_document(binding->document).transform(purge).value_or(true);
+                const auto members = binding->members;
+                return std::ranges::fold_left(members, true, purge);
             };
             when_idle(binding_->grips, retire);
         });
@@ -242,9 +238,8 @@ public:
     auto attached(const CRhinoViewport& viewport) const -> bool override { return binding_->hosted() && covers(binding_->document, viewport); }
 
     auto shows(const CRhinoViewport& viewport) const -> bool override {
-        return attached(viewport) && values::contain(false, [this, &viewport] {
-            return active_object(*binding_).transform([&viewport](const CRhinoObject& object) { return covers(object, viewport); }).value_or(false);
-        });
+        return attached(viewport)
+               && values::contain(false, [this, &viewport] { return binding_->member().transform([&viewport](const CRhinoObject& object) { return covers(object, viewport); }).value_or(false); });
     }
 
 private:
@@ -341,8 +336,9 @@ public:
     auto OnDoubleClick(const CRhinoDoubleClickContext& context) const -> ON_wString override {
         const auto now = Clock::now();
         return values::contain(ON_wString{}, [&] {
+            const auto bound = binding_;
             const std::optional<List_access> shown = access();
-            const std::shared_ptr<Widgets> widgets = binding_->widgets.lock();
+            const std::shared_ptr<Widgets> widgets = bound->widgets.lock();
             const CRhinoPickContext* const pick = context.PickContext();
             const std::optional<Hit> hit =
                 shown && pick != nullptr ? widgets::pick(*shown->list, *pick, {.inputs = hold_inputs | (1U << std::to_underlying(rhino_input_kind_choose))}, now) : std::nullopt;
@@ -350,7 +346,7 @@ public:
             return target
                 .transform([&](const Held_part& held) {
                     const auto port = pick->m_view ? pick->m_view->ActiveViewport().RuntimeSerialNumber() : 0U;
-                    return widgets->edit(binding_, held, port);
+                    return widgets->edit(bound, held, port);
                 })
                 .value_or(ON_wString{});
         });
@@ -374,6 +370,8 @@ public:
                 return std::unique_ptr<CRhinoObject>{same ? CRhinoObject::Cast(copied.release()) : nullptr};
             };
             const auto registry = binding_->registry.lock();
+            const auto document = this->DocumentRuntimeSerialNumber();
+            const auto serial = this->RuntimeSerialNumber();
             const auto custom = [&] {
                 return enable(*this,
                     binding_->grips,
@@ -381,9 +379,12 @@ public:
                     now);
             };
             const bool retained = enabled && CRhinoObjectGrips::IsCustom(this->m_grips, binding_->grips);
-            const auto authored = retained ? all<values::Rhino_error>() : require(enabled && registry && registry->registered() && access(), values::Rhino_error::declined).and_then(custom);
+            const bool attempt = enabled && !retained && registry && registry->registered() && this->Document() && access();
+            const auto authored = retained ? all<values::Rhino_error>() : require(attempt, values::Rhino_error::declined).and_then(custom);
             return authored.or_else([&](values::Rhino_error) {
-                Base::EnableGrips(enabled);
+                const auto* const found = attempt ? CRhinoObject::FromRuntimeSerialNumber(document, serial) : this;
+                const auto fallback = borrowed(found == this && (!attempt || (!found->IsDeleted() && !found->m_grips)) ? this : nullptr);
+                std::ranges::for_each(fallback, [enabled](Defined_object& owner) { owner.Base::EnableGrips(enabled); });
                 return all<values::Rhino_error>();
             });
         });
@@ -395,7 +396,7 @@ protected:
             const auto claimed = binding_->hosted() && binding_->owns(*this) ? std::optional{this->RuntimeSerialNumber()} : std::nullopt;
             std::ranges::for_each(claimed, [&](unsigned int serial) {
                 binding_->object = this->ModelObjectId();
-                binding_->members.insert_or_assign(serial, std::ref<CRhinoObject>(*this));
+                binding_->members.insert(serial);
                 values::post(std::bind_front(reconcile, std::weak_ptr{binding_}));
                 values::post(std::bind_front(restore_added, std::weak_ptr{binding_}, serial, std::derived_from<Base, CRhinoWidget>));
             });
@@ -423,7 +424,7 @@ protected:
 
     auto access() const -> std::optional<List_access> {
         const bool owned = this->DocumentRuntimeSerialNumber() == CRhinoDoc::NullRuntimeSerialNumber || binding_->owns(*this);
-        return owned && binding_->live() ? access_of(binding_->display, binding_->list) : std::nullopt;
+        return owned && binding_->live() ? binding_->hosted_list() : std::nullopt;
     }
 
     auto binding() const noexcept -> const std::shared_ptr<Object_binding>& { return binding_; }
@@ -470,7 +471,7 @@ public:
         -> std::expected<ON_UUID, values::Rhino_error> {
         const auto native = attributes.transform([](const ON_3dmObjectAttributes& attrs) { return CRhinoObjectAttributes{attrs}; });
         const ON_UUID id = RhCreateWidget(document, std::make_unique<Defined_widget>(binding, widgets.widget(), widgets.geometry()).release(), native ? &*native : nullptr);
-        return present(CRhinoObject::FromId(document.RuntimeSerialNumber(), id), values::Rhino_error::declined).transform([&id](const CRhinoObject& widget) {
+        return present(ON_UuidIsNil(id) ? nullptr : CRhinoObject::FromId(binding->document, id), values::Rhino_error::declined).transform([&id](const CRhinoObject& widget) {
             widget.Select(false);
             return id;
         });
@@ -478,7 +479,11 @@ public:
 
     auto IsAssociatedWithObject(const CRhinoObject& object) const -> bool override { return binding()->associated.FindUuid(object.ModelObjectId()); }
 
-    auto list_in(const Widgets& widgets) const -> std::optional<rhino_handle> { return binding()->widgets.lock().get() == &widgets ? std::optional{binding()->list} : std::nullopt; }
+    auto list_in(const State& state) const -> std::optional<rhino_handle> {
+        const Object_binding& bound = *binding();
+        const bool registered = bound.widgets.lock() == state.widgets && state.scene->open() && state.scene->hosts.find(bound.host) && state.scene->lists.find(bound.list);
+        return registered ? std::optional{bound.list} : std::nullopt;
+    }
 
     auto MovesWithAssociatedObjects() const -> bool override { return binding()->follows; }
 
@@ -600,11 +605,11 @@ private:
         const std::shared_ptr<Object_binding> binding = pending.empty() ? nullptr : pending.mapped().binding.lock();
         const auto serial = binding ? pending.mapped().viewport : 0U;
         const auto current = [&] {
-            const auto owner = binding && binding->live() ? active_object(*binding) : std::nullopt;
-            return owner && owner->RuntimeSerialNumber() == pending.mapped().owner && values::open_document(doc_serial) && (serial == 0U || viewport::viewport_of(serial, doc_serial));
+            const auto owner = binding && binding->live() ? binding->member() : std::nullopt;
+            const bool active = owner && owner->RuntimeSerialNumber() == pending.mapped().owner && values::open_document(doc_serial) && (serial == 0U || viewport::viewport_of(serial, doc_serial));
+            return active ? binding->hosted_list() : std::nullopt;
         };
-        const auto access = current() ? hosted_list(*binding) : std::nullopt;
-        const auto port = viewport::viewport_of(serial);
+        const auto access = current();
         const auto target = access && !access->list->pending ? pending.mapped().target.index_in(*access->list) : std::nullopt;
         return target.and_then([&](std::uint32_t index) { return Held_part::at(access->list, index); })
             .transform([&](const Held_part& shown) {
@@ -613,7 +618,7 @@ private:
                 const auto& rows = *shown.rows;
                 const auto start = [&] {
                     const Pointer pointer{.point = viewless(list, now).placements[shown.index].frame.origin, .at = now};
-                    return press(shown.list, shown.index, pointer, doc_serial, port);
+                    return press(shown.list, shown.index, pointer, doc_serial, viewport::viewport_of(serial, doc_serial));
                 };
                 const auto choose = [&] { return press(shown.list, std::span{&part.input.component, 1U}, doc_serial, now, shown.index); };
                 const auto pressed = [&] {
@@ -634,15 +639,15 @@ private:
                     .transform([&](Hold held) {
                         const rhino_range named = part.tooltip.count != 0U ? part.tooltip : rows.singular;
                         const ON_wString prompt = named.count != 0U ? text_of(rows, named) : ON_wString{};
-                        held->viewport = port.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid);
-                        return run_prompt(*binding, document, prompt, std::move(held), format_space(serial), current, clock);
+                        held->viewport = viewport::viewport_of(serial, doc_serial).transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid);
+                        return current() ? run_prompt(*binding, document, prompt, std::move(held), format_space(serial), current, clock) : CRhinoCommand::cancel;
                     })
                     .value_or(CRhinoCommand::failure);
             })
             .value_or(CRhinoCommand::nothing);
     }
 
-    static auto run_prompt(Object_binding& binding, const CRhinoDoc& document, const ON_wString& prompt, Hold held, ON::active_space space, std::predicate auto current, std::invocable auto clock)
+    static auto run_prompt(Object_binding& binding, const CRhinoDoc& document, const ON_wString& prompt, Hold held, ON::active_space space, std::invocable auto current, std::invocable auto clock)
         -> CRhinoCommand::result {
         const auto authority = held->authority;
         authority->announce();
@@ -726,7 +731,8 @@ auto Widgets::edit(const std::shared_ptr<Object_binding>& binding, const Held_pa
     };
     slot.macro = slot.macro.or_else(
         [&] { return borrowed(RhinoApp().FindCommand(id)).or_else(register_command).transform([](CRhinoCommand& command) { return ON_wString{L"_-"} + command.EnglishCommandName(); }); });
-    return active_object(*binding)
+    const auto owner = binding->live() && binding->hosted_list() ? binding->member() : std::nullopt;
+    return owner
         .and_then([&](const CRhinoObject& object) {
             return slot.macro.transform([&](const ON_wString& macro) {
                 slot.pending.insert_or_assign(binding->document, Pending_edit{.binding = binding, .target = target.reference(), .owner = object.RuntimeSerialNumber(), .viewport = viewport});
@@ -759,14 +765,15 @@ auto add_object(const State& state, rhino_handle list, const rhino_host& host) -
                     .follows = object_host.follows,
                     .deletable = host.grips_deletable
                 });
-                auto hosted = std::make_unique<Object_host>(binding);
+                auto hosted = std::make_shared<Object_host>(binding);
                 const auto stated = object_host.attributes.count == 0U ? std::nullopt : std::optional<const rhino_archive&>{object_host.attributes};
                 return decode_optional(stated, [](const rhino_archive& archive) static { return values::archived<ON_3dmObjectAttributes>(archive); })
                     .and_then([&](const std::optional<std::unique_ptr<ON_3dmObjectAttributes>>& held) {
                         return insert(document, binding, widgets, held.and_then([](const auto& attributes) { return borrowed<const ON_3dmObjectAttributes>(attributes.get()); }));
                     })
-                    .transform([&binding, &hosted](const ON_UUID& object) noexcept -> std::unique_ptr<Host> {
+                    .transform([&binding, &hosted](const ON_UUID& object) noexcept -> std::shared_ptr<Host> {
                         binding->object = object;
+                        binding->inserting = false;
                         return std::move(hosted);
                     });
             });
@@ -780,10 +787,9 @@ auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<r
     ON_SimpleArray<CRhinoWidget*> found;
     RhFindWidgetsAssociatedWithObject(object, found);
     return found
-           | std::views::transform([&widgets = *state.widgets](const CRhinoWidget* widget) {
-                 return borrowed(widget != nullptr && widget->IsKindOf(&widgets.widget()) ? static_cast<const Defined_widget*>(widget) : nullptr).and_then([&widgets](const Defined_widget& defined) {
-                     return defined.list_in(widgets);
-                 });
+           | std::views::transform([&state](const CRhinoWidget* widget) {
+                 return borrowed(widget != nullptr && widget->IsKindOf(&state.widgets->widget()) ? static_cast<const Defined_widget*>(widget) : nullptr)
+                     .and_then([&state](const Defined_widget& defined) { return defined.list_in(state); });
              })
            | std::views::join
            | std::ranges::to<std::vector>();

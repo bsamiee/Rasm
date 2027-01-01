@@ -2,6 +2,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance;
+using MathNet.Numerics;
 using MathNet.Numerics.Statistics;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Buffer;
@@ -22,6 +24,16 @@ namespace Rasm.Skia.Figures;
 
 public sealed record Marker(Icon Icon, float Size);
 
+internal sealed record HitPath(Figure Figure, PlotFrame Frame, float Radius) : HitShape {
+    internal Fin<Outline> Built() {
+        if (Radius is 0f) return Outline.Of(path => Figure.Interior(path, Frame, Pen.Hit));
+        using SKPath edges = Outline.Built(path => Figure.Edges(path, Frame, Pen.Hit));
+        using SKPaint stroke = new() { Style = SKPaintStyle.Stroke, StrokeWidth = Radius * 2f, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
+        using SKPathBuilder path = new();
+        return stroke.GetFillPath(edges, path) ? new Outline(path.Detach()) : Fault.Of(SkiaReason.Refused, (edges.Bounds, Radius));
+    }
+}
+
 public sealed record Nearest(Seq<Key> Plot, HashMap<Key, DataPoint> Data) {
     public Option<Vector2> Position { get; init; }
     public Option<PlotChannel> Channel { get; init; }
@@ -41,12 +53,8 @@ public closed record Figure : IInterpolated<Figure> {
 
         public override DataExtent Extent(PhysicalAxis along) => along.Map(horizontal: First, vertical: Second).Map(static range => DataExtent.Of(range.From, range.To)).IfNone(DataExtent.Empty);
 
-        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
-
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen)
-            => frame.Plane.Enclose(path, frame, pen, frame.Plane.Spans(PhysicalAxis.Horizontal, First), frame.Plane.Spans(PhysicalAxis.Vertical, Second));
-
-        internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => frame.Contains(local, First, Second);
+            => frame.Plane.Enclose(path, frame, pen, frame.Plane.Ruler(PhysicalAxis.Horizontal).Spans(First), frame.Plane.Ruler(PhysicalAxis.Vertical).Spans(Second));
     }
 
     public sealed record Points(Seq<Vector2> At) : Figure {
@@ -56,30 +64,30 @@ public closed record Figure : IInterpolated<Figure> {
         public Option<Samples> Opacity { get; init; }
         public Option<Marker> Marker { get; init; }
 
-        public Points(Samples across, Samples up) : this(toSeq(across.Items.Zip(up.Items, static (x, y) => new Vector2(x, y))).Strict()) { }
+        public Points(Samples across, Samples up) : this(Paired(across.Items.AsSpan(), up.Items.AsSpan())) { }
+
+        private static Seq<Vector2> Paired(ReadOnlySpan<float> across, ReadOnlySpan<float> up) {
+            if (across.IsEmpty || up.IsEmpty) return [];
+            Vector2[] points = new Vector2[int.Min(across.Length, up.Length)];
+            Span2D<float> coordinates = MemoryMarshal.Cast<Vector2, float>(points.AsSpan()).AsSpan2D(points.Length, 2);
+            across[..points.Length].CopyTo(coordinates.GetColumn(PhysicalAxis.Horizontal.Key));
+            up[..points.Length].CopyTo(coordinates.GetColumn(PhysicalAxis.Vertical.Key));
+            return points.ToSeqUnsafe();
+        }
 
         internal bool UsesSprites => Marker.IsSome || Sizes.IsSome || Values.IsSome || Opacity.IsSome;
-        internal override Seq<Marker> Art => Marker.ToSeq();
-        private protected override Seq<Vector2> Located => At;
-        private protected override Option<(Samples Values, Option<Axis> Scale)> Colors => Values.Map(values => (values, Intensity));
 
         public bool Equals([NotNullWhen(true)] Points? other)
             => other is not null && base.Equals(other) && Same(At, other.At) && (Values, Intensity, Sizes, Opacity, Marker) == (other.Values, other.Intensity, other.Sizes, other.Opacity, other.Marker);
 
         public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), At, Values, Intensity, Sizes, Opacity, Marker);
 
-        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) {
-            Interior(path, frame, pen);
-            Dots(frame).Filter(static held => held.Size.IsNone).Iter(held => {
-                path.MoveTo(held.At);
-                path.LineTo(held.At);
-            });
-        }
+        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Dots(frame).Iter(held => held.Size.Match(Some: size => path.AddCircle(held.At.X, held.At.Y, size * pen.Icon / 2f), None: () => {
+            path.MoveTo(held.At);
+            path.LineTo(held.At);
+        }));
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => Dots(frame).Iter(held => held.Size.Iter(size => path.AddCircle(held.At.X, held.At.Y, size * pen.Icon / 2f)));
-
-        internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
-            => StampsHit(frame, local, reach, halfStroke: 0f, icon: 1f);
 
         internal float Diameter(int index, float stroke, float icon)
             => Marker.Map(static marker => marker.Size).IfNone(() => Sizes.Bind(sizes => sizes.At(index)).Map(size => size * icon).IfNone(stroke));
@@ -90,7 +98,7 @@ public closed record Figure : IInterpolated<Figure> {
             float widest = Marker.Map(static marker => marker.Size / 2f)
                 .IfNone(() => Sizes.Map(sizes => float.MaxNumber(halfStroke, sizes.Extent.High * icon / 2f)).IfNone(halfStroke));
             return Placeable(local) && reach is >= 0f and < float.PositiveInfinity && widest is >= 0f and < float.PositiveInfinity
-                && PointIndex.Displayed(At, frame, local) is (var dots, var at) && dots.Covers(at, reach + widest, (index, apart) => {
+                && Displayed(frame, local) is (var dots, var at) && dots.Covers(at, reach + widest, (index, apart) => {
                     float radius = Diameter(index, 2f * halfStroke, icon) / 2f;
                     return radius is >= 0f and < float.PositiveInfinity && (!UsesSprites || radius > 0f) && OpacityAt(index) > 0f && apart <= reach + radius;
                 });
@@ -107,18 +115,10 @@ public closed record Figure : IInterpolated<Figure> {
 
         public Bars(Samples values) : this(values.Indexed, values) { }
 
-        private protected override Option<(AxisRange Domain, Samples Values)> Sampled => (Domain, Values);
-
         public override DataExtent Extent(PhysicalAxis along)
             => along.Switch(this, horizontal: static bars => bars.Values.Spanned(bars.Domain, 0.5d), vertical: static bars => bars.Floor.Extent.Joined(bars.Values.Extent));
 
-        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
-
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => new BarColumns(this, frame).Enclose(path, pen);
-
-        internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
-            => new BarColumns(this, frame).At(local).Choose(static bar => Region.Spanning(bar.Rect))
-                .Exists(region => region.Hits(frame, local, reach)) || (reach > 0f && base.Hits(frame, local, reach));
 
         private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted) {
             BarColumns columns = new(this, frame);
@@ -138,8 +138,6 @@ public closed record Figure : IInterpolated<Figure> {
 
         private Box(float at, float minimum, float lower, float median, float upper, float maximum)
             => (At, Minimum, Lower, Median, Upper, Maximum) = (at, minimum, lower, median, upper, maximum);
-
-        private protected override Seq<Vector2> Located => [new(At, Median)];
 
         [MethodShape]
         public static Fin<Box> Validated(float at, float minimum, float lower, float median, float upper, float maximum)
@@ -178,48 +176,37 @@ public closed record Figure : IInterpolated<Figure> {
 
         internal Field(int columns, int rows, Samples values) => (Columns, Rows, Values) = (columns, rows, values);
 
-        private protected override Option<(Samples Values, Option<Axis> Scale)> Colors => (Values, Intensity);
-
         [MethodShape]
         public static Fin<Field> Validated(int columns, int rows, Samples values)
             => Fault.Unless(columns > 0 && rows > 0 && Math.BigMul(columns, rows) == values.Items.Length, SkiaReason.Range, (columns, rows, values.Items.Length))
                 .Map(_ => new Field(columns, rows, values));
 
-        public Option<float> Cell(int index) => Values.At(index).Filter(float.IsFinite);
+        public Option<float> Cell(int index) => index < Values.Items.Length ? Values.At(index).Filter(float.IsFinite) : None;
 
         private protected override Seq<DataPoint> Read(PlotPlane plane) => toSeq(Enumerable.Range(0, Values.Items.Length)).Choose(index => Reading(plane, index));
 
+        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) { }
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => new Region().Interior(path, frame, pen);
 
-        internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => Nearest(frame, local).IsSome;
-
-        internal override bool Walks(PhysicalAxis along) => true;
-
         internal override Option<DataPoint> Walked(PlotPlane plane, Bearing toward, Option<DataPoint> from) {
-            bool across = toward.Along == PhysicalAxis.Horizontal;
-            int length = across ? Columns : Rows;
-            int sign = across ? toward.Sign : -toward.Sign;
+            int length = toward.Along.Map(horizontal: Columns, vertical: Rows);
+            int sign = toward.Along.Map(horizontal: toward.Sign, vertical: -toward.Sign);
             Option<int> stride = toward.Granularity.Distance(1f, length).Map(static distance => (int)distance);
-            int x = from.Map(datum => datum.Index % Columns).IfNone(Columns / 2);
-            int y = from.Map(datum => datum.Index / Columns).IfNone(Rows / 2);
-            int offset = Target(from.Map(_ => across ? x : y), stride, sign, 0, length - 1);
+            int index = from.Map(static datum => datum.Index).IfNone(Rows / 2 * Columns + Columns / 2);
+            int step = toward.Along.Map(horizontal: 1, vertical: Columns);
+            int origin = toward.Along.Map(horizontal: index % Columns, vertical: index / Columns);
+            int offset = Target(from.Map(_ => origin), stride, sign, 0, length - 1);
             int direction = stride.IsSome ? sign : -sign;
             int reach = direction > 0 ? length - offset : offset + 1;
-            return toSeq(Range(0, reach)).Choose(step => {
-                int next = offset + direction * step;
-                int column = across ? next : x;
-                int row = across ? y : next;
-                int index = row * Columns + column;
-                return Reading(plane, index);
-            }).Head || from;
+            return toSeq(Range(0, reach)).Choose(at => Reading(plane, index + (offset - origin + direction * at) * step)).Head || from;
         }
 
         private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
-            => frame.Valued(local).Filter(at => frame.Plane.Contains(PhysicalAxis.Horizontal, None, at.X) && frame.Plane.Contains(PhysicalAxis.Vertical, None, at.Y)).Bind(at => {
-                int column = GridIndex(frame.Plane.Fraction(PhysicalAxis.Horizontal, at.X), Columns);
-                int row = GridIndex(frame.Plane.Fraction(PhysicalAxis.Vertical, at.Y), Rows);
-                return Reading(frame.Plane, row * Columns + column);
-            });
+            => from at in frame.Fractions(local)
+               where AxisRange.Unit.Contains(at.X) && AxisRange.Unit.Contains(at.Y)
+               from datum in Reading(frame.Plane, GridIndex(at.Y, Rows) * Columns + GridIndex(at.X, Columns))
+               where admitted(datum.Value)
+               select datum;
 
         private Option<DataPoint> Reading(PlotPlane plane, int index)
             => Cell(index).Map(value => new DataPoint(index, new Vector2(plane.Value(PhysicalAxis.Horizontal, (index % Columns + 0.5f) / Columns),
@@ -242,9 +229,6 @@ public closed record Figure : IInterpolated<Figure> {
         public Option<Marker> End { get; init; }
         public Option<Samples> Widths { get; init; }
         public Seq<Seq<Vector2>> Holes { get; init; }
-
-        internal override Seq<Marker> Art => Start.ToSeq() + End.ToSeq();
-        private protected override Seq<Vector2> Located => Vertices;
 
         public bool Equals([NotNullWhen(true)] Path? other)
             => other is not null && base.Equals(other) && Same(Vertices, other.Vertices) && (Closed, Interpolation, Straight, Start, End, Widths, Holes)
@@ -271,12 +255,16 @@ public closed record Figure : IInterpolated<Figure> {
             Vertices.Cons(Holes).AsEnumerable().ForEach((loop, index) => {
                 bool closed = Closed || index > 0;
                 Vector2[] placed = !Straight && frame.Plane is PlotPlane.Polar ? frame.Plane.Fractions([.. loop]) : frame.Plane.Wrapped(loop);
-                Seq<Vector2[]> lines = closed ? placed switch {
-                    [var first, _, .., var last] when first == last => [placed[..^1]],
+                Seq<Vector2[]> lines = placed switch {
+                    _ when !closed => Unbroken(placed),
+                    [var first, _, .., var last] when first == last && Interpolation != Interpolation.Bezier => [placed[..^1]],
                     _ => [placed],
-                } : Unbroken(placed);
-                lines.Iter(line => Interpolation.Edges(path, Interpolation == Interpolation.Linear && !Straight
-                    ? frame.Edge(line, closed, pen) : [.. frame.Projected(line).DistinctUntilChanged()], Interpolation.Chords, closed));
+                };
+                lines.Iter(line => {
+                    bool follow = Interpolation == Interpolation.Linear && !Straight;
+                    SKPoint[] knots = follow ? frame.Edge(line, closed, pen) : frame.Projected(line);
+                    Interpolation.Edges(path, follow || Interpolation == Interpolation.Bezier ? knots : [.. knots.DistinctUntilChanged()], closed);
+                });
             });
         }
 
@@ -323,8 +311,6 @@ public closed record Figure : IInterpolated<Figure> {
         public Curve(Samples samples) : this(samples.Indexed, samples) { }
         public Curve(AxisRange domain, Func<float, float> function, int samples = 256) : this(domain, new Samples(domain, function, int.Max(2, samples))) { }
 
-        private protected override Option<(AxisRange Domain, Samples Values)> Sampled => (Domain, Samples);
-
         public override DataExtent Extent(PhysicalAxis along)
             => along.Switch(this, horizontal: static curve => curve.Samples.Spanned(curve.Domain, 0d),
                 vertical: static curve => curve.Fill.Map(static floor => floor.Extent).IfNone(DataExtent.Empty).Joined(curve.Samples.Extent));
@@ -367,10 +353,10 @@ public closed record Figure : IInterpolated<Figure> {
             }
 
             Seq<Vector2[]> Lines(Samples samples, Seq<(int Start, int End)> runs)
-                => samples.Decimated(frame.Plane, Domain, columns, runs).Map(line => Step.Map<Vector2[]>(step => [
+                => Step.Fold(samples.Decimated(frame.Plane, Domain, columns, runs), static (lines, step) => lines.Map<Vector2[]>(line => [
                     .. line.Window(2, pair => Stair(pair[0], pair[1], float.Lerp(pair[0].X, pair[1].X, (float)step))).SelectMany(static stair => stair),
                     line[^1],
-                ]).IfNone(line)).Strict();
+                ]).Strict());
 
             static Vector2[] Stair(Vector2 start, Vector2 end, float jump) => [start, start with { X = jump }, end with { X = jump }];
 
@@ -381,14 +367,13 @@ public closed record Figure : IInterpolated<Figure> {
                 float pixels = MathF.Abs(end - start) * (frame.Plane.Separable ? columns : float.Max(columns, frame.Pixels(PhysicalAxis.Vertical, pen.Device)));
                 if (low > high || pixels is not (>= 0f and < int.MaxValue)) return [];
                 int steps = int.Max(1, (int)MathF.Ceiling(pixels));
-                float[] at = [.. Enumerable.Range(0, steps + 1).Select(step => float.Lerp(start, end, step / (float)steps))];
+                float[] at = Generate.LinearSpacedMap(steps + 1, start, end, static share => (float)share);
                 TensorPrimitives.Clamp(across.Values(at), low, high, at);
                 return Unbroken(frame.Plane.Fractions([.. at.DistinctUntilChanged().Select(x => new Vector2(x, float.IsFinite(x) ? function(x) : float.NaN))]));
             }
 
             void Follow(Vector2[] line, Interpolation along, bool reversed)
-                => along.Edges(path, along == Interpolation.Linear ? frame.Walked(line, closed: false, pen) : frame.Projected(line),
-                    _ => System.Array.ConvertAll(line, at => Math.Abs((double)at.X - line[0].X)), closed: false, reversed: reversed);
+                => along.Edges(path, along == Interpolation.Linear ? frame.Walked(line, closed: false, pen) : frame.Projected(line), closed: false, reversed: reversed, samples: line);
         }
     }
 
@@ -405,20 +390,20 @@ public closed record Figure : IInterpolated<Figure> {
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen)
             => Placed(frame, pen).Filter(tick => tick.Major == Major).Iter(tick => frame.Plane.GridLine(path, frame, pen, Along, tick.Share, Across));
 
-        internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => false;
-
-        internal override float Weight(PlotFrame frame, Pen pen)
-            => !Major && (Spacing.IsSome || (Ticks.IsNone && Positions.IsNone)) && Spacing.IfNone(pen.Spacing) is > 0f and var spacing
-                ? float.Clamp(Placed(frame, pen).Map(static tick => tick.Share).Distinct().Order().Window(2, static pair => pair[1] - pair[0])
-                    .Select(gap => gap * frame.Pixels(Along) / spacing - 1f).DefaultIfEmpty(1f).Min(), 0f, 1f)
-                : 1f;
+        internal override float Weight(PlotFrame frame, Pen pen) {
+            float spacing = Spacing.IfNone(pen.Spacing);
+            if (Major || !(spacing > 0f) || (Spacing.IsNone && (Ticks.IsSome || Positions.IsSome))) return 1f;
+            float pixels = frame.Pixels(Along);
+            return float.Clamp(Placed(frame, pen).Map(static tick => tick.Share).Distinct().Order()
+                .Window(2, pair => (pair[1] - pair[0]) * pixels / spacing - 1f).DefaultIfEmpty(1f).Min(), 0f, 1f);
+        }
 
         private Seq<(float Share, bool Major)> Placed(PlotFrame frame, Pen pen)
             => Positions.IfNone(() => frame.Plane.Dimension(Along)
                 .Map(axis => axis.Placed(Ticks, Spacing.IfNone(pen.Spacing) / frame.Pixels(Along)).Map(static tick => (tick.Share, tick.Major))).IfNone([]));
     }
 
-    private static readonly ResourceCache<(Figure Figure, PlotFrame Frame, float Radius), SKPath> s_hits = new(static path => path.Dispose());
+    private static readonly DerivedCache<Figure, PlotFrame, PointIndex> s_displayed = new(capacity: 4);
     private static readonly Messages s_messages = Messages.Of(typeof(Figure).Assembly);
 
     public bool Continuous => this is Path or Curve;
@@ -431,12 +416,31 @@ public closed record Figure : IInterpolated<Figure> {
             Region or Bars or Field or Label or Curve or Grid => Recorded.Bind(static values => Box.Of(0f, values).ToOption()),
         };
 
-    internal virtual Seq<Marker> Art => [];
-
-    private protected virtual Option<(AxisRange Domain, Samples Values)> Sampled => None;
-    private protected virtual Seq<Vector2> Located => [];
-    private protected virtual Option<(Samples Values, Option<Axis> Scale)> Colors => None;
-
+    internal Seq<Marker> Art
+        => this switch {
+            Points points => points.Marker.ToSeq(),
+            Path path => path.Start.ToSeq() + path.End.ToSeq(),
+            Region or Bars or Box or Field or Label or Curve or Grid => [],
+        };
+    private Seq<Vector2> Located
+        => this switch {
+            Points points => points.At,
+            Path path => path.Vertices,
+            Box box => [new(box.At, box.Median)],
+            Region or Bars or Field or Label or Curve or Grid => [],
+        };
+    private Option<(AxisRange Domain, Samples Values)> Sampled
+        => this switch {
+            Bars bars => (bars.Domain, bars.Values),
+            Curve curve => (curve.Domain, curve.Samples),
+            Region or Points or Box or Field or Label or Path or Grid => None,
+        };
+    private Option<(Samples Values, Option<Axis> Scale)> Colors
+        => this switch {
+            Points points => points.Values.Map(values => (values, points.Intensity)),
+            Field grid => (grid.Values, grid.Intensity),
+            Region or Bars or Box or Label or Path or Curve or Grid => None,
+        };
     private Option<Samples> Recorded => this is Field grid ? Some(grid.Values) : Sampled.Map(static held => held.Values);
 
     public Figure Colored(Axis scale)
@@ -466,8 +470,11 @@ public closed record Figure : IInterpolated<Figure> {
 
     private DataPoint Datum(int index, Vector2 at) => new(index, at) { Intensity = Colors.Bind(held => held.Values.At(index)).Filter(float.IsFinite) };
 
-    private static bool Same(Seq<Vector2> one, Seq<Vector2> other)
-        => one.AsSpan() == other.AsSpan() || MemoryMarshal.AsBytes(one.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(other.AsSpan()));
+    private static bool Same(Seq<Vector2> one, Seq<Vector2> other) {
+        ReadOnlySpan<Vector2> left = one.AsSpan();
+        ReadOnlySpan<Vector2> right = other.AsSpan();
+        return left == right || MemoryMarshal.AsBytes(left).SequenceEqual(MemoryMarshal.AsBytes(right));
+    }
 
     // --- [SUMMARIES]
 
@@ -481,7 +488,7 @@ public closed record Figure : IInterpolated<Figure> {
         => Read(plane).Map(datum => (datum, Spoken(plane, datum, format))).Strict();
 
     public string Describe(string label, PlotPlane plane, QuantityFormat format) {
-        int count = Recorded.Map(static values => values.FiniteCount).IfNone(() => this is Region ? 1 : Data.Count(static datum => Placeable(datum.Value)));
+        int count = Recorded.Map(static values => values.FiniteCount).IfNone(() => this is Region ? 1 : Located.Count(Placeable));
         return format.Listed(Seq(label, s_messages.Write(format.Culture, "Chart.Points", ("count", count))).Filter(static part => !string.IsNullOrWhiteSpace(part))
             + plane.Dimensions.Choose(held => Extent(held.Along).Range.Map(range => s_messages.Write(format.Culture, "Extent.Between",
                 ("low", held.Axis.Spoken(range.From, format)), ("high", held.Axis.Spoken(range.To, format))))));
@@ -543,7 +550,7 @@ public closed record Figure : IInterpolated<Figure> {
         Vector2[] blended = new Vector2[to.Count];
         TensorPrimitives.Lerp(MemoryMarshal.Cast<Vector2, float>(from.AsSpan()), MemoryMarshal.Cast<Vector2, float>(to.AsSpan()), progress,
             MemoryMarshal.Cast<Vector2, float>(blended.AsSpan()));
-        return toSeq(blended);
+        return blended.ToSeqUnsafe();
     }
 
     private static Option<T> Blended<T>(Option<T> from, Option<T> to, float progress) where T : IInterpolated<T>
@@ -557,34 +564,35 @@ public closed record Figure : IInterpolated<Figure> {
 
     // --- [DRAWING]
 
-    internal virtual void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) { }
+    internal virtual void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
     internal virtual void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) { }
     internal virtual float Weight(PlotFrame frame, Pen pen) => 1f;
     internal virtual Seq<(Marker Marker, SKPoint At, float Degrees)> Markers(SKPath edge) => [];
 
-    private static Seq<Vector2[]> Unbroken(Vector2[] fractions) => Samples.Runs(System.Array.ConvertAll(fractions, Placeable), 0, fractions.Length).Map(run => fractions[run.Start..run.End]);
+    private static Seq<Vector2[]> Unbroken(Vector2[] fractions)
+        => fractions.Length is 0 ? [] : TensorPrimitives.IsFiniteAll(MemoryMarshal.Cast<Vector2, float>(fractions.AsSpan())) ? [fractions]
+            : Samples.Runs(System.Array.ConvertAll(fractions, Placeable), 0, fractions.Length).Map(run => fractions[run.Start..run.End]);
 
     // --- [HITS]
 
-    internal virtual bool Hits(PlotFrame frame, SKPoint local, float reach)
-        => Placeable(local) && reach is >= 0f and < float.PositiveInfinity
-            && (Contains(frame, local, 0f) || (reach > 0f && Contains(frame, local, reach)));
+    internal bool Hits(PlotFrame frame, SKPoint local, float reach, float halfStroke, float icon, Option<ResourceCache<HitShape, Outline>> outlines = default) {
+        float radius = reach + halfStroke;
+        return this switch {
+            Grid => false,
+            Points points => points.StampsHit(frame, local, reach, halfStroke, icon),
+            Region region => frame.Contains(local, region.First, region.Second),
+            Field => Nearest(frame, local).IsSome,
+            Bars bars => new BarColumns(bars, frame).At(local).Choose(static bar => Region.Spanning(bar.Rect))
+                .Exists(region => frame.Contains(local, region.First, region.Second)) || (radius > 0f && Traced()),
+            Box or Path or Curve or Label => Traced(),
+        };
 
-    internal bool Hits(PlotFrame frame, SKPoint local, float reach, float halfStroke, float icon)
-        => this is Points points ? points.StampsHit(frame, local, reach, halfStroke, icon) : Hits(frame, local, reach + halfStroke);
+        bool Traced() {
+            (PlotFrame anchored, SKPoint at) = frame.Anchored(local);
+            return radius is >= 0f and < float.PositiveInfinity && (Contains(0f) || (radius > 0f && Contains(radius)));
 
-    private bool Contains(PlotFrame frame, SKPoint local, float radius) {
-        (PlotFrame anchored, SKPoint at) = frame.Anchored(local);
-        return s_hits.Use((this, anchored, radius), () => Outline.Built(path => {
-            if (radius is 0f) {
-                Interior(path, anchored, Pen.Hit);
-                return;
-            }
-
-            using SKPath edges = Outline.Built(builder => Edges(builder, anchored, Pen.Hit));
-            using SKPaint stroke = new() { Style = SKPaintStyle.Stroke, StrokeWidth = radius * 2f, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
-            _ = stroke.GetFillPath(edges, path);
-        }), path => path.Contains(at.X, at.Y)).IfFail(alternative: false);
+            bool Contains(float width) => Outline.Covers(new HitPath(this, anchored, width), at, outlines);
+        }
     }
 
     // --- [NAVIGATION]
@@ -605,12 +613,20 @@ public closed record Figure : IInterpolated<Figure> {
             Some: held => frame.Valued(local).Filter(Placeable).Bind(at => held.Values.Nearest(held.Domain, at.X, frame.Plane.Ruler(PhysicalAxis.Horizontal),
                 frame.Rectilinear ? float.BitIncrement(reach / float.Abs(frame.Matrix.ScaleX)) : float.PositiveInfinity, admitted)),
             None: () => {
-                Seq<DataPoint> data = Sampled.IsSome ? Data.Strict() : [];
-                Seq<Vector2> places = Sampled.IsSome ? data.Map(static datum => datum.Value) : Located;
-                return PointIndex.Closest(places, frame, local, along, admitted).Map(index => Sampled.IsSome ? data[index] : Datum(index, places[index]));
+                (PointIndex dots, SKPoint at) = Displayed(frame, local);
+                return dots.Closest(at, along, reach, admitted);
             });
 
-    internal virtual bool Walks(PhysicalAxis along) => along == PhysicalAxis.Horizontal;
+    private protected (PointIndex Index, SKPoint Local) Displayed(PlotFrame frame, SKPoint local) {
+        (PlotFrame anchored, SKPoint at) = frame.Anchored(local);
+        return (s_displayed.GetOrAdd(this, anchored, static (held, figure) => {
+            Seq<DataPoint> data = figure.Sampled.IsSome ? figure.Data.Strict() : [];
+            Seq<Vector2> places = data.IsEmpty ? figure.Located : data.Map(static datum => datum.Value);
+            return new PointIndex(held.Box, held.Points(places), data.IsEmpty ? index => figure.Datum(index, places[index]) : index => data[index]);
+        }), at);
+    }
+
+    internal bool Walks(PhysicalAxis along) => this is Field || along == PhysicalAxis.Horizontal;
 
     internal virtual Option<DataPoint> Walked(PlotPlane plane, Bearing toward, Option<DataPoint> from) {
         Option<AxisRange> visible = plane.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain);

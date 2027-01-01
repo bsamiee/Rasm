@@ -88,14 +88,23 @@ auto objects_in(Iterator& source [[clang::lifetimebound]]) {
 
 inline constexpr auto present_objects = std::views::transform([](const CRhinoObject* _Nullable object) static { return data::outcomes::borrowed(object); }) | std::views::join;
 
-template <auto Count, typename Table, typename Row = std::remove_cvref_t<decltype(std::declval<const Table&>()[0])>>
-    requires std::is_invocable_r_v<int, decltype(Count), const Table&> && requires(const Row& row) {
-        { row.IsDeleted() } -> std::convertible_to<bool>;
-    }
+template <auto Count, auto Index = [](const ON_ModelComponent& row) static { return row.Index(); }, typename Table>
+auto table_rows(const Table& table [[clang::lifetimebound]]) {
+    return std::views::indices(std::max(0, std::invoke(Count, table))) | std::views::transform([&table](int index) {
+        const auto& row = table[index];
+        return data::outcomes::borrowed(std::invoke(Index, row) == index && !row.IsDeleted() ? &row : nullptr);
+    });
+}
+
+template <auto Count, auto... Index, typename Table>
+auto live_row(const Table& table [[clang::lifetimebound]], int index) {
+    const auto rows = table_rows<Count, Index...>(table);
+    return index >= 0 && index < std::ranges::ssize(rows) ? rows[index] : std::nullopt;
+}
+
+template <auto Count, auto... Index, typename Table>
 auto live_rows(const Table& table [[clang::lifetimebound]]) {
-    return std::views::indices(std::max(0, std::invoke(Count, table)))
-           | std::views::transform([&table](int index) -> const Row& { return table[index]; })
-           | std::views::filter([](const Row& row) static { return !row.IsDeleted(); });
+    return table_rows<Count, Index...>(table) | std::views::join;
 }
 
 inline auto units_in(const CRhinoDoc& document, ON::active_space space) -> const ON_3dmUnitsAndTolerances& {

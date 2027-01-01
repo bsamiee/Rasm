@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-using Taraz.CSharp;
 using Taraz.CSharp.Declarations;
 using Xunit;
 
@@ -60,9 +58,8 @@ public sealed class ShadowedNameTests : CSharpRuleTest<ShadowedNameRule> {
 
     [Fact]
     public Task OnlyTheImportInScopeAtTheQualifiedReadCanMakeANameAmbiguous()
-        => new CSharpCodeFixTest<ShadowedNameRule, CSharpCodeFix> {
-            TestState = { Sources = {
-                ("/Imports.cs", """
+        => VerifyFilesAsync([
+            ("/Imports.cs", """
             using System;
             using static System.Math;
 
@@ -70,13 +67,12 @@ public sealed class ShadowedNameTests : CSharpRuleTest<ShadowedNameRule> {
                 internal static double Top(int PI) => {|TNET0103:Math.PI|} + PI;
             }
             """),
-                ("/Plain.cs", """
+            ("/Plain.cs", """
             internal static partial class Bounds {
                 internal static double Bottom(int PI) => System.Math.PI - PI;
             }
             """),
-            }, },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        ]);
 
     [Fact]
     public Task KeepsReferencedTypesThatClashAndMembersNoImportReaches()
@@ -98,23 +94,17 @@ public sealed class ShadowedNameTests : CSharpRuleTest<ShadowedNameRule> {
         """);
 
     [Fact]
-    public Task KeepsAGlobalQualifierWhenTheHidingTypeBelongsToAReference() {
-        CSharpCodeFixTest<ShadowedNameRule, CSharpCodeFix> test = new() {
+    public Task KeepsAGlobalQualifierWhenTheHidingTypeBelongsToAReference()
+        => VerifyAsync(new() {
             TestCode = """
                 namespace Vendor;
                 internal static class Clock {
                     internal static global::System.DateTime UnixEpoch => new(1970, 1, 1);
                 }
                 """,
-        };
-
-        test.TestState.AdditionalProjects["Dependency"].DocumentationMode = DocumentationMode.Parse;
-        test.TestState.AdditionalProjects["Dependency"].Sources.Add("""
-            namespace Vendor;
-            public sealed class System;
-            """);
-        test.TestState.AdditionalProjectReferences.Add("Dependency");
-
-        return test.RunAsync(TestContext.Current.CancellationToken);
-    }
+            Dependency = """
+                namespace Vendor;
+                public sealed class System;
+                """,
+        });
 }

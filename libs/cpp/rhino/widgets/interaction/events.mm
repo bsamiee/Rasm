@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -18,6 +17,7 @@
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/geometry.h"
@@ -36,23 +36,6 @@
 using data::outcomes::borrowed;
 
 namespace rhino::widgets {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Lowering::Loop final {
-    struct Feedback {
-        std::shared_ptr<const Edit_sample> sample;
-        std::shared_ptr<Authority> capture;
-        std::uint64_t version;
-        Clock::time_point at;
-
-        auto target() const -> std::shared_ptr<List> { return capture->sample_version == version && capture->active() ? capture->list.lock() : nullptr; }
-    };
-
-    std::optional<Feedback> pending{};
-
-    auto lower() -> void;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -133,27 +116,24 @@ auto scrub(const List& list, std::uint32_t part, double initial, const ON_2dVect
 
 // --- [LOWERING]
 
-auto Lowering::Loop::lower() -> void {
-    const auto marked = std::exchange(pending, std::nullopt);
-    std::ranges::for_each(marked, [](const Feedback& feedback) static {
-        const auto& capture = feedback.capture;
-        const auto source = feedback.target();
-        const auto delivery = source && magic_enum::enum_flags_test(source->rows->presence, rhino_presence_flags_follows) ? borrowed(source.get()) : std::nullopt;
-        std::ranges::for_each(delivery, [&](List& held) {
-            const auto& contact = feedback.sample->contact;
-            const auto part = [&] { return held.current(contact.definition) ? std::optional{contact.part} : held.rows->part_index(capture->editing); };
-            const Event event{.object = {.document = capture->document, .id = {}}, .kind = rhino_display_event_kind_moved, .held = held_component(held, part(), feedback.sample->components)};
-            const auto outcome = raise(held, event, *feedback.sample);
-            const auto disposition = outcome ? std::optional{false} : outcome.error() == values::Rhino_error::declined ? std::optional{true} : std::nullopt;
-            const auto settled = disposition.and_then([&](bool faulted) -> std::optional<Press> {
-                const auto current = feedback.target() && !capture->superseded_press ? held.interaction.held(contact.hold) : std::nullopt;
-                const bool same = current && current == part();
-                return same ? held.interaction.pressed.transform([faulted](const Press& pressed) { return Press{.part = pressed.part, .faulted = faulted, .hold = pressed.hold}; }) : std::nullopt;
-            });
-            std::ranges::for_each(settled, [&](const Press& pressed) { interact(held, feedback.at, [&pressed](Interaction& next) { next.pressed = pressed; }); });
-            const auto shown = feedback.target();
-            std::ranges::for_each(borrowed(shown.get()), [](const List& live) static { redraw(live); });
+auto Lowering::Feedback::deliver() const -> void {
+    const auto target = [this] { return capture->sample_version == version ? capture->target() : nullptr; };
+    const auto source = target();
+    const auto delivery = borrowed(source && magic_enum::enum_flags_test(source->rows->presence, rhino_presence_flags_follows) ? source.get() : nullptr);
+    std::ranges::for_each(delivery, [&](List& held) {
+        auto observed = sample->contact;
+        observed.definition = held.defined;
+        observed.part = capture->part(held).value_or(no_part);
+        const Event event{.object = {.document = capture->document, .id = {}}, .kind = rhino_display_event_kind_moved, .contact = observed};
+        const auto outcome = raise(held, event, *sample);
+        const auto disposition = outcome ? std::optional{false} : outcome.error() == values::Rhino_error::declined ? std::optional{true} : std::nullopt;
+        const auto pressed = disposition && target() && !capture->superseded_press ? held.interaction.held(capture->contact.hold) : std::nullopt;
+        const auto settled = pressed.and_then([&](std::uint32_t part) -> std::optional<Press> {
+            return capture->part(held) == part ? std::optional{Press{.part = part, .faulted = *disposition, .hold = held.interaction.pressed->hold}} : std::nullopt;
         });
+        std::ranges::for_each(settled, [&](const Press& press) { interact(held, at, [&press](Interaction& next) { next.pressed = press; }); });
+        const auto shown = target();
+        std::ranges::for_each(borrowed(shown.get()), [](const List& live) static { redraw(live); });
     });
 }
 
@@ -161,19 +141,16 @@ Lowering::Lowering(List& list, std::span<const std::uint32_t> components, std::o
     : components_{components},
       part_{part.transform([&](std::uint32_t index) { return list.rows->parts[index].id; })},
       edit_{values::shared_while_held(list.editing, [] static { return std::make_shared<Active_edit>(); })},
-      loop_{std::make_shared<Loop>()},
+      pending_{std::make_shared<std::optional<Feedback>>()},
       source_{dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0U, 0U, dispatch_get_main_queue())} {
     auto active = *edit_;
     active.parts.insert_range(part_);
     active.components.insert_range(components);
     *edit_ = std::move(active);
     freeze(list, components);
-    const std::weak_ptr<Loop> loop = loop_;
+    const auto pending = pending_;
     dispatch_source_set_event_handler(source_.get(), ^{
-        values::contain([&loop] {
-            const auto held = loop.lock();
-            std::ranges::for_each(borrowed(held.get()), &Loop::lower);
-        });
+        values::contain([pending] { std::ranges::for_each(std::exchange(*pending, std::nullopt), &Feedback::deliver); });
     });
     dispatch_activate(source_.get());
 }
@@ -181,7 +158,7 @@ Lowering::Lowering(List& list, std::span<const std::uint32_t> components, std::o
 Lowering::~Lowering() { stop(); }
 
 auto Lowering::mark(Clock::time_point at, const std::shared_ptr<const Edit_sample>& sample, const std::shared_ptr<Authority>& authority) -> void {
-    loop_->pending = Loop::Feedback{.sample = sample, .capture = authority, .version = authority->sample_version, .at = at};
+    *pending_ = Feedback{.sample = sample, .capture = authority, .version = authority->sample_version, .at = at};
     dispatch_source_merge_data(source_.get(), 1U);
 }
 
@@ -191,7 +168,7 @@ auto Lowering::stop() noexcept -> void {
         std::ranges::for_each(components_, [&](std::uint32_t component) { edit.components.erase(edit.components.find(component)); });
         std::ranges::for_each(part_, [&](std::uint64_t part) { edit.parts.erase(edit.parts.find(part)); });
     });
-    loop_.reset();
+    *pending_ = std::nullopt;
     source_.reset();
 }
 
@@ -206,27 +183,17 @@ auto older(const List& list, std::uint64_t hold) {
            | std::views::filter([](const std::shared_ptr<Authority>& prior) { return prior != nullptr; });
 }
 
-auto time_out(const std::weak_ptr<Authority>& bound, std::uint64_t generation) -> void {
-    const auto held = bound.lock();
-    const auto waiting = borrowed(held.get())
-                             .and_then([generation](const Authority& authority) {
-                                 const bool owned = authority.revoked && !authority.finished && authority.getter_generation == generation;
-                                 return owned ? authority.getter : std::nullopt;
-                             })
-                             .and_then([&held](CRhinoGet& getter) {
-                                 const auto document = borrowed(CRhinoDoc::FromRuntimeSerialNumber(held->document));
-                                 const bool current = document && document->InGet() == &getter;
-                                 return current ? std::optional<CRhinoGet&>{getter} : std::nullopt;
-                             });
-    std::ranges::for_each(waiting, &CRhinoGet::SetImmediateTimeout);
-}
-
-auto timeout_of(const Authority& authority) {
-    const auto source = authority.list.lock();
-    return borrowed(source.get()).and_then([&authority](const List& list) {
-        const auto found = list.captures.find(authority.contact.hold);
-        const bool waiting = authority.revoked && !authority.finished && authority.getter && found != list.captures.end();
-        return waiting ? std::optional{std::bind_front(time_out, found->second, authority.getter_generation)} : std::nullopt;
+auto timeout_getter(const Authority& authority) -> void {
+    const auto source = authority.revoked && !authority.finished && authority.getter ? authority.list.lock() : nullptr;
+    const auto bound = borrowed(source.get()).and_then([&](const List& list) { return data::outcomes::find(list.captures, authority.contact.hold); });
+    std::ranges::for_each(bound, [generation = authority.getter_generation](const std::weak_ptr<Authority>& capture) {
+        values::post([capture, generation] {
+            const auto held = capture.lock();
+            const auto waiting = held && held->getter_generation == generation ? held->getter : std::nullopt;
+            const auto* const document = waiting ? CRhinoDoc::FromRuntimeSerialNumber(held->document) : nullptr;
+            const auto current = waiting.and_then([document](CRhinoGet& getter) { return borrowed(document && document->InGet() == &getter ? &getter : nullptr); });
+            std::ranges::for_each(current, &CRhinoGet::SetImmediateTimeout);
+        });
     });
 }
 
@@ -236,11 +203,18 @@ auto overlaps_part(const Authority& left, const Authority& right) -> bool {
 
 }
 
-auto Authority::active() const -> bool {
-    const auto source = list.lock();
+auto Authority::target() const -> std::shared_ptr<List> {
+    const bool current = !revoked && !finished && (!primary || (!primary->revoked && !primary->finished));
+    const auto source = current ? list.lock() : nullptr;
     const auto owner = source ? lock_scene(source->state) : nullptr;
-    return !revoked && !finished && owner && owner->lists.find(source->handle).transform([&](const std::shared_ptr<List>& current) { return current == source; }).value_or(false);
+    return owner && owner->lists.find(source->handle).transform([&](const std::shared_ptr<List>& found) { return found == source; }).value_or(false) ? source : nullptr;
 }
+
+auto Authority::part(const List& source) const -> std::optional<std::uint32_t> {
+    return contact.part == no_part ? std::nullopt : source.current(contact.definition) ? std::optional{contact.part} : source.rows->part_index(editing);
+}
+
+auto Authority::canceled(const List& source) const -> void { notify(source, Event{.object = {.document = document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = contact}); }
 
 auto Authority::retarget(std::uint32_t part) -> void {
     const auto source = list.lock();
@@ -250,11 +224,11 @@ auto Authority::retarget(std::uint32_t part) -> void {
 }
 
 auto Authority::announce() -> void {
-    const auto source = !announced && active() ? list.lock() : nullptr;
-    std::ranges::for_each(borrowed(source.get()), [&](List& target) {
+    const auto source = announced ? nullptr : target();
+    std::ranges::for_each(borrowed(source.get()), [&](List& held) {
         announced = true;
-        std::ranges::for_each(older(target, contact.hold), [&](const std::shared_ptr<Authority>& prior) { prior->superseded_press |= overlaps_part(*prior, *this); });
-        notify(target, Event{.object = {.document = document, .id = {}}, .kind = rhino_display_event_kind_acquired, .viewport = std::bit_cast<ON_UUID>(contact.origin.viewport), .contact = contact});
+        std::ranges::for_each(older(held, contact.hold), [&](const std::shared_ptr<Authority>& prior) { prior->superseded_press |= overlaps_part(*prior, *this); });
+        notify(held, Event{.object = {.document = document, .id = {}}, .kind = rhino_display_event_kind_acquired, .viewport = std::bit_cast<ON_UUID>(contact.origin.viewport), .contact = contact});
     });
 }
 
@@ -281,45 +255,37 @@ auto Authority::finish() noexcept -> bool {
 }
 
 auto Authority::revoke() -> void {
-    const auto timeout = std::exchange(revoked, true) ? std::nullopt : timeout_of(*this);
-    std::ranges::for_each(timeout, [](const auto& command) static { values::post(command); });
+    const auto revoked_now = borrowed(std::exchange(revoked, true) ? nullptr : this);
+    std::ranges::for_each(revoked_now, timeout_getter);
 }
 
 auto Unbind_getter::operator()() const noexcept -> void {
-    std::ranges::for_each(
-        borrowed(authority.get()), [&](Authority& held) { held.getter = held.getter.and_then([&](CRhinoGet& current) { return borrowed(&current == &getter.get() ? nullptr : &current); }); });
+    const auto bound = borrowed(authority && authority->getter_generation == generation ? authority.get() : nullptr);
+    std::ranges::for_each(bound, [](Authority& held) static { held.getter.reset(); });
 }
 
 auto acquire(const std::shared_ptr<List>& list, std::optional<std::uint32_t> part, std::uint32_t document, Clock::time_point now, rhino_display_pointer origin) -> std::shared_ptr<Authority> {
     std::erase_if(list->captures, [](const auto& entry) { return entry.second.expired(); });
     const auto hold = ++list->next_hold;
     const auto id = part.transform([&](std::uint32_t index) { return list->rows->parts[index].id; }).value_or(0U);
-    auto authority = std::make_shared<Authority>(Authority{
-        .at = now,
-        .editing = id,
-        .list = list,
-        .contact = {.hold = hold, .definition = list->defined, .origin = origin, .sampled = origin, .part = part.value_or(no_part), .reserved = 0U},
-        .document = document
-    });
+    auto authority = std::make_shared<Authority>(Authority{.at = now, .editing = id, .list = list, .contact = contact_of(list->defined, part, origin, hold), .document = document});
     list->captures.emplace(hold, authority);
     return authority;
 }
 
 auto authority_for(const List& list, std::uint64_t hold) -> std::optional<std::shared_ptr<Authority>> {
-    const auto found = list.captures.find(hold);
-    const auto owned = found == list.captures.end() ? nullptr : found->second.lock();
+    const auto owned = data::outcomes::find(list.captures, hold).transform(&std::weak_ptr<Authority>::lock).value_or(nullptr);
     return owned && owned->active() ? std::optional{owned} : std::nullopt;
 }
 
 auto bind_getter(const std::shared_ptr<Authority>& authority, CRhinoGet& getter) -> boost::scope::scope_exit<Unbind_getter> {
-    const auto bind = [&] {
-        authority->getter = getter;
-        ++authority->getter_generation;
-        return timeout_of(*authority);
-    };
-    const auto timeout = authority && !authority->finished ? bind() : std::nullopt;
-    std::ranges::for_each(timeout, [](const auto& command) static { values::post(command); });
-    return boost::scope::scope_exit{Unbind_getter{.authority = authority, .getter = getter}};
+    const auto bound = borrowed(authority && !authority->finished ? authority.get() : nullptr);
+    std::ranges::for_each(bound, [&](Authority& held) {
+        held.getter = getter;
+        ++held.getter_generation;
+        timeout_getter(held);
+    });
+    return boost::scope::scope_exit{Unbind_getter{.authority = authority, .generation = authority ? authority->getter_generation : 0U}};
 }
 
 }

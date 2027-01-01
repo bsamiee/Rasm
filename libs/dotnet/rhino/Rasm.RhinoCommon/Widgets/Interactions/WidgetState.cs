@@ -189,6 +189,7 @@ public sealed record WidgetState<TState> where TState : notnull {
     public Option<SolvedTheme> Theme { get; }
     public WidgetPresence Presence { get; internal init; } = WidgetPresence.Shown;
     internal WidgetMotion Transitions { get; init; } = new(default);
+    internal Func<bool, IO<Unit>> Presented { get; init; } = static _ => unitIO;
     internal Widget Echo { get; init; } = Widget.Empty;
     internal Option<(Guid Viewport, Point2d Client)> Pointer { get; init; }
     private Option<Key> TransitionScope { get; init; }
@@ -323,10 +324,9 @@ public sealed record WidgetState<TState> where TState : notnull {
         => read(Value).Map((_, index) => Item(read, write, new Key.Ordinal((uint)index), items => items.At(index).Map(_ => index), static _ => true));
 
     public Seq<WidgetState<TItem>> Each<TItem>(Func<TState, Seq<TItem>> read, Func<TState, Seq<TItem>, Fin<TState>> write, Func<TItem, Key> identity) where TItem : notnull
-        => toSeq(read(Value).AsEnumerable().GroupBy(identity).Where(static group => !group.Skip(1).Any()).Select(static group => group.Key))
-            .Map(key => Item(read, write, key, items => items.AsEnumerable().Select((item, index) => (item, index))
-                .Where(row => identity(row.item) == key).Take(2).ToArray() is [var current] ? Some(current.index) : None,
-                item => identity(item) == key)).Strict();
+        => toSeq(read(Value).CountBy(identity).Where(static row => row.Value is 1).Select(static row => row.Key))
+            .Map(key => Item(read, write, key, items => SuperLinq.SuperEnumerable.TrySingle(items.AsEnumerable().Index()
+                .Where(row => identity(row.Item) == key).Select(static row => Some(row.Index))), item => identity(item) == key)).Strict();
 
     private WidgetState<TItem> Item<TItem>(Func<TState, Seq<TItem>> read, Func<TState, Seq<TItem>, Fin<TState>> write,
         Key key, Func<Seq<TItem>, Option<int>> locate, Func<TItem, bool> accepts) where TItem : notnull {

@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.Declarations;
 using Xunit;
 
@@ -52,12 +50,7 @@ public sealed class ValueFactoryOverloadTests : CSharpRuleTest<ValueFactoryOverl
                 int IContract.Apply<T>(Func<T> make, Func<T, int> read) => read(make());
             }
             """,
-            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(0).WithLocation(1),
-            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(2).WithLocation(3),
-            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(4).WithLocation(5),
-            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(6).WithLocation(7),
-            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(8).WithLocation(9),
-            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(10).WithLocation(11));
+            ErrorsAt("TNET0204", (0, 1), (2, 3), (4, 5), (6, 7), (8, 9), (10, 11)));
 
     [Fact]
     public Task TheFactoryMustReplaceExactlyOneInputWithoutChangingTheContract()
@@ -104,5 +97,5 @@ public sealed class ValueFactoryOverloadTests : CSharpRuleTest<ValueFactoryOverl
                 internal static int Exchange<T>(Func<T> make, Func<T, int> read) => read(make());
             }
             """,
-            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(0).WithLocation(1));
+            ErrorsAt("TNET0204", (0, 1)));
 }

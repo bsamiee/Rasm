@@ -20,9 +20,9 @@ const TARGET_COMMANDS = new Set(['add_library', 'add_executable']);
 const TARGET_EDITS = /^(?:target_\w+|set_target_properties|add_dependencies)$/v;
 const TEST_COMMANDS = /^(?:add_test|\w+_(?:add|discover)_tests)$/v;
 const TRAVERSAL_COMMANDS = new Set(['add_subdirectory', 'foreach', 'include']);
+const COMPILE_ONLY = /^\$<(?:COMPILE_ONLY:|TARGET_PROPERTY:[^,>]+,HEADER_DIRS(?:_[^>]+)?>$)/v;
 
 const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '^(?:-framework\\s+)?(?:Metal(?:FX)?|AppKit|UIKit)$|\\.app/Contents/+(?:Frameworks|MacOS)(?:/|$)': 'metal' };
-const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
 
 const ARCHIVE_TIME = 946_684_800;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
@@ -39,6 +39,8 @@ const Options = Schema.Struct({
 
 const describe = (description: string, command: string, ...args: string[]) => ({ description, help: Plugin.help(command, ...args) });
 const relativeFrom = (base: string, path: string) => posix.relative(base, path) || '.';
+const linkedAtRuntime = (word: string) => !COMPILE_ONLY.test(word);
+const referencesOf = (words: readonly string[]) => Array.dedupe(words.flatMap((word) => [word, ...word.split(/[\s",;<>]|(?<!:):(?!:)/v).filter(Boolean)]));
 const when = <A, B>(selected: readonly A[], make: (rows: Array.NonEmptyReadonlyArray<A>) => B) => Array.match(selected, { onEmpty: Array.empty<B>, onNonEmpty: (rows) => [make(rows)] });
 
 const configurationsOf = <R extends { readonly name: string }, O extends Record.ReadonlyRecord<string, unknown>>(rows: Array.NonEmptyReadonlyArray<R>, optionsOf: (row: R) => O) => {
@@ -95,7 +97,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
             .map((path) => NxWorkspace.fileset(path));
     const treeInputs = [...presets.inputs, ...filesets(cmakeLists.shared), context.platformInput];
     const toolchains = (selected: readonly ReturnType<typeof plansOf>[number][]) => filesets(selected.flatMap(({ vcpkg }) => vcpkg.sources));
-    const hosts = [...Record.collect(options.hostLinks, (pattern, name) => ({ name, regex: new RegExp(pattern, 'u') })), ...Record.collect({ ...DEFAULT_HOST_PACKAGES, ...options.hostPackages }, (namespace, name) => ({ name, regex: new RegExp(`^${RegExp.escape(namespace)}::`, 'u') }))];
+    const hosts = [...Record.collect(options.hostPackages, (namespace, name) => ({ name, regex: new RegExp(`^${RegExp.escape(namespace)}::`, 'u') })), ...Record.collect(options.hostLinks, (pattern, name) => ({ name, regex: new RegExp(pattern, 'u') })), { name: 'gpu', regex: /^(?:CUDA|OpenCL|OpenGL|Vulkan)::/v }];
     const hostOf = (words: readonly string[]) => hosts.find(({ regex }) => words.some((word) => regex.test(word)))?.name;
     const buildWeight = (rows: readonly { readonly jobs: number }[]) => rows.reduce((peak, { jobs }) => Math.max(peak, jobs), 1);
     const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'variant' | 'randomSeed' | 'release' | 'systems' | 'local'>) => ({ verb, ...extra, target: { executor: context.executor('cmake'), ...target } });
@@ -125,8 +127,8 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
             .filter(({ name }) => name !== METAL_ARCHIVE)
             .map((call) => {
                 const [first = '', ...rest] = call.words;
-                const references = Array.dedupe(rest.flatMap((word) => [word, ...word.split(/[\s",;<>]|(?<!:):(?!:)/v).filter(Boolean)]));
-                return { ...call, first, references, root: owner(call.folder) };
+                const references = referencesOf(rest);
+                return { ...call, first, references, runtime: rest.every(linkedAtRuntime) ? references : referencesOf(rest.filter(linkedAtRuntime)), root: owner(call.folder) };
             });
         const calls = Array.groupBy(declarations, Struct.get('root'));
         const suites = new Set(declarations.filter(({ name }) => TEST_COMMANDS.test(name)).map(Struct.get('root')));
@@ -144,7 +146,11 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                 declarations.filter(({ name }) => TARGET_COMMANDS.has(name)),
                 keyed,
             ),
-            (group, target) => ({ root: group[0].root, executable: group.some(({ name }) => name === 'add_executable'), words: Array.dedupe((callsByTarget[target] ?? []).filter(({ root, name }) => root === group[0].root || TARGET_EDITS.test(name)).flatMap(Struct.get('references'))) }),
+            (group, target) => {
+                const [{ root }] = group;
+                const edits = (callsByTarget[target] ?? []).filter((call) => call.root === root || TARGET_EDITS.test(call.name));
+                return { root, executable: group.some(({ name }) => name === 'add_executable'), words: Array.dedupe(edits.flatMap(Struct.get('runtime'))), edits };
+            },
         );
         const targetOf = (name: string) => {
             const [namespace = '', local, extra] = name.split('::');
@@ -159,7 +165,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
         const linking = members.flatMap(({ root, file }) => {
             const linked = (words: readonly string[]) => Array.dedupe(words.flatMap((name) => Array.fromNullishOr(targetOf(name)?.root ?? rootsByName[name] ?? definers.get(name.toLowerCase())))).filter((target) => target !== root && roots.has(target));
             const own = linked((calls[root] ?? []).flatMap(({ name, first, references }) => (TRAVERSAL_COMMANDS.has(name) ? [] : [name, first, ...references])));
-            const elsewhere = linked((byRoot[root] ?? []).flatMap(Struct.get('words')));
+            const elsewhere = linked((byRoot[root] ?? []).flatMap(Struct.get('edits')).flatMap(Struct.get('references')));
             return [...own.map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.static, sourceFile: file })), ...Array.difference(elsewhere, own).map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit }))];
         });
         const edges = [...required, ...linking];
@@ -283,7 +289,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                             host === undefined ? 'test' : 'test-host',
                             {
                                 weight: workflows.reduce((peak, { test }) => Math.max(peak, presets.testJobs(test) ?? cores), 1),
-                                cache: host === undefined && hostOf(testCalls.flatMap(({ name: command, first, references }) => (command === 'project' ? [] : [first, ...references]))) === undefined,
+                                cache: host === undefined && hostOf(testCalls.flatMap(({ name: command, first, runtime }) => (command === 'project' ? [] : [first, ...runtime]))) === undefined,
                                 ...configurationsOf(workflows, ({ test, folder, configure }) => ({ tree, steps: [{ configure }], commands: [['ctest', '--preset', test, '--test-dir', relativeFrom(tree, directory(folder))]] })),
                                 dependsOn: [...(buildable ? [targetName('build')] : []), `^${targetName('build')}`, ...(testedMembers.length > 0 ? [{ projects: testedMembers.map(Struct.get('name')), target: targetName('build') }] : [])],
                                 inputs: [...scopedInputs(workflows), ...Array.dedupe(workflows.flatMap(({ test }) => presets.environmentInputs('test', test))), ...(testedMembers.length > 0 ? [{ input: 'default', projects: testedMembers.map(Struct.get('name')) }] : [])],

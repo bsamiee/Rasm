@@ -123,11 +123,11 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
         return [
             new AnalyzerAction.Operation([OperationKind.Binary, OperationKind.CompoundAssignment, OperationKind.Unary], (operation, analysis)
                 => EligibleOperands(operation) is { IsEmpty: false } operands
-                    && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     ? operands.SelectMany(value => OperandFindings(flow, operation, value))
                     : []),
             new AnalyzerAction.MemberReference(tests, (test, analysis)
-                => host.Flow(test, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                => host.Flow(analysis) is var flow
                     && TestedValues(flow, test).Select(value => UnsetMember(flow, value, flow.ReachingDefinitions(value))).OfType<ISymbol>().FirstOrDefault() is { } unset
                     ? [Diagnostic.Create(Descriptors.UnsetSentinel, test.Syntax.GetLocation(), test.Syntax, DisplayName(unset), "an ordinary number")]
                     : []),

@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Foundation;
 using Metal;
-using MetalPerformanceShaders;
 using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -14,7 +13,6 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Pictures;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
 
@@ -36,7 +34,7 @@ public sealed class TexturePool : IDisposable {
 
     public const int MaximumExtent = ShadingTypes.shading_grid_longest_side;
     private const long IdleTurns = 1L << 4;
-    private const MTLTextureUsage Scratch = MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget;
+    internal const MTLTextureUsage Scratch = MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget;
 
     private readonly Lock _gate = new();
     private readonly List<Spare> _spares = [];
@@ -105,19 +103,24 @@ public sealed class TexturePool : IDisposable {
 
     public Fin<TextureLease> Leased(PixelFrame frame, Option<ColorEncoding> straight = default)
         => frame.Content is PixelContent.Values { Whole: true }
-            ? frame.UInt32Samples.ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples)))
-                .Bind(samples => Leased(new TextureShape(frame.Extent, MTLPixelFormat.R32Uint, MTLTextureUsage.ShaderRead), samples.Span))
+            ? Numbered(frame, Some(frame.Digest))
             : Leased(new TextureShape(frame.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: Some(straight.Map(encoding => {
                 XxHash128 digest = new XxHash128().Integer(frame.Digest);
                 encoding.AppendDigest(digest);
                 return digest.GetCurrentHashAsUInt128();
             }).IfNone(() => frame.Digest)))
-            .Bind(lease => Filled(lease, texture => Written(texture, frame, straight)));
+            .Bind(lease => Filled(lease, () => Written(lease.Texture, frame, straight)));
+
+    private Fin<TextureLease> Numbered(PixelFrame frame, Option<UInt128> digest)
+        => Mapped(new TextureShape(frame.Extent, MTLPixelFormat.R32Uint, MTLTextureUsage.ShaderRead), digest)
+            .Bind(lease => Filled(lease, () => frame.CopyTo(lease.Texels<uint>())));
 
     public IO<TextureLease> Leased(PixelReader pixels, Option<UInt128> digest = default)
-        => IO.lift(() => Leased(new TextureShape(pixels.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: digest)).Transferring(
-            lease => pixels.ReadRows(AlphaConvention.Associated, (top, rows) => Replaced(lease.Texture, top, rows)).Map(_ => lease),
-            static lease => IO.lift(lease.Dispose));
+        => pixels.Content is PixelContent.Values { Whole: true }
+            ? pixels.Cut().Bind(frame => IO.lift(() => Numbered(frame, digest)))
+            : IO.lift(() => Leased(new TextureShape(pixels.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: digest)).Transferring(
+                lease => pixels.ReadRows(AlphaConvention.Associated, (top, rows) => Replaced(lease.Texture, top, rows)).Map(_ => lease),
+                static lease => IO.lift(lease.Dispose));
 
     public Fin<TextureLease> Leased<T>(TextureShape shape, ReadOnlySpan2D<T> rows, bool bottomUp = false) where T : unmanaged {
         (int height, long bytes) = (rows.Height, (long)rows.Width * Unsafe.SizeOf<T>());
@@ -125,24 +128,22 @@ public sealed class TexturePool : IDisposable {
             .Bind(texel => Fault.Unless((height, bytes) == (shape.Extent.Height, (long)shape.Extent.Width * texel), ImagingReason.Range, (height, bytes, shape.Extent, shape.Format)))
             .Bind(_ => Mapped(shape));
         if (lease is Fin<TextureLease>.Succ(var filled)) {
-            Span2D<T> target = filled.Texels<T>();
-            if (bottomUp)
-                for (int y = 0; y < height; y++)
-                    rows.GetRowSpan(height - 1 - y).CopyTo(target.GetRowSpan(y));
-            else
-                rows.CopyTo(target);
+            Span2D<byte> target = filled.Texels<byte>();
+            for (int y = 0; y < height; y++)
+                MemoryMarshal.AsBytes(rows.GetRowSpan(y)).CopyTo(target.GetRowSpan(bottomUp ? height - 1 - y : y));
         }
 
         return lease;
     }
 
-    public Fin<TextureLease> Mapped(TextureShape shape) => LinearLayout(shape).Bind(layout => Leased(shape, MTLStorageMode.Shared, layout.Stride));
+    public Fin<TextureLease> Mapped(TextureShape shape) => Mapped(shape, None);
+
+    private Fin<TextureLease> Mapped(TextureShape shape, Option<UInt128> digest) => LinearLayout(shape).Bind(layout => Leased(shape, MTLStorageMode.Shared, layout.Stride, digest));
 
     public Fin<long> MappedBytes(TextureShape shape) => LinearLayout(shape).Map(static layout => layout.Length);
 
-    internal Fin<TextureLease> Leased(PixelExtent extent, int channels, TargetKind kind, MTLStorageMode storage = MTLStorageMode.Private)
-        => Leased(new TextureShape(extent, Floats(channels), Scratch | kind switch { TargetKind.Written => MTLTextureUsage.ShaderWrite, TargetKind.Drawn => MTLTextureUsage.Unknown }),
-            storage, layers: (channels + 3) / 4);
+    internal Fin<TextureLease> Leased(PixelExtent extent, int channels, MTLTextureUsage usage = MTLTextureUsage.ShaderWrite, MTLStorageMode storage = MTLStorageMode.Private)
+        => Leased(new TextureShape(extent, Floats(channels), Scratch | usage), storage, layers: (channels + 3) / 4);
 
     internal static MTLPixelFormat Floats(int channels) => channels switch { 1 => MTLPixelFormat.R32Float, 2 => MTLPixelFormat.RG32Float, _ => MTLPixelFormat.RGBA32Float };
 
@@ -192,17 +193,14 @@ public sealed class TexturePool : IDisposable {
         }
     }
 
-    private Option<T> Reused<T>(SpareShape shape) where T : class, IMTLResource
-        => _spares.FindLastIndex(spare => spare.Shape == shape) switch {
-            < 0 => None,
-            var index => Reused<T>(index),
-        };
-
-    private T Reused<T>(int index) where T : class, IMTLResource {
-        IMTLResource resource = _spares[index].Resource;
+    private Option<T> Reused<T>(SpareShape shape) where T : class, IMTLResource {
+        int index = _spares.FindLastIndex(spare => spare.Shape == shape);
+        if (index < 0)
+            return None;
+        T resource = (T)_spares[index].Resource;
         _spares.RemoveAt(index);
         _ = Restored(resource);
-        return (T)resource;
+        return resource;
     }
 
     private Fin<Unit> Fits(long bytes) {
@@ -270,14 +268,6 @@ public sealed class TexturePool : IDisposable {
     private static Fin<PixelExtent> Within(PixelExtent extent, int side)
         => Fault.Unless(extent.Width <= side && extent.Height <= side, MetalReason.Oversize, (extent.Width, extent.Height, side)).Map(_ => extent);
 
-    internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels, MPSImageFeatureChannelFormat format) {
-        using MPSImageDescriptor descriptor = MPSImageDescriptor.GetImageDescriptor(
-            format, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1, Scratch | MTLTextureUsage.ShaderWrite);
-        MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(buffer, descriptor);
-        image.ReadCount = (nuint)readers;
-        return image;
-    }
-
     private Fin<(nuint Stride, long Length)> LinearLayout(TextureShape shape)
         => from extent in Held(shape.Extent)
            from texel in TexelBytes(shape.Format)
@@ -288,7 +278,7 @@ public sealed class TexturePool : IDisposable {
            select (stride, (long)length);
 
     internal static Fin<int> TexelBytes(MTLPixelFormat format)
-        => NativeMethods.imaging_pixel_format_layout((ulong)format, 0UL) is { block: { width: 1, height: 1, bytes: var bytes }, sampled: var sampled }
+        => NativeMethods.imaging_pixel_format_layout((ulong)format, (ulong)MTLBlitOption.None) is { block: { width: 1, height: 1, bytes: var bytes }, sampled: var sampled }
             && (MTLDataType)sampled is not MTLDataType.None ? (int)bytes : Fault.Of(ImagingReason.Unsupported, format);
 
     // --- [UPLOADS]
@@ -301,8 +291,8 @@ public sealed class TexturePool : IDisposable {
             .Bind(_ => frame.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, (top, rows) => Replaced(texture, top, rows), straight))
             .Map(_ => texture);
 
-    private static Fin<TextureLease> Filled(TextureLease lease, Func<IMTLTexture, Fin<IMTLTexture>> write)
-        => Try.lift(() => write(lease.Texture)).Run().Map(_ => lease).MapFail(error => fun(lease.Dispose)().Return(error));
+    private static Fin<TextureLease> Filled<T>(TextureLease lease, Func<Fin<T>> write)
+        => Try.lift(write).Run().Map(_ => lease).MapFail(error => fun(lease.Dispose)().Return(error));
 
     private static IMTLTexture Replaced(IMTLTexture texture, int top, ReadOnlySpan<Vector4> rows) {
         nuint stride = texture.Width * (nuint)Unsafe.SizeOf<Vector4>();

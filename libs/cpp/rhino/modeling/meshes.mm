@@ -62,8 +62,8 @@ struct Edge_slider {
     Geometry geometry;
     std::conditional_t<std::same_as<Geometry, ON_Mesh>, RhinoMeshEdgeSlider, RhinoSubDEdgeSlider> slider;
 
-    Edge_slider(Geometry source, const ON_SimpleArray<std::int32_t>& edges, const ON_SimpleArray<std::int32_t>& vertices, double minimum)
-        : geometry{std::move(source)}, slider{geometry, edges, vertices, minimum} {
+    Edge_slider(std::reference_wrapper<const Geometry> source, const ON_SimpleArray<std::int32_t>& edges, const ON_SimpleArray<std::int32_t>& vertices, double minimum)
+        : geometry{source.get()}, slider{geometry, edges, vertices, minimum} {
         Geometry primed;
         static_cast<void>(slider.Slide(primed, true, true, 0.0, 0.0));
     }
@@ -72,11 +72,12 @@ struct Edge_slider {
     auto operator=(Edge_slider&&) -> Edge_slider& = delete("the slider refers to its geometry");
 
     auto slide(rhino_edge_slide by, std::optional<ON_3dPoint> toward) -> std::expected<rhino_edge_slide_result, rhino::values::Rhino_error> {
-        const auto apply = [&](rhino_edge_slide_result to) {
-            return require(ON_IsValid(to.amount) && by.smoothness >= 0.0 && by.smoothness <= 1.0, rhino::values::Rhino_error::out_of_range).and_then([&] {
-                return rhino::values::modify(std::make_unique<Geometry>(), [&](Geometry& slid) {
-                    return slider.Slide(slid, by.across, by.absolute, to.amount, by.smoothness);
-                }).transform([to](std::unique_ptr<ON_Geometry> slid) { return rhino_edge_slide_result{.point = to.point, .amount = to.amount, .geometry = slid.release()}; });
+        const auto apply = [&](const ON_3dPoint& point, double amount) {
+            return require(ON_IsValid(amount) && by.smoothness >= 0.0 && by.smoothness <= 1.0, rhino::values::Rhino_error::out_of_range).and_then([&] {
+                auto slid = std::make_unique<Geometry>();
+                return require(slider.Slide(*slid, by.across, by.absolute, amount, by.smoothness), rhino::values::Rhino_error::declined).transform([&] {
+                    return rhino_edge_slide_result{.point = std::bit_cast<rhino_point>(point), .amount = amount, .geometry = slid.release()};
+                });
             });
         };
         const auto follow = [&](const ON_3dPoint& point) {
@@ -85,10 +86,10 @@ struct Edge_slider {
             double offset{};
             const ON_3dPoint closest = slider.ClosestPickPoint(point, by.across, positive, length, offset);
             return require(closest.IsValid() && ON_IsValid(offset) && (by.absolute || (length > 0.0 && ON_IsValid(length))), rhino::values::Rhino_error::declined).and_then([&] {
-                return apply({.point = std::bit_cast<rhino_point>(closest), .amount = std::copysign(by.absolute ? offset : offset / length, positive ? 1.0 : -1.0), .geometry = nullptr});
+                return apply(closest, std::copysign(by.absolute ? offset : offset / length, positive ? 1.0 : -1.0));
             });
         };
-        return toward ? follow(*toward) : apply({.point = std::bit_cast<rhino_point>(ON_3dPoint::UnsetPoint), .amount = by.amount, .geometry = nullptr});
+        return toward ? follow(*toward) : apply(ON_3dPoint::UnsetPoint, by.amount);
     }
 };
 
@@ -119,20 +120,19 @@ struct Boolean_output {
 
 auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
     const auto& data = edit.data;
-    const auto inside = [](int index, int count) static noexcept { return index >= 0 && index < count; };
     const auto edited = [&mesh](std::predicate<ON_Mesh&> auto change) { return values::modify(std::make_unique<ON_Mesh>(mesh), change); };
     const auto reshaped = [&edited](std::predicate<ON_Mesh&> auto change) { return edited([&change](ON_Mesh& staged) { return std::invoke(change, staged) && staged.IsValid(); }); };
     return values::visit_enumerator(edit.kind,
         Overloaded{
             [&](magic_enum::enum_constant<rhino_mesh_edit_kind_collapse_vertex>) {
                 const auto [vertex, into] = data.vertex;
-                const auto count = mesh.Topology().TopVertexCount();
-                return require(inside(vertex, count) && (into == -1 || inside(into, count)) && vertex != into, values::Rhino_error::out_of_range).and_then([&] {
+                const auto& vertices = mesh.Topology().m_topv;
+                return require(vertices.At(vertex) != nullptr && (into == -1 || vertices.At(into) != nullptr) && vertex != into, values::Rhino_error::out_of_range).and_then([&] {
                     return reshaped([&](ON_Mesh& staged) { return RhinoCollapseMeshVertex(staged, vertex, into); });
                 });
             },
             [&](magic_enum::enum_constant<rhino_mesh_edit_kind_collapse_face>) {
-                return require(inside(data.face, mesh.FaceCount()), values::Rhino_error::out_of_range).and_then([&] {
+                return require(mesh.m_F.At(data.face) != nullptr, values::Rhino_error::out_of_range).and_then([&] {
                     return reshaped([&data](ON_Mesh& staged) {
                         const bool collapsed = RhinoCollapseMeshFace(staged, data.face);
                         staged.CullDegenerateFaces();
@@ -144,7 +144,7 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
                 const auto& [parameters, count, edge, _] = data.split;
                 return values::elements_of(parameters, count)
                     .and_then([&](std::span<const double> positions) {
-                        return require(inside(edge, mesh.Topology().TopEdgeCount()) && !positions.empty()
+                        return require(mesh.Topology().m_tope.At(edge) != nullptr && !positions.empty()
                                            && std::ranges::all_of(positions, [](double position) static { return ON_Interval::ZeroToOne.Includes(position); }),
                             values::Rhino_error::out_of_range)
                             .and_then([&] { return values::simple_array_of(positions); });
@@ -153,7 +153,8 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
             },
             [&](magic_enum::enum_constant<rhino_mesh_edit_kind_weld_edges>) {
                 return values::elements_of(data.weld.edges, data.weld.count).and_then([&](std::span<const std::int32_t> edges) {
-                    return require(!edges.empty() && std::ranges::all_of(edges, std::bind_back(inside, mesh.Topology().TopEdgeCount())), values::Rhino_error::out_of_range)
+                    const auto& available = mesh.Topology().m_tope;
+                    return require(!edges.empty() && std::ranges::all_of(edges, [&](int edge) { return available.At(edge) != nullptr; }), values::Rhino_error::out_of_range)
                         .and_then([&] { return values::simple_array_of(edges); })
                         .and_then([&](const ON_SimpleArray<int>& welded) { return values::adopt(std::unique_ptr<ON_Geometry>{RhinoWeldMeshEdges(mesh, welded)}); });
                 });
@@ -210,58 +211,17 @@ extern "C" rhino_status rhino_meshes_join(
 
 namespace {
 
-auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
-    const ON_SimpleArray<const ON_Mesh*>& second,
-    const rhino_mesh_boolean& request,
-    const MxBooleanOptions& options,
-    std::optional<ON_TextLog&> log,
-    Boolean_output& output) -> std::expected<bool, values::Rhino_error> {
-    ON_ProgressReporter reporter;
-    reporter.SetSynchronousProgressCallbackFunction(
-        [](ON__UINT_PTR share, double fraction) static noexcept {
-            const std::atomic_ref done{*std::bit_cast<double*>(share)};
-            const auto _ = iterate(done.load(std::memory_order::relaxed), [&](double held) {
-                auto seen = held;
-                return held >= fraction || done.compare_exchange_weak(seen, fraction, std::memory_order::relaxed) ? std::nullopt : std::optional{seen};
-            });
-        },
-        std::bit_cast<ON__UINT_PTR>(request.share));
-    return values::Cancellation{request.cancellation}.run([&](ON_Terminator* stop) {
-        const auto run = [&](auto operation) {
-            return operation(request.tolerance,
-                request.overlap_tolerance,
-                &output.changed,
-                std::ref(output.meshes.items),
-                nullptr,
-                nullptr,
-                log ? &*log : nullptr,
-                stop,
-                request.share == nullptr ? nullptr : &reporter,
-                &output.sources,
-                &options);
-        };
-        const auto resolve = [&](const ON_Mesh& alone) {
-            return require(alone.IsClosed() && alone.IsValid(), values::Rhino_error::invalid).and_then([&] { return values::assign_range(output.sources.AppendNew(), std::array{0}); }).transform([&] {
-                const auto resolved = borrowed(MX_MeshBooleanSelfUnion(alone, request.tolerance, stop, &output.changed));
-                const bool accepted = resolved || !output.changed;
-                output.changed = output.changed || resolved;
-                std::ranges::for_each(resolved, [&output](ON_Mesh& mesh) { output.meshes.items.Append(&mesh); });
-                return accepted;
-            });
-        };
-        const auto pair = [&](auto operation) { return require(second.Count() > 0, values::Rhino_error::invalid).transform([&] { return run(operation); }); };
-        return values::visit_enumerator(request.kind,
-            Overloaded{
-                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_union>) {
-                    return values::simple_array_of(std::views::concat(first, second)).and_then([&](const ON_SimpleArray<const ON_Mesh*>& all) {
-                        return all.Count() == 1 ? resolve(*all[0]) : std::expected<bool, values::Rhino_error>{run([&all](auto... arguments) { return MX_MeshMeshBooleanUnion(all, arguments...); })};
-                    });
-                },
-                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_intersection>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanIntersection(first, second, arguments...); }); },
-                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_difference>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanDifference(first, second, arguments...); }); },
-                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_split>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanSplit(first, second, arguments...); }); }
-            });
-    });
+auto resolve(const ON_Mesh& alone, double tolerance, std::optional<ON_Terminator&> stop, Boolean_output& output) -> std::expected<bool, values::Rhino_error> {
+    return require(alone.IsClosed() && alone.IsValid(), values::Rhino_error::invalid)
+        .and_then([&] { return require(output.meshes.items.Reserve(1U) != nullptr && output.sources.Reserve(1U) != nullptr, values::Rhino_error::out_of_memory); })
+        .and_then([&] { return values::assign_range(output.sources.AppendNew(), std::array{0}); })
+        .transform([&] {
+            const auto resolved = borrowed(MX_MeshBooleanSelfUnion(alone, tolerance, stop ? &*stop : nullptr, &output.changed));
+            std::ranges::for_each(resolved, [&output](ON_Mesh& mesh) { output.meshes.items.Append(&mesh); });
+            const bool accepted = resolved || !output.changed;
+            output.changed = output.changed || resolved;
+            return accepted;
+        });
 }
 
 auto facts_of(const Boolean_output& output, bool accepted) -> std::vector<rhino_mesh_boolean_fact> {
@@ -287,9 +247,9 @@ auto meshes_of(const Boolean_output& output) -> std::vector<rhino_mesh_boolean_r
     return rows;
 }
 
-auto create_boolean(const rhino_mesh_boolean& request,
-    const ON_SimpleArray<const ON_Mesh*>& first,
+auto create_boolean(const ON_SimpleArray<const ON_Mesh*>& first,
     const ON_SimpleArray<const ON_Mesh*>& second,
+    const rhino_mesh_boolean& request,
     const rhino_rows& meshes,
     const rhino_rows& facts,
     const rhino_rows& log) -> std::expected<rhino_mesh_boolean_outcome, values::Rhino_error> {
@@ -304,16 +264,55 @@ auto create_boolean(const rhino_mesh_boolean& request,
         .m_resolve_self_intersections = request.resolves_self_intersections
     };
     auto notes = log.receive != nullptr ? std::optional<ON_TextLog>{std::in_place, output.log} : std::nullopt;
+    ON_ProgressReporter reporter;
+    reporter.SetSynchronousProgressCallbackFunction(
+        [](ON__UINT_PTR share, double fraction) static noexcept {
+            const std::atomic_ref done{*std::bit_cast<double*>(share)};
+            const auto _ = iterate(done.load(std::memory_order::relaxed), [&](double held) {
+                auto seen = held;
+                return held >= fraction || done.compare_exchange_weak(seen, fraction, std::memory_order::relaxed) ? std::nullopt : std::optional{seen};
+            });
+        },
+        std::bit_cast<ON__UINT_PTR>(request.share));
+    const auto combine = [&](ON_Terminator* stop) {
+        const auto run = [&](auto operation) {
+            return operation(request.tolerance,
+                request.overlap_tolerance,
+                &output.changed,
+                std::ref(output.meshes.items),
+                nullptr,
+                nullptr,
+                notes ? &*notes : nullptr,
+                stop,
+                request.share == nullptr ? nullptr : &reporter,
+                &output.sources,
+                &options);
+        };
+        const auto unite = [&](const ON_SimpleArray<const ON_Mesh*>& inputs) -> std::expected<bool, values::Rhino_error> {
+            return inputs.Count() == 1 ? resolve(*inputs[0], request.tolerance, borrowed(stop), output)
+                                       : std::expected<bool, values::Rhino_error>{run([&inputs](auto... args) { return MX_MeshMeshBooleanUnion(inputs, args...); })};
+        };
+        const auto pair = [&](auto operation) { return require(second.Count() > 0, values::Rhino_error::invalid).transform([&] { return run(operation); }); };
+        return values::visit_enumerator(request.kind,
+            Overloaded{
+                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_union>) {
+                    return second.Count() == 0 ? unite(first) : first.Count() == 0 ? unite(second) : values::simple_array_of(std::views::concat(first, second)).and_then(unite);
+                },
+                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_intersection>) { return pair([&](auto... args) { return MX_MeshMeshBooleanIntersection(first, second, args...); }); },
+                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_difference>) { return pair([&](auto... args) { return MX_MeshMeshBooleanDifference(first, second, args...); }); },
+                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_split>) { return pair([&](auto... args) { return MX_MeshMeshBooleanSplit(first, second, args...); }); }
+            });
+    };
     const auto publish = [&](bool accepted) {
         const auto outcome = !accepted ? rhino_mesh_boolean_outcome_declined : output.changed ? rhino_mesh_boolean_outcome_changed : rhino_mesh_boolean_outcome_unchanged;
         return require(outcome != rhino_mesh_boolean_outcome_changed || output.sources.Count() == output.meshes.items.Count(), values::Rhino_error::failed)
-            .and_then([&] { return values::answer_texts(log, borrowed(&output.log)); })
+            .and_then([&] { return data::outcomes::each(notes, [&](const ON_TextLog&) { return values::answer_texts(log, borrowed(&output.log)); }); })
             .and_then([&] { return values::answer(facts, facts_of(output, accepted)); })
             .and_then([&] { return accepted ? output.meshes.send(meshes, meshes_of(output)) : values::answer(meshes, std::span<const rhino_mesh_boolean_result>{}); })
             .transform([outcome] { return outcome; });
     };
     return all(values::positive(request.tolerance), require(ON_IsValid(request.overlap_tolerance) && request.overlap_tolerance >= 0.0, values::Rhino_error::out_of_range))
-        .and_then([&] { return combine(first, second, request, options, notes ? std::optional<ON_TextLog&>{*notes} : std::nullopt, output); })
+        .and_then([&] { return values::Cancellation{request.cancellation}.run(combine); })
         .and_then(publish);
 }
 
@@ -323,7 +322,7 @@ extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* bool
     return values::boundary(
         borrowed(outcome),
         [&](const rhino_mesh_boolean& request, const rhino_rows& receiver) {
-            return build_from([&](const ON_SimpleArray<const ON_Mesh*>& first, const ON_SimpleArray<const ON_Mesh*>& second) { return create_boolean(request, first, second, receiver, facts, log); },
+            return build_from(std::bind_back(create_boolean, std::cref(request), std::cref(receiver), std::cref(facts), std::cref(log)),
                 values::elements_of(request.first, request.first_count).and_then(pieces_of<ON_Mesh>),
                 values::elements_of(request.second, request.second_count).and_then(pieces_of<ON_Mesh>));
         },
@@ -425,8 +424,8 @@ auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> ed
     const Overloaded has_components{
         [&](const ON_Mesh& mesh) {
             const ON_MeshTopology& topology = mesh.Topology();
-            const auto below = [](int count) static { return [count](std::int32_t index) { return index >= 0 && index < count; }; };
-            return std::ranges::all_of(edges, below(topology.TopEdgeCount())) && std::ranges::all_of(vertices, below(topology.TopVertexCount()));
+            return std::ranges::all_of(edges, [&](int edge) { return topology.m_tope.At(edge) != nullptr; })
+                   && std::ranges::all_of(vertices, [&](int vertex) { return topology.m_topv.At(vertex) != nullptr; });
         },
         [&](const ON_SubD& subd) {
             return std::ranges::all_of(edges, [&subd](std::int32_t id) { return id > 0 && subd.EdgeFromId(static_cast<std::uint32_t>(id)) != nullptr; })
@@ -435,7 +434,7 @@ auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> ed
     };
     const auto create = [&]<typename Geometry>(const Geometry& source) {
         const auto build = [&](const ON_SimpleArray<std::int32_t>& edge_ids, const ON_SimpleArray<std::int32_t>& vertex_ids) {
-            return std::make_unique<rhino_edge_slider>(std::in_place_type<Edge_slider<Geometry>>, source, edge_ids, vertex_ids, minimum_edge_length);
+            return std::make_unique<rhino_edge_slider>(std::in_place_type<Edge_slider<Geometry>>, std::cref(source), edge_ids, vertex_ids, minimum_edge_length);
         };
         return require(has_components(source), values::Rhino_error::out_of_range).and_then([&] { return build_from(build, values::simple_array_of(edges), values::simple_array_of(vertices)); });
     };

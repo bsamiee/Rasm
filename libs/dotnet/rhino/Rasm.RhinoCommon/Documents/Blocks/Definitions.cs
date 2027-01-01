@@ -186,7 +186,7 @@ public static class Definitions {
     // --- [QUERIES]
 
     public static IO<Option<InstanceDefinition>> Find(RhinoDoc doc, ComponentRef<InstanceDefinition> address, bool deleted = false)
-        => Scopes.Acquired(address.TryFind(doc.InstanceDefinitions, deleted)).OnMainThread;
+        => Scopes.Acquired(address.TryFind(doc, deleted));
 
     public static IO<Seq<InstanceDefinition>> Live(RhinoDoc doc)
         => Scopes.Acquired(IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)))).OnMainThread;
@@ -228,7 +228,9 @@ public static class Definitions {
             .Map(static member => (Object: member, Shape: member.Geometry, Extent: Extent(member.Geometry))).Strict();
         (Seq<Option<RhinoObject>> origins, HashSet<Guid> taken) = shapes.Fold((Origins: Seq<Option<RhinoObject>>(), Taken: HashSet<Guid>()), (held, wanted) => {
             Option<RhinoObject> found = wanted.Map(static shape => (Shape: shape, Extent: Extent(shape))).Bind(shape => members
-                .Find(member => Meets(member.Extent, shape.Extent) && !held.Taken.Contains(member.Object.Id) && Alike(member.Shape, shape.Shape))
+                .Find(member => !held.Taken.Contains(member.Object.Id)
+                    && (!member.Extent.IsValid || !shape.Extent.IsValid || !member.Extent.IsDisjoint(shape.Extent, slack))
+                    && Alike(member.Shape, shape.Shape))
                 .Map(static member => member.Object));
             return (held.Origins.Add(found), found.Fold(held.Taken, static (known, item) => known.Add(item.Id)));
         });
@@ -239,12 +241,6 @@ public static class Definitions {
 
         static BoundingBox Extent(GeometryBase shape)
             => shape is InstanceReferenceGeometry { Xform: var xform } ? new BoundingBox(xform * Point3d.Origin, xform * Point3d.Origin) : shape.GetBoundingBox(accurate: false);
-
-        bool Meets(BoundingBox left, BoundingBox right)
-            => !left.IsValid || !right.IsValid
-                || (left.Min.X <= right.Max.X + slack && right.Min.X <= left.Max.X + slack
-                    && left.Min.Y <= right.Max.Y + slack && right.Min.Y <= left.Max.Y + slack
-                    && left.Min.Z <= right.Max.Z + slack && right.Min.Z <= left.Max.Z + slack);
 
         bool Alike(GeometryBase left, GeometryBase right)
             => (left, right) switch {
@@ -428,7 +424,7 @@ public static class Definitions {
         => (from rows in Live(doc)
             from unique in IO.lift(Conversions.Unique(definitions, static spec => spec.Metadata.Name, s_names))
             let references = unique.ToDictionary(static spec => spec.Metadata.Name, static spec => spec.Nested, s_names)
-            from ordered in IO.lift(RowPlan.Ordered(unique, static spec => spec.Metadata.Name, spec => references[spec.Metadata.Name], s_names))
+            from ordered in RowPlan.Ordered(unique, static spec => spec.Metadata.Name, spec => references[spec.Metadata.Name], s_names)
             let available = rows.Map(static row => row.Name).Concat(references.Keys).ToHashSet(s_names)
             from valid in IO.lift(ordered.Traverse(spec => spec switch {
                 PlannedDefinition.Embedded embedded => Calls.Each(embedded.Members, (member, index) => member.Valid(available, index)).Map(static _ => unit),

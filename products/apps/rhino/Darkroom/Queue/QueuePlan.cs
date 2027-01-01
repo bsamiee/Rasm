@@ -32,6 +32,13 @@ internal closed record QueueTarget {
 
     private static readonly NamePart s_jobs = NamePart.Create("jobs");
 
+    internal (string Command, string Label) Choice => this switch {
+        Here => (nameof(Here), "Queue.Place.Here"),
+        OtherRhino { Quits: true } => ("OtherRhinoQuitThis", "Queue.Place.OtherQuit"),
+        OtherRhino => (nameof(OtherRhino), "Queue.Place.Other"),
+        JobFile => ("OtherFolder", "Queue.Place.JobFile"),
+    };
+
     public static Seq<QueueTarget> All(OutputCapture output) {
         Fin<OutputFolder> jobs = output.Folder switch {
             OutputFolder.Absolute { Folder: var held } => held.Subfolder([s_jobs]).Map<OutputFolder>(static folder => new OutputFolder.Absolute(folder)),
@@ -85,9 +92,9 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
                select new PlannedView(row.Index, row.Entry, resolved.Grade, resolved.Frozen, job))))
            select new QueuePlan(doc, planned.Ready, Conversions.Present(set.Output.Delivers, set.Output.Output).ToSeq(), planned.Refused);
 
-    private static IO<(Seq<PlannedView> Ready, Seq<RenderFinding> Refused)> Reviewed(RhinoDoc doc, Seq<(QueuedRender Entry, int Index, IO<PlannedView> Work)> rows)
-        => rows.MapM(row => Capture(row.Work, error => QueueChecks.Refusal(doc, row.Entry, row.Index, error)))
-            .Map(planned => (planned.Choose(static row => row.ToOption()).Strict(),
+    private static IO<(Seq<T> Ready, Seq<RenderFinding> Refused)> Reviewed<T>(RhinoDoc doc, Seq<(QueuedRender Entry, int Index, IO<T> Work)> rows)
+        => rows.MapM(row => Recover(row.Work.Map(static value => Right<RenderFinding, T>(value)), error => QueueChecks.Refusal(doc, row.Entry, row.Index, error)))
+            .Map(static planned => (planned.Choose(static row => row.ToOption()).Strict(),
                 planned.Choose(static row => row.Match(Left: Some, Right: static _ => Option<RenderFinding>.None)).Strict()));
 
     private static IO<JobPlan> Opened(RhinoDoc doc, int side, QueuedRender entry, EffectChain stack, EncodedBytes frozen, OutputCapture output, Option<FileOutput> placed,
@@ -95,9 +102,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
         => from frames in IO.lift(Fault.Unless(entry.Frames > 0, RhinoReason.OutOfRange, entry.Frames))
            from job in entry.JobFor(doc)
            from moments in entry.Moments(doc, job.Camera)
-           from opening in retention is null ? IO.pure(Option<CameraView>.None) : job.Camera.Match(
-               Some: camera => IO.pure(Some(camera)),
-               None: () => Recover(entry.Camera(doc).Map(Some), static _ => Option<CameraView>.None))
+           from opening in retention is null ? IO.pure(Option<CameraView>.None) : Opening(doc, entry, job)
            let attempt = fun((JobFrame moment) => IO.lift((from held in Optional(retention) from camera in moment.Camera || opening select held.Attempt(entry.Id, frozen, camera)).Traverse(static tried => tried).As()))
            let record = fun((KeptGeneration kept) => retention?.Record(kept) ?? unitIO)
            let found = fun((JobFrame moment) => attempt(moment).Bind(tried => (from held in Optional(retention) from id in tried select KeptFrames.Recover(entry.Id, moment.Position, held.Stamp, id))
@@ -114,52 +119,60 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
                select made) {
                Frames = moments,
                RecoverFiles = retention is null ? null : moment => found(moment).Bind(held => held.Traverse(kept =>
-                   record(kept) >> KeptFrames.Reading(doc, kept, KeptSize.Print, print => files(print, kept))).As()),
+                   record(kept) >> KeptFrames.Reading(doc, kept, print => files(print, kept))).As()),
            };
 
     internal QueuePlan Without(HashSet<int> excluded)
         => excluded.IsEmpty ? this : new(Checked.Document, Entries.Filter(row => !excluded.Contains(row.Index)).Strict(), Checked.Outputs, Refusals);
 
-    internal IO<Seq<(ViewWork Work, double Weight)>> Works(Guid run, ViewSet set, HashSet<int> refused)
-        => toSeq(set.Entries.Map(static (entry, index) => (Entry: entry, Index: index)).OrderBy(row => refused.Contains(row.Index))).MapM(row => {
-            Option<PlannedView> planned = Entries.Find(held => held.Index == row.Index);
-            ViewWork work = new(run, row.Entry, planned.Map(static held => held.FrozenGrade), set.Output) { Document = set.Document, Date = set.Date };
+    internal IO<Seq<(ViewWork Work, double Weight)>> Works(Guid run, ViewSet set, HashSet<int> refused) {
+        HashMap<int, PlannedView> views = toHashMap(Entries.Map(static row => (row.Index, row)));
+        (Seq<int> blocked, Seq<int> ready) = toSeq(Enumerable.Range(0, set.Entries.Count)).Partition(refused.Contains);
+        return (ready + blocked).MapM(index => {
+            Option<PlannedView> planned = views.Find(index);
+            ViewWork work = new(run, set.Entries[index], planned.Map(static held => held.FrozenGrade), set.Output) { Document = set.Document, Date = set.Date };
             return planned.Match(Some: held => Recover(Extent(held).Map(static size => (double)size.Width * size.Height), static _ => 1d), None: static () => IO.pure(1d))
                 .Map(weight => (work, weight));
         });
-
-    internal static IO<Either<TFailure, T>> Capture<T, TFailure>(IO<T> work, Func<Error, TFailure> describe)
-        => Recover(work.Map(static value => Right<TFailure, T>(value)), error => describe(error));
+    }
 
     internal static IO<T> Recover<T>(IO<T> work, Func<Error, T> fallback)
-        => work | @catch(static error => !(error.Is(Errors.Cancelled) || error.IsCancellation || StorageReason.Fenced.IsCauseOf(error)
+        => work | @catch(static error => RhinoResults.NotCancelled(error) && !(StorageReason.Fenced.IsCauseOf(error)
             || error.Only(RhinoReason.Exited) || error.HasException<ObjectDisposedException>() || error.HasException<OutOfMemoryException>()),
             error => IO.pure(fallback(error)));
 
     // --- [SIZES]
+
+    private static IO<Option<CameraView>> Opening(RhinoDoc doc, QueuedRender entry, RenderJob job)
+        => job.Camera.IsSome ? IO.pure(job.Camera) : Recover(entry.Camera(doc).Map(Some), static _ => Option<CameraView>.None);
 
     internal IO<System.Drawing.Size> Extent(PlannedView row) => row.Job.Job.At(row.Job.Planned[0]).Extent(Checked.Document);
 
     internal IO<(long Kept, long Delivery, Seq<RenderFinding> Refusals)> RequiredStorage(ViewSet set, QueueSettings settings)
         => from bound in IO.lift(PixelExtent.Validated(settings.PreviewSide, settings.PreviewSide))
            let doc = Checked.Document
-           from measured in Entries.MapM(row => {
-               HashSet<SequenceNumber> kept = set.Saved.Find(row.Entry.Id).IfNone([]);
-               return Capture(toSeq(row.Job.Planned.Filter(moment => !kept.Contains(moment.Position))
-                   .GroupBy(moment => row.Job.Job.Overscan > 0d ? moment.Camera : Option<CameraView>.None)).MapM(moments => row.Job.Job.At(moments.First()).Extent(doc)
-                   .Bind(size => IO.lift(PixelExtent.Validated(size.Width, size.Height))).Map(extent => (Extent: extent, Count: moments.Count()))),
-                   error => QueueChecks.Refusal(doc, row.Entry, row.Index, error)).Map(result => (Row: row, Result: result));
-           })
-           let refused = measured.Choose(held => held.Result.Match(Left: Some, Right: static _ => Option<RenderFinding>.None))
-           let sizes = measured.Bind(held => held.Result.ToOption().IfNone([]).Map(row => (row.Extent, row.Count, held.Row.Grade)))
-           let delivery = !set.Output.Delivers ? (Int128)0 : sizes.Fold((Int128)0, (bytes, view) => bytes + (Int128)view.Count * set.Output.Targets.Fold((Int128)0,
-                   (sum, target) => sum + target.EstimatedBytes(view.Extent, view.Grade, Some(GradedFrame.CaptureChannels)))
-               + set.Output.Proof.Map(paper => new OutputExport.Proof(paper).EstimatedBytes(new System.Drawing.Size(view.Extent.Width, view.Extent.Height))).IfNone(0L))
-           let kept = sizes.Fold((Int128)0, (bytes, view) => {
-               PixelExtent proxy = view.Extent.Fitted(bound);
-               return bytes + ((Int128)Pixels(view.Extent) + (proxy == view.Extent ? 0L : Pixels(proxy))) * view.Count * GradedFrame.BytesPerPixel;
-           })
-           select (Kept: long.CreateSaturating(kept), Delivery: long.CreateSaturating(delivery), Refusals: refused);
+           let output = set.Output
+           let exports = output.Delivers ? output.Beside : []
+           from measured in Reviewed(doc, Entries.Map(row => {
+               HashSet<SequenceNumber> saved = set.Saved.Find(row.Entry.Id).IfNone([]);
+               Seq<JobFrame> pending = row.Job.Planned.Filter(moment => !saved.Contains(moment.Position));
+               return (row.Entry, row.Index, toSeq(pending.GroupBy(moment => row.Job.Job.Overscan > 0d ? moment.Camera : Option<CameraView>.None)).MapM(moments =>
+                   from size in row.Job.Job.At(moments.First()).Extent(doc)
+                   from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+                   from opening in output.Delivers && output.ExportStMap && moments.Any(static moment => moment.Camera.IsNone)
+                       ? Opening(doc, row.Entry, row.Job.Job) : IO.pure(Option<CameraView>.None)
+                   let proxy = extent.Fitted(bound)
+                   let count = moments.Count()
+                   let images = !output.Delivers ? (Int128)0 : output.Targets.Fold((Int128)0,
+                       (sum, target) => sum + target.EstimatedBytes(extent, row.Grade, Some(GradedFrame.CaptureChannels)))
+                   let extras = exports.Fold((Int128)0, (sum, export) => sum + (Int128)export.EstimatedBytes(size)
+                       * moments.Count(moment => export.Fits(moment.Camera || opening, row.Grade, moment.Position)))
+                   select (Kept: ((Int128)Pixels(extent) + (proxy == extent ? 0L : Pixels(proxy))) * count * GradedFrame.BytesPerPixel, Delivery: images * count + extras)));
+           }))
+           let sizes = measured.Ready.Flatten()
+           let delivery = sizes.Fold((Int128)(output.Delivers && output.ExportLut && !Entries.IsEmpty ? OutputExport.Lut.Default.EstimatedTableBytes : 0L), static (sum, size) => sum + size.Delivery)
+           let kept = sizes.Fold((Int128)0, static (sum, size) => sum + size.Kept)
+           select (Kept: long.CreateSaturating(kept), Delivery: long.CreateSaturating(delivery), Refusals: measured.Refused);
 
     private static long Pixels(PixelExtent extent) => (long)extent.Width * extent.Height;
 }

@@ -34,6 +34,10 @@ constexpr auto held_at(std::size_t index) -> std::uint64_t { return std::uint64_
 
 constexpr auto total_of(std::uint64_t count) -> std::uint64_t { return 31U * (count * (count - 1U) / 2U) + 7U * count; }
 
+auto total_of(std::span<const rhino_handle> handles) -> std::uint64_t {
+    return std::ranges::fold_left(handles | std::views::transform(&rhino_handle::index) | std::views::transform(held_at), std::uint64_t{}, std::plus{});
+}
+
 auto insert(rhino::values::Slot_map<std::uint64_t>& slots, std::size_t index) -> rhino_handle {
     return slots.add([index](rhino_handle) noexcept { return held_at(index); }).value_or(rhino_handle{});
 }
@@ -81,25 +85,29 @@ struct Pool {
         state,
         [&slots, count] { return std::ranges::fold_left(std::views::indices(count), std::uint64_t{}, [&slots](std::uint64_t sum, std::size_t index) { return sum + insert(*slots, index).index; }); },
         [&slots] { slots.emplace(1U); });
+    verify(state, slots && slots->size() == count, "the slot map did not retain every inserted value");
     verify(state, std::uint64_t{count} * (count - 1U) / 2U, issued);
 }
 
 [[gnu::aligned(128)]] auto take_add(benchmark::State& state) -> void {
     Pool pool{static_cast<std::size_t>(state.range(0))};
     const auto churned = std::span{pool.handles}.first(pool.handles.size() / 2U);
-    const auto before = pool.sum();
+    const auto expected = total_of(churned);
+    const auto before = total_of(pool.handles.size());
+    verify(state, before == pool.sum(), "a handle did not resolve to its initial value");
     const auto swapped = measure(state, [&] {
         const auto taken = pool.take(churned);
         std::ranges::for_each(churned, [&](rhino_handle& handle) { handle = insert(pool.slots, handle.index); });
         return taken;
     });
-    verify(state, before == pool.sum() && swapped > 0U && pool.slots.size() == pool.handles.size(), "a handle was lost, or its slot was given another value");
+    verify(state, before == pool.sum() && swapped == expected && pool.slots.size() == pool.handles.size(), "a handle was lost, or its slot was given another value");
 }
 
 [[gnu::aligned(128)]] auto entries(benchmark::State& state) -> void {
     Pool pool{static_cast<std::size_t>(past_caches)};
     const auto vacated = std::span{pool.handles}.first(pool.handles.size() * static_cast<std::size_t>(100 - state.range(0)) / 100U);
-    const auto gone = pool.take(vacated);
+    const auto gone = total_of(vacated);
+    verify(state, pool.take(vacated) == gone, "vacating slots did not remove the intended values");
     const auto listed = measure(state, [&pool] { return std::ranges::fold_left(pool.slots.entries() | std::views::values, std::uint64_t{}, std::plus{}); });
     verify(state, total_of(pool.handles.size()) - gone, listed);
 }

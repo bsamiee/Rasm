@@ -145,7 +145,7 @@ typedef struct field_made {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline uint32_t field_kind_bit(uint32_t type) { return type - 1U < 32U ? 1U << (type - 1U) : 0U; }
+static inline uint32_t field_kind_bit(uint32_t type) { return type > 0U && type <= 32U ? 1U << (type - 1U) : 0U; }
 
 #ifdef __METAL_VERSION__
 

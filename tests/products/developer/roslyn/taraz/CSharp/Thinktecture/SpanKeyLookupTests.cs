@@ -54,9 +54,10 @@ public sealed class SpanKeyLookupTests : CSharpRuleTest<SpanKeyLookupRule> {
 
     [Fact]
     public Task FixAllPreservesTheSliceAndTheGeneratedValidationOverload()
-        => VerifyGeneratedAsync(
-            MetadataReferences.Generators,
-            """
+        => VerifyAsync(new() {
+            Generators = MetadataReferences.Generators,
+            NumberOfFixAllIterations = 1,
+            Rewrite = static edit => $$"""
             using System;
             using Thinktecture;
 
@@ -66,25 +67,10 @@ public sealed class SpanKeyLookupTests : CSharpRuleTest<SpanKeyLookupRule> {
             }
 
             internal static class Reads {
-                internal static Word Required(ReadOnlySpan<char> key) => Word.Get({|TNET1104:key.ToString()|});
-                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet({|TNET1104:key[1..].ToString()|}, out _);
-                internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate({|TNET1104:key.ToString()|}, provider: null, out _);
+                internal static Word Required(ReadOnlySpan<char> key) => Word.Get({{edit("{|TNET1104:key.ToString()|}", "key")}});
+                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet({{edit("{|TNET1104:key[1..].ToString()|}", "key[1..]")}}, out _);
+                internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate({{edit("{|TNET1104:key.ToString()|}", "key")}}, provider: null, out _);
             }
             """,
-            """
-            using System;
-            using Thinktecture;
-
-            [SmartEnum<string>]
-            internal sealed partial class Word {
-                public static readonly Word One = new("one");
-            }
-
-            internal static class Reads {
-                internal static Word Required(ReadOnlySpan<char> key) => Word.Get(key);
-                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet(key[1..], out _);
-                internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate(key, provider: null, out _);
-            }
-            """,
-            fixAllIterations: 1);
+        });
 }

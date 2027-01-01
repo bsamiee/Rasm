@@ -1,6 +1,7 @@
 using Rasm.Editing.Values;
 using Rhino;
 using Rhino.DocObjects;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Display.Cameras;
 
@@ -94,15 +95,15 @@ public sealed class CameraTrack {
 
     public Fin<CameraSequence> Sequence(double rate)
         => from valid in Fault.Unless(rate is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, rate)
-           let intervals = double.Round(Length.TotalSeconds * rate, 6, MidpointRounding.AwayFromZero)
+           let intervals = CameraSequence.Position(Length.TotalSeconds * rate)
            from counted in Fault.Unless(intervals < System.Array.MaxLength, RhinoReason.OutOfRange, (Length, rate))
            select new CameraSequence(this, rate, intervals);
 
     public Seq<Seq<CameraView>> Runs(int samples) {
-        double[] cuts = [.. Cuts];
+        HashSet<double> cuts = toHashSet(Cuts);
         Seq<double> shares = toSeq(Enumerable.Range(0, samples)).Map(index => (double)index / int.Max(1, samples - 1)) + Marks + Cuts
             + Cuts.Filter(static cut => cut > Snap).Map(static cut => double.BitDecrement(cut - Snap));
-        return toSeq(shares.Distinct().Order().GroupBy(share => System.Array.BinarySearch(cuts, share) switch { < 0 and var missing => ~missing, var cut => cut + 1 }))
+        return toSeq(shares.Distinct().Order().Segment(cuts.Contains))
             .Choose(run => toSeq(run).Traverse(At).As().ToOption()).Filter(static run => run.Count > 1).Strict();
     }
 
@@ -298,6 +299,7 @@ public sealed class CameraSequence {
     public Fin<Seq<CameraView>> Frames() => toSeq(Enumerable.Range(0, Count)).Traverse(Frame).As();
     public double Share(int index) => _intervals > 0d ? index / _intervals : 0d;
 
-    public int Index(double share)
-        => int.Clamp((int)double.Ceiling(double.Round(share * _intervals, 6, MidpointRounding.AwayFromZero)), 0, Count - 1);
+    public int Index(double share) => int.Clamp((int)double.Ceiling(Position(share * _intervals)), 0, Count - 1);
+
+    internal static double Position(double frames) => double.Round(frames, 6, MidpointRounding.AwayFromZero);
 }

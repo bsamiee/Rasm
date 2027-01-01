@@ -245,7 +245,7 @@ Links of a target state what it needs, once:
 - Shared libraries link packages privately and install the headers their own include, with the module maps of those packages, in `linked_headers`
 - Link a shared library publicly from another one that calls its functions, as readers need both files
 - Write `"$<BUILD_LOCAL_INTERFACE:<target>>"` for a header-only package that units alone read, which leaves it out of the installed links
-- Write `"$<COMPILE_ONLY:<target>>"` for a shared library whose headers alone are read, so its changes rebuild the reader
+- Read `"$<TARGET_PROPERTY:<target>,HEADER_DIRS>"` for a shared library's source headers alone. `COMPILE_ONLY` also imports its generated digest directory
 - `find_package` takes `CONFIG REQUIRED GLOBAL`, and later packages and suites read its imported targets
 - Frameworks link through `target_frameworks`, since `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a name alone
 - `NEEDED` frameworks stay linked where nothing calls them, also beside a target that links the same one plainly
@@ -399,7 +399,8 @@ Tasks configure what they need, with no step before them:
 - On an unchanged Ninja tree, Ninja updates `build.ninja` before the executor selects targets. The tree keeps earlier `-D` arguments
 
 Executables are classified by the words their targets and the targets they link state:
-- Hosted executables link Metal, MetalFX, AppKit, UIKit, app frameworks, a GPU API, or a `hostPackages` package. A `.metal` file they read marks no host
+- Nx selects the first matching host from `hostPackages`, `hostLinks` (Metal, MetalFX, AppKit, UIKit and app frameworks by default), then GPU APIs
+- `COMPILE_ONLY` and `HEADER_DIRS` references contribute build dependencies without selecting a host. Reading a `.metal` file alone marks no host
 - Benchmark executables name `benchmark::benchmark` or `benchmark::benchmark_main`
 - Suites hold hosted or portable executables alone, as one hosted executable moves its whole suite to `test-host`
 - `project()` decides nothing here, so a package can name Metal in its description and keep portable suites
@@ -458,10 +459,10 @@ Suites compile every `.cpp`, `.mm` and header of their folder and its subfolders
 - Select cases with `nx test <project> -- -R '<case expression>'` or a tag with `-L '<tag>'`. Use one expression for related failures so the suite and its dependencies build once
 - Each case runs in its own process in the suite's source folder. The default timeout is 60 seconds. A suite can override it through `discover_cases`
 - Cases that assert nothing fail, as does a skipped case
-- Rhino suites run their cases in one process. Cases on `test::Headless_document` take its `tags`, which give each a process of its own
+- Rhino runs one process per top-level subject folder. Catch2 selects files by stem, so keep stems distinct across folders. Cases on `test::Headless_document` take its `tags`, which give each a process of its own
 - Tag any other Rhino case `[isolated]` where it can crash the host
 - `rhino_sdk_cpp::Runtime` runs suites against the Rhino app of the SDK's major release, and `rhino_sdk_cpp_Runtime_ROOT` names another
-- Rhino suites build without Rhino, as `rhino_sdk_cpp::OpenImageIO` links a stub of the library RhCore reads its symbols from
+- Rhino suites build without the app because `rhino_sdk_cpp::Runtime` links a stub for the OpenImageIO library RhCore needs
 
 ### [06.2]-[SHADERS]
 

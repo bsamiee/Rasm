@@ -24,17 +24,6 @@ public sealed record LogEntry(Key Key, Instant At, EventLevel Level, string Mess
     public Map<string, string> Fields { get; init; }
 }
 
-file sealed record LogContents(Option<HashSet<EventLevel>> Levels, bool Grouped, Seq<LogEntry> Entries) {
-    internal static (Seq<(LogEntry Entry, int Count)> Runs, Seq<(EventLevel Level, int Count)> Counts) Read(LogContents contents) {
-        Seq<LogEntry> found = contents.Entries.Filter(entry => contents.Levels.ForAll(shown => shown.Contains(entry.Level))).Strict();
-        return ((contents.Grouped
-                ? toSeq(found.AsEnumerable().GroupAdjacent(static entry => (entry.Level, entry.Source, entry.Message, entry.Fields))
-                    .Select(static run => (Entry: run.First(), Count: run.Count())))
-                : found.Map(static entry => (Entry: entry, Count: 1))).Strict(),
-            toSeq(contents.Entries.CountBy(static entry => entry.Level).OrderBy(static level => level.Key).Select(static level => (level.Key, level.Value))).Strict());
-    }
-}
-
 public sealed record Log(Seq<LogEntry> Entries) : View.Component {
     public Option<Bound<HashSet<EventLevel>>> Levels { get; init; }
     public Search Find { get; init; } = Search.Everything;
@@ -45,13 +34,24 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
     public bool Grouped { get; init; } = true;
     public bool Wrap { get; init; }
     public bool Follows { get; init; } = true;
+    public Func<EventLevel, HashSet<StyleState>> Signal { get; init; } = static level => level switch {
+        EventLevel.Critical or EventLevel.Error => [StyleState.Refused],
+        EventLevel.Warning => [StyleState.Warning],
+        EventLevel.LogAlways or EventLevel.Informational or EventLevel.Verbose => [],
+    };
 
     public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         Search asked = Find.With(Query);
         Option<LocalTimePattern> stamp = Stamp.Map(pattern => pattern.WithCulture(culture));
         (Seq<(LogEntry Entry, int Count)> runs, Seq<(EventLevel Level, int Count)> counts)
-            = context.Remembered(new LogContents(Levels.Bind(static levels => levels.Value), Grouped, Entries), LogContents.Read);
+            = context.Remembered((Levels: Levels.Bind(static levels => levels.Value), Grouped, Entries), static source => {
+                Seq<LogEntry> shown = source.Entries.Filter(entry => source.Levels.ForAll(levels => levels.Contains(entry.Level)));
+                return (source.Grouped
+                    ? toSeq(shown.AsEnumerable().GroupAdjacent(static entry => (entry.Level, entry.Source, entry.Message, entry.Fields), static (_, run) => (Entry: run[0], run.Count))).Strict()
+                    : shown.Map(static entry => (Entry: entry, Count: 1)).Strict(),
+                    toSeq(source.Entries.CountBy(static entry => entry.Level).OrderBy(static level => level.Key).Select(static level => (level.Key, level.Value))).Strict());
+            });
         Option<Func<(LogEntry Entry, int Count), float>> estimate = Wrap ? Some(context.Remembered((Heights: context.Heights(TypeRole.Body), Room: context.Theme.Points(Gap.Row)),
             static given => new Func<(LogEntry Entry, int Count), float>(run => given.Heights(run.Entry.Message) + given.Room))) : None;
         View listed = new CollectionView<(LogEntry Entry, int Count)>(Bound.ReadOnly(Key.IfNone(static () => new Key.Named(nameof(Log))), Readout.Words.Write(culture, nameof(Log)), runs),
@@ -70,7 +70,8 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                 + run.Entry.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"))))),
             Estimate = estimate,
         }.Grown();
-        return Levels.Map(levels => new Flex(PhysicalAxis.Vertical, Bar(levels, counts, culture), listed).Grown()).IfNone(listed);
+        return Levels.Map(levels => new Flex(PhysicalAxis.Vertical,
+            Bar(levels with { Value = levels.Value.IfNone(() => toHashSet(counts.Map(static group => group.Level))) }, counts, culture), listed).Grown()).IfNone(listed);
     }
 
     private Option<string> Stamped(Option<LocalTimePattern> stamp, LogEntry entry) => stamp.Map(pattern => pattern.Format(entry.At.InZone(Zone).TimeOfDay));
@@ -93,11 +94,11 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         };
     }
 
-    private static Flex Bar(Bound<HashSet<EventLevel>> levels, Seq<(EventLevel Level, int Count)> counts, CultureInfo culture)
+    private Flex Bar(Bound<HashSet<EventLevel>> levels, Seq<(EventLevel Level, int Count)> counts, CultureInfo culture)
         => new(PhysicalAxis.Horizontal, counts.Map<View>(group => {
             string name = group.Level.ToString();
             string label = Readout.Words.Write(culture, name);
-            Bound<bool> shown = (levels with { Value = levels.Value.IfNone(() => toHashSet(counts.Map(static entry => entry.Level))) }).Focused<bool>(
+            Bound<bool> shown = levels.Focused<bool>(
                 enabled => enabled.Contains(group.Level), (enabled, on) => on ? enabled.TryAdd(group.Level) : enabled.Remove(group.Level)) with {
                 Key = new Key.Named(name).Under(levels.Key),
                 Name = Readout.Words.Write(culture, "Log.LevelCount", ("level", label), ("count", group.Count)),
@@ -112,12 +113,5 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
             Style = StyleRole.Toolbar,
             Width = Sizing.Fill,
             Accessibility = new() { Role = AccessibilityRole.Toolbar },
-        };
-
-    private static HashSet<StyleState> Signal(EventLevel level)
-        => level switch {
-            EventLevel.Critical or EventLevel.Error => [StyleState.Refused],
-            EventLevel.Warning => [StyleState.Warning],
-            EventLevel.LogAlways or EventLevel.Informational or EventLevel.Verbose => [],
         };
 }

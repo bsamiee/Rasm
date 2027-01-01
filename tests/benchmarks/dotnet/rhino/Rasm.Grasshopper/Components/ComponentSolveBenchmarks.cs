@@ -40,18 +40,72 @@ internal sealed class WholeTreeBay : IDefined<ObjectDefinition> {
         static (Seq<Iteration<StructuralBay>> bays) => bays.Map(static row => BayForces.Of(row.Input)).Strict());
 }
 
+public abstract class ComponentBenchmark : RhinoBenchmark {
+    private protected sealed record Edit(IO<SolutionReport> Solve, Func<CancellationToken, Fin<Unit>> Results);
+    private protected sealed record Fixture(ModularComponent Component, Edit Primary, Edit Alternate);
+
+    private Fixture? _case;
+    private (Edit Edit, SolutionReport Report)? _last;
+
+    [GlobalSetup]
+    public void Prepare() {
+        _last = null;
+        _case = Open(
+            GrasshopperHost.Loaded.Bind(_ => Configured()),
+            static (fixture, token) => _ = Run(
+                from primary in fixture.Primary.Solve
+                from checkedPrimary in Validated(fixture.Component, fixture.Primary, primary)
+                from alternate in fixture.Alternate.Solve
+                from checkedAlternate in Validated(fixture.Component, fixture.Alternate, alternate)
+                select unit, token));
+    }
+
+    private protected abstract IO<Fixture> Configured();
+
+    private protected static IO<Fixture> Registered(ModularComponent component, Func<IO<SolutionReport>, (Edit Primary, Edit Alternate)> edits)
+        => GrasshopperHost.Inert.Map(document => {
+            DigestValidator.Require("Grasshopper accepted the benchmark component", document.Objects.Add(component));
+            (Edit primary, Edit alternate) = edits(document.Solve(SolutionMode.Headless));
+            return new Fixture(component, primary, alternate);
+        }).OnMainThread;
+
+    private protected static Edit Changed(ModularComponent component, IO<SolutionReport> solve, Func<CancellationToken, Fin<Unit>> results,
+        params (IParameter Input, ITree Data)[] assignments)
+        => new(IO.lift(() => {
+            System.Array.ForEach(assignments, static row => {
+                row.Input.PersistentDataWeak = row.Data;
+                row.Input.Expire();
+            });
+            component.Expire();
+        }).OnMainThread >> solve, results);
+
+    private protected SolutionReport Next() {
+        Fixture fixture = DigestValidator.Required(_case);
+        Edit edit = ReferenceEquals(_last?.Edit, fixture.Primary) ? fixture.Alternate : fixture.Primary;
+        SolutionReport report = RunScoped(edit.Solve);
+        _last = (edit, report);
+        return report;
+    }
+
+    private static IO<Unit> Validated(ModularComponent component, Edit edit, SolutionReport report)
+        => IO.lift(environment => report.Valid().Bind(solution => {
+            DigestValidator.Require("Component output belongs to the reported solution", DigestValidator.Required(component.State.Data).Id == solution.Id);
+            return edit.Results(environment.Token);
+        })).OnMainThread;
+
+    [GlobalCleanup]
+    public void Verify()
+        => CloseSession(
+            from last in IO.lift(() => _last ?? throw new InvalidOperationException("Grasshopper produced no measured solution."))
+            from verified in Validated(DigestValidator.Required(_case).Component, last.Edit, last.Report)
+            select unit);
+}
+
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Components")]
-public class ComponentSolveBenchmarks {
-    private sealed record LoadCase(IO<SolutionReport> Solve, ImmutableArray<BayForces> Expected);
-    private sealed record SolveCase(ModularComponent Component, LoadCase Primary, LoadCase Alternate);
-
+public class ComponentSolveBenchmarks : ComponentBenchmark {
     private const double AlternateLoadFactor = 1.5d;
-
-    private RhinoBenchHost.Scope? _scope;
-    private SolveCase? _case;
-    private (LoadCase Load, SolutionReport Report)? _last;
 
     [Params(128, 512, 2_048, 8_192)]
     public int Items { get; init; }
@@ -62,83 +116,46 @@ public class ComponentSolveBenchmarks {
     [ParamsAllValues]
     public SolveDispatch Dispatch { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
-    [GlobalSetup]
-    public void Prepare() {
-        _last = null;
-        (_case, _scope) = RhinoBenchHost.OpenSession(
-            GrasshopperHost.Loaded >> GrasshopperHost.Inert.Bind(document => IO.lift(() => Configured(document)).OnMainThread),
-            (fixture, token) => _ = RhinoBenchHost.Run(
-                from primary in fixture.Primary.Solve
-                from checkedPrimary in Validated(fixture.Component, fixture.Primary, primary)
-                from alternate in fixture.Alternate.Solve
-                from checkedAlternate in Validated(fixture.Component, fixture.Alternate, alternate)
-                select unit, token),
-            Cancellation);
-    }
-
     [Benchmark]
-    public SolutionReport Solve() {
-        SolveCase fixture = DigestValidator.Required(_case);
-        LoadCase load = ReferenceEquals(_last?.Load, fixture.Primary) ? fixture.Alternate : fixture.Primary;
-        SolutionReport report = DigestValidator.Required(_scope).Run(load.Solve);
-        _last = (load, report);
-        return report;
-    }
+    public SolutionReport Solve() => Next();
 
-    private SolveCase Configured(Document document) {
+    private protected override IO<Fixture> Configured() {
         Random random = new(419);
         ImmutableArray<StructuralBay> bays = [.. Enumerable.Range(0, Items).Select(_ => new StructuralBay(
             double.Lerp(3d, 12d, random.NextDouble()), double.Lerp(0.3d, 1.2d, random.NextDouble()), double.Lerp(5d, 40d, random.NextDouble())))];
-        ModularComponent component = Dispatch switch {
-            SolveDispatch.PerItem => Hosting.Create<PerItemBay, ModularComponent>().ThrowIfFail(),
-            SolveDispatch.WholeTree => Hosting.Create<WholeTreeBay, ModularComponent>().ThrowIfFail(),
+        Fin<ModularComponent> created = Dispatch switch {
+            SolveDispatch.PerItem => Hosting.Create<PerItemBay, ModularComponent>(),
+            SolveDispatch.WholeTree => Hosting.Create<WholeTreeBay, ModularComponent>(),
         };
-        DigestValidator.Require("Grasshopper accepted the benchmark component", document.Objects.Add(component));
-        component.Parameters.Input(0).PersistentDataWeak = TreeOf(bays, static bay => bay.Span);
-        component.Parameters.Input(1).PersistentDataWeak = TreeOf(bays, static bay => bay.Depth);
-        IParameter loadInput = component.Parameters.Input(2);
-        IO<SolutionReport> solve = DocumentSolutions.Solve(document, SolutionMode.Headless);
+        return IO.lift(created).Bind(component => Registered(component, solve => {
+            component.Parameters.Input(0).PersistentDataWeak = TreeOf(bays, static bay => bay.Span);
+            component.Parameters.Input(1).PersistentDataWeak = TreeOf(bays, static bay => bay.Depth);
+            IParameter loadInput = component.Parameters.Input(2);
+            return (WithLoads(bays), WithLoads([.. bays.Select(static bay => bay with { Load = bay.Load * AlternateLoadFactor })]));
 
-        LoadCase WithLoads(ImmutableArray<StructuralBay> rows) {
-            Tree<double> loads = TreeOf(rows, static bay => bay.Load);
-            return new(IO.lift(() => {
-                loadInput.PersistentDataWeak = loads;
-                loadInput.Expire();
-                component.Expire();
-            }).OnMainThread >> solve, [.. rows.Select(BayForces.Of)]);
-        }
-
-        return new(component, WithLoads(bays), WithLoads([.. bays.Select(static bay => bay with { Load = bay.Load * AlternateLoadFactor })]));
+            Edit WithLoads(ImmutableArray<StructuralBay> rows) {
+                Tree<double> loads = TreeOf(rows, static bay => bay.Load);
+                ImmutableArray<BayForces> expected = [.. rows.Select(BayForces.Of)];
+                return Changed(component, solve, token => Results(component, loads.Paths, expected, token), (loadInput, loads));
+            }
+        }));
     }
 
     private Tree<double> TreeOf(ImmutableArray<StructuralBay> bays, Func<StructuralBay, double> select)
         => Garden.TreeFromArrays(bays.Select(select).Chunk(bays.Length / Branches).ToArray());
 
-    private IO<Unit> Validated(ModularComponent component, LoadCase load, SolutionReport report)
-        => IO.lift(environment => report.Valid().Bind(solution => {
-            SolutionData data = DigestValidator.Required(component.State.Data);
-            DigestValidator.Require("Component output belongs to the reported solution", data.Id == solution.Id);
-            (string Name, Func<BayForces, double> Read)[] ports = [
-                (nameof(BayForces.Moment), static row => row.Moment),
-                (nameof(BayForces.Shear), static row => row.Shear),
-                (nameof(BayForces.Deflection), static row => row.Deflection),
-            ];
-            DigestValidator.Require("The solve returned the structural result ports", component.Parameters.OutputCount == ports.Length);
-            return toSeq(ports.Index()).Traverse(port => component.Parameters.Output(port.Index).Solved<double>(environment.Token).Map(tree => {
-                DigestValidator.Require($"{port.Item.Name} retained the input branch shape", tree.PathCount == Branches
-                    && tree.AllTwigs.All(twig => twig.LeafCount == Items / Branches));
-                DigestValidator.Require($"{port.Item.Name} matched the current load", tree.NonNullItems.SequenceEqual(load.Expected.Select(port.Item.Read)));
-                return unit;
-            })).As().Map(static _ => unit);
-        })).OnMainThread;
-
-    [GlobalCleanup]
-    public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope,
-            from last in IO.lift(() => _last ?? throw new InvalidOperationException("Grasshopper produced no measured solution."))
-            from verified in Validated(DigestValidator.Required(_case).Component, last.Load, last.Report)
-            select unit);
+    private Fin<Unit> Results(ModularComponent component, Paths paths, ImmutableArray<BayForces> expected, CancellationToken cancellationToken) {
+        (string Name, Func<BayForces, double> Read)[] ports = [
+            (nameof(BayForces.Moment), static row => row.Moment),
+            (nameof(BayForces.Shear), static row => row.Shear),
+            (nameof(BayForces.Deflection), static row => row.Deflection),
+        ];
+        DigestValidator.Require("The solve returned the structural result ports", component.Parameters.OutputCount == ports.Length);
+        return toSeq(ports.Index()).Traverse(port => component.Parameters.Output(port.Index).Solved<double>(cancellationToken).Map(tree => {
+            DigestValidator.Require($"{port.Item.Name} retained the input branch shape", tree.Paths == paths && tree.PathCount == Branches
+                && tree.AllTwigs.All(twig => twig.LeafCount == Items / Branches));
+            DigestValidator.Require($"{port.Item.Name} matched the current load", tree.NonNullItems.SequenceEqual(expected.Select(port.Item.Read)));
+            return unit;
+        })).As().Map(static _ => unit);
+    }
 }

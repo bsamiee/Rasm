@@ -20,9 +20,8 @@ internal static partial class GdiPrinting {
 
     internal static IO<Unit> Print(PrintedPage page, Seq<PageMark> marks, string printer, int copies)
         => marks.MapM(mark => mark is PageMark.Text text ? page.Format(text.Content).Map(words => (Mark: mark, Words: words))
-            : IO.pure((Mark: mark, Words: ""))).Bind(worded => page.Settings.Match(
-                Some: stated => page.Drawn(stated, settings => Job(page.Ink, worded, printer, copies, settings)),
-                None: () => Job(page.Ink, worded, printer, copies, layout: null))).OnMainThread;
+            : IO.pure((Mark: mark, Words: ""))).Bind(worded => page.Drawn(
+                settings => Job(page.Ink, worded, printer, copies, settings), () => Job(page.Ink, worded, printer, copies, layout: null))).OnMainThread;
 
     private static IO<Unit> Job(PagePrint print, Seq<(PageMark Mark, string Words)> marks, string printer, int copies, ViewCaptureSettings? layout)
         => from job in use(static () => new PrintDocument { PrintController = new StandardPrintController() })

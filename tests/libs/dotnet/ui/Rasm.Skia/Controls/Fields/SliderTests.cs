@@ -26,8 +26,8 @@ public sealed class SliderTests(RasterFixture ui) {
     private static Bound<T> Measured<T>(T value, Scale scale) where T : notnull
         => new(new Key.Named("bar"), "Bar", Some(value), static _ => unitIO) { Domain = new Domain<T>.Measured(scale), Settable = true };
 
-    private static Interaction.Drag<T> Dragged<T>(Slider<T> bar, BuildContext context) where T : notnull
-        => Flattened(bar, context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<T>>().First();
+    private Interaction.Drag<T> Dragged<T>(Slider<T> bar) where T : notnull
+        => Flattened(bar, ui.Context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<T>>().First();
 
     private static T Moved<T>(Interaction.Drag<T> drag, T value, uint thumb, float share) where T : notnull
         => drag.Grips.Moved(value, [new Grip(new Key.Ordinal(thumb), new Vector2(share, 0.5f))], KeyModifiers.None).Value;
@@ -51,13 +51,13 @@ public sealed class SliderTests(RasterFixture ui) {
     public void AZeroSweepLeavesTheDialValueAloneWhenDragged() {
         Slider<double> dial = new(Measured(37d, Scale.Free.Within(0d, 100d))) { Track = new ValueTrack.Arc(Fraction.MinValue) };
 
-        Assert.Equal(37d, Moved(Dragged(dial, ui.Context), 37d, 0u, 0.125f));
+        Assert.Equal(37d, Moved(Dragged(dial), 37d, 0u, 0.125f));
     }
 
     [Fact]
     public void AValueOutsideTheUsualRangeDoesNotStretchTheTrack() {
         Scale scale = Scale.Free.Within(-10d, 10d) with { Usual = Some((-4d, 4d)) };
-        Interaction.Drag<double> bar = Dragged(new Slider<double>(Measured(9d, scale)), ui.Context);
+        Interaction.Drag<double> bar = Dragged(new Slider<double>(Measured(9d, scale)));
 
         Gen.Int[0, 64].Sample(sample => Assert.Equal(sample / 8d - 4d, Moved(bar, 9d, 0u, sample / 64f), 1e-5d), threads: 1);
     }
@@ -65,7 +65,7 @@ public sealed class SliderTests(RasterFixture ui) {
     [Fact]
     public void AnUnboundedTrackMovesInBothDirectionsAroundItsCurrentValue() => Gen.Int[-40, 40].Select(Gen.Int[0, 1]).Sample((power, side) => {
         double value = double.ScaleB(side is 0 ? -1d : 1d, power);
-        Interaction.Drag<double> bar = Dragged(new Slider<double>(Measured(value, Scale.Free)), ui.Context);
+        Interaction.Drag<double> bar = Dragged(new Slider<double>(Measured(value, Scale.Free)));
 
         double lower = Moved(bar, value, 0u, 0.25f);
         double upper = Moved(bar, value, 0u, 0.75f);
@@ -79,7 +79,7 @@ public sealed class SliderTests(RasterFixture ui) {
     [InlineData(new[] { 80d, 60d, 60d, 20d }, 2u, 0.75f, new[] { 80d, 60d, 60d, 20d })]
     public void AnOrderedThumbStopsAtTheNeighbourItIsDraggedTowardsInSequenceOrder(double[] values, uint thumb, float share, double[] expected) {
         Seq<double> held = toSeq(values);
-        Interaction.Drag<Seq<double>> bar = Dragged(new Slider<Seq<double>>(Measured(held, Scale.Free.Within(0d, 100d))), ui.Context);
+        Interaction.Drag<Seq<double>> bar = Dragged(new Slider<Seq<double>>(Measured(held, Scale.Free.Within(0d, 100d))));
 
         Assert.Equal(toSeq(expected), Moved(bar, held, thumb, share));
     }
@@ -91,21 +91,27 @@ public sealed class SliderTests(RasterFixture ui) {
     [InlineData(double.PositiveInfinity)]
     public void AnInvalidStepLeavesTheSliderContinuous(double badStep) {
         Slider<double> bar = new(Measured(42.5d, Scale.Free.Within(0d, 100d) with { Step = badStep }));
-        Assert.Equal(55.25d, Moved(Dragged(bar, ui.Context), 42.5d, 0u, 0.5525f), 1e-4);
+        Assert.Equal(55.25d, Moved(Dragged(bar), 42.5d, 0u, 0.5525f), 1e-4);
     }
 
     // --- [TYPING]
 
+    private readonly Atom<Seq<Edit<double>>> _edits = Atom(Seq<Edit<double>>());
+
+    private TextField Typed(double initial, Scale scale) {
+        Slider<double> bar = new(Measured(initial, scale) with { Edited = Observe(_edits) });
+        View.Opening opening = Assert.Single(Flattened(bar, ui.Context).OfType<View.Opening>(), static face => face.Trigger is Trigger.Typed);
+        return Assert.IsType<TextField>(opening.Opened.Value);
+    }
+
     [Fact]
     public void AValueTypedPastALimitRefusesThroughTheBoundAndLeavesTheEntryWithoutAnInlineRefusal() {
-        Atom<Seq<Edit<double>>> edits = Atom(Seq<Edit<double>>());
         Scale scale = new Scale(new Notation.Number(2)).Within(-4d, 10d);
-        View.Opening opening = Flattened(new Slider<double>(Measured(3d, scale) with { Edited = Observe(edits) }), ui.Context).OfType<View.Opening>().First();
-        TextField entry = Assert.IsType<TextField>(opening.Opened.Value);
+        TextField entry = Typed(3d, scale);
 
         _ = entry.Value.Write(EditPhase.Commit, "14").Run();
 
-        Edit<double> refusal = Assert.Single(edits.Value);
+        Edit<double> refusal = Assert.Single(_edits.Value);
         Assert.Equal((EditPhase.Preview, $"Up to {ui.Context.Format.Write(scale.Notation, 10d)}. Enter takes it"), (refusal.Phase, refusal.Change(3d).RequireFailure().Message));
         Assert.DoesNotContain(Flattened(entry, ui.Context).OfType<View.Text>(), static text => text.Style.States.Contains(StyleState.Refused));
     }
@@ -114,18 +120,17 @@ public sealed class SliderTests(RasterFixture ui) {
     [InlineData(false)]
     [InlineData(true)]
     public void OnlyAnUninterruptedSecondConfirmationCommitsTheLimitAfterTypedOverflow(bool cancel) {
-        Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
-        Mount shown = ui.Open(new Slider<double>(Measured(1d, Scale.Free.Within(-8d, 8d)) with { Edited = Observe(changes) }), new SKSize(400f, 300f));
+        Mount shown = ui.Open(new Slider<double>(Measured(1d, Scale.Free.Within(-8d, 8d)) with { Edited = Observe(_edits) }), new SKSize(400f, 300f));
         InputEvent.Perform confirm = new(InputAction.Confirm);
         Mount refused = Dispatch(shown,
-            (new InputEvent.Perform(InputAction.Next), 1, None),
-            (new InputEvent.Pressed('9'), 2, None),
-            (confirm, 3, None));
-        Assert.DoesNotContain(changes.Value, static edit => edit.Phase == EditPhase.Commit);
-        Mount next = cancel ? Dispatch(refused, (new InputEvent.Perform(InputAction.Cancel), 4, None)) : refused;
-        _ = Dispatch(next, (confirm, 5, None));
+            (new InputEvent.Perform(InputAction.Next), 1),
+            (new InputEvent.Pressed('9'), 2),
+            (confirm, 3));
+        Assert.DoesNotContain(_edits.Value, static edit => edit.Phase == EditPhase.Commit);
+        Mount next = cancel ? Dispatch(refused, (new InputEvent.Perform(InputAction.Cancel), 4)) : refused;
+        _ = Dispatch(next, (confirm, 5));
 
-        Seq<double> committed = changes.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change(1d).ThrowIfFail());
+        Seq<double> committed = _edits.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change(1d).ThrowIfFail());
         Assert.Equal<double>(cancel ? [] : [8d], committed);
     }
 
@@ -133,12 +138,9 @@ public sealed class SliderTests(RasterFixture ui) {
     [InlineData("25%", 0d)]
     [InlineData("100%", 30d)]
     public void TypedPercentagesAreRelativeToTheRangeInsteadOfThePreviousValue(string text, double expected) {
-        Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
-        Bound<double> bound = Measured(12d, Scale.Free.Within(-10d, 30d)) with { Edited = Observe(changes) };
-        View.Opening opening = Assert.Single(Flattened(new Slider<double>(bound), ui.Context).OfType<View.Opening>(), static face => face.Trigger is Trigger.Typed);
-        TextField entry = Assert.IsType<TextField>(opening.Opened.Value);
+        TextField entry = Typed(12d, Scale.Free.Within(-10d, 30d));
         _ = entry.Value.Write(EditPhase.Commit, text).Run();
 
-        Assert.Equal(expected, Assert.Single(changes.Value).Change(12d).ThrowIfFail(), 1e-5d);
+        Assert.Equal(expected, Assert.Single(_edits.Value).Change(12d).ThrowIfFail(), 1e-5d);
     }
 }

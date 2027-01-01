@@ -55,11 +55,13 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
 
     public (double Past, int Index) Nearest(Point3d at)
         => Runs.Map((run, index) => {
-            Line line = new(run.From.At, run.To.At);
-            double share = line.Length > 0d ? double.Clamp(line.ClosestParameter(at), 0d, 1d) : 0d;
+            double share = Fraction(run.From, run.To, at);
             StrokePoint near = StrokePoint.Between(run.From, run.To, share);
             return (Past: near.At.DistanceTo(at) - near.Width / 2d, Index: share > 0.5d ? index + 1 : index);
         }).Fold((Past: double.PositiveInfinity, Index: 0), static (best, next) => next.Past < best.Past ? next : best);
+
+    private static double Fraction(StrokePoint from, StrokePoint to, Point3d at)
+        => new Line(from.At, to.At) is { Length: > 0d } line ? double.Clamp(line.ClosestParameter(at), 0d, 1d) : 0d;
 
     public Mesh Strip(double lift = 0d) {
         Mesh strip = new();
@@ -108,17 +110,20 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
             : (enters > 0d ? Seq((From: from, To: StrokePoint.Between(from, to, enters))) : []) + (leaves < 1d ? Seq((From: StrokePoint.Between(from, to, leaves), To: to)) : []);
     }
 
-    public SurfaceStroke Joined(SurfaceStroke next)
-        => (Points, next.Points) switch {
+    public SurfaceStroke Joined(SurfaceStroke next) {
+        return (Points, next.Points) switch {
             ([], _) => this with { Points = next.Points },
             (_, []) => this,
-            _ => this with {
-                Points = toSeq((from first in Seq(Points, Points.Rev())
-                                from second in Seq(next.Points, next.Points.Rev())
-                                select (First: first, Second: second)).OrderBy(static pair => pair.First[^1].At.DistanceTo(pair.Second[0].At)))
-                    .Head.Map(static pair => (pair.First + pair.Second).Strict()).IfNone(Points),
-            },
+            _ => this with { Points = JoinedPoints() },
         };
+
+        Seq<StrokePoint> JoinedPoints() {
+            (Seq<StrokePoint> left, Seq<StrokePoint> right) = (from first in Seq(Points, Points.Rev())
+                                                               from second in Seq(next.Points, next.Points.Rev())
+                                                               select (First: first, Second: second)).AsEnumerable().MinBy(static pair => pair.First[^1].At.DistanceTo(pair.Second[0].At));
+            return (left + right).Strict();
+        }
+    }
 
     public SurfaceStroke Reduced() {
         return Points.Count < 3 ? this : this with { Points = Points[0].Cons(Kept(0, Points.Count - 1)).Add(Points[^1]).Strict() };
@@ -130,8 +135,7 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
         }
 
         static double Strays(StrokePoint point, StrokePoint from, StrokePoint to) {
-            Line line = new(from.At, to.At);
-            StrokePoint near = StrokePoint.Between(from, to, line.Length > 0d ? double.Clamp(line.ClosestParameter(point.At), 0d, 1d) : 0d);
+            StrokePoint near = StrokePoint.Between(from, to, Fraction(from, to, point.At));
             return point.Corner ? double.PositiveInfinity
                 : near.At.DistanceTo(point.At) + double.Abs(near.Width - point.Width) / 2d + double.Abs(near.Pressure - point.Pressure) * point.Width / 2d;
         }
@@ -160,22 +164,27 @@ public sealed record StrokeRequest(UnitsNet.Length Width) : Request<BrushStroke>
     public Func<UnitsNet.Length, IO<Unit>> Resized { get; init; } = static _ => unitIO;
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<BrushStroke, IO<T>> answered)
-        => (from units in DocumentUnits.Read(doc)
-            from held in atomIO(new HeldBrush(Quantities.As(Width, units.Length), units))
-            from sampled in Pointer.Dragged(doc).Within(sample => held.SwapIO(brush => brush.Sampled(sample)).Map(unit))
-            from keyed in HeldKeys.Pressed.Choose(static key => HeldBrush.Factor(key)).Within(factor => held.SwapIO(brush => brush.Resized(factor))
-                .Bind(brush => Resized(Quantities.From(brush.Width, units.Length))) >> IO.lift(doc.Views.Redraw))
-            from answer in ((Point.Faces.IsSome ? Point : Point.OnFaces(static _ => true)) with { OnMouseUp = true, Guide = new Guide { Permits = GuidePermits.None, Cursor = CursorStyle.CrossHair, SnapsToCurves = false } })
-                .OnMouseDown(_ => held.SwapIO(static brush => brush.Pressed()).Map(unit))
-                .OnMouseMove(pick => held.SwapIO(brush => brush.Moved(pick, Straight)).Map(unit))
-                .OnDynamicDraw(args => IO.lift(() => held.Value.Draw(args.Display, args.Source.DynamicDrawColor)))
-                .Ask(doc, prompt, _ => held.ValueIO.Bind(brush => IO.lift(brush.Finished())).Bind(answered))
-            select answer).Bracket();
+        => DocumentUnits.Read(doc).Bind(units => {
+            HeldBrush held = new(Quantities.As(Width, units.Length), units);
+            IO<HeldBrush> Apply(Func<HeldBrush, HeldBrush> change) => IO.lift(() => held = change(held)).OnMainThread;
+            IO<Unit> sampled = Pointer.Dragged(doc).Within(sample => Apply(brush => brush.Sampled(sample)).Map(unit));
+            IO<Unit> keyed = HeldKeys.Pressed.Choose(HeldBrush.Factor).Within(factor => Apply(brush => brush.Resized(factor))
+                .Bind(brush => Resized(Quantities.From(brush.Width, units.Length))) >> IO.lift(doc.Views.Redraw).OnMainThread);
+            PointRequest request = (Point.Faces.IsSome ? Point : Point.OnFaces(static _ => true)) with {
+                OnMouseUp = true,
+                Guide = new Guide { Permits = GuidePermits.None, Cursor = CursorStyle.CrossHair, SnapsToCurves = false },
+            };
+            return (sampled >> keyed).Asking(_ => request
+                .OnMouseDown(_ => Apply(static brush => brush.Pressed()).Map(unit))
+                .OnMouseMove(pick => Apply(brush => brush.Moved(doc, pick, Straight)).Map(unit))
+                .OnDynamicDraw(args => IO.lift(() => held.Draw(args.Display, args.Source.DynamicDrawColor)))
+                .Ask(doc, prompt, _ => IO.lift(() => held.Finished()).OnMainThread.Bind(answered)));
+        });
 }
 
-internal sealed record BrushPlace(StrokePoint Point, FaceHit Hit);
+file sealed record BrushPlace(StrokePoint Point, FaceHit Hit);
 
-internal sealed record HeldBrush(double Width, DocumentUnits Units) {
+file sealed record HeldBrush(double Width, DocumentUnits Units) {
     private const double Spacing = 1d / 4d;
     private const double Aside = 1d / 50d;
     private const int Sides = 72;
@@ -202,12 +211,11 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
         return Over.Bind(static move => move.Face).Map(hit => pressed.To(hit, Firmness(Pen.Last), straight: false)).IfNone(pressed) with { Pen = [] };
     }
 
-    internal HeldBrush Moved(PointPick move, bool straight) {
-        HeldBrush over = (this with { Over = Some(move) }).Ringed();
+    internal HeldBrush Moved(RhinoDoc doc, PointPick move, bool straight) {
         bool ruled = straight != move.Keys.HasFlag(HeldKey.Shift);
-        return Down && move.Keys.HasFlag(HeldKey.LeftButton)
-            ? move.Face.Map(hit => (ruled ? this : Passed(move, hit)).To(hit, Firmness(Pen.Last), ruled)).IfNone(this) with { Over = over.Over, Ring = over.Ring, Pen = [] }
-            : over with { Pen = [] };
+        HeldBrush moved = move.Face.Filter(_ => Down && move.Keys.HasFlag(HeldKey.LeftButton))
+            .Map(hit => (ruled ? this : Passed(doc, move, hit)).To(hit, Firmness(Pen.Last), ruled)).IfNone(this);
+        return (moved with { Over = Some(move), Pen = [] }).Ringed();
     }
 
     internal Fin<BrushStroke> Finished()
@@ -219,17 +227,18 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
 
     // --- [PATH]
 
-    private HeldBrush Passed(PointPick move, FaceHit next)
+    private HeldBrush Passed(RhinoDoc doc, PointPick move, FaceHit next)
         => (from last in Laid.Last
             from view in move.View
-            from port in Optional(RhinoViewport.FromId(view.Viewport))
-            select Pen.Take(int.Max(0, Pen.Count - 1)).Filter(sample => view.ParentView == Some(sample.View)).Fold(this, (brush, sample) =>
-                Viewports.Sight(port, sample.Client).Bind(ray => Seen(ray, last.Hit, next)).Map(hit => brush.To(hit, sample.Pressure, straight: false)).IfNone(brush)))
-            .IfNone(this);
+            where Pen.Count > 1
+            from passed in Viewports.Read(Some(doc), view.Viewport, row =>
+                Some(Pen.Init.Filter(sample => view.ParentView == Some(sample.View)).Fold(this, (brush, sample) =>
+                    Viewports.Sight(row.Viewport, sample.Client).Bind(ray => Seen(ray, last.Hit, next)).Map(hit => brush.To(hit, sample.Pressure, straight: false)).IfNone(brush))))
+            select passed).IfNone(this);
 
     private Option<FaceHit> Seen(Line ray, FaceHit before, FaceHit after)
-        => toSeq(Seq(before, after).Choose(face => Intersection.LinePlane(ray, face.Frame, out double at) ? face.Nearest(ray.PointAt(at), Units.Tolerances.Absolute) : None)
-            .OrderBy(hit => ray.DistanceTo(hit.At, limitToFiniteSegment: false))).Head;
+        => Optional(Seq(before, after).Choose(face => Intersection.LinePlane(ray, face.Frame, out double at) ? face.Nearest(ray.PointAt(at), Units.Tolerances.Absolute) : None)
+            .AsEnumerable().MinBy(hit => ray.DistanceTo(hit.At, limitToFiniteSegment: false)));
 
     private HeldBrush To(FaceHit hit, double pressure, bool straight) {
         BrushPlace next = new(new StrokePoint(hit.At, hit.Frame.Normal, Width, pressure), hit);
@@ -259,20 +268,21 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
 
     private static Seq<Polyline> Reached(FaceHit hit, double radius) {
         PlacedObject piece = hit.Piece;
-        using GeometryBase? shape = piece.Object.Geometry is Brep or Extrusion or Surface ? piece.Object.DuplicateGeometry() : null;
-        using Brep? body = shape?.Transform(piece.Placement) is true ? Brep.TryConvertBrep(shape) : null;
+        using GeometryBase? shape = piece.Object.Geometry is Brep or Surface ? piece.Object.DuplicateGeometry() : null;
+        GeometryBase? placed = shape?.Transform(piece.Placement) is true ? shape : null;
+        using Brep? converted = placed is Surface surface ? Brep.TryConvertBrep(surface) : null;
         BoundingBox ball = new(hit.At - new Vector3d(radius, radius, radius), hit.At + new Vector3d(radius, radius, radius));
-        return Optional(body).Map(held => toSeq(held.Faces)
-                .Filter(face => BoundingBox.Intersection(face.GetBoundingBox(accurate: false), ball).IsValid)
+        return Optional(placed is Brep brep ? brep : converted).Map(held => toSeq(held.Faces)
+                .Filter(face => !ball.IsDisjoint(face.GetBoundingBox(accurate: false)))
                 .Bind(face => Cut(face, hit.Frame, radius)).Strict())
-            .Filter(static cut => !cut.IsEmpty).IfNone(() => Seq(new Polyline(Around(hit.Frame, radius))));
+            .Filter(static cut => !cut.IsEmpty).IfNone(() => Around(hit.Frame, radius).ToSeq());
     }
 
     private static Seq<Polyline> Cut(BrepFace face, Plane brush, double radius) {
         double reach = face.ClosestPoint(brush.Origin, out double u, out double v)
             ? double.Sqrt(double.Max(0d, radius * radius - face.PointAt(u, v).DistanceToSquared(brush.Origin))) : 0d;
         return reach > 0d && face.FrameAt(u, v, out Plane frame) && (face.OrientationIsReversed ? -1d : 1d) * frame.Normal * brush.Normal > -0.5d
-            ? toSeq(Around(frame, reach).Map(On).GroupAdjacent(static at => at.IsSome))
+            ? toSeq(Around(frame, reach).ToSeq().Bind(static ring => toSeq(ring)).Map(On).GroupAdjacent(static at => at.IsSome))
                 .Filter(static run => run.Key).Map(static run => new Polyline(toSeq(run).Somes())).Filter(static run => run.Count > 1).Strict()
             : [];
 
@@ -285,8 +295,7 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
         }
     }
 
-    private static Seq<Point3d> Around(Plane frame, double radius)
-        => toSeq(Range(0, Sides + 1)).Map(side => new Circle(frame, radius).PointAt(double.Tau * side / Sides)).Strict();
+    private static Option<Polyline> Around(Plane frame, double radius) => Optional(Polyline.CreateInscribedPolygon(new Circle(frame, radius), Sides));
 
     // --- [DRAWING]
 

@@ -1,4 +1,3 @@
-using Taraz.CSharp;
 using Taraz.CSharp.Declarations;
 using Xunit;
 
@@ -8,86 +7,59 @@ namespace Taraz.Tests.CSharp.Declarations;
 
 public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
     [Fact]
-    public Task FoldsMembersReadOnceWithTheirArgumentsInPlaceOfTheirParameters()
-        => VerifyCodeFixAsync(
-            """
-        using System;
-        using System.Linq;
+    public Task FoldsMembersReadOnceWithTheirArgumentsInPlaceOfTheirParameters() {
+        const string Members = """
 
-        internal sealed class Inlined(int offset, int width, int height) {
-            internal static int Called(int value) {
-                int doubled = Inlined.Doubled(value);
-                return doubled + 1;
-            }
+                private int {|TNET0101:Area|} => width * height;
 
-            internal static int Reordered(int left, int right) {
-                int difference = Difference(right: right, left: left);
-                return difference;
-            }
+                private int {|TNET0101:Moved|}(int value) => value + offset;
 
-            internal static int Underscored(int value) {
-                int raised = Raised(value);
-                return raised;
-            }
+                private static int {|TNET0101:Doubled|}(int value) => value * 2;
 
-            internal int[] Grouped(int[] values) {
-                Func<int, int> moved = Moved;
-                return [.. values.Select(moved)];
-            }
+                private static int {|TNET0101:Difference|}(int left, int right) => left - right;
 
-            internal int Size() {
-                int area = Area;
-                return area + offset;
-            }
+                private static int {|TNET0101:Raised|}(int _) => _ + 1;
 
-            internal static int Renamed(int value) => Halved(value);
+                private static int {|TNET0101:Halved|}(int value) => value / 2;
 
-            private int {|TNET0101:Area|} => width * height;
+            """;
 
-            private int {|TNET0101:Moved|}(int value) => value + offset;
+        return VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using System;
+            using System.Linq;
 
-            private static int {|TNET0101:Doubled|}(int value) => value * 2;
+            internal sealed class Inlined(int offset, int width, int height) {
+                internal static int Called(int value) {
+                    int doubled = {{edit("Inlined.Doubled(value)", "value * 2")}};
+                    return doubled + 1;
+                }
 
-            private static int {|TNET0101:Difference|}(int left, int right) => left - right;
+                internal static int Reordered(int left, int right) {
+                    int difference = {{edit("Difference(right: right, left: left)", "left - right")}};
+                    return difference;
+                }
 
-            private static int {|TNET0101:Raised|}(int _) => _ + 1;
+                internal static int Underscored(int value) {
+                    int raised = {{edit("Raised(value)", "value + 1")}};
+                    return raised;
+                }
 
-            private static int {|TNET0101:Halved|}(int value) => value / 2;
-        }
-        """,
-            """
-        using System;
-        using System.Linq;
+                internal int[] Grouped(int[] values) {
+                    Func<int, int> moved = {{edit("Moved", "value => value + offset")}};
+                    return [.. values.Select(moved)];
+                }
 
-        internal sealed class Inlined(int offset, int width, int height) {
-            internal static int Called(int value) {
-                int doubled = value * 2;
-                return doubled + 1;
-            }
+                internal int Size() {
+                    int area = {{edit("Area", "width * height")}};
+                    return area + offset;
+                }
 
-            internal static int Reordered(int left, int right) {
-                int difference = left - right;
-                return difference;
-            }
-
-            internal static int Underscored(int value) {
-                int raised = value + 1;
-                return raised;
-            }
-
-            internal int[] Grouped(int[] values) {
-                Func<int, int> moved = value => value + offset;
-                return [.. values.Select(moved)];
-            }
-
-            internal int Size() {
-                int area = width * height;
-                return area + offset;
-            }
-
-            internal static int Renamed(int value) => value / 2;
-        }
-        """);
+                internal static int Renamed(int value) => {{edit("Halved(value)", "value / 2")}};
+            {{edit(Members, "")}}}
+            """,
+        });
+    }
 
     [Fact]
     public Task FoldsTwoAdjacentFieldsAfterTheOpeningBraceAloneOrTogether()
@@ -204,107 +176,65 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
             Diagnostic("TNET0101").WithLocation(1).WithArguments("Outer", "Read"));
 
     [Fact]
-    public Task RewritesASetReadOnceToAPatternWithTheSameMembershipButNotASetWithAComparerOwnContainsOrWiderElement()
-        => VerifyCodeFixAsync(
-            """
-        using System;
-        using System.Collections.Frozen;
-        using System.Collections.Generic;
-        using System.Linq;
+    public Task RewritesASetReadOnceToAPatternWithTheSameMembershipButNotASetWithAComparerOwnContainsOrWiderElement() {
+        const string Sets = """
+                private static readonly string[] {|TNET0101:Known|} = ["png", "jpg"];
+                private static readonly FrozenSet<char> {|TNET0101:Separators|} = new[] { ',', ';' }.ToFrozenSet();
+                private static readonly long[] Counts = [1L, 2L];
+                private static readonly HashSet<string> {|TNET0101:Kinds|} = new() { "a", "b" };
+            """;
 
-        public static class ContainedSets {
-            private static readonly string[] {|TNET0101:Known|} = ["png", "jpg"];
-            private static readonly FrozenSet<char> {|TNET0101:Separators|} = new[] { ',', ';' }.ToFrozenSet();
-            private static readonly long[] Counts = [1L, 2L];
-            private static readonly HashSet<string> {|TNET0101:Kinds|} = new() { "a", "b" };
-            private static readonly FrozenSet<string> Frozen = new[] { "a" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-            private static readonly HashSet<string> Folded = new(StringComparer.OrdinalIgnoreCase) { "a" };
-            private static readonly CustomSet Custom = new() { "a" };
-            private static readonly ICollection<string> Folding = new FoldingSet { "a" };
+        return VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using System;
+            using System.Collections.Frozen;
+            using System.Collections.Generic;
+            using System.Linq;
 
-            public static bool Unsupported(string extension) => !Known.Contains(extension);
+            public static class ContainedSets {
+            {{edit(Sets, "    private static readonly long[] Counts = [1L, 2L];")}}
+                private static readonly FrozenSet<string> Frozen = new[] { "a" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+                private static readonly HashSet<string> Folded = new(StringComparer.OrdinalIgnoreCase) { "a" };
+                private static readonly CustomSet Custom = new() { "a" };
+                private static readonly ICollection<string> Folding = new FoldingSet { "a" };
 
-            public static bool Split(char letter) => Separators.Contains(letter);
+                public static bool Unsupported(string extension) => {{edit("!Known.Contains(extension)", "extension is not \"png\" and not \"jpg\"")}};
 
-            public static bool Counted(int value) => Counts.Contains(value);
+                public static bool Split(char letter) => {{edit("Separators.Contains(letter)", "letter is ',' or ';'")}};
 
-            public static bool Kind(string text) => Kinds.Contains(text);
+                public static bool Counted(int value) => Counts.Contains(value);
 
-            public static bool FrozenContains(string value) => Frozen.Contains(value);
+                public static bool Kind(string text) => {{edit("Kinds.Contains(text)", "text is \"a\" or \"b\"")}};
 
-            public static bool Seen(string text) => Folded.Contains(text);
+                public static bool FrozenContains(string value) => Frozen.Contains(value);
 
-            public static bool Found(string value) => Custom.Contains(value);
+                public static bool Seen(string text) => Folded.Contains(text);
 
-            public static bool Matched(string value) => Folding.Contains(value);
-        }
+                public static bool Found(string value) => Custom.Contains(value);
 
-        public sealed class CustomSet : HashSet<string> {
-            internal new bool Contains(string value) => false;
-        }
-
-        public sealed class FoldingSet() : HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        namespace Custom {
-            internal static class Membership {
-                internal static bool Contains(this string[] values, string value) => false;
+                public static bool Matched(string value) => Folding.Contains(value);
             }
 
-            internal static class Values {
-                private static readonly string[] Names = ["a"];
-
-                internal static bool Found(string value) => Names.Contains(value);
-            }
-        }
-        """,
-            """
-        using System;
-        using System.Collections.Frozen;
-        using System.Collections.Generic;
-        using System.Linq;
-
-        public static class ContainedSets {
-            private static readonly long[] Counts = [1L, 2L];
-            private static readonly FrozenSet<string> Frozen = new[] { "a" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-            private static readonly HashSet<string> Folded = new(StringComparer.OrdinalIgnoreCase) { "a" };
-            private static readonly CustomSet Custom = new() { "a" };
-            private static readonly ICollection<string> Folding = new FoldingSet { "a" };
-
-            public static bool Unsupported(string extension) => extension is not "png" and not "jpg";
-
-            public static bool Split(char letter) => letter is ',' or ';';
-
-            public static bool Counted(int value) => Counts.Contains(value);
-
-            public static bool Kind(string text) => text is "a" or "b";
-
-            public static bool FrozenContains(string value) => Frozen.Contains(value);
-
-            public static bool Seen(string text) => Folded.Contains(text);
-
-            public static bool Found(string value) => Custom.Contains(value);
-
-            public static bool Matched(string value) => Folding.Contains(value);
-        }
-
-        public sealed class CustomSet : HashSet<string> {
-            internal new bool Contains(string value) => false;
-        }
-
-        public sealed class FoldingSet() : HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        namespace Custom {
-            internal static class Membership {
-                internal static bool Contains(this string[] values, string value) => false;
+            public sealed class CustomSet : HashSet<string> {
+                internal new bool Contains(string value) => false;
             }
 
-            internal static class Values {
-                private static readonly string[] Names = ["a"];
+            public sealed class FoldingSet() : HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                internal static bool Found(string value) => Names.Contains(value);
+            namespace Custom {
+                internal static class Membership {
+                    internal static bool Contains(this string[] values, string value) => false;
+                }
+
+                internal static class Values {
+                    private static readonly string[] Names = ["a"];
+
+                    internal static bool Found(string value) => Names.Contains(value);
+                }
             }
-        }
-        """);
+            """,
+        });
+    }
 
     [Fact]
     public Task FoldingARecursiveStepPreservesTheExitAndLeavesAnUnreachableCycleAlone()
@@ -359,68 +289,35 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
         """);
 
     [Fact]
-    public Task FixAllRespectsDocumentProjectAndSolutionBoundaries()
-        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
+    public Task FixAllRespectsDocumentProjectAndSolutionBoundaries() {
+        static (string Path, string Source) Reader(string path, string argument, string body) => (path, $$"""
+            internal static class {{Path.GetFileNameWithoutExtension(path)}} {
+                internal static int Value => Read({{argument}});
+
+                private static int {|TNET0101:Read|}(int read) => {{body}};
+            }
+            """);
+
+        static (string Path, string Source) Folded(string path, string result) => (path, $$"""
+            internal static class {{Path.GetFileNameWithoutExtension(path)}} {
+                internal static int Value => {{result}};
+            }
+            """);
+
+        return VerifyAsync(new() {
             NumberOfFixAllInDocumentIterations = 3,
             NumberOfFixAllInProjectIterations = 2,
             NumberOfFixAllIterations = 1,
             TestState = {
-                Sources = {
-                    ("/First.cs", """
-                internal static class First {
-                    internal static int Value => Read(1);
-
-                    private static int {|TNET0101:Read|}(int read) => read;
-                }
-                """),
-                    ("/Second.cs", """
-                internal static class Second {
-                    internal static int Value => Read(2);
-
-                    private static int {|TNET0101:Read|}(int read) => read + 1;
-                }
-                """),
-                },
-                AdditionalProjects = {
-                    ["Other"] = {
-                        Sources = {
-                            ("/Other/First.cs", """
-                        internal static class First {
-                            internal static int Value => Read(3);
-
-                            private static int {|TNET0101:Read|}(int read) => read * 2;
-                        }
-                        """),
-                        },
-                    },
-                },
+                Sources = { Reader("/First.cs", "1", "read"), Reader("/Second.cs", "2", "read + 1") },
+                AdditionalProjects = { ["Other"] = { Sources = { Reader("/Other/First.cs", "3", "read * 2") } } },
             },
             FixedState = {
-                Sources = {
-                    ("/First.cs", """
-                internal static class First {
-                    internal static int Value => 1;
-                }
-                """),
-                    ("/Second.cs", """
-                internal static class Second {
-                    internal static int Value => 2 + 1;
-                }
-                """),
-                },
-                AdditionalProjects = {
-                    ["Other"] = {
-                        Sources = {
-                            ("/Other/First.cs", """
-                        internal static class First {
-                            internal static int Value => 3 * 2;
-                        }
-                        """),
-                        },
-                    },
-                },
+                Sources = { Folded("/First.cs", "1"), Folded("/Second.cs", "2 + 1") },
+                AdditionalProjects = { ["Other"] = { Sources = { Folded("/Other/First.cs", "3 * 2") } } },
             },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
+    }
 
     [Fact]
     public Task KeepsConstantsNamingTheirLiteralsReadOnce()

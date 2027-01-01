@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Grasshopper.Parameters;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Grasshopper.Parameters;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class MutatedInputTests : CodeFixVerifier<MutatedInputRule, RhinoCodeFix, CSharpCodeFixTest<MutatedInputRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class MutatedInputTests : RhinoRuleTest<MutatedInputRule> {
     [Fact]
     public Task FollowingInputGeometryThroughACopyOfTheReferenceStopsOnlyAtADuplicate()
         => VerifyAnalyzerAsync("""

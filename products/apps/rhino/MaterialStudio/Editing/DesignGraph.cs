@@ -17,7 +17,6 @@ using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.NodeGraphs;
 using Rasm.Skia.Styling;
-using SkiaSharp;
 
 namespace MaterialStudio.Editing;
 
@@ -35,8 +34,6 @@ internal sealed record GraphView {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class DesignGraph {
-    private const float Height = 360f;
-
     private static readonly Key s_surface = new Key.Named("Surface");
     private static readonly Key s_field = new Key.Named("Field");
     private static readonly Key s_made = new Key.Named("Made");
@@ -176,35 +173,27 @@ internal static class DesignGraph {
             Write = Some<Func<StudioState, T, Fin<StudioState>>>((state, value) => state.With(bench => bench with { Graph = write(bench.Graph, value) })),
         };
 
-    private static View.Adaptive Graphed(Snapshot<StudioState> snapshot, MaterialDesign design)
-        => new(context => {
-            PlotPlane whole = PlotPlane.Cartesian.FromBounds(new SKRect(0f, 0f, float.Max(context.Width, 1f), Height), PhysicalAxis.Vertical).ThrowIfFail();
-            Bound<PlotPlane> seen = Held(nameof(GraphView.Seen), view => view.Seen.Bind(plane => Fitted(plane, whole)), static (view, plane) => view with { Seen = plane }).In(snapshot);
-            return new NodeGraph(Scoped.In(snapshot), new Interaction.Navigate(seen with { Default = whole }) { Natural = Vector2.One }) {
-                Layout = s_layout,
-                Chosen = Held<Selection>(nameof(GraphView.Chosen), static view => view.Chosen, static (view, chosen) => view with { Chosen = chosen }).In(snapshot),
-                Inputs = node => s_inputs((design, Named(node.Key))),
-                Offered = _ => s_offered(design),
-                Face = node => Listed(design, node).Map(static material => new Item<GraphNode>(material.Title) {
-                    Section = material.Kind || material.Family, Note = material.Source, Terms = material.Terms,
-                }).IfNone(() => new Item<GraphNode>(node.Title)),
-                Copied = Some<Func<Seq<Key>, IO<DataTransfer>>>(keys => Written(design, keys)),
-                Pasted = Some<Func<DataTransfer, Option<Key>, Fin<IO<Unit>>>>((transfer, at) => transfer switch {
-                    string text => design.Library.Bind(library => library.Design(text)).Map(part => StudioState.Designed.In(snapshot).Edited(
-                        new Property<MaterialDesign, Unit>(new Key.Named(nameof(NodeGraph.Pasted)), "Lay copied stages", static _ => None), new Edit<MaterialDesign>(EditPhase.Commit, held => Laid(held, part, at)))),
-                    _ => Fault.Of(SkiaReason.Unfit, transfer),
-                }),
-                Arranges = false,
-                Marquee = Marquee.Box,
-                Minimap = context.Width > 2f * s_layout.Cell.X,
-            };
-        }) { Height = new Sizing.Fixed(new StyleLength(Height)), Width = Sizing.Fill, StaysWhileHeld = true };
-
-    private static Option<PlotPlane> Fitted(PlotPlane seen, PlotPlane whole)
-        => from up in seen.Dimension(PhysicalAxis.Vertical)
-           from across in whole.Dimension(PhysicalAxis.Horizontal)
-           let scale = float.Abs(up.Domain.Span) / Height
-           let extent = new Vector2(float.Abs(across.Domain.Span), Height) * scale
-           from plane in whole.WithBounds(SKRect.Create(seen.Center - extent / 2f, new SKSize(extent)))
-           select plane;
+    private static NodeGraph Graphed(Snapshot<StudioState> snapshot, MaterialDesign design) {
+        Bound<PlotPlane> seen = Held(nameof(GraphView.Seen), static view => view.Seen, static (view, plane) => view with { Seen = plane }).In(snapshot);
+        return new NodeGraph(Scoped.In(snapshot), new Interaction.Navigate(seen) { Natural = Vector2.One }) {
+            Height = new Sizing.Fixed(new StyleLength(360f)), Width = Sizing.Fill, StaysWhileHeld = true,
+            Layout = s_layout,
+            Session = snapshot.Targets.Head.Map(static state => state.Layout),
+            Chosen = Held<Selection>(nameof(GraphView.Chosen), static view => view.Chosen, static (view, chosen) => view with { Chosen = chosen }).In(snapshot),
+            Inputs = node => s_inputs((design, Named(node.Key))),
+            Offered = _ => s_offered(design),
+            Face = node => Listed(design, node).Map(static material => new Item<GraphNode>(material.Title) {
+                Section = material.Kind || material.Family, Note = material.Source, Terms = material.Terms,
+            }).IfNone(() => new Item<GraphNode>(node.Title)),
+            Copied = Some<Func<Seq<Key>, IO<DataTransfer>>>(keys => Written(design, keys)),
+            Pasted = Some<Func<DataTransfer, Option<Key>, Fin<IO<Unit>>>>((transfer, at) => transfer switch {
+                string text => design.Library.Bind(library => library.Design(text)).Map(part => StudioState.Designed.In(snapshot).Edited(
+                    new Property<MaterialDesign, Unit>(new Key.Named(nameof(NodeGraph.Pasted)), "Lay copied stages", static _ => None), new Edit<MaterialDesign>(EditPhase.Commit, held => Laid(held, part, at)))),
+                _ => Fault.Of(SkiaReason.Unfit, transfer),
+            }),
+            Arranges = false,
+            Marquee = Marquee.Box,
+            Minimap = static width => width > 2f * s_layout.Cell.X,
+        };
+    }
 }

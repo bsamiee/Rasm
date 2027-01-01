@@ -27,7 +27,7 @@ internal sealed record ViewedMaterial(MaterialResolution Found, MaterialResoluti
     internal double Narrower => (double)Ready.Held.Width / Needed;
 
     internal bool CanNarrow(StudioState state)
-        => Ready.Forms && !Ready.IsFine && state.Materials.Find(entry => entry.Id == Ready.Material).Bind(static entry => entry.Finish).Exists(static finish => !finish.IsMapped);
+        => Ready.Forms && !Ready.IsFine && state.Stands(Ready.Material).Bind(static entry => entry.Finish).Exists(static finish => !finish.IsMapped);
 
     internal string Told(StudioState state) {
         (string Name, MessageValue Value) found = ("found", LocalText.Write("{share, number, percent} of the picture was coarser than a pixel", ("share", Found.Coarse)));

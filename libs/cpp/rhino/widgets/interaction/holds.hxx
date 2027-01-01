@@ -5,6 +5,7 @@
 #include <flat_map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <utility>
 
@@ -26,11 +27,6 @@ inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(rhino_inpu
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Part_origin {
-    std::shared_ptr<const Rows> rows;
-    std::uint32_t part;
-};
-
 struct Pointer_observation {
     Clock::time_point at;
     rhino_display_pointer pointer;
@@ -45,12 +41,14 @@ struct Holding {
     Lowering lowering;
     std::optional<Drag> drag{};
     ON_UUID viewport{};
-    const std::optional<Part_origin> origin;
     std::shared_ptr<const Edit_sample> accepted{};
     std::optional<Pointer_observation> observation{};
 
-    auto part() const -> std::optional<std::uint32_t> {
-        return origin.and_then([this](const Part_origin& held) { return list->part_from(*held.rows, held.part); });
+    auto part() const -> std::optional<std::uint32_t> { return authority->part(*list); }
+
+    auto writable_columns() const [[clang::lifetimebound]] {
+        return increments.keys()
+               | std::views::filter([this](std::uint32_t column) { return !is_locked(*list->rows, column) && !list->values[column].external && !authority->superseded_columns.contains(column); });
     }
 
     auto contact() const -> rhino_display_contact;

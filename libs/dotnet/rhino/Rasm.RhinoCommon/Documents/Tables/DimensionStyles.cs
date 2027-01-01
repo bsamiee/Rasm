@@ -15,26 +15,17 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     public static DimensionStyles Table { get; } = new();
 
-    private DimensionStyles() { }
-
-    // --- [ROWS]
-
-    protected override Option<Func<RhinoDoc, DimensionStyle, int>> Reference => Some<Func<RhinoDoc, DimensionStyle, int>>(static (doc, row) => doc.DimStyles.Add(row, reference: true));
-
-    protected override RhinoDocCommonTable<DimensionStyle> Host(RhinoDoc doc) => doc.DimStyles;
-    protected override DimensionStyle Copy(DimensionStyle live) => live.Duplicate();
-    protected override string FreeName(RhinoDoc doc) => doc.DimStyles.GetUnusedStyleName();
-    protected override int Insert(RhinoDoc doc, DimensionStyle row) => doc.DimStyles.Add(row, reference: false);
-    protected override bool Write(RhinoDoc doc, DimensionStyle row, int index) => doc.DimStyles.Modify(row, index, quiet: true);
-    protected override int CurrentIndex(RhinoDoc doc) => doc.DimStyles.CurrentIndex;
-    protected override bool Activate(RhinoDoc doc, int index) => doc.DimStyles.SetCurrent(index, quiet: true);
+    private DimensionStyles() : base(
+        new(static doc => doc.DimStyles, static row => row.Duplicate(), static doc => doc.DimStyles.GetUnusedStyleName(),
+            static (doc, row) => doc.DimStyles.Add(row, reference: false), static (doc, row, index) => doc.DimStyles.Modify(row, index, quiet: true),
+            Reference: Some(static (RhinoDoc doc, DimensionStyle row) => doc.DimStyles.Add(row, reference: true))),
+        static doc => doc.DimStyles.CurrentIndex, static (doc, index) => doc.DimStyles.SetCurrent(index, quiet: true)) { }
 
     // --- [CONTENT]
 
     protected override Seq<(Func<DimensionStyle, object?> Read, Func<DimensionStyle, Step<DimensionStyle>> Take)> Contents => [
         (static row => row.DimensionScale,
             static prior => Step.Write<DimensionStyle>(row => use(() => prior.DimensionScaleValue).Bind(scale => IO.lift(() => { row.DimensionScaleValue = scale; })).Bracket())),
-        Texts(static row => row.GetUserStrings(), static row => row),
     ];
 
     protected override Unit Settle(RhinoDoc doc, Option<DimensionStyle> live, DimensionStyle staged, Func<Guid, Option<DimensionStyle>> rows) {
@@ -144,9 +135,9 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
             from parent in Parent(doc, annotation)
             let index = parent.Index
             from modified in EditTransaction.Recorded(
-                Scopes.Acquired(IO.lift(() => Table.Copy(parent))),
+                Scopes.Acquired(IO.lift(() => Table.Host.Copy(parent))),
                 Calls.Accepted(() => doc.DimStyles.Modify(style, annotation) is not ModifyType.NotSaved),
-                (prior, _) => Calls.Accepted(() => Table.Write(doc, prior, index)))
+                (prior, _) => Calls.Accepted(() => Table.Host.Write(doc, prior, index)))
             select modified);
 
     public static IO<Unit> Saved(RhinoDoc doc, AnnotationBase annotation)

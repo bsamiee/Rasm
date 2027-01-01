@@ -56,8 +56,9 @@ internal sealed record MaterialQuery {
     internal bool IsVisual => Photo.IsSome || Colors.IsSome;
 
     internal Option<PictureAppearance> Look(Option<Photo> opened)
-        => Photo.Bind(region => opened.Match(Some: photo => photo.Look(region).ToOption(), None: () => Seen))
-            .Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)) || (Photo.IsNone ? Colors.Map(PictureAppearance.Of) : None);
+        => Photo.Match(
+            Some: region => opened.Match(Some: photo => photo.Look(region).ToOption(), None: () => Seen).Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)),
+            None: () => Colors.Map(PictureAppearance.Of));
 
     internal MaterialQuery By(Option<FilePath> photo) => this with { Photo = photo.Map(static file => new PhotoRegion(file)), Seen = None };
 
@@ -91,8 +92,7 @@ internal static class MaterialGallery {
 
     // --- [QUERY]
 
-    private static MaterialQuery Query(StudioState state) => state.Bench.Gallery;
-    private static bool HasPhoto(StudioState state) => Query(state).Photo.IsSome;
+    private static bool HasPhoto(StudioState state) => state.Bench.Gallery.Photo.IsSome;
 
     private static StudioState Asked(StudioState state, Func<MaterialQuery, MaterialQuery> change)
         => state.With(bench => bench with { Gallery = change(bench.Gallery) });
@@ -101,14 +101,14 @@ internal static class MaterialGallery {
     private static StudioState Compared(StudioState state, Func<AppearanceSearch, AppearanceSearch> change) => Asked(state, query => query with { Likeness = change(query.Likeness) });
 
     private static Fin<StudioState> LeavingOut(StudioState state, Seq<PaletteColor> kept)
-        => from region in Query(state).Photo.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialQuery.Photo)))
+        => from region in state.Bench.Gallery.Photo.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialQuery.Photo)))
            from photo in state.Photo.ToFin(Fault.Of(RhinoReason.Missing, region.File))
            from whole in photo.Whole(region)
            from some in Fault.Unless(!kept.IsEmpty, RhinoReason.Missing, nameof(Palette))
            select Marked(state, held => held with { LeftOut = whole.Palette.Colors.Filter(color => !kept.Exists(left => left.Oklab == color.Oklab)).Strict() });
 
     private static IO<Unit> Asking(StudioState state, Func<MaterialQuery, Fin<MaterialQuery>> change)
-        => StudioState.Read(state.Document).Bind(now => IO.lift(change(Query(now)))).Bind(query => state.Bring(bench => bench with { Gallery = query }));
+        => state.Bring(bench => bench with { Gallery = change(bench.Gallery).ThrowIfFail() });
 
     private static IO<Unit> UnderLamps(StudioState state)
         => from stand in Viewports.With(state.Document, ViewportTarget.Active, view => IO.lift(() => (
@@ -136,7 +136,7 @@ internal static class MaterialGallery {
            from file in IO.lift(folder.File([name]))
            from written in FilePublication.Together([(file, new BlobSource.Bytes(picture.ToArray()))], FileWriteMode.Overwrite)
            from looked in Looking(state, file)
-           from replaced in Query(state).Photo.Map(static region => region.File).Filter(prior => prior.Folder == folder && prior != file).Traverse(static prior => IO.lift(() => File.Delete(prior.To()))).As()
+           from replaced in state.Bench.Gallery.Photo.Map(static region => region.File).Filter(prior => prior.Folder == folder && prior != file).Traverse(static prior => IO.lift(() => File.Delete(prior.To()))).As()
            select unit;
 
     private static bool IsPhoto(FilePath file)
@@ -145,38 +145,37 @@ internal static class MaterialGallery {
 
     // --- [ASKING]
 
-    private static readonly Property<StudioState, PhotoRegion> s_photo = Row.Of<StudioState, PhotoRegion>(nameof(MaterialQuery.Photo),
-        static state => Query(state).Photo, static (state, region) => Asked(state, query => query with { Photo = Some(region) })).Member;
+    private static readonly Property<StudioState, PhotoRegion> s_photo = Property.Of(static (StudioState state) => state.Bench.Gallery.Photo).Inside();
 
     private static readonly Seq<Row<StudioState>> s_asked = [
-        Row.Of<StudioState, bool>("Photo was cropped", static state => Query(state).Photo.Map(static photo => photo.Cropped),
+        Row.Of<StudioState, bool>("Photo was cropped", static state => state.Bench.Gallery.Photo.Map(static photo => photo.Cropped),
             static (state, cropped) => Marked(state, photo => photo with { Cropped = cropped, LeftOut = [] })) with {
             Shown = static state => state.Photo.Exists(static photo => photo.FocalLength.IsSome),
             Help = "Turn on if the photo was cropped before you opened it. The camera’s focal length applies to the full frame.",
         },
         Row.Of<StudioState, string>("Length of the line",
-            static state => Query(state).Photo.Bind(static photo => photo.Known).Bind(static known => known.Length).Map(length => state.Units.Format(length)),
+            static state => state.Bench.Gallery.Photo.Bind(static photo => photo.Known).Bind(static known => known.Length).Map(length => state.Units.Format(length)),
             static (state, text) => Conversions.Present(text.Trim()).Traverse(given => UnitText.ParseLength(given, state.Units.Length).RunSafe()).As()
                 .Map(length => Marked(state, photo => photo with { Known = photo.Known.Map(known => known with { Length = length }) })),
             static _ => new Domain<string>.Text(new TextRules { Placeholder = "215 mm" })) with {
-            Shown = static state => Query(state).Photo.Exists(static photo => photo.Known.IsSome),
+            Shown = static state => state.Bench.Gallery.Photo.Exists(static photo => photo.Known.IsSome),
             Help = "Drag the line across something whose size you know, such as one brick. Without it, only looks are compared and not sizes.",
         },
         Row.Change<StudioState>("Measure Something Known", static state => Marked(state, static photo => photo with { Known = Some(KnownLine.Level) })) with {
-            Shown = static state => Query(state).Photo.Exists(static photo => photo.Known.IsNone),
+            Shown = static state => state.Bench.Gallery.Photo.Exists(static photo => photo.Known.IsNone),
             Help = "Lay a line over something in the photo and type how long it is.",
         },
         Row.Change<StudioState>("Size Unknown", static state => Marked(state, static photo => photo with { Known = None })) with {
-            Shown = static state => Query(state).Photo.Exists(static photo => photo.Known.IsSome),
+            Shown = static state => state.Bench.Gallery.Photo.Exists(static photo => photo.Known.IsSome),
         },
         Row.Of<StudioState, Seq<PaletteColor>>("Colors in the photo",
-            static state => Query(state).Photo.Bind(region => state.Photo.Bind(photo => photo.Look(region).ToOption())).Map(static look => look.Palette.Colors),
+            static state => state.Bench.Gallery.Photo.Bind(region => state.Photo.Bind(photo => photo.Look(region).ToOption())).Map(static look => look.Palette.Colors),
             LeavingOut).Drawn(static bound => Swatches(bound, weighed: false)) with {
             Shown = static state => state.Photo.IsSome,
             Help = "Leave out what is not the material, such as the mortar or a car.",
         },
         Row.Change<StudioState>("Use Every Color", static state => Marked(state, static photo => photo with { LeftOut = [] })) with {
-            Shown = static state => Query(state).Photo.Exists(static photo => !photo.LeftOut.IsEmpty),
+            Shown = static state => state.Bench.Gallery.Photo.Exists(static photo => !photo.LeftOut.IsEmpty),
         },
         Row.Run<StudioState>("Mix From This Photo…", static state => state.Finish.Bind(static finish => Blend.Of(finish.Design).Find(static blend => blend.Kiln.IsSome))
             .Map(blend => PhotoLots.Ask(state, blend)).ToFin(Fault.Of(RhinoReason.Missing, nameof(Blend)))) with {
@@ -184,13 +183,13 @@ internal static class MaterialGallery {
             Help = "Mark several courses and measure one known length to match the bricks, bond, mortar and grain for a repair. Without a scale, match the lots and their shares.",
         },
         Row.Change<StudioState>("Stop Looking for the Photo", static state => Asked(state, static query => query.By(None))) with { Shown = HasPhoto },
-        Row.Of<StudioState, Seq<PaletteColor>>("Colors", static state => Query(state).Colors.Map(static palette => palette.Colors),
-            static (state, mix) => Query(state).With(mix).Map(query => Asked(state, _ => query))).Drawn(static bound => Swatches(bound, weighed: true)) with {
-            Shown = static state => Query(state).Colors.IsSome,
+        Row.Of<StudioState, Seq<PaletteColor>>("Colors", static state => state.Bench.Gallery.Colors.Map(static palette => palette.Colors),
+            static (state, mix) => state.Bench.Gallery.With(mix).Map(query => Asked(state, _ => query))).Drawn(static bound => Swatches(bound, weighed: true)) with {
+            Shown = static state => state.Bench.Gallery.Colors.IsSome,
             Help = "How much of the material each color covers.",
         },
         Row.Of<StudioState, double>("Color or texture",
-            static state => Query(state).Likeness is var held && held.Color + held.Texture > 0f ? Some((double)held.Texture / (held.Color + held.Texture)) : None,
+            static state => state.Bench.Gallery.Likeness is var held && held.Color + held.Texture > 0f ? Some((double)held.Texture / (held.Color + held.Texture)) : None,
             static (state, share) => Compared(state, held => held with {
                 Color = (float)((held.Color + held.Texture) * (1d - share)), Texture = (float)((held.Color + held.Texture) * share),
             }),
@@ -199,11 +198,11 @@ internal static class MaterialGallery {
             Shown = HasPhoto,
             Help = "What counts when tiles are put in order.",
         },
-        Row.Of<StudioState, bool>("Allow for the light", static state => Some(Query(state).Likeness.Stops > 0f),
+        Row.Of<StudioState, bool>("Allow for the light", static state => Some(state.Bench.Gallery.Likeness.Stops > 0f),
             static (state, allowed) => Compared(state, held => held with {
                 Stops = allowed ? AppearanceSearch.Default.Stops : 0f, Tint = allowed ? AppearanceSearch.Default.Tint : 0f,
             })) with {
-            Shown = static state => Query(state).IsVisual,
+            Shown = static state => state.Bench.Gallery.IsVisual,
             Help = "Match a color seen in shade, at dusk or under a lamp. Turn off to take colors as they stand.",
         },
         Row.Of(static (StudioState state) => state.Bench.Gallery.Likeness.Unmatched) with {
@@ -228,7 +227,7 @@ internal static class MaterialGallery {
             Help = "Compare designs at the target of the active view. Choose again after moving a lamp or the camera.",
         },
         Row.Run<StudioState>("Use Studio Lights", static state => Asking(state, static query => query with { Lighting = None })) with {
-            Shown = static state => Query(state).Lighting.IsSome,
+            Shown = static state => state.Bench.Gallery.Lighting.IsSome,
         },
         Row.Of(static (StudioState state) => state.Bench.Gallery.SelectionOnly) with {
             Name = "On the selection only",
@@ -279,7 +278,7 @@ internal static class MaterialGallery {
     private static Row<StudioState> Kept(Row<StudioState> row, Bound<string> words) => row with { Terms = row.Terms + words.Value.ToSeq() };
 
     private static Seq<Row<StudioState>> Pictured(StudioState state, Snapshot<StudioState> snapshot)
-        => Query(state).Photo.ToSeq().Bind(region => state.Photo.Match(
+        => state.Bench.Gallery.Photo.ToSeq().Bind(region => state.Photo.Match(
             Some: photo => Seq<Row<StudioState>>(new Display<StudioState, View>((_, _) => Some(PhotoRegion.Drawn(photo, s_photo.In(snapshot), length => state.Units.Format(length)))) { Name = nameof(MaterialQuery.Photo) })
                 + photo.Look(region).Match(Succ: static _ => Seq<string>(), Fail: static error => Seq(error.Message)).Map(Told),
             None: () => Seq(Told(state.Gallery.Opening.Filter(request => request.File == region.File).Bind(static held => held.Opened).Bind(static opened => opened.Match(Succ: static _ => Option<string>.None, Fail: static error => Some(error.Message)))
@@ -312,7 +311,7 @@ internal static class MaterialGallery {
     private static Seq<MaterialTile> Own(StudioState state) => (state.Materials.Map(MaterialTile.Of) + state.Gallery.Saved).Strict();
 
     private static FoundTiles Found(StudioState state, Option<string> words) {
-        MaterialQuery query = Query(state);
+        MaterialQuery query = state.Bench.Gallery;
         MaterialSearch asked = words.Fold(new MaterialSearch { Look = query.Look(state.Photo), Likeness = query.Likeness }, static (search, typed) => search with { Words = typed });
         Option<HashSet<Guid>> worn = Conversions.Present(query.SelectionOnly && !state.Wearing.IsEmpty, state.Wearing);
         FoundTiles Offered() => new(Own(state).Filter(tile => tile.IsAmong(worn)) + MaterialTile.Stock);
@@ -349,7 +348,7 @@ internal static class MaterialGallery {
         => new Item<MaterialTile>(tile.Name) {
             Section = tile.Source,
             Note = tile.Entry.Bind(static entry => entry.Finish).Map(held => state.Units.Format(held.Width)),
-            Progress = Conversions.Present(Query(state).IsVisual && tile.Given.IsNone && !tile.IsLaid, tile).Bind(held => state.Gallery.Looks.Find(held).Match(
+            Progress = Conversions.Present(state.Bench.Gallery.IsVisual && tile.Given.IsNone && !tile.IsLaid, tile).Bind(held => state.Gallery.Looks.Find(held).Match(
                 Some: static look => look.Match(Succ: static _ => Option<Progress>.None, Fail: static error => Some<Progress>(new Progress.Failed(error))),
                 None: static () => Some<Progress>(new Progress.Waiting()))),
             Actions = [
@@ -439,11 +438,9 @@ internal static class MaterialGallery {
         };
 
     private static IO<Unit> Renamed(StudioState state, MaterialTile tile, string name)
-        => (tile.Entry, tile.Kept) switch {
-            ( { IsSome: true } entry, _) => entry.Traverse(held => held.Content(state.Document).Bind(content => StudioState.Renamed(content, name))).As().Map(static _ => unit),
-            (_, { IsSome: true } kept) => kept.Traverse(preset => SavedDesigns.Library.Save(Some(state.Document), preset with { Name = name }, Some($"Rename {tile.Name}"))).As().Map(static _ => unit),
-            _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, tile.Name)),
-        };
+        => (tile.Entry.Map(entry => entry.Content(state.Document).Bind(content => StudioState.Renamed(content, name)))
+            || tile.Kept.Map(preset => SavedDesigns.Library.Save(Some(state.Document), preset with { Name = name }, Some($"Rename {tile.Name}")).Map(unit)))
+            .IfNone(() => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, tile.Name)));
 
     // --- [CONTENTS]
 
@@ -465,7 +462,7 @@ internal static class MaterialGallery {
         IO<Unit> settle = from current in bench.ValueIO
                           from opened in Opened(contents, current.Gallery.Photo.Map(static region => region.File))
                           from state in StudioState.Read(doc)
-                          let query = Query(state)
+                          let query = state.Bench.Gallery
                           let seen = query.Photo.Bind(region => state.Photo.Bind(photo => photo.Whole(region).ToOption())) || query.Seen
                           from kept in Place.Write(query with { Seen = seen })
                           from cataloged in Cataloged(state, worded: false)
@@ -486,7 +483,7 @@ internal static class MaterialGallery {
     private static IO<Unit> Cataloged(StudioState state, bool worded) {
         Ref<GalleryContents> contents = Held(state.Document);
         Seq<MaterialTile> own = Own(state);
-        bool visual = Query(state).IsVisual;
+        bool visual = state.Bench.Gallery.IsVisual;
         IO<Unit> Publish(Fin<TileCatalog> catalog)
             => contents.Exchange(held => held.Own == Some(own) ? held with { Catalog = Some(catalog) } : held).Map(unit);
         IO<Unit> load = TileCatalog.Of(own).OffMainThread.Bind(catalog => Publish(catalog)) | @catch(error => Publish(error));

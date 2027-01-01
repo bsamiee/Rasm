@@ -63,13 +63,13 @@ internal static class DurabilityFlushes {
         internal IO<Unit> Flush(SafeFileHandle handle, object subject)
             => durability switch {
                 Durability.Atomic => unitIO,
-                Durability.Content or Durability.ContentAndDirectory => NativeFiles.OffUi(IO.lift(() => NativeFiles.Flush(handle, subject))),
+                Durability.Content or Durability.ContentAndDirectory => IO.lift(() => NativeFiles.Flush(handle, subject)).OffUi,
             };
 
         internal IO<Unit> Flush(FilePath file)
             => durability switch {
                 Durability.Atomic => unitIO,
-                Durability.Content or Durability.ContentAndDirectory => NativeFiles.OffUi(NativeFiles.Answered(
+                Durability.Content or Durability.ContentAndDirectory => NativeFiles.Answered(
                     file,
                     use(() => File.OpenHandle(
                             file,
@@ -77,12 +77,12 @@ internal static class DurabilityFlushes {
                             OperatingSystem.IsWindows() ? FileAccess.Write : FileAccess.Read,
                             FileShare.ReadWrite | FileShare.Delete))
                         .Bind(handle => IO.lift(() => NativeFiles.Flush(handle, file)))
-                        .Bracket())),
+                        .Bracket()).OffUi,
             };
 
         internal IO<Unit> Flush(params Seq<FolderPath> folders)
             => when(durability is Durability.ContentAndDirectory && !OperatingSystem.IsWindows(),
-                NativeFiles.OffUi(folders.Distinct().Map(static folder => IO.lift(() => NativeFiles.Flush(folder))).RunEvery())).As();
+                folders.Distinct().Map(static folder => IO.lift(() => NativeFiles.Flush(folder))).RunEvery().OffUi).As();
     }
 }
 
@@ -127,7 +127,7 @@ public static class FilePublication {
         return from distinct in IO.lift(Fault.Unless(!files.IsEmpty && files.Map(static file => file.Key).ToHashSet(StringComparer.OrdinalIgnoreCase).Count == files.Count,
                    StorageReason.Invalid, target))
                from parent in IO.lift(FolderPath.From(Path.GetDirectoryName(target.To()) ?? target.To()))
-               from created in NativeFiles.OffUi(NativeFiles.Answered(parent, IO.lift(() => Directory.CreateDirectory(parent))))
+               from created in NativeFiles.Answered(parent, IO.lift(() => Directory.CreateDirectory(parent))).OffUi
                from receipts in FileStage.Reserved(parent).Using(
                    scratch =>
                        from placed in IO.lift(files.Traverse(file => FolderAddress.Parts(file.Key).Bind(scratch.File).Map(path => (Target: path, file.Source))).As())
@@ -158,45 +158,45 @@ public static class FilePublication {
         => (from parents in IO.lift((FolderPath.From(Path.GetDirectoryName(staged.To()) ?? staged.To()),
                 FolderPath.From(Path.GetDirectoryName(target.To()) ?? target.To())).Apply(static (source, destination) => (Source: source, Destination: destination)).As())
             from ready in durability.Flush(staged)
-            from moved in NativeFiles.OffUi(IO.lift(() => NativeFiles.MoveNew(staged, target)))
+            from moved in IO.lift(() => NativeFiles.MoveNew(staged, target)).OffUi
             from durable in AfterClaim(durability.Flush(parents.Source, parents.Destination), target)
             select unit).Uninterrupted;
 
     public static IO<Unit> Together(Seq<(FilePath Staged, FilePath Target)> files, FileWriteMode mode = FileWriteMode.CreateNew,
         Durability durability = Durability.ContentAndDirectory)
-        => (from inputs in NativeFiles.OffUi(files.MapM(static file => Identity(file.Staged)))
+        => (from inputs in files.MapM(static file => Identity(file.Staged)).OffUi
             let present = inputs.Somes()
             let staged = toHashSet(present)
             from validInputs in guard<Error>(staged.Count == present.Count, () => Fault.Of(StorageReason.Invalid, files))
-            from stagedKeys in NativeFiles.OffUi(IO.lift(() => files.Traverse(static file => CanonicalKey(file.Staged)).As()))
+            from stagedKeys in IO.lift(() => files.Traverse(static file => CanonicalKey(file.Staged)).As()).OffUi
             from distinct in DistinctDestinations(files.Map(static file => file.Target), Some(toHashSet(stagedKeys)), Some(staged))
             from claims in files.Map((file, index) => (File: file, Last: index == files.Count - 1)).FoldM(Seq<FileClaim>(), (held, row) =>
                 Claimed(held, row.File, staged, row.Last, mode, durability))
-            from cleared in AfterClaim(NativeFiles.OffUi(claims.Map(static claim => claim.Clear).RunEvery())
+            from cleared in AfterClaim(claims.Map(static claim => claim.Clear).RunEvery().OffUi
                 .Ensuring(durability.Flush(files.Bind(static file => Seq(file.Staged.Folder, file.Target.Folder)))), files.Map(static file => file.Target))
             select unit).Uninterrupted;
 
     private static IO<Seq<FileClaim>> Claimed(Seq<FileClaim> held, (FilePath Staged, FilePath Target) file,
         HashSet<(ulong VolumeId, ulong FileId)> staged, bool last, FileWriteMode mode, Durability durability)
         => NativeFiles.Answered(file.Target,
-                from target in NativeFiles.OffUi(Identity(file.Target, follow: true))
+                from target in Identity(file.Target, follow: true).OffUi
                 from distinct in guard<Error>(!target.Exists(staged.Contains), () => Fault.Of(StorageReason.Invalid, file.Target))
                 from flushed in durability.Flush(file.Staged)
                 from rollback in mode is FileWriteMode.Overwrite && !last
                     ? IO.lift(() => FileStage.Unnamed(file.Target.Folder, FileStage.Temporary)).Map(Some)
                     : IO.pure(Option<FilePath>.None)
-                from claim in NativeFiles.OffUi(FileClaim.Take(file.Staged, file.Target, mode, rollback))
+                from claim in FileClaim.Take(file.Staged, file.Target, mode, rollback).OffUi
                 select held.Add(claim))
-            .IfFail(error => NativeFiles.OffUi(held.Rev().Map(static claim => claim.Undo).RunEvery())
+            .IfFail(error => held.Rev().Map(static claim => claim.Undo).RunEvery().OffUi
                 .MapFail(rollback => new StorageFailure(WriteDisposition.Partial, file.Target, error + rollback))
                 .Bind(_ => IO.fail<Seq<FileClaim>>(error)));
 
     internal static IO<Unit> PublishReady(FilePath staged, FilePath target, FileWriteMode mode, Durability durability, IO<Unit> unchanged, IO<Unit> refused,
         IO<Unit> accepted, object evidence)
-        => NativeFiles.OffUi(FileClaim.Take(staged, target, mode, unchanged: unchanged))
+        => FileClaim.Take(staged, target, mode, unchanged: unchanged).OffUi
             .Ensuring(outcome => when(outcome.IsFail, refused).As())
             .Bind(claim => AfterClaim(
-                NativeFiles.OffUi(claim.Clear).Ensuring(durability.Flush(staged.Folder, target.Folder)).Bind(_ => accepted),
+                claim.Clear.OffUi.Ensuring(durability.Flush(staged.Folder, target.Folder)).Bind(_ => accepted),
                 evidence))
             .Uninterrupted;
 
@@ -215,17 +215,16 @@ public static class FilePublication {
         Option<HashSet<(ulong VolumeId, ulong FileId)>> forbiddenIds = default)
         => targets.IsEmpty
             ? unitIO
-            : NativeFiles.OffUi(
-                from canonical in IO.lift(() => targets.Traverse(CanonicalKey).As())
-                let allKeys = canonical.ToFrozenSet(StringComparer.Ordinal)
-                from noDuplicates in guard<Error>(allKeys.Count == canonical.Count, () => Fault.Of(StorageReason.Invalid, targets))
-                from noOverlap in guard<Error>(!forbiddenKeys.Exists(keys => canonical.Exists(keys.Contains)), () => Fault.Of(StorageReason.Invalid, targets))
-                from noAncestors in guard<Error>(!canonical.Exists(key => HasAncestorIn(key, allKeys)), () => Fault.Of(StorageReason.Invalid, targets))
-                from identities in targets.MapM(static target => Identity(target, follow: true))
-                let present = identities.Somes().Strict()
-                let unique = toHashSet(present)
-                from noAliased in guard<Error>(unique.Count == present.Count && !forbiddenIds.Exists(ids => present.Exists(ids.Contains)), () => Fault.Of(StorageReason.Invalid, targets))
-                select unit);
+            : (from canonical in IO.lift(() => targets.Traverse(CanonicalKey).As())
+               let allKeys = canonical.ToFrozenSet(StringComparer.Ordinal)
+               from noDuplicates in guard<Error>(allKeys.Count == canonical.Count, () => Fault.Of(StorageReason.Invalid, targets))
+               from noOverlap in guard<Error>(!forbiddenKeys.Exists(keys => canonical.Exists(keys.Contains)), () => Fault.Of(StorageReason.Invalid, targets))
+               from noAncestors in guard<Error>(!canonical.Exists(key => HasAncestorIn(key, allKeys)), () => Fault.Of(StorageReason.Invalid, targets))
+               from identities in targets.MapM(static target => Identity(target, follow: true))
+               let present = identities.Somes().Strict()
+               let unique = toHashSet(present)
+               from noAliased in guard<Error>(unique.Count == present.Count && !forbiddenIds.Exists(ids => present.Exists(ids.Contains)), () => Fault.Of(StorageReason.Invalid, targets))
+               select unit).OffUi;
 
     private static Fin<string> CanonicalKey(FilePath path)
         => FolderPath.Canonical(path.To()).Map(canonical => NativeFiles.CaseSensitive(path.Folder) ? canonical : canonical.ToUpperInvariant());

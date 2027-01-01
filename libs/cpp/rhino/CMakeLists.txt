@@ -16,10 +16,11 @@ include(metallib)
 file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.mm")
 add_library(${PROJECT_NAME}-objects OBJECT ${units})
 target_interface(${PROJECT_NAME}-objects)
+target_include_directories(${PROJECT_NAME}-objects PRIVATE "$<TARGET_PROPERTY:rasm-materials,HEADER_DIRS>")
 target_link_libraries(
     ${PROJECT_NAME}-objects
     PUBLIC rasm-outcomes rhino_sdk_cpp::RhCore Boost::scope magic_enum::magic_enum unordered_dense::unordered_dense
-    PRIVATE "$<COMPILE_ONLY:rasm-materials>" rasm-imaging rasm-parameters rasm-scheduling rasm-shading rasm-vector rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor
+    PRIVATE rasm-imaging rasm-parameters rasm-scheduling rasm-shading rasm-vector rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor
 )
 target_frameworks(
     ${PROJECT_NAME}-objects
@@ -93,12 +94,8 @@ target_precompile_headers(${PROJECT_NAME}-objects PRIVATE ${precompiled_headers}
 
 # --- [SHADERS]
 
-target_metallib(
-    ${PROJECT_NAME}-objects
-    SOURCES shading/surfaces.metal viewport/captures.metal widgets/primitives/insets.metal widgets/primitives/strokes.metal ../graphics/imaging/presentation.metal
-    INCLUDE_TARGETS rasm-shading
-    EMBEDDED_IN viewport/passes.mm
-)
+get_property(kernels TARGET ${PROJECT_NAME}-objects PROPERTY SOURCE_SET_kernels)
+target_metallib(${PROJECT_NAME}-objects SOURCES ${kernels} ../graphics/imaging/presentation.metal INCLUDE_TARGETS rasm-shading EMBEDDED_IN viewport/passes.mm)
 
 # --- [SHARED_LIBRARY]
 

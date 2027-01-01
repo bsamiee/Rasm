@@ -8,6 +8,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <type_traits>
@@ -52,12 +53,12 @@ struct Settings {
         unsigned serial;
         std::function<std::expected<void, values::Rhino_error>()> undo;
 
-        auto matches(const Change& other) const noexcept -> bool { return field == other.field && serial == other.serial; }
+        auto matches(rhino_viewport_flags setting, unsigned host) const noexcept -> bool { return field == setting && serial == host; }
     };
 
     [[clang::no_destroy]] static inline constinit std::vector<Settings*> active{};
     std::vector<Change> changes;
-    std::vector<rhino_object> objects;
+    std::shared_ptr<const std::vector<rhino_object>> objects;
 
     Settings() { active.push_back(this); }
 
@@ -71,9 +72,8 @@ struct Settings {
     auto remember(rhino_viewport_flags field, auto& target, auto revert) -> void {
         const auto serial = target.RuntimeSerialNumber();
         changes.emplace_back(field, serial, [serial, undo = std::move(revert)] {
-            return borrowed(std::remove_reference_t<decltype(target)>::FromRuntimeSerialNumber(serial))
-                .transform([&](auto& host) { return build_from<values::Rhino_error>([&] { return std::invoke(undo, host); }); })
-                .value_or(all<values::Rhino_error>());
+            const auto host = borrowed(std::remove_reference_t<decltype(target)>::FromRuntimeSerialNumber(serial));
+            return each(host, [&](auto& live) { return build_from<values::Rhino_error>([&] { return std::invoke(undo, live); }); });
         });
     }
 
@@ -86,7 +86,7 @@ struct Settings {
         const auto revert = [this](std::expected<void, values::Rhino_error> result, Change& current) {
             const auto following = std::ranges::next(std::ranges::find(active, this), 1, active.end());
             auto later = std::ranges::subrange(following, active.end()) | std::views::transform(&Settings::changes) | std::views::join;
-            const auto successor = std::ranges::find_if(later, std::bind_front(&Change::matches, std::cref(current)));
+            const auto successor = std::ranges::find_if(later, std::bind_back(&Change::matches, current.field, current.serial));
             const auto undone =
                 successor == later.end() ? values::pooled_catch(values::outcome_of, current.undo) : all<values::Rhino_error>().transform([&] { successor->undo = std::move(current.undo); });
             return result ? undone : result;
@@ -102,22 +102,23 @@ struct Settings {
 
 // --- [LOOKUPS]
 
+auto detail_in(const CRhinoDoc& document, const ON_UUID& id) -> std::optional<const CRhinoDetailViewObject&> {
+    const auto serial = document.RuntimeSerialNumber();
+    const auto* const viewport = CRhinoViewport::FromViewportId(id);
+    const auto* const owner = viewport != nullptr && viewport->DocumentRuntimeSerialNumber() == serial ? CRhinoDetailViewObject::FromViewport(viewport) : nullptr;
+    const auto* const detail = owner != nullptr && owner->Viewport().ViewportId() == id ? owner : CRhinoDetailViewObject::Cast(CRhinoObject::FromId(serial, id));
+    return borrowed(detail != nullptr && !detail->IsDeleted() && detail->DocumentRuntimeSerialNumber() == serial ? detail : nullptr);
+}
+
 auto viewport_in(const CRhinoDoc& document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
     const auto wanted = std::bit_cast<ON_UUID>(id);
-    const auto find_detail_viewport = [&] {
-        CRhinoObjectIterator objects{document, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
-        objects.SetObjectFilter(ON::detail_object);
-        auto views = values::objects_in(objects) | std::views::transform([](const CRhinoObject& object) static {
-            return borrowed(CRhinoDetailViewObject::Cast(&object)).transform([](const CRhinoDetailViewObject& detail) static -> const CRhinoViewport& { return detail.Viewport(); });
-        }) | std::views::join;
-        return borrowed(std::ranges::find(views, wanted, &CRhinoViewport::ViewportId), views.end());
-    };
     return require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid).and_then([&] { return require(!document.IsClosing(), values::Rhino_error::missing); }).and_then([&] {
-        const auto viewport = borrowed(document.ViewportFromId(wanted));
+        const auto* const viewport = document.ViewportFromId(wanted);
         const bool matches = viewport && viewport->ViewportId() == wanted && viewport->DocumentRuntimeSerialNumber() == document.RuntimeSerialNumber();
-        return present(matches ? viewport : find_detail_viewport(), values::Rhino_error::missing).and_then([](const CRhinoViewport& found) static {
-            return present(viewport_of(found.RuntimeSerialNumber()), values::Rhino_error::missing);
+        const auto source = borrowed(matches ? viewport : nullptr).or_else([&] {
+            return detail_in(document, wanted).transform([](const CRhinoDetailViewObject& detail) static -> const CRhinoViewport& { return detail.Viewport(); });
         });
+        return present(source.and_then([&](const CRhinoViewport& found) { return viewport_of(found.RuntimeSerialNumber(), document.RuntimeSerialNumber()); }), values::Rhino_error::missing);
     });
 }
 
@@ -154,8 +155,7 @@ auto edit_viewport(CRhinoViewport& viewport, const rhino_viewport_edit& edit) ->
             return set_camera(viewport, camera, viewport.ViewportId(), camera.TargetPoint(), edit.records_projection);
         });
     };
-    const auto apply = [](auto stated, auto change) static { return stated.transform(change).value_or(all<values::Rhino_error>()); };
-    return apply(borrowed(edit.state), restore).and_then([&] { return apply(borrowed(edit.projection), place); });
+    return each(borrowed(edit.state), restore).and_then([&] { return each(borrowed(edit.projection), place); });
 }
 
 }
@@ -175,14 +175,13 @@ auto draw_list(std::span<const rhino_object> objects) -> std::expected<ObjectArr
 
 auto set_objects(Settings& held, CRhinoDisplayPipeline& pipeline, const rhino_viewport_settings& request) -> std::expected<void, values::Rhino_error> {
     constexpr auto field = rhino_viewport_flags_objects;
-    return values::elements_of(request.objects, request.object_count).and_then([&](auto objects) {
+    return require(request.object_count != 0UZ, values::Rhino_error::unsupported).and_then([&] { return values::elements_of(request.objects, request.object_count); }).and_then([&](auto objects) {
         return draw_list(objects).transform([&](const ObjectArray& listed) {
-            const auto previous = std::ranges::find_last_if(Settings::active, [serial = pipeline.RuntimeSerialNumber()](const Settings* scope) {
-                return std::ranges::any_of(scope->changes, [serial](const Settings::Change& change) { return change.field == field && change.serial == serial; });
-            });
-            held.objects.assign_range(objects);
-            held.remember(field, pipeline, [prior = previous.empty() ? std::vector<rhino_object>{} : previous.front()->objects](CRhinoDisplayPipeline& target) {
-                const auto resolved = draw_list(prior);
+            const auto matches = std::bind_back(&Settings::Change::matches, field, pipeline.RuntimeSerialNumber());
+            const auto previous = std::ranges::find_last_if(Settings::active, [&matches](const Settings* scope) { return std::ranges::any_of(scope->changes, matches); });
+            held.objects = std::make_shared<const std::vector<rhino_object>>(std::from_range, objects);
+            held.remember(field, pipeline, [prior = previous.empty() ? nullptr : previous.front()->objects](CRhinoDisplayPipeline& target) {
+                const auto resolved = draw_list(prior ? std::span{*prior} : std::span<const rhino_object>{});
                 const ObjectArray empty;
                 target.SetCustomDrawList(resolved ? *resolved : empty);
                 return all(resolved);

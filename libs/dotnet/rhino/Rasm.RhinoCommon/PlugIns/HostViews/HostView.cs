@@ -75,8 +75,8 @@ public closed record HostView {
     public sealed record Section : HostView {
         public Seq<CommandItem<IO<Unit>>> Actions { get; init; }
 
-        public Option<EtoCollapsibleSection> Built(Func<EtoCollapsibleSection, IO<RowScope>> scope)
-            => Conversions.Present(Presentation.Platforms.IsCurrent, this).Map<EtoCollapsibleSection>(view => new DefinedSection(view, scope));
+        public Option<EtoCollapsibleSection> Built(Func<EtoCollapsibleSection, IO<RowScope>> scope, Option<HostSession> owner = default)
+            => Conversions.Present(Presentation.Platforms.IsCurrent, this).Map<EtoCollapsibleSection>(view => new DefinedSection(view, scope, owner));
     }
 
     public sealed record Page : HostView {
@@ -135,9 +135,7 @@ public closed record HostView {
     private IO<Unit> Evaluated(RowScope scope, Control content)
         => from shows in Condition.Applies(Visible, scope)
            from enables in Condition.Applies(Enabled, scope)
-           from applied in IO.lift(() => {
-               (content.Visible, content.Enabled) = (shows, enables);
-           }).OnMainThread
+           from applied in IO.lift(() => ignore((content.Visible, content.Enabled) = (shows, enables))).OnMainThread
            select unit;
 
     public IO<Unit> Show(RhinoDoc doc)
@@ -199,7 +197,8 @@ public sealed record RowScope(Type Identity, Option<RhinoDoc> Document) {
         };
 }
 
-internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDisposable {
+internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount, Option<HostSession> owner = default) : IDisposable {
+    internal Option<HostSession> Owner { get; } = owner || Session.Current.ToOption();
     private readonly Ref<Option<Owned<Mounted>>> _mounted = Ref(Option<Owned<Mounted>>.None);
     private readonly Ref<Option<Owned<Unit>>> _listening = Ref(Option<Owned<Unit>>.None);
     private bool _disposed;
@@ -228,12 +227,12 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
                  select mounted,
         });
 
-    internal static Result Scripted(HostView view, RowScope scope)
+    internal static Result Scripted(HostView view, RowScope scope, Option<HostSession> owner)
         => Session.Run((
                 from doc in scope.DocumentIO
                 from mounted in view.Open(scope)
                 from asked in mounted.Scripted(doc)
-                select unit).OnMainThread.Bracket())
+                select unit).OnMainThread.Bracket(), owner: owner)
             .ToResult()
             .IfFail(Result.Failure);
 
@@ -249,7 +248,7 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
 
     internal Unit Reread() => _listening.Value.Iter(_ => ignore(Run(static made => made.Reread)));
 
-    internal bool Run(Func<Mounted, IO<Unit>> step) => Session.Run(Current.Traverse(step).As()).IsSucc;
+    internal bool Run(Func<Mounted, IO<Unit>> step) => Session.Run(Current.Traverse(step).As(), owner: Owner).IsSucc;
 
     private static IO<Unit> Toggled(Ref<Option<Owned<Unit>>> held, bool shown, IO<Unit> acquire)
         => IO.lift(() => (shown, held.Value.IsSome) switch {
@@ -276,14 +275,14 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
             .OnMainThread.Scoped(Scope);
 
     public void Dispose()
-        => ignore(IO.lift(() => _disposed).Bind(disposed => unless(disposed,
-            IO.lift(() => { _disposed = true; }) >> Cleared.Ensuring(IO.lift(Scope.Dispose))).As()).OnMainThread.RunSafe().IfFail(static error => Session.Failed(error)));
+        => ignore(Session.With(Owner, IO.lift(() => _disposed).Bind(disposed => unless(disposed,
+            IO.lift(() => { _disposed = true; }) >> Cleared.Ensuring(IO.lift(Scope.Dispose))).As()).OnMainThread).RunSafe().IfFail(static error => Session.Failed(error)));
 }
 
 public class HostFrame : Panel {
     internal HostedView Hosted { get; }
 
-    public HostFrame(Func<IO<Mounted>> mount) => Hosted = new HostedView(this, mount);
+    public HostFrame(Func<IO<Mounted>> mount, Option<HostSession> owner = default) => Hosted = new HostedView(this, mount, owner);
     public HostFrame(Func<HostFrame, IO<Mounted>> mount) => Hosted = new HostedView(this, () => mount(this));
 
     protected IO<Unit> Showing(bool visible) => Hosted.Showing(visible);
@@ -291,7 +290,7 @@ public class HostFrame : Panel {
 
     protected override void OnPreLoad(EventArgs e) {
         base.OnPreLoad(e);
-        ignore(Session.Run(Hosted.Mounting));
+        ignore(Session.Run(Hosted.Mounting, owner: Hosted.Owner));
     }
 
     protected override void Dispose(bool disposing) {

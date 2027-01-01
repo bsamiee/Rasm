@@ -41,7 +41,7 @@ public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.Ty
                 IParameterReferenceOperation { Parameter: var parameter } read when !IsWrite(read) && !IsInside<INameOfOperation>(read)
                     && (parameter.Type is ITypeParameterSymbol || host.Compilation.ClassifyCommonConversion(_string, parameter.Type) is { IsImplicit: true, IsUserDefined: false })
                     && Destinations(read, analysis) is { IsEmpty: false } destinations
-                    && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken).Definitions(read).IsEmpty
+                    && host.Flow(analysis).Definitions(read).IsEmpty
                     => [new TextFlow.Parameter(parameter.OriginalDefinition, destinations)],
                 _ when IsTypeName(operation, analysis.CancellationToken) && Destinations(operation, analysis) is { IsEmpty: false } destinations
                     => [new TextFlow.TypeName(operation.Syntax.GetReference(), destinations)],
@@ -87,7 +87,7 @@ public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.Ty
                 ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: { IsStatic: false, ContainingType: { IsRecord: true } record } member } }
                     when HasBackingField(member) => [(value, null, record)],
                 (IVariableInitializerOperation { Parent: IVariableDeclaratorOperation } or ISimpleAssignmentOperation { Target: ILocalReferenceOperation }) and var write
-                    => host.Flow(write, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                    => host.Flow(analysis, write)
                         .Carries(write is IVariableInitializerOperation { Parent: { } declarator } ? declarator : write, path)
                         .Select(static row => (row.Read, row.Along, (ISymbol?)null)),
                 IArgumentOperation { Parameter: { } parameter, Parent: IInvocationOperation call } when ReturnsStoredData(call.TargetMethod)

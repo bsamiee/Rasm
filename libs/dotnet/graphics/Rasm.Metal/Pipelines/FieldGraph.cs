@@ -37,20 +37,8 @@ internal sealed record FieldChain(ReadOnlyMemory<byte> Record, ReadOnlyMemory<by
     }
 }
 
-internal sealed record FieldControl {
-    internal FieldPart.Following Part { get; }
-    internal FieldReach Reach { get; init; }
-
-    private FieldControl(FieldPart.Following part) => Part = part;
-
-    internal static FieldControl Of<TRecord, TNumber>(FieldMember<TRecord, TNumber> member, Field field, int start = 0) where TRecord : unmanaged where TNumber : unmanaged {
-        Type number = typeof(TNumber);
-        return new(new FieldPart.Following(start + Field.Offset(member), field, number.IsEnum ? Enum.GetUnderlyingType(number) : number, Unsafe.SizeOf<TNumber>() / sizeof(float), Once: false));
-    }
-}
-
 internal sealed record FieldGraph(params Seq<Field> Results) {
-    internal Seq<FieldControl> Controls { get; init; }
+    internal Seq<FieldPart.Following> Controls { get; init; }
     internal (nint Types, int Count) Added { get; init; }
 
     internal Vector2 Extent { get; init; }
@@ -59,7 +47,7 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
 
     internal Fin<FieldChain> Lowered(ReadOnlyMemory<byte> record = default) {
         Seq<Field> results = Results.Map(static field => field.Shown).Strict();
-        Seq<Field> fields = Field.Ordered(results + Controls.Map(static control => control.Part.Field));
+        Seq<Field> fields = Field.Ordered(results + Controls.Map(static control => control.Field));
         return fields.IsEmpty ? new FieldChain(record, default, [])
             : Fault.Unless(!fields.Exists(static field => field.Parts.Exists(static part => part is FieldPart.Showing { Resource.IsSome: true, Picture.IsNone: true })),
                 MetalReason.Unsupported, nameof(KernelVolume)).Bind(_ => Chained(record, fields, results));
@@ -75,7 +63,7 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
         });
         field_graph graph = new() {
             fields = pins.Of<field_node>(nodes), field_count = (nuint)nodes.Length,
-            controls = pins.Of<field_control>(Controls.Map(control => pins.Control(control.Part, number) with { reach = control.Reach }).ToArray()), control_count = (nuint)Controls.Count,
+            controls = pins.Of<field_control>(Controls.Map(control => pins.Control(control, number)).ToArray()), control_count = (nuint)Controls.Count,
             results = pins.Of<uint>(results.Map(number).ToArray()), result_count = (nuint)results.Count,
             added = (field_type*)Added.Types, added_count = (nuint)Added.Count,
             extent = Extent, time = Time, shutter = Shutter,
@@ -100,11 +88,11 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
 internal static class DrawnEffect {
     internal delegate TScene Scene<TEffect, TScene>(TEffect effect, nint rows, effect_canvas canvas) where TEffect : unmanaged where TScene : unmanaged;
 
-    internal static ReadOnlyMemory<byte> Inks(ReadOnlySpan<Vector4> colors) {
-        Vector4[] lit = System.Array.ConvertAll(colors.ToArray(), static color => new Vector4(color.AsVector3() * color.W, color.W));
-        Half[] inks = new Half[4 * lit.Length];
-        TensorPrimitives.ConvertToHalf(MemoryMarshal.Cast<Vector4, float>(lit), inks);
-        return MemoryMarshal.AsBytes(inks).ToArray();
+    internal static ReadOnlyMemory<byte> Inks(Vector4[] colors) {
+        Vector4[] lit = System.Array.ConvertAll(colors, static color => new Vector4(color.AsVector3() * color.W, color.W));
+        byte[] inks = new byte[checked(lit.Length * Unsafe.SizeOf<Vector64<Half>>())];
+        TensorPrimitives.ConvertToHalf(MemoryMarshal.Cast<Vector4, float>(lit), MemoryMarshal.Cast<byte, Half>(inks.AsSpan()));
+        return inks;
     }
 
     internal static unsafe Fin<Work> Of<TEffect, TScene, TRole>(
@@ -145,7 +133,7 @@ internal static class FollowedNumbers {
 
     extension(FieldGraph graph) {
         internal FieldGraph Following<TRecord>(VaryingNumber number, FieldMember<TRecord, float> member, int start = 0, FieldReach reach = FieldReach.Texel) where TRecord : unmanaged
-            => number.Followed.Fold(graph, (held, follows) => held with { Controls = held.Controls.Add(FieldControl.Of(member, follows, start) with { Reach = reach }) });
+            => number.Followed.Fold(graph, (held, follows) => held with { Controls = held.Controls.Add(FieldPart.Following.Of(member, follows, start, reach)) });
     }
 
     extension(BoundRecord record) {
@@ -153,12 +141,13 @@ internal static class FollowedNumbers {
 
         internal Fin<ReadOnlyMemory<byte>> Named(Func<Picture, Fin<IMTLTexture>> textures)
             => record.Handles.Traverse(handle => Optional(handle.Source as Picture).ToFin(Fault.Of(ImagingReason.Unsupported, handle.Source.GetType()))
-                .Bind(textures).Map(texture => (handle.Offset, Handle: texture.GpuResourceId.Impl)))
-                .As().Map(ReadOnlyMemory<byte> (named) => {
-                    byte[] bytes = record.Bytes.ToArray();
-                    ignore(named.Iter(row => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(row.Offset), row.Handle)));
-                    return bytes;
-                });
+                .Bind(textures)).As().Map(record.Named);
+
+        internal ReadOnlyMemory<byte> Named(Seq<IMTLTexture> textures) {
+            byte[] bytes = record.Bytes.ToArray();
+            record.Handles.AsIterable().Iter((handle, index) => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(handle.Offset), textures[index].GpuResourceId.Impl));
+            return bytes;
+        }
 
         internal Fin<BoundRecord> Following<TRecord>(VaryingNumber number, FieldMember<TRecord, float> member, FieldMember<TRecord, uint> start)
             where TRecord : unmanaged

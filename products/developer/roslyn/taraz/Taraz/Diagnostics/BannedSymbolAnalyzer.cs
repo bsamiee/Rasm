@@ -10,45 +10,28 @@ namespace Taraz;
 
 public abstract class BannedSymbolAnalyzer(DiagnosticDescriptor rule) : CompilationStartAnalyzer(rule) {
     internal sealed override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        (ISymbol Symbol, string Reason)[] entries = [
-            .. from row in host.Rows("BannedSymbols")
-               where row.Length is 2 && row[1].Length > 0
-               from symbol in host.Members(row[0])
-               select (symbol, Reason: row[1]),
-        ];
-        ImmutableDictionary<ISymbol, string> members = entries
-            .Where(static entry => entry.Symbol is not INamedTypeSymbol)
-            .GroupBy(static entry => entry.Symbol, DeclarationComparer.s_shared)
-            .ToImmutableDictionary(static group => group.Key, static group => group.First().Reason, DeclarationComparer.s_shared, StringComparer.Ordinal);
-        ImmutableDictionary<ISymbol, string> types = entries
-            .Where(static entry => entry.Symbol is INamedTypeSymbol)
-            .GroupBy(static entry => entry.Symbol, DeclarationComparer.s_shared)
-            .ToImmutableDictionary(static group => group.Key, static group => group.First().Reason, DeclarationComparer.s_shared, StringComparer.Ordinal);
+        ILookup<ISymbol, string> reasons = (
+            from row in host.Rows("BannedSymbols")
+            where row is [_, { Length: > 0 }]
+            from symbol in host.Members(row[0])
+            select (Symbol: symbol, Reason: row[1])).ToLookup(static row => row.Symbol, static row => row.Reason, DeclarationComparer.s_shared);
+        ImmutableArray<ISymbol> members = [.. from entry in reasons where entry.Key is not INamedTypeSymbol select entry.Key];
         DiagnosticDescriptor descriptor = SupportedDiagnostics[0];
-        return [
-            .. members.IsEmpty
-                ? ImmutableArray<AnalyzerAction>.Empty
-                : [new AnalyzerAction.MemberReference([.. members.Keys], (operation, _)
-                    => TargetSymbol(operation) is { } target && members.TryGetValue(target, out string? reason)
-                        ? [Diagnostic.Create(descriptor, operation.Syntax.GetLocation(), DisplayName(target), reason)]
-                        : [])],
-            .. types.IsEmpty
-                ? ImmutableArray<AnalyzerAction>.Empty
-                : [
-                    new AnalyzerAction.Syntax([SyntaxKind.IdentifierName, SyntaxKind.GenericName], (node, analysis)
-                        => !IsExcluded(node, analysis.SemanticModel, analysis.CancellationToken)
-                            && BannedType(analysis.SemanticModel.GetSymbolInfo(node, analysis.CancellationToken).Symbol) is { } type
-                            && types.TryGetValue(type.OriginalDefinition, out string? reason)
-                            ? [Diagnostic.Create(descriptor, node.GetLocation(), type.Name, reason)]
-                            : []),
-                    new AnalyzerAction.Operation([OperationKind.ObjectCreation], (operation, _)
-                        => operation.Syntax is ImplicitObjectCreationExpressionSyntax
-                            && operation.Type is INamedTypeSymbol type
-                            && types.TryGetValue(type.OriginalDefinition, out string? reason)
-                            ? [Diagnostic.Create(descriptor, operation.Syntax.GetLocation(), type.Name, reason)]
-                            : []),
-                ],
-        ];
+        if (!members.IsEmpty)
+            yield return new AnalyzerAction.MemberReference(members, (operation, _)
+                => TargetSymbol(operation) is { } target && reasons[target].FirstOrDefault() is { } reason
+                    ? [Diagnostic.Create(descriptor, operation.Syntax.GetLocation(), DisplayName(target), reason)]
+                    : []);
+        if (members.Length == reasons.Count) yield break;
+        yield return new AnalyzerAction.Syntax([SyntaxKind.IdentifierName, SyntaxKind.GenericName], (node, analysis)
+            => BannedType(analysis.SemanticModel.GetSymbolInfo(node, analysis.CancellationToken).Symbol) is { } type
+                && reasons[type].FirstOrDefault() is { } reason && !IsExcluded(node, analysis.SemanticModel, analysis.CancellationToken)
+                ? [Diagnostic.Create(descriptor, node.GetLocation(), type.Name, reason)]
+                : []);
+        yield return new AnalyzerAction.Operation([OperationKind.ObjectCreation], (operation, _)
+            => operation.Syntax is ImplicitObjectCreationExpressionSyntax && operation.Type is INamedTypeSymbol type && reasons[type].FirstOrDefault() is { } reason
+                ? [Diagnostic.Create(descriptor, operation.Syntax.GetLocation(), type.Name, reason)]
+                : []);
     }
 
     private static INamedTypeSymbol? BannedType(ISymbol? symbol)
@@ -59,8 +42,7 @@ public abstract class BannedSymbolAnalyzer(DiagnosticDescriptor rule) : Compilat
         };
 
     private static bool IsExcluded(SyntaxNode node, SemanticModel model, CancellationToken token)
-        => node.Ancestors().Any(static ancestor => ancestor is CrefSyntax)
-        || node.Ancestors().OfType<InvocationExpressionSyntax>().Any(invocation
-            => invocation.Expression is IdentifierNameSyntax { Identifier.ValueText: "nameof" }
-            && model.GetOperation(invocation, token) is INameOfOperation);
+        => node.Ancestors().Any(ancestor => ancestor is CrefSyntax
+            || (ancestor is InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" } } invocation
+                && model.GetOperation(invocation, token) is INameOfOperation));
 }

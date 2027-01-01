@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using Metal;
+using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
@@ -12,7 +12,7 @@ using Rasm.Imaging.Shading;
 using Rasm.Imaging.Volumes;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
-using Rasm.Metal.Textures;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Simulation;
 
@@ -22,18 +22,18 @@ public readonly union ParticleForce(
     ParticleGravity, ParticleAir, ParticleWater, ParticleTurbulence, ParticleAttraction, ParticleFlock, ParticleLimit, ParticleBurning, ParticleHeat, ParticleMove, ParticleCollision, ParticleEnd) {
     internal FollowingRecord Stated
         => this switch {
-            ParticleGravity held => FollowingRecord.Of((uint)simulation_particle_force.gravity, held.Stated()),
-            ParticleWater held => FollowingRecord.Of((uint)simulation_particle_force.water, held.Stated()),
-            ParticleAir held => FollowingRecord.Of((uint)simulation_particle_force.air, held.Stated()),
-            ParticleTurbulence held => FollowingRecord.Of((uint)simulation_particle_force.turbulence, held.Stated()),
-            ParticleAttraction held => FollowingRecord.Of((uint)simulation_particle_force.attraction, held.Stated()),
-            ParticleFlock held => FollowingRecord.Of((uint)simulation_particle_force.flock, held.Stated()),
-            ParticleLimit held => FollowingRecord.Of((uint)simulation_particle_force.limit, held.Stated()),
-            ParticleBurning held => FollowingRecord.Of((uint)simulation_particle_force.burning, held.Stated()),
-            ParticleHeat held => FollowingRecord.Of((uint)simulation_particle_force.heat, held.Stated()),
-            ParticleMove held => FollowingRecord.Of((uint)simulation_particle_force.move, held.Stated()),
-            ParticleCollision held => FollowingRecord.Of((uint)simulation_particle_force.collision, held.Stated()),
-            ParticleEnd held => FollowingRecord.Of((uint)simulation_particle_force.end, held.Stated()),
+            ParticleGravity held => FollowingRecord.Of(simulation_particle_force.gravity, held.Stated()),
+            ParticleWater held => FollowingRecord.Of(simulation_particle_force.water, held.Stated()),
+            ParticleAir held => FollowingRecord.Of(simulation_particle_force.air, held.Stated()),
+            ParticleTurbulence held => FollowingRecord.Of(simulation_particle_force.turbulence, held.Stated()),
+            ParticleAttraction held => FollowingRecord.Of(simulation_particle_force.attraction, held.Stated()),
+            ParticleFlock held => FollowingRecord.Of(simulation_particle_force.flock, held.Stated()),
+            ParticleLimit held => FollowingRecord.Of(simulation_particle_force.limit, held.Stated()),
+            ParticleBurning held => FollowingRecord.Of(simulation_particle_force.burning, held.Stated()),
+            ParticleHeat held => FollowingRecord.Of(simulation_particle_force.heat, held.Stated()),
+            ParticleMove held => FollowingRecord.Of(simulation_particle_force.move, held.Stated()),
+            ParticleCollision held => FollowingRecord.Of(simulation_particle_force.collision, held.Stated()),
+            ParticleEnd held => FollowingRecord.Of(simulation_particle_force.end, held.Stated()),
         };
 }
 
@@ -70,10 +70,10 @@ public closed record ParticleSource(ParticleBirth Birth) {
         get {
             (simulation_particle_birth birth, Seq<FieldPart.Following> follows) = Birth.Stated();
             return this switch {
-                Emitted source => FollowingRecord.Of((uint)simulation_particle_origin.shape, StatedNumber.Within(Field.Offset(static (ref simulation_particle_shape_source row) => ref row.birth), follows),
-                    fields => new simulation_particle_shape_source { shape = source.Shape.Record(fields), emission = source.Emission.Parameters(), birth = birth, even = source.Even ? 1u : 0u, seed = Seed }),
+                Emitted source => FollowingRecord.Of(simulation_particle_origin.shape, StatedNumber.Within(Field.Offset(static (ref simulation_particle_shape_source row) => ref row.birth), follows),
+                    fields => new simulation_particle_shape_source { shape = source.Shape.Record(fields), emission = source.Emission.Parameters(), birth = birth, even = source.Even.Flag, seed = Seed }),
                 Grid source => Crumbling(source, source.Moment.Stated(Field.Offset(static (ref simulation_particle_grid_source row) => ref row.moment), 1u, static held => new((float)held.TotalSeconds))),
-                Children source => FollowingRecord.Of((uint)simulation_particle_origin.child, StatedNumber.Within(Field.Offset(static (ref simulation_particle_child_source row) => ref row.birth), follows), _ => new simulation_particle_child_source {
+                Children source => FollowingRecord.Of(simulation_particle_origin.child, StatedNumber.Within(Field.Offset(static (ref simulation_particle_child_source row) => ref row.birth), follows), _ => new simulation_particle_child_source {
                     parents = source.Parents.Filter(static parent => parent is >= 0 and < ParticleTypes.simulation_particle_source_limit).Fold(0u, static (held, parent) => held | (1u << parent)),
                     occasion = source.Every.IsSome ? simulation_particle_occasion.flight : simulation_particle_occasion.death, count = source.Count,
                     every = source.Every.Map(static held => (float)held.TotalSeconds).IfNone(0f), inherited = source.Inherited, seed = Seed, birth = birth,
@@ -81,7 +81,7 @@ public closed record ParticleSource(ParticleBirth Birth) {
             };
 
             FollowingRecord Crumbling(Grid source, StatedNumber moment)
-                => FollowingRecord.Of((uint)simulation_particle_origin.grid, StatedNumber.Within(Field.Offset(static (ref simulation_particle_grid_source row) => ref row.birth), follows) + moment.Follows,
+                => FollowingRecord.Of(simulation_particle_origin.grid, StatedNumber.Within(Field.Offset(static (ref simulation_particle_grid_source row) => ref row.birth), follows) + moment.Follows,
                     fields => new simulation_particle_grid_source { shape = source.Shape.Record(fields), width = (float)source.Width.Meters, moment = moment.Value.X, birth = birth, seed = Seed });
         }
     }
@@ -119,16 +119,17 @@ public sealed record ParticleDesign {
 
     public static Field Reading(ParticleQuantity quantity, uint seed = 0u) => Field.Of(new simulation_particle_reading { quantity = quantity, seed = seed });
 
-    internal unsafe IO<BoundScene> Bound(MetalRenderer renderer) {
+    internal unsafe IO<BoundScene<simulation_particle_design>> Bound(MetalRenderer renderer) {
         Seq<FollowingRecord> sources = Sources.Map(static source => source.Stated).Strict();
         Seq<FollowingRecord> forces = Forces.Map(static force => force.Stated).Strict();
-        return BoundFields.Of(renderer, Sources.Choose(static source => source.Region), sources + forces).Map(fields => new BoundScene((air, pins) => {
+        Seq<FollowedRow> rows = (sources + forces).Map(static record => new FollowedRow(0, 0, record.Follows));
+        return BoundFields.Of(renderer, Sources.Choose(static source => source.Region), rows).Map(fields => new BoundScene<simulation_particle_design>((air, pins) => {
             (field_node[] followed, field_node[] births, field_node[] pushes) = (fields.Nodes(pins), fields.Nodes(sources, pins), fields.Nodes(forces, pins));
-            return (nint)pins.Of<simulation_particle_design>(new simulation_particle_design {
-                medium = Medium.Carrier, overflow = Overflow, flat = Flat ? 1u : 0u, seed = Seed, passing = BoundFields.Passing(fields.Shown),
+            return new simulation_particle_design {
+                medium = Medium.Carrier, overflow = Overflow, flat = Flat.Flag, seed = Seed, passing = fields.Passing,
                 fields = pins.Of<field_node>(followed), field_count = (nuint)followed.Length, sources = pins.Of<field_node>(births), source_count = (nuint)births.Length,
                 forces = pins.Of<field_node>(pushes), force_count = (nuint)pushes.Length, fluid = (simulation_fluid*)air,
-            });
+            };
         }));
     }
 }
@@ -145,51 +146,56 @@ public sealed record ParticleView(Camera Camera) {
 
     private Option<VolumeSlices> Slices => Volumes.Bind(static held => held.Slices);
 
-    internal IO<SpriteScene> Seen(Solver<ParticleDesign> particles, LivingParticles living, NodaTime.Duration interval) => Bound(particles.Renderer, Looks, Working).Map(bound => Seen(bound, particles, living, interval));
+    internal static unsafe IO<Func<ParticleView, LivingParticles, SpriteScene>> Bound(MetalRenderer renderer, Seq<ParticleLook> styles, Gamut working, SimulationDomain domain, NodaTime.Duration interval) {
+        Seq<(simulation_particle_look Record, Seq<FieldPart.Following> Follows)> looks = styles.Map(look => look.Stated(working)).Strict();
+        Seq<Field> fields = Field.Ordered(looks.Bind(static look => look.Follows.Map(static part => part.Field)));
+        Func<Field, uint> number = fields.Numbered();
+        Seq<KernelResource> sources = BoundFields.Pictures(fields).Distinct().Strict();
+        HashMap<KernelResource, int> places = toHashMap(sources.Map(static (source, index) => (source, index + 1)));
+        return from planner in IO.lift(static () => SimulationLibrary.Export(nameof(SimulationNative.simulation_particle_sprites_plan)))
+               from bound in sources.MapM(source => source is Picture { Content: PixelContent.Values { Whole: true } } image
+                   ? renderer.Rendered(image).Map(static KernelResource (frame) => Picture.Of(frame.As(new PixelContent.Values())))
+                   : IO.pure(source))
+               select new Func<ParticleView, LivingParticles, SpriteScene>((view, living) => Seen(view, living, bound, planner));
 
-    internal static IO<(BoundFields Fields, Seq<FollowingRecord> Looks)> Bound(MetalRenderer renderer, Seq<ParticleLook> looks, Gamut working) {
-        Seq<FollowingRecord> stated = looks.Map(look => FollowingRecord.Of(0u, look.Stated(working))).Strict();
-        return BoundFields.Of(renderer, [], stated).Map(fields => (fields, stated)).BracketFail();
-    }
+        SpriteScene Seen(ParticleView view, LivingParticles living, Seq<KernelResource> bound, nint planner) {
+            Seq<(uint Role, KernelResource Resource)> pictures = bound.IsEmpty ? [] : Pictures();
+            KernelPlan plan = new(typeof(ParticleView).Assembly, planner, view.Camera.Lens.Extent, () => PlannedOperation.Pinned(Drawing)) {
+                ShaderResource = SimulationLibrary.ShaderResource,
+                Reads = [
+                    ((uint)simulation_particle_sprites_role.particles, living.Particles), ((uint)simulation_particle_sprites_role.homes, living.Homes),
+                    ((uint)simulation_particle_sprites_role.order, living.Order), ((uint)simulation_particle_sprites_role.store, living.Store),
+                    .. view.Slices.Bind(static slices => slices.Fluence).Map(static fluence => ((uint)simulation_particle_sprites_role.fluence, (KernelResource)fluence)).ToSeq(),
+                    .. pictures,
+                ],
+                Mipmapped = pictures.Filter(static row => row.Resource is Picture).Map(static row => row.Role).Strict(),
+                Writes = [(uint)simulation_particle_sprites_role.sprites],
+            };
+            return new SpriteScene(view.Camera, new KernelRun(plan, KernelOutput.Rows.Of<effect_sprite>(living.Particles.Count)).Rows()) {
+                Count = Some(living.Count), Volumes = view.Volumes, Sun = view.Sun.Map(static lamp => lamp.Direction),
+            };
 
-    internal SpriteScene Seen((BoundFields Fields, Seq<FollowingRecord> Looks) bound, Solver<ParticleDesign> particles, LivingParticles living, NodaTime.Duration interval)
-        => new(Camera, new KernelRun(Shown(bound.Fields, bound.Looks, living, particles, interval), KernelOutput.Rows.Of<effect_sprite>((int)particles.Capacity)).Rows()) {
-            Count = Some(living.Count), Volumes = Volumes, Sun = Sun.Map(static lamp => lamp.Direction),
-        };
+            nint Drawing(PinnedMemory pins) {
+                field_node[] nodes = pins.Nodes(fields, number, source => places[source]);
+                field_node[] rows = [.. looks.Map(look => pins.Node(0u, (nint)pins.Of<simulation_particle_look>(look.Record), look.Follows, number))];
+                return (nint)pins.Of<simulation_particle_drawing>(new simulation_particle_drawing {
+                    fields = pins.Of<field_node>(nodes), field_count = (nuint)nodes.Length, looks = pins.Of<field_node>(rows), look_count = (nuint)rows.Length, capacity = (uint)living.Particles.Count, time = living.Time,
+                    sight = new simulation_particle_sight {
+                        domain = domain.Record, view = view.Camera.Metric(), opened = view.Opened.IfNone(view.Camera).Metric(), up = Vector3.UnitZ, froxels = view.Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
+                        sun = view.Sun.Map(static lamp => new shading_distant_light { direction = Vector3.Normalize(lamp.Direction), irradiance = lamp.Irradiance }).IfNone(default(shading_distant_light)),
+                        dome = new shading_dome_light { above = view.Sky.Above, below = view.Sky.Below }, shutter = (float)view.Shutter.TotalSeconds, ahead = (float)view.Ahead.TotalSeconds, interval = (float)interval.TotalSeconds,
+                    },
+                });
+            }
 
-    private unsafe KernelPlan Shown(BoundFields fields, Seq<FollowingRecord> looks, LivingParticles living, Solver<ParticleDesign> particles, NodaTime.Duration interval) {
-        return new KernelPlan(typeof(ParticleView).Assembly, SimulationNative.Export(nameof(SimulationNative.simulation_particle_sprites_plan)), Camera.Lens.Extent, () => PlannedOperation.Pinned(Drawing)) {
-            ShaderResource = SimulationLibrary.ShaderResource,
-            Reads = [
-                ((uint)simulation_particle_sprites_role.particles, living.Particles), ((uint)simulation_particle_sprites_role.homes, living.Homes),
-                ((uint)simulation_particle_sprites_role.order, living.Order), ((uint)simulation_particle_sprites_role.store, living.Store),
-                .. Slices.Bind(static slices => slices.Fluence).Map(static fluence => ((uint)simulation_particle_sprites_role.fluence, (KernelResource)fluence)).ToSeq(),
-                .. Pictures().Map(static (texture, number) => ((uint)simulation_particle_sprites_role.pictures + (uint)number, (KernelResource)new KernelVolume.Held(TextureLease.Lent(texture)))),
-            ],
-            Writes = [(uint)simulation_particle_sprites_role.sprites],
-        };
-
-        nint Drawing(PinnedMemory pins) {
-            (field_node[] nodes, field_node[] rows) = (fields.Nodes(pins), fields.Nodes(looks, pins));
-            return (nint)pins.Of<simulation_particle_drawing>(new simulation_particle_drawing {
-                fields = pins.Of<field_node>(nodes), field_count = (nuint)nodes.Length, looks = pins.Of<field_node>(rows), look_count = (nuint)rows.Length, capacity = particles.Capacity, time = living.Time,
-                sight = new simulation_particle_sight {
-                    domain = particles.Domain.Record, view = Camera.Metric(), opened = Opened.IfNone(Camera).Metric(), up = Vector3.UnitZ, froxels = Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
-                    sun = Sun.Map(static lamp => new shading_distant_light {
-                        direction = Vector3.Normalize(lamp.Direction), irradiance = lamp.Radiance * (float)(double.Pi * double.Pow(double.Sin((double)lamp.Radius.Radians), 2d)),
-                    }).IfNone(default(shading_distant_light)),
-                    dome = new shading_dome_light { above = Sky.Above, below = Sky.Below }, shutter = (float)Shutter.TotalSeconds, ahead = (float)Ahead.TotalSeconds, interval = (float)interval.TotalSeconds,
-                },
-            });
-        }
-
-        Seq<IMTLTexture> Pictures() {
-            using PinnedMemory pins = new();
-            nint address = Drawing(pins);
-            field_picture_slot[] slots = new field_picture_slot[SimulationNative.simulation_particles_picture_limit];
-            fixed (field_picture_slot* first = slots) {
-                int count = (int)SimulationNative.simulation_particle_sprites_pictures_read((simulation_particle_drawing*)address, first, (nuint)slots.Length);
-                return toSeq(slots.Take(count)).Choose(slot => fields.Bound.Find(held => (nint)held.Texture.Handle == (nint)slot.texture).Map(static held => held.Texture)).Strict();
+            Seq<(uint Role, KernelResource Resource)> Pictures() {
+                using PinnedMemory pins = new();
+                using SpanOwner<field_picture_slot> slots = SpanOwner<field_picture_slot>.Allocate(SimulationNative.simulation_particles_picture_limit);
+                fixed (field_picture_slot* first = slots.Span) {
+                    nuint count = SimulationNative.simulation_particle_sprites_pictures_read((simulation_particle_drawing*)Drawing(pins), first, (nuint)slots.Length);
+                    return LanguageExt.Seq.createRange(slots.Span[..(int)nuint.Min(count, (nuint)slots.Length)])
+                        .Map((slot, index) => bound.At((int)(nint)slot.texture - 1).Map(source => (Role: (uint)simulation_particle_sprites_role.pictures + (uint)index, Resource: source))).Somes().Strict();
+                }
             }
         }
     }

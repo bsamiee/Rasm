@@ -33,7 +33,6 @@ TEST_CASE("A fill gradient reaches the strokes of every outline, and a closed on
             {rhino_path{.curve = {.places = {.count = 9U}, .degree = 1, .flags = rhino_curve_flags_closed}}, 1, true}}));
     const auto type = GENERATE(ON_GradientType::Linear, ON_GradientType::Radial);
     CAPTURE(shape.index(), degree, closed, type);
-    ON::Begin();
     const ON_3dPoint from{-2.0, 0.0, 0.0};
     const ON_3dPoint to{4.0, 0.0, 0.0};
     Rows rows{};
@@ -55,8 +54,8 @@ TEST_CASE("A fill gradient reaches the strokes of every outline, and a closed on
     const auto& ramp = *built.gradient;
     CHECK(ramp.type == type);
     CHECK_THAT(ramp.repeat, Catch::Matchers::WithinAbs(2.5, ON_ZERO_TOLERANCE));
-    CHECK_THAT(ramp.from.DistanceTo(from), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
-    CHECK_THAT(ramp.to.DistanceTo(to), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
+    CHECK_THAT(ramp.axis.from.DistanceTo(from), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
+    CHECK_THAT(ramp.axis.to.DistanceTo(to), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
     const std::span stops{ramp.stops};
     CHECK_THAT(
         stops | std::views::transform([](const ON_ColorStop& stop) static { return stop.m_color; }), Catch::Matchers::RangeEquals(std::array{ON_Color{0, 32, 64, 0}, ON_Color{255, 128, 0, 191}}));

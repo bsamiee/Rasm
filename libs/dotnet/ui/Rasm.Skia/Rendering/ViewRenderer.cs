@@ -18,8 +18,7 @@ namespace Rasm.Skia.Rendering;
 public sealed record ViewRenderer {
     private static readonly Key s_pane = new Key.Named(nameof(ViewRenderer));
     private static readonly SKSurfaceProperties s_scaled = new(SKSurfacePropsFlags.UseDeviceIndependentFonts, SKPixelGeometry.Unknown);
-    private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_encoded = [];
-    private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_linear = [];
+    private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_converted = [];
 
     private readonly Mount _mount;
     private readonly Option<Key> _region;
@@ -43,7 +42,7 @@ public sealed record ViewRenderer {
     internal static Fin<ViewRenderer> Of(View view, SolvedTheme theme, SKSize offered, Tier tier) {
         LayoutPass pass = new([], [], theme.Host.Fonts, theme.Host.Format, tier, offered.Width) { Height = offered.Height };
         SKSize natural = float.IsFinite(offered.Width) && float.IsFinite(offered.Height) ? offered
-            : Layouts.Preferred(pass, Layouts.Built(pass, Cascade.Root(theme, theme.Over(tier, None), tier), Seq(s_pane), theme.Grounded(tier, view), None, Some(offered)), offered);
+            : Layouts.Preferred(pass, Layouts.Built(pass, Cascade.Root(theme, theme.Over(tier, None), tier), Seq(s_pane), theme.Grounded(tier, view), None, Some(offered)), offered).Size;
         SKRect bounds = SKRect.Create(float.IsFinite(offered.Width) ? offered.Width : natural.Width, float.IsFinite(offered.Height) ? offered.Height : natural.Height);
         return from sized in Fault.Unless(bounds is { Width: > 0f, Height: > 0f }, SkiaReason.Refused, offered)
                from shown in Mount.Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, theme, theme.Host.Fonts)
@@ -70,16 +69,14 @@ public sealed record ViewRenderer {
 
     private SKImageInfo Format(SKImageInfo format, SKSizeI pixels) {
         Option<PresentedPane> extendedPane = Panes.Find(static pane => pane.Painting.Extended);
-        bool extended = extendedPane.IsSome
-            || Behind.Exists(static image => image.ColorType is SKColorType.RgbaF16 or SKColorType.RgbaF32 || image.ColorSpace is { IsSrgb: false });
+        bool extended = extendedPane.IsSome || Behind.Exists(static image => ColorBoundary.Extended(image.Info));
         SKColorSpace sourceSpace = (Optional(format.ColorSpace)
             || extendedPane.Map(static pane => SkiaColors.SpaceOf(pane.Painting.Gamut))
             || Panes.Map(static pane => SkiaColors.SpaceOf(pane.Painting.Gamut)).Find(static space => !space.IsSrgb)
             || Behind.Bind(static image => Optional(image.ColorSpace).Filter(static space => !space.IsSrgb)))
             .IfNone(SkiaColors.Srgb);
-        SKColorSpace targetSpace = Linear
-            ? s_linear.GetOrAdd(sourceSpace, static space => space.GammaIsLinear ? space : space.ToLinearGamma())
-            : s_encoded.GetOrAdd(sourceSpace, static space => space.GammaIsLinear ? space.ToSrgbGamma() : space);
+        SKColorSpace targetSpace = sourceSpace.GammaIsLinear == Linear ? sourceSpace
+            : s_converted.GetOrAdd(sourceSpace, static space => space.GammaIsLinear ? space.ToSrgbGamma() : space.ToLinearGamma());
         SKImageInfo precise = extended || Linear
             ? format.WithColorType(format.ColorType is SKColorType.RgbaF32 ? SKColorType.RgbaF32 : SKColorType.RgbaF16).WithAlphaType(SKAlphaType.Premul)
             : format.ColorType is SKColorType.Unknown ? format.WithColorType(SKColorType.Rgba8888).WithAlphaType(SKAlphaType.Premul) : format;
@@ -107,20 +104,16 @@ public sealed record ViewRenderer {
         => Rendered(default, scale, (_, cache, resources) => {
             float dpi = metadata.RasterDpi > 0f ? metadata.RasterDpi : SKDocument.DefaultRasterDpi;
             using SKDocument? document = SKDocument.CreatePdf(stream, metadata with { RasterDpi = dpi * scale });
-            return Optional(document).ToFin(Fault.Of(SkiaReason.Refused, Size)).Bind(owned => {
-                return Try.lift(Page).Run().BiMap(
-                    Succ: _ => {
+            return Optional(document).ToFin(Fault.Of(SkiaReason.Refused, Size)).Bind(owned =>
+                Try.lift(() => Optional(owned.BeginPage(Size.Width, Size.Height)).ToFin(Fault.Of(SkiaReason.Refused, Size))
+                    .Bind(page => Drawn(page, cache, resources, scale)).Map(_ => {
                         owned.EndPage();
                         owned.Close();
                         return unit;
-                    },
-                    Fail: error => {
+                    })).Run().MapFail(error => {
                         owned.Abort();
                         return error;
-                    });
-
-                Fin<Unit> Page() => Optional(owned.BeginPage(Size.Width, Size.Height)).ToFin(Fault.Of(SkiaReason.Refused, Size)).Bind(page => Drawn(page, cache, resources, scale));
-            });
+                    }));
         });
 
     public IO<Unit> Svg(Stream stream, float scale = 1f)
@@ -141,10 +134,8 @@ public sealed record ViewRenderer {
 
     public IO<Unit> Draw(SKCanvas canvas, SKImageInfo format = default) => Rendered(format, 1f, (_, cache, resources) => Drawn(canvas, cache, resources));
 
-    private IO<T> Rendered<T>(SKImageInfo format, float scale, Func<SKImageInfo, PaintCache, ResourceLease, Fin<T>> render, bool detached = true) {
-        return IO.lift(Capture);
-
-        Fin<T> Capture() {
+    private IO<T> Rendered<T>(SKImageInfo format, float scale, Func<SKImageInfo, PaintCache, ResourceLease, Fin<T>> render, bool detached = true)
+        => IO.lift(Fin<T> () => {
             SKSizeI pixels = Pixels(Size, scale);
             if (pixels.IsEmpty)
                 return Fault.Of(SkiaReason.Refused, (Size, scale));
@@ -153,8 +144,7 @@ public sealed record ViewRenderer {
             using PaintCache cache = new(new PaintDevice.Raster(), info, s_scaled, new ResourcePool(Cache), detached);
             using ResourceLease resources = new();
             return render(info, cache, resources);
-        }
-    }
+        });
 
     private static bool RequiresRaster(PresentedPane pane)
         => pane.Opacity < 1f || pane.Painting.Blends || !pane.Painting.Backed.IsEmpty

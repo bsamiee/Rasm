@@ -17,7 +17,6 @@ namespace rhino::widgets {
 // --- [VALUES] --------------------------------------------------------------------------
 
 CONSTANT uint32_t path_most_planes = 32U;
-CONSTANT uint32_t stroke_most_gaps = 1U << 8U;
 CONSTANT uint32_t inset_most_arcs = 1U << 12U;
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -19,8 +19,8 @@ public sealed class PluginShellTests {
             Plugins plugins = Plugins.Empty.AddScopedLocation(FailedLocation).AddScopedLocation(PendingLocation)
                 .AddFailedLocation(FailedLocation, new FailureInfo(FailedLocation, "Geometry could not load its types", FailureKind.VersioningMismatch, dependency));
             Seq<Fin<Type>> registrations = PluginShell.Registered([
-                new Hosted.Data(typeof(PlaneSurface), IO.fail<(Type Host, Guid Id)>(Error.New(declaration)), static () => unit),
-                new Hosted.Data(typeof(NurbsSurface), IO.fail<(Type Host, Guid Id)>(Error.New("The definition has no serialization identity")), static () => unit),
+                new Hosted.Data(typeof(PlaneSurface), () => Error.New(declaration), static () => unit),
+                new Hosted.Data(typeof(NurbsSurface), static () => Error.New("The definition has no serialization identity"), static () => unit),
             ]);
             Fin<Unit> startup = IO.lift(() => GrasshopperHost.Startup(unit, plugins, LoadState.Core, registrations)).RunSafe(environment);
 
@@ -48,7 +48,7 @@ public sealed class PluginShellTests {
         => RhinoHost.RunAsync(IO.lift(static () => {
             InvalidOperationException thrown = new("Host construction failed");
             Seq<Fin<Type>> rows = PluginShell.Registered([
-                new Hosted.Data(typeof(PlaneSurface), IO.fail<(Type Host, Guid Id)>(Error.New("The definition has no serialization identity")), static () => unit),
+                new Hosted.Data(typeof(PlaneSurface), static () => Error.New("The definition has no serialization identity"), static () => unit),
                 new Hosted.Object(typeof(NurbsSurface), () => throw thrown),
                 Hosting.Object<Subtraction>(),
             ]);

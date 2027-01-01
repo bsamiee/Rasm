@@ -10,9 +10,9 @@ namespace Rasm.RhinoCommon.Tests.Documents.Files;
 public sealed class ReferencesTests(Fixtures fixtures) {
     [Fact]
     public async Task ARefusedEditCannotPublishAPartlyClearedWorksession() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("coordination.rws")).ThrowIfFail();
-        FilePath active = FilePath.From(await fixtures.PathAsync("main.3dm")).ThrowIfFail();
-        FilePath linked = FilePath.From(await fixtures.PathAsync("survey.3dm")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("coordination.rws");
+        FilePath active = await fixtures.FileAsync("main.3dm");
+        FilePath linked = await fixtures.FileAsync("survey.3dm");
         using WorksessionFile original = new();
         using WorksessionFileModel model = new(active) { IsActive = true };
         using WorksessionFileModel reference = new(linked);

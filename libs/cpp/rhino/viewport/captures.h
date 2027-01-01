@@ -7,7 +7,6 @@
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/sdk.h"
-#include "rhino/views.h"
 
 #include "frames.h"
 
@@ -37,7 +36,7 @@ typedef enum __attribute__((flag_enum)) rhino_overlay_features_flags : uint32_t 
 typedef enum rhino_view_layer : uint32_t { rhino_view_layer_picture, rhino_view_layer_light, rhino_view_layer_mask, rhino_view_layer_lines, rhino_view_layer_depth } rhino_view_layer;
 
 typedef struct rhino_view_capture {
-    rhino_render_view view;
+    const ON_3dmView* view;
     const DisplayAttrsMgrListDesc* _Nullable description;
     const rhino_pixels* _Nullable lines_over;
     rhino_frame_mask mask;

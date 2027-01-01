@@ -5,24 +5,10 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
-#include "rhino/sdk.h"
 
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [CAMERAS]
-
-typedef enum rhino_focal_blur : uint32_t { rhino_focal_blur_none, rhino_focal_blur_automatic, rhino_focal_blur_manual } rhino_focal_blur;
-
-typedef struct rhino_render_view {
-    ON_Viewport* _Nullable viewport;
-    double blur_distance;
-    double blur_aperture;
-    double blur_jitter;
-    uint32_t blur_samples;
-    rhino_focal_blur blur;
-} rhino_render_view;
 
 // --- [FRAMES]
 
@@ -42,7 +28,6 @@ typedef struct rhino_frame {
     double pixel_scale;
     double paper_scale;
     double width_scale;
-    const CRhinoPrintInfo* _Nullable print_info;
     void* _Nullable device;
     void* _Nullable command_queue;
     void* _Nullable render_encoder;

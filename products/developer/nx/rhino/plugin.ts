@@ -3,14 +3,13 @@ import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { MSBuild } from '@rasm/nx-dotnet/msbuild';
 import { Plugin } from '@rasm/nx/plugin';
-import { Traversal } from '@rasm/nx/traversal';
 import { Array, Effect, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Yak } from '#/yak';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const YAK_EXTENSIONS: ReadonlySet<string> = new Set(['.rhp', '.gha']);
-const YAK_PLATFORMS = { darwin: 'mac', win32: 'win' } as const;
-const YAK_HOSTS = Struct.keys(YAK_PLATFORMS);
+const YAK_HOSTS = Struct.keys(Yak.platforms);
+const YAK_ARCHIVES = `**/${Yak.archives}`;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,19 +25,23 @@ const plugin = Plugin({
     versionActions: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options } = context;
-        const { nodes, refuse, stamp } = yield* MSBuild.evaluate(context);
-        const packName = context.targetName('pack');
-        const projects = new Map(nodes.map((node) => [node.root, node] as const));
-        const byFile = new Map(nodes.map((node) => [node.file, node] as const));
-        const describe = (node: (typeof nodes)[number]) => {
+        const evaluation = yield* MSBuild.evaluate(context);
+        const dependsOn = [context.targetName('pack')];
+        const describe = (node: (typeof evaluation.nodes)[number]) => {
             const { file, root, name, version, platforms, configurations, configurationPlatforms } = node;
             const released = version !== null;
             const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
             const source = options.source === undefined ? {} : { source: context.resolveOutput(options.source, root, name) };
             const hosts = YAK_HOSTS.filter((host) => platforms.length === 0 || platforms.includes(host));
-            const closure = Traversal.from([node], (project) => project.references.filter(({ linked, copied }) => linked && copied).flatMap((reference) => Array.fromNullishOr(projects.get(reference.root))));
-            const libraries = (systems: typeof hosts) => Array.dedupe(closure.filter((project) => systems.some((system) => project.nativeRuntimes.includes(system))).flatMap((project) => project.implicit.map(Struct.get('name'))));
-            const archives = hosts.includes('darwin') ? Array.dedupe(closure.flatMap((project) => project.nativeAssets.filter(({ archive }) => archive !== '').map(Struct.get('project')))) : [];
+            const closure = evaluation.runtimeProjects(node);
+            const pipelines = hosts.includes('darwin') ? evaluation.archives(closure) : [];
+            const packs = Array.dedupe(
+                closure
+                    .filter((project) => hosts.some((host) => project.nativeRuntimes.includes(host)))
+                    .flatMap(Struct.get('implicit'))
+                    .filter(Struct.get('native'))
+                    .map(Struct.get('name')),
+            );
             const target = { dependsOn: [context.targetName('build')], inputs: [{ dependentTasksOutputFiles: '**/*' }], configurations: Record.map(configurations, () => ({})) };
             const pack = {
                 verb: 'pack',
@@ -48,27 +51,25 @@ const plugin = Plugin({
                 configurations: configurationPlatforms,
                 target: {
                     ...target,
-                    dependsOn: [...target.dependsOn, ...(archives.length > 0 ? [{ projects: archives, target: context.targetName('archive') }] : [])],
+                    dependsOn: [...target.dependsOn, ...(pipelines.length > 0 ? [{ projects: pipelines, target: context.targetName('archive') }] : [])],
                     executor: context.executor('pack'),
-                    options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] },
+                    options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? Yak.platforms[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), Yak.archives)] },
                     metadata: { description: `Packs ${name} into Rhino Yak archives` },
                 },
             };
-            const rhinoTargets = [
-                {
-                    verb: 'install',
-                    technology: 'yak',
-                    platforms: hosts,
-                    configurations: configurationPlatforms,
-                    target: { ...target, executor: context.executor('install'), dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } },
-                },
-                { verb: 'dev', platforms: hosts, configurations: configurationPlatforms, target: { ...target, executor: context.executor('dev'), options: source, metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` } } },
-            ];
+            const hosted = { platforms: hosts, configurations: configurationPlatforms };
+            const install = {
+                ...hosted,
+                verb: 'install',
+                technology: pack.technology,
+                target: { configurations: target.configurations, executor: context.executor('install'), dependsOn, inputs: [{ dependentTasksOutputFiles: YAK_ARCHIVES }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } },
+            };
+            const dev = { ...hosted, verb: 'dev', target: { ...target, executor: context.executor('dev'), options: source, metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` } } };
             const publish = {
                 ...context.publish({
-                    technology: 'yak',
-                    dependsOn: [packName],
-                    files: ['**/[!.]*.yak'],
+                    technology: pack.technology,
+                    dependsOn,
+                    files: [YAK_ARCHIVES],
                     options: { commands: [`YAK_TOKEN="$${options.yakCredential}" yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`], credentials: [options.yakCredential] },
                     description: `Publishes ${name} .yak archives to the Rhino Yak server`,
                 }),
@@ -76,13 +77,13 @@ const plugin = Plugin({
             };
             const project = {
                 name,
-                metadata: { technologies: ['rhino', 'yak'] },
-                ...(released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(file)], packs: libraries(hosts), ...(options.yakSource !== undefined && { source: options.yakSource }) } } } }),
-                targets: [pack, ...(hosts.length > 0 ? rhinoTargets : []), ...(released ? [publish] : [])],
+                metadata: { technologies: ['rhino', pack.technology] },
+                ...(released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(file)], packs, ...(options.yakSource !== undefined && { source: options.yakSource }) } } } }),
+                targets: [pack, ...(hosts.length > 0 ? [install, dev] : []), ...(released ? [publish] : [])],
             };
-            return { projects: { [root]: project }, ...stamp(node, file, { files: closure.flatMap((member) => [member.file, ...member.imports]) }) };
+            return { projects: { [root]: project }, ...evaluation.stamp(node, file, { projects: closure }) };
         };
-        return (file: string) => UndefinedOr.match(byFile.get(file), { onUndefined: () => refuse(file), onDefined: (node) => (node.publishable && YAK_EXTENSIONS.has(node.targetExt.toLowerCase()) ? describe(node) : stamp(node, file)) });
+        return (file: string) => UndefinedOr.match(evaluation.byFile.get(file), { onUndefined: () => evaluation.refuse(file), onDefined: (node) => (node.publishable && Yak.isPlugIn(node.targetExt) ? describe(node) : evaluation.stamp(node, file)) });
     }),
 });
 

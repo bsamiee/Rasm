@@ -6,11 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <flat_set>
 #include <functional>
 #include <iterator>
 #include <list>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -18,9 +18,11 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include "data/outcomes/lookup.hxx"
+#include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "rhino/arguments.hxx"
@@ -121,16 +123,11 @@ auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void { 
 
 namespace {
 
-auto rest(List& list, double Value::* at, std::ranges::input_range auto&& components) noexcept -> void {
+auto rest(List& list, double Value::* at, std::span<const std::uint32_t> components) noexcept -> void {
     const auto target = [&](std::uint32_t component) -> Value& { return list.values[component]; };
     const auto internal = [](const Value& value) static { return !value.external; };
-    std::ranges::for_each(std::forward<decltype(components)>(components) | std::views::transform(target) | std::views::filter(internal), [at](Value& value) { value = value.rested(value.*at); });
+    std::ranges::for_each(components | std::views::transform(target) | std::views::filter(internal), [at](Value& value) { value = value.rested(value.*at); });
     list.revision += 1U;
-}
-
-auto rest(List& list, double Value::* at) noexcept -> void {
-    const auto edit = list.editing.lock();
-    edit ? rest(list, at, edit->components) : rest(list, at, indices_of(list.values));
 }
 
 auto changed(List& list, Clock::time_point until) -> void {
@@ -141,7 +138,7 @@ auto changed(List& list, Clock::time_point until) -> void {
 
 auto external_values(List& list, std::span<const rhino_value_sample> rows, bool initial) -> std::expected<bool, values::Rhino_error> {
     const auto edit = list.editing.lock();
-    std::flat_set<std::uint32_t> distinct;
+    ankerl::unordered_dense::set<std::uint32_t> distinct;
     return traverse(rows, [&](const rhino_value_sample& row) {
         return data::outcomes::present(list.rows->component_index(row.component), values::Rhino_error::missing).and_then([&](std::uint32_t component) {
             return all(require(std::isfinite(row.value) && distinct.insert(component).second, values::Rhino_error::invalid),
@@ -225,11 +222,7 @@ auto track(List& list, std::uint32_t component, double current, double requested
     list.revision += 1U;
 }
 
-auto freeze(List& list) noexcept -> void { rest(list, &Value::current); }
-
 auto freeze(List& list, std::span<const std::uint32_t> components) noexcept -> void { rest(list, &Value::current, components); }
-
-auto restore(List& list) noexcept -> void { rest(list, &Value::initial); }
 
 auto restore(List& list, std::span<const std::uint32_t> components) noexcept -> void { rest(list, &Value::initial, components); }
 
@@ -265,42 +258,50 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
 
 namespace {
 
-auto alike(const rhino_motion& left, const rhino_motion& right) -> bool { return left.kind == right.kind && left.axes == right.axes && identical(left.components, right.components); }
-
-auto same_scalar(const Rows& prior, const rhino_scalar& from, const Rows& next, const rhino_scalar& to) -> bool {
-    return identical(from.constant, to.constant) && same_program(prior, from.program, next, to.program);
-}
-
-auto same_scalars(const Rows& prior, rhino_range from, const Rows& next, rhino_range to) -> bool {
-    return std::ranges::equal(slice(prior.scalars, from), slice(next.scalars, to), [&](const rhino_scalar& left, const rhino_scalar& right) { return same_scalar(prior, left, next, right); });
-}
-
-auto same_place(const Rows& prior, const rhino_place& from, const Rows& next, const rhino_place& to) -> bool {
-    return same_scalar(prior, from.x, next, to.x) && same_scalar(prior, from.y, next, to.y) && same_scalar(prior, from.z, next, to.z);
-}
-
 auto same_group(const Rows& prior, std::uint32_t from, const Rows& next, std::uint32_t to) -> bool {
     const auto first = prior.parts[from].group;
     const auto second = next.parts[to].group;
     return (first == from && second == to) || next.part_index(prior.parts[first].id) == second;
 }
 
-auto same(const Rows& prior, const rhino_track& from, const Rows& next, const rhino_track& to) -> bool {
-    return from.path.degree == to.path.degree && from.path.flags == to.path.flags && from.by_length == to.by_length && identical(from.curve, to.curve) && same_scalar(prior, from.from, next, to.from)
-           && same_scalar(prior, from.to, next, to.to) && same_scalars(prior, from.path.places, next, to.path.places)
-           && std::ranges::equal(slice(prior.track_maps, from.mappings),
-               slice(next.track_maps, to.mappings),
-               [&](const rhino_track_map& before, const rhino_track_map& after) {
-                   return identical(before.curve, after.curve) && identical(before.domain, after.domain) && same_scalar(prior, before.from, next, after.from)
-                          && same_scalar(prior, before.to, next, after.to);
-               })
-           && (from.path.places.count != 0U || prior.geometries[from.geometry] == next.geometries[to.geometry]);
-}
+struct Comparison {
+    std::reference_wrapper<const Rows> prior;
+    std::reference_wrapper<const Rows> next;
 
-auto same(const Rows& prior, const rhino_motion& from, const Rows& next, const rhino_motion& to) -> bool {
-    return alike(from, to) && from.flags == to.flags && identical(from.plane, to.plane) && same_place(prior, from.origin, next, to.origin) && same_scalars(prior, from.spans, next, to.spans)
-           && (!rides(from) || same(prior, prior.tracks[from.track], next, next.tracks[to.track]));
-}
+    template <typename Row>
+    auto pool(std::vector<Row> Rows::* column, rhino_range from, rhino_range to) const -> bool {
+        return std::ranges::equal(slice(prior.get().*column, from), slice(next.get().*column, to), std::cref(*this));
+    }
+
+    auto operator()(const rhino_scalar& left, const rhino_scalar& right) const -> bool { return same_scalar(prior, left, next, right); }
+
+    auto operator()(const rhino_place& left, const rhino_place& right) const -> bool { return (*this)(left.x, right.x) && (*this)(left.y, right.y) && (*this)(left.z, right.z); }
+
+    auto operator()(const rhino_track_map& left, const rhino_track_map& right) const -> bool {
+        return identical(left.curve, right.curve) && identical(left.domain, right.domain) && (*this)(left.from, right.from) && (*this)(left.to, right.to);
+    }
+
+    auto operator()(const rhino_detent& left, const rhino_detent& right) const -> bool { return identical(left.at, right.at); }
+
+    auto operator()(const ON_UUID& left, const ON_UUID& right) const -> bool { return left == right; }
+
+    auto operator()(const rhino_join& left, const rhino_join& right) const -> bool { return left.component == right.component && (*this)(left.when, right.when); }
+
+    auto operator()(const rhino_track& left, const rhino_track& right) const -> bool {
+        return left.path.degree == right.path.degree && left.path.flags == right.path.flags && left.by_length == right.by_length && identical(left.curve, right.curve) && (*this)(left.from, right.from)
+               && (*this)(left.to, right.to) && pool(&Rows::scalars, left.path.places, right.path.places) && pool(&Rows::track_maps, left.mappings, right.mappings)
+               && (left.path.places.count != 0U || prior.get().geometries[left.geometry] == next.get().geometries[right.geometry]);
+    }
+
+    auto operator()(const rhino_motion& left, const rhino_motion& right) const -> bool {
+        return left.kind == right.kind && left.axes == right.axes && identical(left.components, right.components) && left.flags == right.flags && identical(left.plane, right.plane)
+               && (*this)(left.origin, right.origin) && pool(&Rows::scalars, left.spans, right.spans) && (!rides(left) || (*this)(prior.get().tracks[left.track], next.get().tracks[right.track]));
+    }
+
+    auto operator()(const rhino_snap_curve& left, const rhino_snap_curve& right) const -> bool {
+        return left.extent == right.extent && left.flags == right.flags && left.inference == right.inference && (*this)(prior.get().tracks[left.track], next.get().tracks[right.track]);
+    }
+};
 
 auto same_component(const rhino_component& before, const rhino_component& after) -> bool {
     return before.flags == after.flags && before.rest.count == after.rest.count && identical(before.curve, after.curve) && identical(before.range, after.range) && identical(before.soft, after.soft)
@@ -335,34 +336,20 @@ auto same_constraint(const Rows& prior, const rhino_constraint& from, const Rows
     return from.kind == to.kind && same_shape();
 }
 
-auto same_guide(const Rows& prior, const rhino_guide& from, const Rows& next, const rhino_guide& to) -> bool {
-    const auto same_object = [](const rhino_object& object, const rhino_object& other) static { return object.document == other.document && identical(object.id, other.id); };
-    return from.flags == to.flags && from.elevator == to.elevator && identical(from.draw_bounds, to.draw_bounds) && same_object(from.base_object.object, to.base_object.object)
-           && identical(from.base_object.component, to.base_object.component) && same_object(from.excluded, to.excluded) && same_constraint(prior, from.constraint, next, to.constraint);
-}
-
 auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::uint32_t to) -> bool {
     const auto& first = prior.parts[from];
     const auto& second = next.parts[to];
-    const auto scalar = [&](const rhino_scalar& left, const rhino_scalar& right) { return same_scalar(prior, left, next, right); };
-    const auto scalars = [&](rhino_range left, rhino_range right) { return same_scalars(prior, left, next, right); };
-    const auto motions = [&](rhino_range left, rhino_range right) {
-        return std::ranges::equal(slice(prior.motions, left), slice(next.motions, right), [&](const rhino_motion& before, const rhino_motion& after) { return same(prior, before, next, after); });
-    };
-    const auto joins = [&](rhino_range left, rhino_range right) {
-        return std::ranges::equal(slice(prior.joins, left), slice(next.joins, right), [&](const rhino_join& before, const rhino_join& after) {
-            return before.component == after.component && scalar(before.when, after.when);
-        });
-    };
-    const auto dragged = [&](const rhino_drag& left, const rhino_drag& right) {
-        const auto snap = [&](const rhino_snap_curve& before, const rhino_snap_curve& after) {
-            return before.extent == after.extent && before.flags == after.flags && before.inference == after.inference && same(prior, prior.tracks[before.track], next, next.tracks[after.track]);
-        };
-        return left.flags == right.flags && range_key(left.pressure) == range_key(right.pressure) && same_guide(prior, left.guide, next, right.guide) && scalars(left.base, right.base)
-               && scalars(left.distance, right.distance) && scalars(left.snap_points, right.snap_points) && scalars(left.construction_points, right.construction_points)
-               && motions(left.motions, right.motions) && joins(left.joins, right.joins)
-               && std::ranges::equal(slice(prior.snap_curves, left.snap_curves), slice(next.snap_curves, right.snap_curves), snap)
-               && std::ranges::equal(slice(prior.objects, left.previews), slice(next.objects, right.previews));
+    const Comparison compare{.prior = prior, .next = next};
+    const auto dragged = [&](const rhino_drag& before, const rhino_drag& after) {
+        const auto& guide = before.guide;
+        const auto& other = after.guide;
+        return before.flags == after.flags && identical(before.pressure, after.pressure) && guide.flags == other.flags && guide.elevator == other.elevator
+               && identical(guide.draw_bounds, other.draw_bounds) && identical(guide.base_object, other.base_object) && identical(guide.excluded, other.excluded)
+               && same_constraint(prior, guide.constraint, next, other.constraint) && compare.pool(&Rows::scalars, before.base, after.base)
+               && compare.pool(&Rows::scalars, before.distance, after.distance) && compare.pool(&Rows::scalars, before.snap_points, after.snap_points)
+               && compare.pool(&Rows::scalars, before.construction_points, after.construction_points) && compare.pool(&Rows::motions, before.motions, after.motions)
+               && compare.pool(&Rows::joins, before.joins, after.joins) && compare.pool(&Rows::snap_curves, before.snap_curves, after.snap_curves)
+               && compare.pool(&Rows::objects, before.previews, after.previews);
     };
     const auto& left = first.input;
     const auto& right = second.input;
@@ -374,26 +361,26 @@ auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
         case rhino_input_kind_choose:
             return left.component == right.component && identical(left.choice, right.choice);
         case rhino_input_kind_hold:
-            return dragged(prior.drags[left.drag], next.drags[right.drag]) && motions(first.motions, second.motions) && first.frame_kind == second.frame_kind && identical(first.xaxis, second.xaxis)
-                   && identical(first.yaxis, second.yaxis) && same_place(prior, first.origin, next, second.origin) && same_place(prior, first.repeat_offset, next, second.repeat_offset)
-                   && scalar(first.repeat, second.repeat) && scalar(first.repeat_rotation, second.repeat_rotation);
+            return dragged(prior.drags[left.drag], next.drags[right.drag]) && compare.pool(&Rows::motions, first.motions, second.motions) && first.frame_kind == second.frame_kind
+                   && identical(first.xaxis, second.xaxis) && identical(first.yaxis, second.yaxis) && compare(first.origin, second.origin) && compare(first.repeat_offset, second.repeat_offset)
+                   && compare(first.repeat, second.repeat) && compare(first.repeat_rotation, second.repeat_rotation);
         case rhino_input_kind_enclose:
-            return joins(left.joins, right.joins) && scalars(left.places, right.places);
+            return compare.pool(&Rows::joins, left.joins, right.joins) && compare.pool(&Rows::scalars, left.places, right.places);
         case rhino_input_kind_carry:
             return left.onto == right.onto;
         }
         __builtin_verbose_trap("drawing", "input outside rhino_input_kind");
     };
     const bool same_flags = ((first.flags ^ second.flags) & ~std::to_underlying(rhino_part_flags_output)) == 0U;
-    return left.kind == right.kind && same_flags && identical(first.viewport, second.viewport) && same_group(prior, from, next, to) && range_key(first.step) == range_key(second.step)
-           && range_key(first.scroll) == range_key(second.scroll) && first.click.count == second.click.count && first.secondary.count == second.secondary.count && compatible();
+    return left.kind == right.kind && same_flags && identical(first.viewport, second.viewport) && same_group(prior, from, next, to) && identical(first.step, second.step)
+           && identical(first.scroll, second.scroll) && first.click.count == second.click.count && first.secondary.count == second.secondary.count && compatible();
 }
 
 }
 
-auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool { return same(rows, left, rows, right); }
+auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool { return Comparison{.prior = rows, .next = rows}(left, right); }
 
-auto same(const Rows& rows, const rhino_track& from, const rhino_track& to) -> bool { return same(rows, from, rows, to); }
+auto same(const Rows& rows, const rhino_track& from, const rhino_track& to) -> bool { return Comparison{.prior = rows, .next = rows}(from, to); }
 
 // --- [REDEFINITION]
 
@@ -401,6 +388,7 @@ namespace {
 
 auto keeps(const List& live, const Rows& next) -> bool {
     const Rows& shown = *live.rows;
+    const Comparison compare{.prior = shown, .next = next};
     const auto component = [&](std::uint32_t held) {
         const rhino_component& before = shown.components[held];
         const auto compatible = [&](std::uint32_t to) {
@@ -408,8 +396,7 @@ auto keeps(const List& live, const Rows& next) -> bool {
             const rhino_format& previous = shown.formats[before.format];
             const rhino_format& current = next.formats[after.format];
             return to == held && same_component(before, after) && previous.kind == current.kind && previous.dimension == current.dimension && previous.angle == current.angle
-                   && identical(previous.factor, current.factor) && same_scalars(shown, before.rest, next, after.rest)
-                   && std::ranges::equal(slice(shown.detents, before.detents), slice(next.detents, after.detents), identical<double>, &rhino_detent::at, &rhino_detent::at);
+                   && identical(previous.factor, current.factor) && compare.pool(&Rows::scalars, before.rest, after.rest) && compare.pool(&Rows::detents, before.detents, after.detents);
         };
         return next.component_index(before.id).transform(compatible).value_or(false);
     };
@@ -426,13 +413,13 @@ auto keeps(const List& live, const Rows& next) -> bool {
     const auto edit = live.editing.lock();
     const auto pressed = live.interaction.held();
     const auto kept_part = [&](std::uint64_t id) { return shown.part_index(id).transform(part).value_or(false); };
-    const bool same_columns = live.values.size() == next.values.size();
-    const bool kept = !edit
-                      || (same_columns && std::ranges::all_of(edit->parts, kept_part) && std::ranges::all_of(edit->components, component)
-                          && std::ranges::equal(shown.components, next.components, {}, &rhino_component::id, &rhino_component::id));
+    const auto kept = [&] {
+        return std::ranges::equal(shown.components, next.components, {}, &rhino_component::id, &rhino_component::id) && std::ranges::all_of(edit->parts, kept_part)
+               && std::ranges::all_of(edit->components, component);
+    };
     const bool captured = edit || pressed;
     constexpr auto admission = rhino_presence_flags_hidden | rhino_presence_flags_disabled;
-    return live.read_depth() == 0U && (!captured || (shown.presence & admission) == (next.presence & admission)) && kept
+    return live.read_depth() == 0U && (!captured || (shown.presence & admission) == (next.presence & admission)) && (!edit || kept())
            && (!pressed || (edit && edit->parts.contains(shown.parts[*pressed].id)) || part(*pressed));
 }
 
@@ -480,19 +467,15 @@ auto departure_of(const List& live, const Rows& next, Clock::time_point now) -> 
     const bool drawn = std::ranges::any_of(live.evaluations, [](const Evaluation& held) static { return static_cast<bool>(held.published); });
     const auto departed = [&] -> std::optional<Departure> {
         const Rows& shown = *live.rows;
-        auto anonymous = indices_of(next.parts) | std::views::filter([&](std::uint32_t part) { return next.parts[part].id == 0U; }) | std::views::transform([&](std::uint32_t part) {
-            return next.facts[part].drawn;
-        }) | std::ranges::to<std::flat_multiset<std::uint64_t>>();
+        ankerl::unordered_dense::map<std::uint64_t, std::size_t> anonymous;
+        std::ranges::for_each(
+            indices_of(next.parts) | std::views::filter([&](std::uint32_t part) { return next.parts[part].id == 0U; }), [&](std::uint32_t part) { ++anonymous[next.facts[part].drawn]; });
         const auto stays = [&](std::uint32_t part) {
             const auto id = shown.parts[part].id;
             const auto digest = shown.facts[part].drawn;
-            const auto match = [&] {
-                const auto found = anonymous.find(digest);
-                const auto prior = found != anonymous.end() ? std::optional{found} : std::nullopt;
-                std::ranges::for_each(prior, [&](const auto& one) { anonymous.erase(one); });
-                return prior.has_value();
-            };
-            return id == 0U ? match() : next.part_index(id).transform([&](std::uint32_t to) { return next.facts[to].drawn == digest; }).value_or(false);
+            const auto consume = [](std::size_t& count) static { return std::exchange(count, std::saturating_sub(count, 1UZ)) != 0U; };
+            return id == 0U ? data::outcomes::find(anonymous, digest).transform(consume).value_or(false)
+                            : next.part_index(id).transform([&](std::uint32_t to) { return next.facts[to].drawn == digest; }).value_or(false);
         };
         double longest{};
         std::vector<std::uint32_t> parts;
@@ -509,7 +492,7 @@ auto departure_of(const List& live, const Rows& next, Clock::time_point now) -> 
 
 }
 
-auto notify_redefinition(List& list, Clock::time_point now) -> void {
+auto notify_redefinition(List& list, Clock::time_point now) noexcept -> void {
     values::contain([&] {
         const auto generation = list.defined;
         const auto state = lock_scene(list.state);
@@ -581,11 +564,8 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     std::ranges::for_each(indices_of(rows.primitives), [&](std::uint32_t primitive) {
         std::ranges::for_each(as<rhino_burst>(rows.primitives[primitive]), [&](const rhino_burst& burst) {
             const auto owner = rows.owners[primitive];
-            const auto started = list.rows->part_index(rows.parts[owner].id).and_then([&](std::uint32_t previous) -> std::optional<Clock::time_point> {
-                const auto found = list.bursts.find({previous, burst.seed});
-                return found == list.bursts.end() ? std::nullopt : std::optional{found->second};
-            });
-            const auto start = started.value_or(now);
+            const auto start =
+                prior.part_index(rows.parts[owner].id).and_then([&](std::uint32_t previous) { return data::outcomes::find(list.bursts, std::array{previous, burst.seed}); }).value_or(now);
             next.bursts.try_emplace(std::array{owner, burst.seed}, start);
             next.settled = std::max(next.settled, Clock::after(start, burst.span));
         });
@@ -730,7 +710,7 @@ auto presentation(const List& list, const CRhinoViewport& view) -> rhino_display
     const bool attached = state && std::ranges::any_of(hosts_of(*state, list.handle) | std::views::values, [&](const auto& host) { return host->attached(view); });
     const bool present = (list.rows->presence & (rhino_presence_flags_hidden | rhino_presence_flags_disabled)) == 0U;
     const bool authored = std::ranges::any_of(list.rows->parts, [&](const rhino_part& part) { return belongs_to(part, view.ViewportId()); });
-    const bool live = attached && present && authored && hosted(*state, list.handle, view, &Host::shows);
+    const bool live = attached && present && authored && hosted(*state, list.handle, view);
     return {
         .definition = list.defined,
         .viewport_serial = view.RuntimeSerialNumber(),

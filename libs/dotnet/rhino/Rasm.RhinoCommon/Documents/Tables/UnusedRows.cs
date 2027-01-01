@@ -12,8 +12,8 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 
 public sealed record UnusedRows {
     private sealed record RowTable(ModelComponentType Type, Func<RhinoDoc, Seq<(ModelComponent Row, bool Stays)>> Live, Func<RhinoDoc, Guid, IO<Unit>> Remove) {
-        public static RowTable Of<T>(ModelComponentType type, Table<T> table) where T : ModelComponent, new()
-            => new(type, doc => table.Live(doc).Map(row => ((ModelComponent)row, row.IsReference || table.Stays(doc, row))),
+        public static RowTable Of<T>(Table<T> table) where T : ModelComponent, new()
+            => new(ComponentRef.Kind<T>(), doc => table.Live(doc).Map(row => ((ModelComponent)row, row.IsReference || table.Stays(doc, row))),
                 (doc, id) => table.Find(doc, id).Bind(row => table.Removed(doc, row, Prune.Delete)).Map(static _ => unit));
     }
 
@@ -23,15 +23,15 @@ public sealed record UnusedRows {
         new RowTable(ModelComponentType.InstanceDefinition,
             static doc => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Map(static row => ((ModelComponent)row, row.IsReference)),
             static (doc, id) => Definitions.Local(doc, id).Bind(row => Definitions.Removed(doc, row.Index, Prune.Delete)).Bracket()),
-        RowTable.Of(ModelComponentType.Layer, Layers.Table),
+        RowTable.Of(Layers.Table),
         new RowTable(ModelComponentType.Group,
             static doc => Conversions.Rows(doc.Groups).Filter(static row => !row.IsDeleted).Map(static row => ((ModelComponent)row, row.IsReference)),
             static (doc, id) => Groups.Remove(doc, id).Map(static _ => unit)),
-        RowTable.Of(ModelComponentType.DimStyle, DimensionStyles.Table),
-        RowTable.Of(ModelComponentType.SectionStyle, SectionStyles.Table),
-        RowTable.Of(ModelComponentType.HatchPattern, HatchPatterns.Table),
-        RowTable.Of(ModelComponentType.LinePattern, Linetypes.Table),
-        .. OperatingSystem.IsLinux() ? Seq<RowTable>() : [RowTable.Of(ModelComponentType.PageViewGroup, PageViewGroups.Table)],
+        RowTable.Of(DimensionStyles.Table),
+        RowTable.Of(SectionStyles.Table),
+        RowTable.Of(HatchPatterns.Table),
+        RowTable.Of(Linetypes.Table),
+        .. OperatingSystem.IsLinux() ? Seq<RowTable>() : [RowTable.Of(PageViewGroups.Table)],
     ];
 
     public ArrayBidirectionalGraph<ComponentIdentity, ComponentRelation> Relations { get; }

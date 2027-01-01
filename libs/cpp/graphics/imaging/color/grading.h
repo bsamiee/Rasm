@@ -573,7 +573,7 @@ inline auto selective_grade_applied(const float4 color, const Step_site site, co
 
 inline auto color_carried(const float3 start, const imaging_color_moves moves, const device imaging_color_move* const rows) -> float3 {
     constexpr float margin = 2.0F;
-    const Steps<imaging_color_moves_limit_rows> count(moves.count);
+    const Steps<~0U> count(moves.count);
     const auto holds = [](const imaging_color_move row) { return metal::all(float3(row.from) == float3(row.to)); };
     const auto sharpness = [](const imaging_color_move row) { return 1.0F / metal::min3(row.reach[0], row.reach[1], row.reach[2]); };
     const float held_sharpness = fold(count, 0.0F, [&](const uint at, const float sum) { return holds(rows[at]) ? sum + sharpness(rows[at]) : sum; });
@@ -596,7 +596,8 @@ inline auto color_carried(const float3 start, const imaging_color_moves moves, c
 
 inline auto color_moves_applied(const float3 color, const imaging_color_moves moves, const Step_payload payload) -> float3 {
     const float3 start = rgb_to_oklab(color);
-    const float3 goal = color_carried(start, moves, reinterpret_cast<const device imaging_color_move*>(payload.first));
+    const uint available = payload.first < payload.end ? uint(size_t(payload.end - payload.first) / sizeof(imaging_color_move)) : 0U;
+    const float3 goal = color_carried(start, {metal::min(moves.count, available), moves.share}, reinterpret_cast<const device imaging_color_move*>(payload.first));
     return metal::all(goal == start) ? color : oklab_to_rgb(goal);
 }
 

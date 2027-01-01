@@ -74,7 +74,7 @@ internal static class ArchDrawing {
         return toSeq(practice.Sizes.OrderBy(static size => size.Area)).Choose(size => {
             StyleMetrics style = new(size, scale, practice);
             DrawingMarks marks = elevations.Map(row => Elevation(units, style, row.First.Bay, row.First.Stones, row.Count))
-                .Fold(new DrawingMarks(), (row, next) => (from before in row.Bounds
+                .Fold(DrawingMarks.Empty, (row, next) => (from before in row.Bounds
                                                           from own in next.Bounds
                                                           select row + next.Moved(before.Right - own.Left + 4 * style.TitleHeight, UnitsNet.Length.Zero)).IfNone(next));
             return from box in marks.Bounds
@@ -110,12 +110,12 @@ internal static class ArchDrawing {
                 .. centers.Bind(static center => Sides(center.At)).Bind(at => Seq(
                     Line(LineRole.Dimension, [at - letter, at + letter]), Line(LineRole.Dimension, [at - letter * Complex.ImaginaryOne, at + letter * Complex.ImaginaryOne]))),
             ], centers.Map((center, index) => Sides(center.At).Map(at => new DrawingLabel(Numbered(index), Placed(at + new Complex(letter, turn * letter)), style.Height, LabelAnchor.Left))).Flatten())
-            + Joined(strokes.Filter(static stroke => stroke.Enclosing || !stroke.FrontEnds.IsEmpty).Map(stroke => {
+            + strokes.Filter(static stroke => stroke.Enclosing || !stroke.FrontEnds.IsEmpty).Map(stroke => {
                 Complex middle = stroke.Arc.At(0.5d);
                 return style.Radius(Placed(stroke.CenterInReach ? stroke.Arc.Center : middle + 0.4d * (stroke.Arc.Center - middle) / stroke.Arc.Radius), Placed(middle), $"R {Said(stroke.Arc.Radius)}");
-            }))
-            + Joined(levels.Zip(levels.Tail).Filter(static pair => pair.Second - pair.First > ArchProfile.Tolerance)
-                .Map(pair => style.Dimension(Placed(new(edge, pair.Second)), Placed(new(edge, pair.First)), first * turn, Said(pair.Second - pair.First))))
+            }).Fold()
+            + levels.Zip(levels.Tail).Filter(static pair => pair.Second - pair.First > ArchProfile.Tolerance)
+                .Map(pair => style.Dimension(Placed(new(edge, pair.Second)), Placed(new(edge, pair.First)), first * turn, Said(pair.Second - pair.First))).Fold()
             + style.Dimension(Placed(new(-0.5d, arch.Floor)), Placed(new(0.5d, arch.Floor)), first * -turn, Said(1d))
             + Courses();
         return drawn.Bounds.Map(box => drawn + Described(box)).IfNone(drawn);
@@ -146,7 +146,7 @@ internal static class ArchDrawing {
                 Line(LineRole.Dimension, [new(rod, arch.Floor), new(rod, last)]).Cons(arch.Floor.Cons(beds).Map(at => Line(LineRole.Dimension, [new(rod - letter, at), new(rod, at)]))),
                 beds.Fold(Seq<double>(), (named, at) => named.Last.ForAll(before => at - before >= 1.4d * letter) ? named.Add(at) : named)
                     .Map(at => new DrawingLabel(Said(at - arch.Floor), Placed(new(rod - 1.5d * letter, at)), style.Height, LabelAnchor.Right))
-                    .Add(new(LocalText.Of("Heights of the beds").Local, Placed(new(rod, last + 2d * letter)), style.Height, LabelAnchor.Right)))).IfNone(new DrawingMarks());
+                    .Add(new(LocalText.Of("Heights of the beds").Local, Placed(new(rod, last + 2d * letter)), style.Height, LabelAnchor.Right)))).IfNone(DrawingMarks.Empty);
         }
 
         DrawingMarks Described(SheetBounds box) {
@@ -162,5 +162,4 @@ internal static class ArchDrawing {
     }
 
     private static Seq<Complex> Sides(Complex at) => GuideDrawing.OnAxis(at) ? [at] : [at, GuideDrawing.Reflect(at, -1d)];
-    private static DrawingMarks Joined(Seq<DrawingMarks> parts) => parts.Fold(new DrawingMarks(), static (held, next) => held + next);
 }

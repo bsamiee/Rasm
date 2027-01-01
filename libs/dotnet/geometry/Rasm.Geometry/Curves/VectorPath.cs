@@ -111,6 +111,8 @@ public closed record VectorSegment(Complex End) {
     }
 
     internal const double Roundoff = 1e-12d;
+    private const double Beside = 1e-9d;
+    private const int Halvings = 16;
 
     // --- [PLACEMENT]
 
@@ -124,33 +126,33 @@ public closed record VectorSegment(Complex End) {
 
     // --- [MEASURES]
 
-    internal double Length(Complex start) => this is Line ? Complex.Abs(End - start) : Traced(start).Length;
-    internal Seq<Complex> Extremes(Complex start) => this is Line ? [End] : Traced(start).Extremes.Add(End);
+    internal double Length(Complex start)
+        => Traced(start).Match(Some: static trace => trace.Length, None: () => Complex.Abs(End - start));
 
-    private Trace Traced(Complex start) {
-        return this is Quadratic quadratic ? Conic(quadratic.Control, quadratic.Weight) : (this is Arc arc ? arc.Centered(start) : None).Match(
-            Some: static held => new Trace(held.At, held.Slope, held.Turns),
-            None: () => {
-                Cubic curve = Elevated(start);
-                (Complex first, Complex middle, Complex last) = (curve.StartControl - start, curve.EndControl - curve.StartControl, End - curve.EndControl);
-                return new Trace(
-                    share => {
-                        double rest = 1d - share;
-                        return rest * rest * rest * start + 3d * rest * rest * share * curve.StartControl + 3d * rest * share * share * curve.EndControl + share * share * share * End;
-                    },
-                    share => 3d * ((1d - share) * (1d - share) * first + 2d * share * (1d - share) * middle + share * share * last),
-                    Turning(first.Real, middle.Real, last.Real) + Turning(first.Imaginary, middle.Imaginary, last.Imaginary));
-            });
+    internal Seq<Complex> Extremes(Complex start) => Traced(start).Map(static trace => trace.Extremes).IfNone([]).Add(End);
 
-        Trace Conic(Complex control, double weight) {
-            (Complex first, Complex middle, Complex last) = (weight * (control - start), (End - start) / 2d, weight * (End - control));
-            return new Trace(
-                t => ((1d - t) * (1d - t) * start + 2d * weight * t * (1d - t) * control + t * t * End) / Depth(t),
-                t => 2d * ((1d - t) * (1d - t) * first + 2d * t * (1d - t) * middle + t * t * last) / (Depth(t) * Depth(t)),
-                Turning(first.Real, middle.Real, last.Real) + Turning(first.Imaginary, middle.Imaginary, last.Imaginary));
+    private Option<Trace> Traced(Complex start) {
+        return this switch {
+            Line => None,
+            Arc arc => arc.Centered(start).Map(static held => new Trace(held.At, held.Slope, held.Turns)),
+            Cubic { StartControl: var first, EndControl: var last } => Bezier(first - start, last - first, End - last,
+                t => {
+                    double rest = 1d - t;
+                    return rest * rest * rest * start + 3d * rest * rest * t * first + 3d * rest * t * t * last + t * t * t * End;
+                }, static (_, slope) => 3d * slope),
+            Quadratic quadratic => Rational(quadratic.Control, quadratic.Weight),
+        };
 
+        Trace Rational(Complex control, double weight) {
             double Depth(double t) => 1d + 2d * t * (1d - t) * (weight - 1d);
+            return Bezier(weight * (control - start), (End - start) / 2d, weight * (End - control),
+                t => ((1d - t) * (1d - t) * start + 2d * weight * t * (1d - t) * control + t * t * End) / Depth(t),
+                (t, slope) => 2d * slope / (Depth(t) * Depth(t)));
         }
+
+        static Trace Bezier(Complex first, Complex middle, Complex last, Func<double, Complex> at, Func<double, Complex, Complex> scaled)
+            => new(at, t => scaled(t, (1d - t) * (1d - t) * first + 2d * t * (1d - t) * middle + t * t * last),
+                Turning(first.Real, middle.Real, last.Real) + Turning(first.Imaginary, middle.Imaginary, last.Imaginary));
 
         static Seq<double> Turning(double first, double middle, double last) {
             (Complex one, Complex other) = FindRoots.Quadratic(first, 2d * (middle - first), first - 2d * middle + last);
@@ -181,17 +183,90 @@ public closed record VectorSegment(Complex End) {
     internal Seq<VectorSegment> Cubics(Complex start, double tolerance)
         => this switch {
             Line or Cubic => [this],
-            Quadratic { Weight: 1d } => [Elevated(start)],
-            Quadratic => Curve(start).Match(Succ: curve => CurveSegments.Fitted(curve, 0d, 1d, tolerance), Fail: _ => [new Line(End)]),
+            Quadratic { Weight: 1d, Control: var control } => [new Cubic((start + 2d * control) / 3d, (End + 2d * control) / 3d, End)],
+            Quadratic => Curve(start).Match(Succ: curve => Fitted(curve, 0d, 1d, tolerance), Fail: _ => [new Line(End)]),
             Arc arc => arc.Centered(start).Match(Some: held => held.Cubics(End, tolerance), None: () => [new Line(End)]),
         };
 
-    private Cubic Elevated(Complex start)
-        => this switch {
-            Cubic cubic => cubic,
-            Quadratic { Control: var control } => new Cubic((start + 2d * control) / 3d, (End + 2d * control) / 3d, End),
-            Line or Arc => new Cubic((2d * start + End) / 3d, (start + 2d * End) / 3d, End),
+    internal static Seq<VectorSegment> Of(Seq<CircularArc> arcs)
+        => arcs.Bind(static arc => arc.Pieces(1.5d * double.Pi)).Map<VectorSegment>(static arc => arc.IsLine
+            ? new Line(arc.End)
+            : new Arc(arc.Radius, arc.Radius, 0d, Large: double.Abs(arc.Sweep) > double.Pi, Sweep: arc.Sweep > 0d, arc.End)).Strict();
+
+    internal static Fin<Seq<VectorSegment>> Of(ParametricCurve curve, double tolerance)
+        => curve switch {
+            ParametricCurve.Joined { Pieces: var pieces } => pieces.Traverse(piece => Of(piece, tolerance).Map(made => (Start: piece.At(piece.Domain.Start).Planar, Made: made))).As()
+                .Map(made => made.Fold(Seq<VectorSegment>(), (held, next) => held.Last.Exists(prior => Complex.Abs(prior.End - next.Start) > tolerance)
+                    ? held.Add(new Line(next.Start)) + next.Made : held + next.Made).Strict()),
+            ParametricCurve.Transformed { Curve: ParametricCurve.Spline { Net: var net }, Map: var map } => Spanned(curve, net.Transformed(map), tolerance),
+            ParametricCurve.Spline { Net: var net } => Spanned(curve, net, tolerance),
+            ParametricCurve.Harmonic or ParametricCurve.Superformula or ParametricCurve.Intrinsic or ParametricCurve.Function
+                or ParametricCurve.Offset or ParametricCurve.Transformed or ParametricCurve.Trimmed
+                => curve.Joins.Zip(curve.Joins.Tail).Bind(panel => Fitted(curve, panel.First, panel.Second, tolerance)).Strict(),
         };
+
+    // --- [SPLINES]
+
+    private static Fin<Seq<VectorSegment>> Spanned(ParametricCurve curve, ControlNet net, double tolerance) {
+        (int degree, Seq<double> joins) = (net.Axes[0].Degree, curve.Joins);
+        bool clamped = net.Axes[0].Knots[0] == joins[0] && net.Axes[0].Knots[^1] == joins[^1];
+        return joins.Tail.Init.FoldM(net, (held, at) => held.Refined(0, at, degree - held.Axes[0].Multiplicity(at))).As()
+            .Map(split => joins.Zip(joins.Tail).Map((panel, span) => (clamped ? Exact(split.Controls.Skip(span * degree).Take(degree + 1).Strict()) : None)
+                .Match(Some: static exact => Seq(exact), None: () => Fitted(curve, panel.First, panel.Second, tolerance))).Flatten().Strict());
+    }
+
+    private static Option<VectorSegment> Exact(Seq<Vector256<double>> controls) {
+        return controls switch {
+            [var first, var last] when first[3] * last[3] > 0d => new Line(At(last)),
+            [var first, var middle, var last] when first[3] * last[3] > 0d && double.CopySign(double.Sqrt(first[3] * last[3]), first[3]) is var scale
+                => middle[3] / scale is > 1d and < double.PositiveInfinity and var weight && Complex.IsFinite(At(middle))
+                    ? new Quadratic(At(middle), At(last)) { Weight = weight }
+                    : Conic(At(first), new(middle[0] / scale, middle[1] / scale), At(last), middle[3] / scale),
+            [var first, var start, var end, var last] when start[3] == first[3] && end[3] == first[3] && last[3] == first[3] => new Cubic(At(start), At(end), At(last)),
+            _ => None,
+        };
+
+        static Complex At(Vector256<double> control) => new(control[0] / control[3], control[1] / control[3]);
+    }
+
+    internal static Option<VectorSegment> Conic(Complex start, Complex control, Complex end, double weight) {
+        double opening = (1d - weight) * (1d + weight);
+        return double.Abs(weight - 1d) <= Roundoff ? new Quadratic(control / weight, end) : opening > 0d ? Elliptical() : None;
+
+        Option<VectorSegment> Elliptical() {
+            Arc arc = new Arc(1d, 1d, 0d, Large: weight < 0d, Sweep: true, end)
+                .Transformed((control - weight * (start + end) / 2d) / opening, (end - start) / (2d * double.Sqrt(opening)), end);
+            return double.Min(arc.RadiusX, arc.RadiusY) > Roundoff * double.Max(arc.RadiusX, arc.RadiusY) ? arc : None;
+        }
+    }
+
+    // --- [FITS]
+
+    private static Seq<VectorSegment> Fitted(ParametricCurve curve, double from, double to, double tolerance) {
+        return Halved(Entered(from, double.Lerp(from, to, Beside)), Entered(to, double.Lerp(to, from, Beside)), Halvings);
+
+        CurvePoint Entered(double at, double inside) => curve.Evaluate(inside) with { Parameter = at, Position = curve.At(at) };
+
+        Seq<VectorSegment> Halved(CurvePoint first, CurvePoint last, int halvings) {
+            double third = (last.Parameter - first.Parameter) / 3d;
+            (Complex start, Complex end) = (first.Position.Planar, last.Position.Planar);
+            (Complex leaving, Complex arriving) = (start + third * first.Velocity.Planar, end - third * last.Velocity.Planar);
+            CurvePoint middle = curve.Evaluate(double.Lerp(first.Parameter, last.Parameter, 0.5d));
+            bool close = Near(0.5d, middle.Position.Planar)
+                && Seq(0.25d, 0.75d).ForAll(share => Near(share, curve.At(double.Lerp(first.Parameter, last.Parameter, share)).Planar));
+            return (close, halvings) switch {
+                (true, _) => [new Cubic(leaving, arriving, end)],
+                (false, 0) => [new Line(end)],
+                (false, _) => Halved(first, middle, halvings - 1) + Halved(middle, last, halvings - 1),
+            };
+
+            bool Near(double share, Complex drawn) {
+                double rest = 1d - share;
+                Complex at = rest * rest * (rest * start + 3d * share * leaving) + share * share * (3d * rest * arriving + share * end);
+                return Complex.Abs(at - drawn) <= tolerance;
+            }
+        }
+    }
 }
 
 public sealed record VectorSubpath(Complex Start, Seq<VectorSegment> Segments, bool Closed = false) {
@@ -208,13 +283,13 @@ public sealed record VectorSubpath(Complex Start, Seq<VectorSegment> Segments, b
         => from samples in curve.Sample(tolerance)
            let height = samples.Max(static at => double.Abs(at.Position.Z))
            from flat in Fault.Unless(height <= tolerance, GeometryReason.Shape, height)
-           from segments in CurveSegments.Of(curve, tolerance)
+           from segments in VectorSegment.Of(curve, tolerance)
            select Ended(samples[0].Position.Planar, segments, Complex.Abs((samples[^1].Position - samples[0].Position).Planar) <= tolerance);
 
     public static VectorSubpath Of(Seq<ArcVertex> path)
-        => new(path[0].Position, CurveSegments.Of(path.Zip(path.Tail, static (from, to) => CircularArc.Between(from.Position, to.Position, from.Bulge))));
+        => new(path[0].Position, VectorSegment.Of(path.Zip(path.Tail, static (from, to) => CircularArc.Between(from.Position, to.Position, from.Bulge))));
 
-    public static VectorSubpath Of(ArcChain chain) => Ended(chain.Start, CurveSegments.Of(chain.Arcs), chain.IsClosed);
+    public static VectorSubpath Of(ArcChain chain) => Ended(chain.Start, VectorSegment.Of(chain.Arcs), chain.IsClosed);
 
     private static VectorSubpath Ended(Complex start, Seq<VectorSegment> segments, bool closed)
         => new(start, closed ? segments.Init.Add(segments[^1] with { End = start }).Strict() : segments, closed);
@@ -254,10 +329,9 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
             Complex Reflected(Complex control) => new(Sum(at.Real, Sum(at.Real, -control.Real)), Sum(at.Imaginary, Sum(at.Imaginary, -control.Imaginary)));
 
             static double Sum(double first, double second)
-                => (first, double.Abs(first), double.Abs(second)) switch {
-                    (not 0d, < 1e15d, < 1e15d) => (double)((decimal)first + (decimal)second),
-                    _ => first + second,
-                };
+                => first is not 0d && second is not 0d && double.Abs(double.MaxMagnitude(first, second)) < (double)decimal.MaxValue / 2d
+                    && (decimal)first is var left && (decimal)second is var right && (double)left == first && (double)right == second
+                    ? (double)(left + right) : first + second;
         }
     }
 
@@ -284,7 +358,7 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
     public double Length => Subpaths.Bind(static subpath => subpath.Spans).Sum(static span => span.Segment.Length(span.Start));
 
     public static VectorPath Of(ArcPolygon polygon)
-        => new(polygon.Rings.Map(static ring => new VectorSubpath(ring[0].Start, CurveSegments.Of(ring), Closed: true)).Strict());
+        => new(polygon.Rings.Map(static ring => new VectorSubpath(ring[0].Start, VectorSegment.Of(ring), Closed: true)).Strict());
 
     public static VectorPath operator +(VectorPath first, VectorPath second) => new(first.Subpaths + second.Subpaths);
 
@@ -315,11 +389,11 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
     }
 
     public string To() {
-        return string.Join(' ', Subpaths.Bind(static subpath => $"M {Point(subpath.Start)}".Cons(subpath.Segments.Map((segment, index) =>
-            segment is VectorSegment.Quadratic { Weight: not 1d } curve ? Conic(index is 0 ? subpath.Start : subpath.Segments[index - 1].End, curve) : Written(segment))) + (subpath.Closed ? Seq("Z") : [])));
+        return string.Join(' ', Subpaths.Bind(static subpath => $"M {Point(subpath.Start)}".Cons(subpath.Spans.Take(subpath.Segments.Count).Map(static span =>
+            span.Segment is VectorSegment.Quadratic { Weight: not 1d } curve ? Conic(span.Start, curve) : Written(span.Segment))) + (subpath.Closed ? Seq("Z") : [])));
 
         static string Conic(Complex start, VectorSegment.Quadratic curve)
-            => CurveSegments.Conic(start, curve.Weight * curve.Control, curve.End, curve.Weight).Match(
+            => VectorSegment.Conic(start, curve.Weight * curve.Control, curve.End, curve.Weight).Match(
                 Some: Written,
                 None: () => string.Join(' ', curve.Cubics(start, VectorSegment.Roundoff * double.Max(Complex.Abs(curve.Control - start), Complex.Abs(curve.End - start))).Map(Written)));
 
@@ -352,92 +426,4 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
         => new(Subpaths.Map(subpath => subpath with {
             Segments = subpath.Spans.Take(subpath.Segments.Count).Bind(span => span.Segment.Cubics(span.Start, tolerance)).Strict(),
         }).Strict());
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class CurveSegments {
-    private const double Beside = 1e-9d;
-    private const int Halvings = 16;
-
-    public static Seq<VectorSegment> Of(Seq<CircularArc> arcs)
-        => arcs.Bind(static arc => arc.Pieces).Map<VectorSegment>(static arc => arc.IsLine
-            ? new VectorSegment.Line(arc.End)
-            : new VectorSegment.Arc(arc.Radius, arc.Radius, 0d, Large: double.Abs(arc.Sweep) > double.Pi, Sweep: arc.Sweep > 0d, arc.End)).Strict();
-
-    public static Fin<Seq<VectorSegment>> Of(ParametricCurve curve, double tolerance)
-        => curve switch {
-            ParametricCurve.Joined { Pieces: var pieces } => pieces.Traverse(piece => Of(piece, tolerance).Map(made => (Start: piece.At(piece.Domain.Start).Planar, Made: made))).As()
-                .Map(made => made.Fold(Seq<VectorSegment>(), (held, next) => held.Last.Exists(prior => Complex.Abs(prior.End - next.Start) > tolerance)
-                    ? held.Add(new VectorSegment.Line(next.Start)) + next.Made : held + next.Made).Strict()),
-            ParametricCurve.Transformed { Curve: ParametricCurve.Spline { Net: var net }, Map: var map } => Spanned(curve, net.Transformed(map), tolerance),
-            ParametricCurve.Spline { Net: var net } => Spanned(curve, net, tolerance),
-            ParametricCurve.Harmonic or ParametricCurve.Superformula or ParametricCurve.Intrinsic or ParametricCurve.Function
-                or ParametricCurve.Offset or ParametricCurve.Transformed or ParametricCurve.Trimmed => curve.Joins.Zip(curve.Joins.Tail).Bind(panel => Fitted(curve, panel.First, panel.Second, tolerance)).Strict(),
-        };
-
-    // --- [SPLINES]
-
-    private static Fin<Seq<VectorSegment>> Spanned(ParametricCurve curve, ControlNet net, double tolerance) {
-        (int degree, Seq<double> joins) = (net.Axes[0].Degree, curve.Joins);
-        bool clamped = net.Axes[0].Knots[0] == joins[0] && net.Axes[0].Knots[^1] == joins[^1];
-        return joins.Tail.Init.FoldM(net, (held, at) => held.Refined(0, at, degree - held.Axes[0].Multiplicity(at))).As()
-            .Map(split => joins.Zip(joins.Tail).Map((panel, span) => (clamped ? Exact(split.Controls.Skip(span * degree).Take(degree + 1).Strict()) : None)
-                .Match(Some: static exact => Seq(exact), None: () => Fitted(curve, panel.First, panel.Second, tolerance))).Flatten().Strict());
-    }
-
-    private static Option<VectorSegment> Exact(Seq<Vector256<double>> controls) {
-        return controls switch {
-            [var first, var last] when first[3] * last[3] > 0d => new VectorSegment.Line(At(last)),
-            [var first, var middle, var last] when first[3] * last[3] > 0d => Conic(first, middle, last),
-            [var first, var start, var end, var last] when start[3] == first[3] && end[3] == first[3] && last[3] == first[3] => new VectorSegment.Cubic(At(start), At(end), At(last)),
-            _ => None,
-        };
-
-        static Complex At(Vector256<double> control) => new(control[0] / control[3], control[1] / control[3]);
-    }
-
-    private static Option<VectorSegment> Conic(Vector256<double> first, Vector256<double> middle, Vector256<double> last) {
-        double scale = double.CopySign(double.Sqrt(first[3] * last[3]), first[3]);
-        return Conic(new(first[0] / first[3], first[1] / first[3]), new(middle[0] / scale, middle[1] / scale), new(last[0] / last[3], last[1] / last[3]), middle[3] / scale);
-    }
-
-    internal static Option<VectorSegment> Conic(Complex start, Complex control, Complex end, double weight) {
-        double opening = (1d - weight) * (1d + weight);
-        return double.Abs(weight - 1d) <= VectorSegment.Roundoff ? new VectorSegment.Quadratic(control / weight, end) : opening > 0d ? Elliptical() : None;
-
-        Option<VectorSegment> Elliptical() {
-            VectorSegment.Arc arc = new VectorSegment.Arc(1d, 1d, 0d, Large: weight < 0d, Sweep: true, end)
-                .Transformed((control - weight * (start + end) / 2d) / opening, (end - start) / (2d * double.Sqrt(opening)), end);
-            return double.Min(arc.RadiusX, arc.RadiusY) > VectorSegment.Roundoff * double.Max(arc.RadiusX, arc.RadiusY) ? arc : None;
-        }
-    }
-
-    // --- [FITS]
-
-    internal static Seq<VectorSegment> Fitted(ParametricCurve curve, double from, double to, double tolerance) {
-        return Halved(Entered(from, double.Lerp(from, to, Beside)), Entered(to, double.Lerp(to, from, Beside)), Halvings);
-
-        CurvePoint Entered(double at, double inside) => curve.Evaluate(inside) with { Parameter = at, Position = curve.At(at) };
-
-        Seq<VectorSegment> Halved(CurvePoint first, CurvePoint last, int halvings) {
-            double third = (last.Parameter - first.Parameter) / 3d;
-            (Complex start, Complex end) = (first.Position.Planar, last.Position.Planar);
-            (Complex leaving, Complex arriving) = (start + third * first.Velocity.Planar, end - third * last.Velocity.Planar);
-            CurvePoint middle = curve.Evaluate(double.Lerp(first.Parameter, last.Parameter, 0.5d));
-            bool close = Near(0.5d, middle.Position.Planar)
-                && Seq(0.25d, 0.75d).ForAll(share => Near(share, curve.At(double.Lerp(first.Parameter, last.Parameter, share)).Planar));
-            return (close, halvings) switch {
-                (true, _) => [new VectorSegment.Cubic(leaving, arriving, end)],
-                (false, 0) => [new VectorSegment.Line(end)],
-                (false, _) => Halved(first, middle, halvings - 1) + Halved(middle, last, halvings - 1),
-            };
-
-            bool Near(double share, Complex drawn) {
-                double rest = 1d - share;
-                Complex at = rest * rest * (rest * start + 3d * share * leaving) + share * share * (3d * rest * arriving + share * end);
-                return Complex.Abs(at - drawn) <= tolerance;
-            }
-        }
-    }
 }

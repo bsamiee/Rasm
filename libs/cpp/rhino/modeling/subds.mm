@@ -45,7 +45,6 @@ using data::outcomes::filled;
 using data::outcomes::Overloaded;
 using data::outcomes::present;
 using data::outcomes::require;
-using data::outcomes::traverse;
 
 namespace rhino::modeling {
 
@@ -204,9 +203,6 @@ auto edges_of(std::span<const ON_SubDComponentPtr> components) -> std::expected<
     return require(!components.empty(), values::Rhino_error::mismatched).and_then([components] { return values::simple_array_of(components, &ON_SubDComponentPtr::EdgePtr); });
 }
 
-constexpr auto is_edge = [](ON_SubDComponentPtr component) static { return component.EdgePtr().IsNotNull(); };
-constexpr auto boundary_edge = [](ON_SubDComponentPtr component) static { return borrowed(component.Edge()).transform(&ON_SubDEdge::FaceCount).value_or(0U) == 1U; };
-
 auto single_edge(std::span<const ON_SubDComponentPtr> rows) -> std::expected<ON_SubDEdgePtr, values::Rhino_error> {
     const auto edge = rows.size() == 1U ? rows.front().EdgePtr() : ON_SubDEdgePtr::Null;
     return require(edge.IsNotNull(), values::Rhino_error::invalid).transform([edge] { return edge; });
@@ -262,7 +258,9 @@ auto symmetry_of(const rhino_subd_symmetry& args) -> std::expected<ON_Symmetry, 
         });
 }
 
-auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON_SubDComponentPtr> rows, bool report, std::int32_t& refused) -> std::expected<Edit_report, values::Rhino_error> {
+auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, const ON_SimpleArray<ON_SubDComponentPtr>& selected, bool report, std::int32_t& refused)
+    -> std::expected<Edit_report, values::Rhino_error> {
+    const std::span<const ON_SubDComponentPtr> rows{selected};
     const auto& params = edit.parameters;
     const auto accepted = [](bool changed) static { return require(changed, values::Rhino_error::declined); };
     const auto complete = [report](auto outcome, auto describe) { return outcome.transform([&] { return report ? describe() : Edit_report{}; }); };
@@ -279,6 +277,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
     const auto each_row = [&](std::predicate<ON_SubDComponentPtr> auto holds, values::Rhino_error refusal) {
         return each(rows, [&](ON_SubDComponentPtr row) { return require(std::invoke(holds, row), refusal); }, values::naming(refused));
     };
+    const auto incident = [&](unsigned faces) { return each_row([faces](ON_SubDComponentPtr row) { return row.EdgePtr().EdgeFaceCount() == faces; }, values::Rhino_error::invalid); };
     const auto split = [&](rhino_component_index source, auto outcome, auto targets) {
         return complete(outcome, [&] {
             const auto added = [source](const auto& part) { return change_of(index_of(part), source); };
@@ -293,14 +292,14 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                 return std::invoke(join, first, second, edge_tag);
             });
         };
-        return require(count > 0U && count <= rows.size() && rows.size() - count == count, values::Rhino_error::mismatched)
-            .and_then([&] { return each_row(boundary_edge, values::Rhino_error::invalid); })
-            .and_then([&] { return build_from(apply, edges_of(rows.first(count)), edges_of(rows.subspan(count)), values::enumerator_of(static_cast<ON_SubDEdgeTag>(params.join.edge_tag))); });
+        return require(count > 0U && count <= rows.size() && rows.size() - count == count, values::Rhino_error::mismatched).and_then([&] { return incident(1U); }).and_then([&] {
+            return build_from(apply, edges_of(rows.first(count)), edges_of(rows.subspan(count)), values::enumerator_of(static_cast<ON_SubDEdgeTag>(params.join.edge_tag)));
+        });
     };
     return values::visit_enumerator(edit.kind,
         Overloaded{
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_patch>) {
-                return each_row(boundary_edge, values::Rhino_error::invalid).and_then([&] {
+                return incident(1U).and_then([&] {
                     return build_from(
                         [&](const ON_SimpleArray<ON_SubDEdgePtr>& edges, ON_SubD::PatchStyle style, ON_SubDEdgeTag tag) {
                             return require(style != ON_SubD::PatchStyle::Unset, values::Rhino_error::invalid).and_then([&] {
@@ -350,20 +349,16 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                 });
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_expand>) {
-                return each_row(is_edge, values::Rhino_error::mismatched).and_then([&] { return edges_of(rows); }).and_then([&](const ON_SimpleArray<ON_SubDEdgePtr>& edges) {
+                return each_row(&ON_SubDComponentPtr::IsEdge, values::Rhino_error::mismatched).and_then([&] { return edges_of(rows); }).and_then([&](const ON_SimpleArray<ON_SubDEdgePtr>& edges) {
                     return track([&] { return expand_edges(subd, edges, params.expansion); });
                 });
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_separate>) {
-                const auto interior = [](ON_SubDComponentPtr row) static { return borrowed(row.Edge()).transform(&ON_SubDEdge::FaceCount).value_or(0U) == 2U; };
-                return require(!rows.empty(), values::Rhino_error::invalid)
-                    .and_then([&] { return each_row(interior, values::Rhino_error::invalid); })
-                    .and_then([&] { return values::simple_array_of(rows); })
-                    .and_then([&](const ON_SimpleArray<ON_SubDComponentPtr>& edges) {
-                        const auto original = report ? boundary_of(edges) : Component_set{};
-                        ON_SimpleArray<ON_SubDComponentPtrPair> separated;
-                        return counted(subd.SeparateInteriorEdges(edges, report ? &separated : nullptr), [&] { return separate_report(separated, original); });
-                    });
+                return require(!rows.empty(), values::Rhino_error::invalid).and_then([&] { return incident(2U); }).and_then([&] {
+                    const auto original = report ? boundary_of(selected) : Component_set{};
+                    ON_SimpleArray<ON_SubDComponentPtrPair> separated;
+                    return counted(subd.SeparateInteriorEdges(selected, report ? &separated : nullptr), [&] { return separate_report(separated, original); });
+                });
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_merge>) {
                 const auto& [distance, aspect, angle_radians, boundaries, crease, smooth, _] = params.merge;
@@ -410,9 +405,10 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                 });
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_follow_symmetry>) {
-                return each_row([](ON_SubDComponentPtr row) static { return row.Vertex() != nullptr; }, values::Rhino_error::invalid)
-                    .and_then([&] { return values::simple_array_of(rows, &ON_SubDComponentPtr::ComponentId); })
-                    .and_then([&](const ON_SimpleArray<unsigned int>& vertices) { return track([&] { return accepted(subd.UpdateSymmetry(vertices, params.permit_topology_change)); }, true); });
+                const auto vertex_id = [](ON_SubDComponentPtr row) static { return require(row.IsVertex(), values::Rhino_error::invalid).transform([row] { return row.VertexId(); }); };
+                return values::simple_array_of(rows, vertex_id, values::naming(refused)).and_then([&](const ON_SimpleArray<unsigned int>& vertices) {
+                    return track([&] { return accepted(subd.UpdateSymmetry(vertices, params.permit_topology_change)); }, true);
+                });
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_fan_face>) {
                 return build_from(
@@ -433,7 +429,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                     single_face(rows));
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_merge_consecutive>) {
-                return require(rows.size() == 2U, values::Rhino_error::invalid).and_then([&] { return each_row(is_edge, values::Rhino_error::mismatched); }).and_then([&] {
+                return require(rows.size() == 2U, values::Rhino_error::invalid).and_then([&] { return each_row(&ON_SubDComponentPtr::IsEdge, values::Rhino_error::mismatched); }).and_then([&] {
                     const std::array edges{rows[0].EdgePtr(), rows[1].EdgePtr()};
                     const auto first = index_of(*edges[0].Edge());
                     const auto second = index_of(*edges[1].Edge());
@@ -454,17 +450,16 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
 }
 
 auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<const rhino_subd_component> rows, bool report, std::int32_t& refused) -> std::expected<Edit_report, values::Rhino_error> {
-    return traverse(rows, std::bind_front(component_of, std::cref(subd)), values::naming(refused)).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
+    return values::simple_array_of(rows, std::bind_front(component_of, std::cref(subd)), values::naming(refused)).and_then([&](const ON_SimpleArray<ON_SubDComponentPtr>& selected) {
         ON_SimpleArray<ON_SubDComponentPtr> components;
         subd.GetMarkedComponents(true, ON__UINT8{0}, true, true, true, components);
         const auto marked = components | std::views::transform(&ON_SubDComponentPtr::ComponentIndex) | std::ranges::to<std::vector>();
-        components.SetCount(0);
         const auto restore = boost::scope::scope_exit{[&] noexcept {
             values::contain([&] {
                 subd.ClearEvaluationCache();
                 subd.ClearComponentMarks();
-                subd.ComponentPtrFromComponentIndex(marked.data(), marked.size(), components);
-                std::ranges::for_each(components, [](ON_SubDComponentPtr component) static { component.SetMark(true); });
+                const auto surviving = [&subd](ON_COMPONENT_INDEX index) { return borrowed(subd.ComponentPtrFromComponentIndex(index).ComponentBase()); };
+                std::ranges::for_each(marked | std::views::transform(surviving) | std::views::join, [](const ON_SubDComponentBase& component) static { component.SetMark(); });
             });
         }};
         return perform_edit(subd, request, selected, report, refused);
@@ -595,7 +590,7 @@ extern "C" rhino_status rhino_subd_dynamic_display_set(rhino_object object, cons
             },
             values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoSubDObject>(found); }),
             decode_optional(borrowed(subd), [](const ON_Geometry& lent) static { return values::as<ON_SubD>(lent); }),
-            values::document_of(object.document));
+            values::open_document(object.document));
     });
 }
 

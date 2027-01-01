@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 using Darkroom.Grading;
 using Darkroom.Output;
@@ -96,42 +97,47 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
            from added in AddedAnimation(doc, sequence, draft)
            select added;
 
-    internal static IO<QueuedRender> AddedAnimation(RhinoDoc doc, AnimationSequence sequence, QueuedRender draft)
-        => from source in IO.pure(sequence.ViewportName.Map(static name => RenderView.Viewport(name)).IfNone(draft.View))
-           from id in QueuedRender.Identify(doc, source)
-           let entry = draft with { View = source, SourceId = id }
-           let series = new AnimationSeries(sequence)
-           from opening in series.Moves && source.Source is RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SpecificViewport
-               ? entry.SourceCamera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
-           from added in Add(doc, entry with { Series = Some(series with { Opening = opening }) })
-           select added;
+    internal static IO<QueuedRender> AddedAnimation(RhinoDoc doc, AnimationSequence sequence, QueuedRender draft) {
+        RenderView source = sequence.ViewportName.Map(static name => RenderView.Viewport(name)).IfNone(draft.View);
+        AnimationSeries series = new(sequence);
+        return from id in QueuedRender.Identify(doc, source)
+               let entry = draft with { View = source, SourceId = id }
+               from opening in series.Moves && source.Source is RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SpecificViewport
+                   ? entry.SourceCamera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
+               from added in Add(doc, entry with { Series = Some(series with { Opening = opening }) })
+               select added;
+    }
 
     internal static IO<QueuedRender> Add(RhinoDoc doc, QueuedRender entry)
-        => from added in Of(doc).Write(new Commit<ViewList>(Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry)))
+        => from added in Of(doc).Write(Addition(entry, LocalText.Culture))
            from current in Read(doc)
            select current.Equivalent(entry).IfNone(entry);
 
-    internal static IO<bool> Contains(RhinoDoc doc, Guid entry)
-        => RenderSettingsSource.Dictionary(doc).Load(s_codec).Map(held => held.Exists(queue => queue.Entries.Exists(row => row.Id == entry)));
+    internal IO<Unit> Include(RhinoDoc doc, QueuedRender entry, CultureInfo culture)
+        => when(Find(entry.Id).IsNone, Of(doc).Write(Addition(entry, culture))).As();
 
-    internal static IO<Option<double>> Rate(RhinoDoc doc, Guid entry)
-        => RenderSettingsSource.Dictionary(doc).Load(s_codec)
-            .Map(held => held.Bind(queue => queue.Entries.Find(row => row.Id == entry)).Bind(static row => row.Series).Map(static series => series.Rate));
+    private static Commit<ViewList> Addition(QueuedRender entry, CultureInfo culture)
+        => new(Wording.Write(culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry));
+
+    internal static IO<Option<QueuedRender>> Find(RhinoDoc doc, Guid id)
+        => RenderSettingsSource.Dictionary(doc).Load(s_codec).Map(held => held.Bind(queue => queue.Find(id)));
 
     // --- [ENTRIES]
+
+    internal Option<QueuedRender> Find(Guid id) => Entries.Find(entry => entry.Id == id);
 
     public ViewList Added(params Seq<QueuedRender> entries)
         => entries.Fold(this, static (queue, entry) => queue.Equivalent(entry).IsSome ? queue : queue with { Entries = queue.Entries.Add(entry) });
 
     public ViewList Duplicated(Guid id)
-        => Entries.Find(entry => entry.Id == id).Map(entry => Inserted(id, entry with { Name = Some(Wording.Write(LocalText.Culture, "Views.Copy", ("view", entry.Label))) })).IfNone(this);
+        => Find(id).Map(entry => Inserted(id, entry with { Name = Some(Wording.Write(LocalText.Culture, "Views.Copy", ("view", entry.Label))) })).IfNone(this);
 
     public ViewList Inserted(Guid after, params Seq<QueuedRender> copies)
-        => Entries.Find(entry => entry.Id == after).Map(source => {
+        => Find(after).Map(source => {
+            FrozenSet<string> names = Entries.Select(static entry => entry.Label).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
             Seq<QueuedRender> added = copies.Fold(Seq<QueuedRender>(), (held, copy) => held.Add(copy with {
                 Id = Guid.CreateVersion7(),
-                Name = Some(copy.Label.Unused(
-                label => (Entries + held).Exists(other => string.Equals(other.Label, label, StringComparison.OrdinalIgnoreCase)), source.Label))
+                Name = Some(copy.Label.Unused(label => names.Contains(label) || held.Exists(other => string.Equals(other.Label, label, StringComparison.OrdinalIgnoreCase)), source.Label)),
             }));
             return this with { Entries = Entries.Bind(held => held.Id == after ? held.Cons(added) : Seq(held)).Strict() };
         }).IfNone(this);

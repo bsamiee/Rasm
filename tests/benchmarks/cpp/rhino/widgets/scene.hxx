@@ -35,11 +35,15 @@
 
 namespace bench::widgets {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-inline constexpr std::uint32_t widget_seed = 0x9E3779B9U;
-
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+struct Workload {
+    explicit Workload(const benchmark::State& state)
+        : count{static_cast<std::uint32_t>(state.range(0))} {}
+
+    std::uint32_t count;
+    std::mt19937 engine{0x9E3779B9U ^ count};
+};
 
 inline auto sector_of(double inner, double outer, double angle, double sweep) noexcept -> rhino_primitive {
     const ON_Xform rotation = ON_Xform::RotationTransformationFromAngleRadians(angle, ON_3dVector::ZAxis, ON_3dPoint::Origin);
@@ -98,16 +102,16 @@ auto display_list_of(std::uint32_t count, std::uint32_t components, std::mt19937
     };
 }
 
-inline auto with_registered_list(benchmark::State& state, const test::Display_list& fixture, std::invocable<rhino_session&, rhino_handle> auto work) -> void {
+inline auto with_registered_list(benchmark::State& state, const test::Display_list& fixture, std::invocable<const decltype(test::open_session())::value_type&, rhino_handle> auto work) -> void {
     with_geometry_kernel(state, [&] {
-        with_session(state, [&](const test::Library_session& library) {
-            const auto registered = test::Display_list_registration::add(library, fixture.spec());
+        with_session(state, [&](const auto& session) {
+            const auto registered = test::Display_list_registration::add(session, fixture.spec());
             verify(state, rhino_status_done, registered.error_or(rhino_status_done));
             const auto released = registered.transform([&](const test::Display_list_registration& registration) {
                 const auto handle = registration.handle();
-                const auto release = [owner = library.ownership.get(), handle] noexcept { return rhino_session_release(owner, handle); };
+                const auto release = [&session, handle] noexcept { return rhino_session_release(session.get(), handle); };
                 const auto retire = boost::scope::make_scope_fail(release);
-                std::invoke(std::move(work), *library.ownership, handle);
+                std::invoke(std::move(work), session, handle);
                 return release() == rhino_status_done && registration.await_release() == 1U;
             });
             verify(state, released.value_or(true), "display-list registration was not released exactly once");
@@ -134,8 +138,7 @@ inline auto with_scene_list(benchmark::State& state, const test::Display_list& f
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto display_list_define(benchmark::State& state) -> void;
-auto display_list_values_set(benchmark::State& state, bool shared) -> void;
+auto register_lists() -> void;
 auto resolve_candidates(benchmark::State& state) -> void;
 auto pick(benchmark::State& state) -> void;
 auto attract(benchmark::State& state) -> void;

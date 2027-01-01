@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Runtime.Versioning;
 using Metal;
+using Microsoft.VisualStudio.Threading;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
@@ -17,7 +19,7 @@ namespace Rasm.Materials.Metal;
 [SupportedOSPlatform("macos27.0")]
 public sealed unsafe class MetalMaterials : MaterialLibrary {
     private static readonly Lazy<nint> s_interface = new(static () => Matched(MetalInterface.InterfaceDigest, MetalInterface.material_interface_verify, static () => (nint)MetalInterface.material_interface_read()));
-    private static readonly Lazy<Fin<MetalMaterials>> s_default = new(static () => Open(Optional(MTLDevice.SystemDefault)).RunSafe());
+    private static readonly ConcurrentDictionary<Option<ulong>, AsyncLazy<Fin<MetalMaterials>>> s_defaults = new();
 
     private readonly Option<MetalRenderer> _renderer;
 
@@ -34,17 +36,23 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
 
     // --- [OPENING]
 
-    public static new IO<MetalMaterials> Default => IO.lift(static () => s_default.Value);
+    public static new IO<MetalMaterials> Default
+        => IO.liftAsync(static environment => {
+            Option<IMTLDevice> device = Optional(MTLDevice.SystemDefault);
+            return s_defaults.GetOrAdd(device.Map(static held => held.RegistryId), static (id, source) =>
+                new AsyncLazy<Fin<MetalMaterials>>(() => Open(source).MapFail(error => ignore(s_defaults.TryRemove(id, out _)).Return(error)).RunSafeAsync().AsTask(),
+                    joinableTaskFactory: null), device).GetValueAsync(environment.Token);
+        }).Bind(static outcome => IO.lift(outcome));
 
     public static new IO<MetalMaterials> For(MaterialDesign design) => design.Library.ToOption().Bind(static library => Optional(library as MetalMaterials)).Match(Some: IO.pure, None: static () => Default);
 
     public static IO<MetalMaterials> Open(Option<IMTLDevice> device, PipelineFiles? pipelines = null, Seq<string> shaderLibraries = default) {
         PipelineFiles kept = pipelines ?? new();
-        return Located((from shaders in use(static () => NativeCall.Shaders(typeof(MetalMaterials).Assembly))
-                        from pins in use(static () => new PinnedMemory())
-                        from sources in ShaderSources.Read(pins, shaderLibraries, ShaderSources.Of(new scheduling_shaders { bytes = shaders.PositionPointer, size = checked((nuint)shaders.Length) }, pins, MaterialListing.Source))
-                        from library in Library(pins, sources)
-                        select library).Bracket());
+        return (from shaders in use(static () => NativeCall.Shaders(typeof(MetalMaterials).Assembly))
+                from pins in use(static () => new PinnedMemory())
+                from sources in ShaderSources.Read(pins, shaderLibraries, ShaderSources.Of(new scheduling_shaders { bytes = shaders.PositionPointer, size = checked((nuint)shaders.Length) }, pins, MaterialListing.Source))
+                from library in Library(pins, sources)
+                select library).Bracket().MapFail(Located);
 
         IO<MetalMaterials> Library(PinnedMemory pins, ShaderSources sources)
             => (from renderer in device.Match(Some: held => use(MetalRenderer.For(held)).Map(Some), None: static () => IO.pure(Option<MetalRenderer>.None))

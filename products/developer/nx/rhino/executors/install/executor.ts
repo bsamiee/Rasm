@@ -1,27 +1,22 @@
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { platform } from 'node:process';
 import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Config, Console, Effect, FileSystem, flow, Option, Schema, String } from 'effect';
-import { findPlugInFolder } from '#/find-plug-in-folder';
+import { Config, Console, Effect, FileSystem, flow, Option, Predicate, Schema, String } from 'effect';
+import { Yak } from '#/yak';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const installExecutor = executor(Schema.Struct({}).annotate({ description: 'Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager' }), function* ({ __unparsed__ }, { files, project, root }) {
     const fs = yield* FileSystem.FileSystem;
-    const suffix = platform === 'win32' ? '-win.yak' : '-mac.yak';
-    const archive = yield* NxError.single(
-        (yield* files).filter((file) => file.toLowerCase().endsWith(suffix) || file.toLowerCase().endsWith('-any.yak')),
-        'built Yak archive',
-        project.name,
-    );
+    const compatible = Predicate.or(String.endsWith(`-${Yak.host}.yak`), String.endsWith('-any.yak'));
+    const archive = yield* NxError.single((yield* files).filter(flow(String.toLowerCase, compatible)), 'built Yak archive', project.name);
     const absolute = resolve(root, archive);
     const stage = yield* fs.makeTempDirectoryScoped();
-    const [installed, base] = yield* platform === 'win32'
+    const [installed, base] = yield* Yak.host === Yak.platforms.win32
         ? runProcess(
               [
                   'pwsh',
@@ -39,18 +34,20 @@ if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder 
 `,
               ],
               { env: { NX_YAK_STAGE: stage, NX_YAK_ARCHIVE: absolute, NX_YAK_ALL_USERS: __unparsed__.includes('--all-users') ? '1' : '0' } },
-          ).pipe(Effect.map(({ stdout }) => ['*/*/manifest.yml', String.trim(stdout)] as const))
+          ).pipe(Effect.map(({ stdout }) => ['', String.trim(stdout)] as const))
         : Effect.gen(function* () {
-              yield* fs.makeDirectory(join(stage, 'Library/Application Support'), { recursive: true });
+              const support = 'Library/Application Support';
+              yield* fs.makeDirectory(join(stage, support), { recursive: true });
               yield* runProcess(['yak', 'install', absolute, ...__unparsed__], { env: { HOME: stage, CFFIXED_USER_HOME: stage } });
-              return ['Library/Application Support/McNeel/Rhinoceros/packages/*/*/*/manifest.yml', yield* Config.String('CFFIXED_USER_HOME').pipe(Config.option, Config.map(flow(Option.filter(isAbsolute), Option.getOrElse(homedir))))] as const;
+              return [`${support}/McNeel/Rhinoceros/packages/*/`, yield* Config.String('CFFIXED_USER_HOME').pipe(Config.option, Config.map(flow(Option.filter(isAbsolute), Option.getOrElse(homedir))))] as const;
           });
-    const folder = dirname(dirname(yield* NxError.single(yield* fs.glob(installed, { root: stage }), 'installed Rhino package', project.name)));
+    const folder = dirname(dirname(yield* NxError.single(yield* fs.glob(`${installed}*/*/${Yak.manifest}`, { root: stage }), 'installed Rhino package', project.name)));
     const staged = join(stage, folder);
     const live = join(base, dirname(folder));
     const name = basename(folder);
-    yield* findPlugInFolder.touchPlugIns(staged);
-    const [destination = name, ...duplicates] = (yield* NxWorkspace.listOptional(live)).filter((entry) => entry.toLowerCase() === name.toLowerCase());
+    yield* Yak.touchPlugIns(staged);
+    const lower = name.toLowerCase();
+    const [destination = name, ...duplicates] = (yield* NxWorkspace.listOptional(live)).filter((entry) => entry.toLowerCase() === lower);
     yield* install([[staged, join(live, destination)], ...duplicates.map((entry) => [undefined, join(live, entry)] as const)]);
     yield* Console.log(`installed: ${archive}`);
 });

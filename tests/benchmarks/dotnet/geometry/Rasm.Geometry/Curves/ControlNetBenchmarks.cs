@@ -70,7 +70,8 @@ public class ControlNetBenchmarks {
     [GlobalCleanup]
     public void CompareDisplacement() {
         ReadOnlyMemory<Vector3D<double>> points = Sample();
-        DigestValidator.Require(nameof(Sample), _parameters.Zip(points.ToArray()).All(static pair => (pair.Second - Displaced(pair.First)).Length() <= 1e-9d));
+        DigestValidator.RequireEqual(nameof(Sample), _parameters.Length, points.Length);
+        DigestValidator.Require(nameof(Sample), _parameters.Index().All(pair => (points.Span[pair.Index] - Displaced(pair.Item)).Length() <= 1e-9d));
     }
 }
 
@@ -109,7 +110,9 @@ public class SplineBenchmarks {
         });
         _arcs = ParametricCurve.Spline.Ellipse(default, new(1d, 0d, 0d), new(0d, 1d, 0d), ParameterSpan.Validated(0d, Stations * double.Pi / 2d).ThrowIfFail()).ThrowIfFail();
         _lengths = toSeq(Enumerable.Range(0, Stations)).Map(static station => (station + 1d / 3d) * double.Pi / 2d).Strict();
-        Locate().Zip(_lengths).Iter(static pair => DigestValidator.RequireFiniteInRange(nameof(Locate),
+        Seq<CurvePoint> located = Locate();
+        DigestValidator.RequireEqual(nameof(Locate), Stations, located.Count);
+        located.Zip(_lengths).Iter(static pair => DigestValidator.RequireFiniteInRange(nameof(Locate),
             (pair.First.Position - new Vector3D<double>(double.Cos(pair.Second), double.Sin(pair.Second), 0d)).Length(), 0d, 1e-7d));
 
         double Drawn() => double.Lerp(-0.02d, 0.02d, random.NextDouble());

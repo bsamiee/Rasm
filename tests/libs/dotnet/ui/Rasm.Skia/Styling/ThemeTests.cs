@@ -111,10 +111,8 @@ public sealed class ThemeTests(RasterFixture raster) {
             Fills = Seq<Paint>(new ColorValue.Fixed(Css.Red) { Alpha = Fraction.Half }),
         };
         View view = new View.Layers { Style = RasterFixture.Styled(translucent) }.Grown();
-        using SKImage captured = raster.Still(view, SKRect.Create(24f, 24f), Solved(host)).Image(raster.Format, 1f).Run();
-        using SKPixmap pixels = captured.PeekPixels();
 
-        Assert.Equal(SKColors.Red, pixels.GetPixelColor(12, 12));
+        Assert.Equal(SKColors.Red, raster.Read(view, SKRect.Create(24f, 24f), static pixels => pixels.GetPixelColor(12, 12), theme: Solved(host)));
     }
 
     // --- [TIMING]

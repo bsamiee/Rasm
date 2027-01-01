@@ -132,7 +132,7 @@ public static class StateJson {
             JsonNode? from = JsonSerializer.SerializeToNode(start, options);
             Row whole = new([], [], stored, typeof(TState));
             Laid<TState> read = new Laid<TState>(start, from, start).Settled(Lenient(options), Rows(options, from, whole));
-            return (read.State, read.Left.Map(static row => (row.Row.Key, row.Reason)).Strict(), Unknown(options, whole));
+            return (read.State, read.Left.Map(static row => (row.Row.Key, row.Reason)).Strict(), Unknown(options, whole).Strict());
         }
 
         public Fin<(TState State, Seq<(Key Setting, Error Reason)> Refused, Seq<Key> Unknown)> Restored<TState>(JsonNode? stored) where TState : notnull {
@@ -188,7 +188,8 @@ public static class StateJson {
 
     private static (JsonNode? Core, Seq<Row> Remaining) Parts(JsonSerializerOptions options, Row row) {
         return (row.Value, Contract(options, row.Type, row.Value)) switch {
-            (JsonObject held, { Kind: JsonTypeInfoKind.Object or JsonTypeInfoKind.Dictionary }) => Divided(held),
+            (JsonObject held, { Kind: JsonTypeInfoKind.Object }) => Divided(held.Where(static entry => Marked(entry.Key))),
+            (JsonObject, { Kind: JsonTypeInfoKind.Dictionary }) => Divided([]),
             (JsonArray, { Kind: JsonTypeInfoKind.Enumerable }) => Listed(Children(options, row).Map(item => (Item: item, Made: Made(item))).Strict()),
             _ => (row.Value, []),
         };
@@ -205,13 +206,13 @@ public static class StateJson {
                 + items.Filter(static item => item.Made.IsNone).Map(item => item.Item with { Path = row.Path.Add(AfterLast) })).Strict());
         }
 
-        (JsonNode? Core, Seq<Row> Remaining) Divided(JsonObject held) {
+        (JsonNode? Core, Seq<Row> Remaining) Divided(IEnumerable<KeyValuePair<string, JsonNode?>> metadata) {
             (Seq<Row> needed, Seq<Row> rest) = Children(options, row).Partition(static child => child.Needed);
             Seq<(string Name, JsonNode? Core, Seq<Row> Remaining)> kept = needed.Map(child => {
                 (JsonNode? core, Seq<Row> further) = Parts(options, child);
                 return (child.Path[^1], core, further);
             }).Strict();
-            return (new JsonObject(held.Where(static entry => Marked(entry.Key)).Select(static entry => (Name: entry.Key, Core: entry.Value))
+            return (new JsonObject(metadata.Select(static entry => (Name: entry.Key, Core: entry.Value))
                     .Concat(kept.Map(static child => (child.Name, child.Core))).Select(static part => KeyValuePair.Create(part.Name, part.Core?.DeepClone()))),
                 (kept.Bind(static child => child.Remaining) + rest).Strict());
         }
@@ -221,12 +222,13 @@ public static class StateJson {
 
     private static Seq<Key> Unknown(JsonSerializerOptions options, Row row)
         => row.Value is JsonArray items && items.All(static item => item is null or JsonValue) ? []
-            : Children(options, row).Bind(child => child.Known ? Unknown(options, child) : Seq(child.Key)).Strict();
+            : Children(options, row).Bind(child => child.Known ? Unknown(options, child) : Seq(child.Key));
 
     private static JsonNode? Beside(JsonSerializerOptions options, JsonNode? held, Row prior) {
         return (held, prior.Value) switch {
-            _ when Unknown(options, prior).IsEmpty => held?.DeepClone(),
-            (JsonObject kept, JsonObject read) when Alike(kept, read) => Joined(kept, Children(options, prior).Strict()),
+            _ when Unknown(options, prior).IsEmpty => held?.Parent is null ? held : held.DeepClone(),
+            (JsonObject kept, JsonObject read) when Contract(options, prior.Type, read)?.Kind is JsonTypeInfoKind.Dictionary || Alike(kept, read)
+                => Joined(kept, Children(options, prior).Strict()),
             (JsonArray kept, JsonArray read) => Listed(kept, read.Count, Children(options, prior).Map(static (row, index) => (Row: row, Index: index))
                 .Filter(item => !Unknown(options, item.Row).IsEmpty).Strict()),
             _ => held?.DeepClone(),
@@ -254,7 +256,7 @@ public static class StateJson {
         return (row.Value, Contract(options, row.Type, row.Value)) switch {
             (JsonObject held, { Kind: JsonTypeInfoKind.Object } info) => Entries(held).Map(entry => Stated(entry, info, info.Properties.FirstOrDefault(property => string.Equals(property.Name, entry.Key,
                 options.PropertyNameCaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))),
-            (JsonObject held, { Kind: JsonTypeInfoKind.Dictionary, ElementType: var element }) => Entries(held).Map(entry => Held(entry.Key, new Key.Named(entry.Key), entry.Value, element)),
+            (JsonObject held, { Kind: JsonTypeInfoKind.Dictionary, ElementType: var element }) => toSeq(held).Map(entry => Held(entry.Key, new Key.Named(entry.Key), entry.Value, element)),
             (JsonArray held, { Kind: JsonTypeInfoKind.Enumerable, ElementType: var element }) => toSeq(held).Map((item, index) => Held(Placed(index), new Key.Position((uint)index), item, element)),
             _ => [],
         };

@@ -2,13 +2,13 @@ using System.Globalization;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
-using Rhino.FileIO;
 using Rhino.PlugIns;
 
 namespace Rasm.RhinoCommon.Documents.States;
@@ -66,33 +66,24 @@ public sealed record LayerState(string Name) : NamedState(Table, Name) {
                .Combine(styles);
 
     private static IO<Unit> Imported(RhinoDoc doc, FilePath path, Option<Seq<string>> names) {
-        return names.Match(
-            Some: wanted => wanted.IsEmpty
-                ? unitIO
-                : IO.lift(static () => Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}.3dm")).Bind(staged =>
-                    new DocumentSource.Headless().Use(headless => Read(headless).Bind(filed => Stage(headless, filed, wanted, staged)))
-                        .Bind(chosen => Filed(staged, chosen))
-                        .Ensuring(IO.lift(() => File.Delete(staged)))),
-            None: () => new DocumentSource.Headless().Use(Read).Bind(filed => Filed(path.To(), filed)));
+        return names.Exists(static wanted => wanted.IsEmpty) ? unitIO : new DocumentSource.Headless().Use(headless =>
+            from imported in IO.lift(() => headless.NamedLayerStates.Import(path.To()))
+            let filed = Names(headless)
+            from complete in IO.lift(Fault.Unless(imported == filed.Count, RhinoReason.Unreadable, path))
+            from written in names.Match(
+                Some: wanted => from chosen in IO.lift(Table.Selected(filed, wanted))
+                                from dropped in filed.Filter(name => !chosen.Contains(name)).IterM(name => Deleted(headless, name))
+                                from added in Staged(headless, filed.Filter(chosen.Contains).Strict())
+                                select added,
+                None: () => Filed(path, filed))
+            select written);
+
+        IO<Unit> Staged(RhinoDoc headless, Seq<string> expected)
+            => new BlobSource.PathWriter(staged => DocumentSave.Written(headless, staged, new DocumentFile(Path: staged), static _ => unit)
+                .Map(unit).OnMainThread, ModelFormat.Extension).Use(staged => Filed(staged, expected));
 
         IO<Unit> Filed(string source, Seq<string> expected)
-            => Written(doc, expected, IO.lift(() => Fault.Unless(doc.NamedLayerStates.Import(source) == expected.Count, RhinoReason.Declined, path)));
-
-        IO<Seq<string>> Read(RhinoDoc headless)
-            => IO.lift(() => {
-                int imported = headless.NamedLayerStates.Import(path.To());
-                Seq<string> filed = Names(headless);
-                return Fault.Unless(imported == filed.Count, RhinoReason.Unreadable, path).Map(_ => filed);
-            });
-
-        static IO<Seq<string>> Stage(RhinoDoc headless, Seq<string> filed, Seq<string> wanted, string staged)
-            => from names in IO.lift(() => filed.ToFrozenSet(Table.Names))
-               from chosen in IO.lift(toSeq(wanted.Distinct(Table.Names))
-                   .Traverse(name => names.TryGetValue(name, out string? held) ? Fin.Succ(held) : Fault.Of(RhinoReason.Missing, name)).As())
-               from dropped in toSeq(filed.Except(chosen, Table.Names)).IterM(name => Deleted(headless, name))
-               from written in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false })
-                   .Bind(options => Calls.Accepted(() => headless.WriteFile(staged, options))).Bracket()
-               select chosen;
+            => Written(doc, expected, IO.lift(() => Fault.Unless(doc.NamedLayerStates.Import(source) == expected.Count, RhinoReason.Declined, path))).OnMainThread;
     }
 
     // --- [CHECKED]

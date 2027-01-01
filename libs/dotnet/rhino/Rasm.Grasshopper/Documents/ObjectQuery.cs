@@ -7,24 +7,22 @@ using Grasshopper2.Parameters.Special;
 using Grasshopper2.SpecialObjects;
 using Grasshopper2.UI.Flex;
 using Rasm.RhinoCommon;
-using SuperLinq;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union ObjectQuery(IDocumentObject, Seq<IDocumentObject>, Seq<Guid>, Func<Document, Seq<IDocumentObject>>) {
-    public static ObjectQuery Everything { get; } = Of(static document => toSeq(document.Objects.Forwards));
+    public static ObjectQuery Everything { get; } = new(static document => toSeq(document.Objects.Forwards));
 
     // --- [SEARCHES]
 
-    public static ObjectQuery Of(Func<Document, Seq<IDocumentObject>> search) => new(search);
-
     public static ObjectQuery Selected(bool secondary = false)
-        => Of(document => toSeq(secondary ? document.Objects.PrimaryAndSecondary.Where(static member => member.Selected) : document.Objects.SelectedObjects));
+        => new(document => toSeq(secondary ? document.Objects.PrimaryAndSecondary.Where(static member => member.Selected) : document.Objects.SelectedObjects));
 
     public static ObjectQuery Picked(SelectionResult hit)
-        => Of(document => !ReferenceEquals(hit.Document, document) ? [] : Relationship.Found(document, hit.Kind switch {
+        => new(document => !ReferenceEquals(hit.Document, document) ? [] : Relationship.Found(document, hit.Kind switch {
             Pick.ForegroundObject or Pick.BackgroundObject => [hit.ObjectUnderPick],
             Pick.Inlet => [hit.InletUnderPick],
             Pick.Outlet => [hit.OutletUnderPick],
@@ -45,7 +43,7 @@ public readonly union ObjectQuery(IDocumentObject, Seq<IDocumentObject>, Seq<Gui
         => Everything.Where(member => member.IterateOverAllMessages().Any(message => message.Level == level));
 
     public static ObjectQuery Wired(IParameter start, Side side)
-        => Of(document => start.Document != document ? [] : start.Cons(Reachability.From(Seq(start), members => members
+        => new(document => start.Document != document ? [] : start.Cons(GraphSearch.Reach(Seq(start), members => members
             .Filter(member => member == start || member.Kind is Kind.Floating)
             .Bind(member => WireGraph.Ends(document, side is Side.Input ? member.Inputs : member.Outputs)))).Map<IDocumentObject>(static member => member));
 
@@ -53,24 +51,24 @@ public readonly union ObjectQuery(IDocumentObject, Seq<IDocumentObject>, Seq<Gui
 
     public ObjectQuery Where(Func<IDocumentObject, bool> holds) {
         ObjectQuery source = this;
-        return Of(document => source.Find(document).Filter(holds));
+        return new(document => source.Find(document).Filter(holds));
     }
 
     public ObjectQuery Related(Relationship by, int depth = int.MaxValue, Func<IDocumentObject, bool>? through = null) {
         ObjectQuery source = this;
-        return Of(document => by.Reach(document, source.Find(document).Map(member => by == Relationship.Pinning
+        return new(document => by.Reach(document, source.Find(document).Map(member => by == Relationship.Pinning
             ? member.InstanceId
             : Connectivity.GetConnectiveId(member)), depth, through ?? (static _ => true)));
     }
 
     public static ObjectQuery operator |(ObjectQuery left, ObjectQuery right)
-        => Of(document => toSeq(left.Find(document).UnionBy(right.Find(document), static member => member.InstanceId)));
+        => new(document => toSeq(left.Find(document).UnionBy(right.Find(document), static member => member.InstanceId)));
 
     public static ObjectQuery operator &(ObjectQuery left, ObjectQuery right)
-        => Of(document => toSeq(left.Find(document).IntersectBy(right.Find(document).Map(static member => member.InstanceId), static member => member.InstanceId)));
+        => new(document => toSeq(left.Find(document).IntersectBy(right.Find(document).Map(static member => member.InstanceId), static member => member.InstanceId)));
 
     public static ObjectQuery operator -(ObjectQuery left, ObjectQuery right)
-        => Of(document => toSeq(left.Find(document).ExceptBy(right.Find(document).Map(static member => member.InstanceId), static member => member.InstanceId)));
+        => new(document => toSeq(left.Find(document).ExceptBy(right.Find(document).Map(static member => member.InstanceId), static member => member.InstanceId)));
 
     // --- [READING]
 
@@ -83,15 +81,18 @@ public readonly union ObjectQuery(IDocumentObject, Seq<IDocumentObject>, Seq<Gui
             null => [],
         };
 
-    internal Fin<Seq<IDocumentObject>> Resolved(Document document)
-        => this switch {
+    internal Fin<Seq<IDocumentObject>> Resolved(Document document) {
+        Fin<Seq<IDocumentObject>> Members(Seq<IDocumentObject> members)
+            => toSeq(members.DistinctBy(static member => member.InstanceId)).Traverse(member => DocumentEdit.Member(document, member).Map(_ => member)).As();
+
+        return this switch {
             IDocumentObject member => DocumentEdit.Member(document, member).Map(_ => Seq(member)),
-            Seq<IDocumentObject> members => toSeq(members.DistinctBy(static member => member.InstanceId))
-                .Traverse(member => DocumentEdit.Member(document, member).Map(_ => member)).As(),
+            Seq<IDocumentObject> members => Members(members),
             Seq<Guid> ids => ids.Distinct().Traverse(id => Conversions.Required(document.Objects.Find(id), subject: id)).As(),
-            Func<Document, Seq<IDocumentObject>> search => search(document).Strict(),
+            Func<Document, Seq<IDocumentObject>> search => Members(search(document).Strict()),
             null => Seq<IDocumentObject>(),
         };
+    }
 
     public IO<int> Select(Document document, SelectionMode mode) {
         ObjectQuery query = this;
@@ -117,68 +118,65 @@ public readonly union ObjectQuery(IDocumentObject, Seq<IDocumentObject>, Seq<Gui
 
 [SmartEnum]
 public sealed partial class Relationship {
-    public static readonly Relationship Inputs = new("Sources", static (document, graph, ids) =>
-        toSeq(graph.Value.FindNodes(ids).SelectMany(graph.Value.FindImmediateInputs).Select(static node => node.Id))
-            + Found(document, ids).Choose(Heard));
+    public static readonly Relationship Inputs = new("Sources", static (document, wires, _, members) =>
+        members.Bind(member => toSeq(wires.Value.FindImmediateInputs(member.InstanceId))).Map(static node => node.Id)
+            + toSeq(members.OfType<Listen>().SelectMany(listen => Sources(document, listen))));
 
-    public static readonly Relationship Outputs = new("Recipients", static (document, graph, ids) =>
-        toSeq(graph.Value.FindNodes(ids).SelectMany(graph.Value.FindImmediateOutputs).Select(static node => node.Id))
-            + toSeq(Found(document, ids).OfType<Shout>().Join(document.Objects.Forwards.OfType<Listen>(),
-                static shout => Some(shout.InstanceId), Heard, static (_, listen) => listen.InstanceId)));
+    public static readonly Relationship Outputs = new("Recipients", static (_, wires, listeners, members) =>
+        members.Bind(member => toSeq(wires.Value.FindImmediateOutputs(member.InstanceId))).Map(static node => node.Id)
+            + toSeq(members.OfType<Shout>().SelectMany(shout => listeners.Value[shout.InstanceId])));
 
-    public static readonly Relationship Neighbours = new("Neighbours", static (document, graph, ids) => Inputs.Next(document, graph, ids) + Outputs.Next(document, graph, ids));
+    public static readonly Relationship Neighbours = new("Neighbours", static (document, wires, listeners, members) =>
+        Inputs.Next(document, wires, listeners, members) + Outputs.Next(document, wires, listeners, members));
 
-    public static readonly Relationship Content = new("Group Content", static (_, graph, ids) =>
-        toSeq(graph.Value.FindNodes(ids).OfType<ConnectiveGroup>().SelectMany(static group => group.Contents)));
+    public static readonly Relationship Content = new("Group Content", static (_, _, _, members) =>
+        toSeq(members.OfType<GroupObject>().SelectMany(static group => group.ContentIds)));
 
-    public static readonly Relationship Groups = new("Containing Groups", static (document, _, ids) =>
-        ids.Bind(id => toSeq(document.Objects.ContainingGroups(id))).Map(static group => group.InstanceId));
+    public static readonly Relationship Groups = new("Containing Groups", static (document, _, _, members) =>
+        members.Bind(member => toSeq(document.Objects.ContainingGroups(member.InstanceId))).Map(static group => group.InstanceId));
 
-    public static readonly Relationship Type = new("Objects Of Same Type", static (document, _, ids) => Kin(document, ids, static type => Some(type)));
+    public static readonly Relationship Type = new("Objects Of Same Type", static (document, _, _, members) => Kin(document, members, static type => Some(type)));
 
-    public static readonly Relationship Plugin = new("Objects Of Same Plug-in", static (document, _, ids) => Kin(document, ids, static type =>
+    public static readonly Relationship Plugin = new("Objects Of Same Plug-in", static (document, _, _, members) => Kin(document, members, static type =>
         (Optional(ObjectProxies.FindByType(type)).Bind(static proxy => Optional(proxy.Plugin)) || Optional(PluginServer.FindPluginForObject(type))).Map(static owner => owner.Id)));
 
-    public static readonly Relationship Pinning = new("Pins", static (document, _, ids) => Found(document, ids).Bind(member => member switch {
+    public static readonly Relationship Pinning = new("Pins", static (document, _, _, members) => members.Bind(member => member switch {
         IPinCushion cushion => toSeq(cushion.Pins.AboveAndBelow).Map(static pin => pin.InstanceId),
         IPin pin => Optional(Pins.FindObject(pin, document)).Map(static cushion => cushion.InstanceId).ToSeq(),
         _ => [],
     }));
 
-    public static readonly Relationship Jumps = new("Jump Partners", static (document, _, ids) => Found(document, ids).Bind(member => member switch {
-        JumpObject jump => toSeq(jump.Loop()).Filter(partner => partner != jump).Map(static partner => partner.InstanceId),
-        _ => [],
-    }));
+    public static readonly Relationship Jumps = new("Jump Partners", static (_, _, _, members) =>
+        toSeq(members.OfType<JumpObject>().SelectMany(jump => jump.Loop().Where(partner => partner != jump))).Map(static partner => partner.InstanceId));
 
     public string Noun { get; }
 
     [UseDelegateFromConstructor]
-    internal partial Seq<Guid> Next(Document document, Lazy<Connectivity> graph, Seq<Guid> ids);
+    private partial Seq<Guid> Next(Document document, Lazy<Connectivity> wires, Lazy<ILookup<Guid, Guid>> listeners, Seq<IDocumentObject> members);
 
     internal Seq<IDocumentObject> Reach(Document document, Seq<Guid> roots, int depth, Func<IDocumentObject, bool> through) {
-        Lazy<Connectivity> graph = new(() => document.Objects.Connectivity);
-        return Reachability.From(Found(document, roots),
-            members => Found(document, Next(document, graph, members.Map(static member => member.InstanceId))).Filter(through), depth).Strict();
+        Lazy<Connectivity> wires = new(() => document.Objects.Connectivity);
+        Lazy<ILookup<Guid, Guid>> listeners = new(() => Listeners(document));
+        return GraphSearch.Reach(Found(document, roots), members => Found(document, Next(document, wires, listeners, members)).Filter(through), depth);
     }
 
     internal static Seq<IDocumentObject> Found(Document document, Seq<Guid> ids) => Conversions.Rows(ids.Distinct().Map(document.Objects.Find));
 
-    private static Option<Guid> Heard(IDocumentObject member)
-        => member is Listen { DependencyIndex: Listen.Dependency.Local, ShoutId: var shout } ? Conversions.Present(shout) : None;
+    internal static ILookup<Guid, Guid> Listeners(Document document)
+        => document.Objects.ForwardsOfT<Listen>().SelectMany(listen => Sources(document, listen), static (listen, source) => (Source: source, Target: listen.InstanceId))
+            .ToLookup(static pair => pair.Source, static pair => pair.Target);
 
-    private static Seq<Guid> Kin<TKey>(Document document, Seq<Guid> ids, Func<Type, Option<TKey>> key) {
+    private static Seq<Guid> Sources(Document document, Listen listen)
+        => !Local(listen) ? [] : listen.ShoutId == Guid.Empty
+            ? toSeq(document.Globals.FindShouts(listen.UserName)).Map(static shout => shout.InstanceId)
+            : Conversions.Present(document.Objects.Find(listen.ShoutId) is Shout, listen.ShoutId).ToSeq();
+
+    internal static bool Local(Listen listen)
+        => listen is { ClusterInput: false, ClusterIndex: false, UserName.Length: > 0, CurrentDependencyPath: null };
+
+    private static Seq<Guid> Kin<TKey>(Document document, Seq<IDocumentObject> members, Func<Type, Option<TKey>> key) {
         Func<Type, Option<TKey>> known = memoUnsafe(key);
-        HashSet<TKey> shared = toHashSet(Found(document, ids).Choose(member => known(member.GetType())));
+        HashSet<TKey> shared = toHashSet(members.Choose(member => known(member.GetType())));
         return toSeq(document.Objects.Forwards).Filter(member => known(member.GetType()).Exists(shared.Contains)).Map(static member => member.InstanceId).Strict();
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class Reachability {
-    public static Seq<T> From<T>(Seq<T> roots, Func<Seq<T>, Seq<T>> next, int depth = int.MaxValue) where T : notnull
-        => depth <= 0 || roots.IsEmpty ? [] : toSeq(SuperEnumerable.Generate((Frontier: roots, Seen: toHashSet(roots)), stage => {
-            Seq<T> found = next(stage.Frontier).Filter(node => !stage.Seen.Contains(node)).Distinct().Strict();
-            return (found, stage.Seen.AddRange(found));
-        }).Skip(1).Take(depth).TakeWhile(static stage => !stage.Frontier.IsEmpty).SelectMany(static stage => stage.Frontier));
 }

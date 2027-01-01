@@ -90,15 +90,30 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
     // --- [PLAN]
 
     private (Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded) Plan(Seq<SqliteObject> recorded, HashMap<string, HashSet<string>> live) {
+        static Option<string> Existing(Option<string> prior, string next, Func<string, bool> exists)
+            => prior.Filter(old => !string.Equals(old.IdentifierKey(), next.IdentifierKey(), StringComparison.Ordinal) && exists(old.IdentifierKey()));
+
         Seq<TableObservation> tables = toSeq(Tables.Values.OrderBy(static table => table.Descriptor.Name.Name, StringComparer.Ordinal)).Map(table => {
             string name = table.Descriptor.Name.Name;
-            Option<string> former = table.Former.Filter(old => live.ContainsKey(old.IdentifierKey()) && !live.ContainsKey(name.IdentifierKey()));
+            Option<string> former = Existing(table.Former, name, live.ContainsKey);
             Option<HashSet<string>> columns = live.Find(former.IfNone(name).IdentifierKey());
-            Seq<(string Former, string Next)> renames = table.Columns.Choose(column => column.Former
-                .Filter(old => columns.Exists(names => names.Contains(old.IdentifierKey()) && !names.Contains(column.Name.IdentifierKey())))
-                .Map(old => (Former: old, Next: column.Name))).Strict();
+            Seq<(string Former, string Next)> renames = columns.ToSeq().Bind(names => table.Columns
+                .Choose(column => Existing(column.Former, column.Name, names.Contains).Map(old => (Former: old, Next: column.Name)))).Strict();
             return new TableObservation(table, name, former, columns, renames);
         }).Strict();
+        static Seq<(Phase Phase, SchemaStep Step)> Conflicts(Seq<(string Former, string Next)> moves, Func<string, bool> exists, Func<string, string> path)
+            => moves.Filter(move => exists(move.Next.IdentifierKey())).Map(move => Halted(path(move.Next), $"both {move.Former} and {move.Next} exist"))
+                + toSeq(moves.CountBy(static move => move.Former.IdentifierKey())).Filter(static count => count.Value > 1)
+                    .Map(count => Halted(path(count.Key), "multiple rename targets"));
+
+        Seq<(Phase Phase, SchemaStep Step)> conflicts = (Conflicts(
+                tables.Choose(table => table.Former.Map(former => (former, table.Name))), live.ContainsKey, identity)
+            + tables.Bind(table => table.Columns.ToSeq().Bind(names => Conflicts(table.Renames, names.Contains, next => $"{table.Name}.{next}")))).Strict();
+        return conflicts.IsEmpty ? Compared(tables, recorded, live) : (conflicts, recorded);
+    }
+
+    private (Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded) Compared(
+        Seq<TableObservation> tables, Seq<SqliteObject> recorded, HashMap<string, HashSet<string>> live) {
         HashMap<string, string> formerTables = toHashMap(tables.Choose(table => table.Former.Map(former => (table.Name.IdentifierKey(), former))));
         HashMap<(string Table, string Column), string> formerColumns = toHashMap(tables.Bind(table => table.Renames
             .Map(rename => ((table.Name.IdentifierKey(), rename.Next.IdentifierKey()), rename.Former))));
@@ -110,12 +125,11 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
         HashSet<string> retiredTables = toHashSet(Retired.Map(static name => name.IdentifierKey()));
         (Seq<SqliteObject> retired, Seq<SqliteObject> kept) = recorded.Filter(row => !declared.Contains(row.Owner.IdentifierKey()))
             .Partition(row => retiredTables.Contains(row.Owner.IdentifierKey()));
-        Seq<(Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded)> changes = tables.Map(table => Changed(
-            table.Table, toSeq(owned[FormerTable(table.Name).IdentifierKey()]).Map(row => table.Former.Map(former => row.Reowned(former, table.Name)).IfNone(row)),
-            table.Columns, table.Renames, FormerTable, FormerColumn)).Strict();
+        Seq<(Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded)> changes = tables.Map(table =>
+            Changed(table, toSeq(owned[FormerTable(table.Name).IdentifierKey()]), FormerTable, FormerColumn)).Strict();
         return (
-            toSeq((tables.Choose(table => table.Former.Map(former => Altered(Phase.Rename, table.Name,
-                        $"ALTER TABLE {former.Quoted()} RENAME TO {table.Name.Quoted()}")))
+            toSeq((tables.Choose(table => table.Former.Map(former =>
+                        Altered(Phase.Rename, table.Name, $"ALTER TABLE {former.Quoted()} RENAME TO {table.Name.Quoted()}")))
                     + changes.Bind(static change => change.Steps)
                     + retired.Filter(row => row.Kind is SqliteObjectKind.View or SqliteObjectKind.Lexical || (row.Kind is SqliteObjectKind.Vector && Vec0.IsSome))
                         .Map(static row => Altered(Phase.Drop, row.Name, row.Dropped))
@@ -125,32 +139,33 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
             changes.Bind(static change => change.Recorded) + kept + retired.Filter(row => row.Kind is SqliteObjectKind.Vector && Vec0.IsNone));
     }
 
-    private (Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded) Changed(SqliteTable table, Seq<SqliteObject> ledger, Option<HashSet<string>> live,
-        Seq<(string Former, string Next)> renames, Func<string, string> formerTable, Func<string, string, string> formerColumn) {
-        string name = table.Descriptor.Name.Name;
-        Option<HashSet<string>> columns = live.Map(names => renames.Fold(names, static (held, rename) => held.Remove(rename.Former.IdentifierKey()).Add(rename.Next.IdentifierKey())));
-        (Seq<SqliteObject> frozen, Seq<SqliteObject> recorded) = ledger
-            .Map(row => renames.Fold(row, static (held, rename) => held.RekeyedColumn(rename.Former, rename.Next)))
+    private (Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded) Changed(
+        TableObservation observed, Seq<SqliteObject> ledger, Func<string, string> formerTable, Func<string, string, string> formerColumn) {
+        (SqliteTable table, string name, Option<string> former, Option<HashSet<string>> live, Seq<(string Former, string Next)> renames) = observed;
+        HashMap<string, string> targets = toHashMap(renames.Map(static rename => (rename.Former.IdentifierKey(), rename.Next)));
+        (Seq<SqliteObject> frozen, Seq<SqliteObject> recorded) = (former.IsNone && renames.IsEmpty
+                ? ledger
+                : ledger.Map(row => row.Renamed(name, targets)))
             .Partition(row => row.Kind is SqliteObjectKind.Vector && Vec0.IsNone);
-        HashSet<string> expected = toHashSet(recorded.Filter(static row => row.Kind is SqliteObjectKind.Column or SqliteObjectKind.RowId).Map(static row => row.Name.IdentifierKey()));
         return (
-            (ledger.IsEmpty, columns.Map(names => names == expected).ToNullable()) switch {
+            (ledger.IsEmpty, live.Map(names => names == ColumnNames(ledger)).ToNullable()) switch {
                 (true, null) => (Phase.CreateTable, (SchemaStep)new SchemaStep.Create(name, table.Created(name)))
-                    .Cons(Edits([], table.Objects.Filter(static part => part.IsAttached)).Bind(static edit => Replaced(edit.Was, edit.Now))),
+                    .Cons(table.Objects.Filter(static part => part.IsAttached)
+                        .Map(static row => (Phase.Attach, (SchemaStep)new SchemaStep.Create(row.Path, row.Added)))),
                 (true, not null) => Seq(Halted(name, "live table has no recorded schema")),
                 (false, null) => Seq(Halted(name, "recorded table is missing from the database")),
                 (false, false) => Seq(Halted(name, "live columns differ from recorded columns")),
-                (false, true) => renames.Map(rename => Altered(
-                        Phase.Rename,
-                        $"{name}.{rename.Next}",
+                (false, true) => renames.Map(rename => Altered(Phase.Rename, $"{name}.{rename.Next}",
                         $"ALTER TABLE {name.Quoted()} RENAME COLUMN {rename.Former.Quoted()} TO {rename.Next.Quoted()}"))
-                    + Edited(table, recorded, columns.IfNone([]), row => table.PreRenameSql(row, formerTable, formerColumn), Vec0.IsSome),
+                    + Edited(table, recorded, row => table.PreRenameSql(row, formerTable, formerColumn), Vec0.IsSome),
             },
             table.Objects + frozen);
     }
 
-    private static Seq<(Phase Phase, SchemaStep Step)> Edited(SqliteTable table, Seq<SqliteObject> recorded, HashSet<string> columns,
-        Func<SqliteObject, string> preRenameSql, bool hasVec0) {
+    private static HashSet<string> ColumnNames(Seq<SqliteObject> rows)
+        => toHashSet(rows.Filter(static row => row.Kind is SqliteObjectKind.Column or SqliteObjectKind.RowId).Map(static row => row.Name.IdentifierKey()));
+
+    private static Seq<(Phase Phase, SchemaStep Step)> Edited(SqliteTable table, Seq<SqliteObject> recorded, Func<SqliteObject, string> preRenameSql, bool hasVec0) {
         Seq<(SqliteChange Change, SqliteObject Row, Option<SqliteObject> Was, Option<SqliteObject> Now)> edits = Edits(
                 recorded.Filter(row => row.Kind is not SqliteObjectKind.NotNull || table.Column(row.Name).IsSome),
                 table.Objects,
@@ -158,7 +173,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
             .Map(edit => (table.Change(edit.Row, edit.Was), edit.Row, edit.Was, edit.Now))
             .Strict();
         Seq<(Phase Phase, SchemaStep Step)> rebuild = edits.Exists(static edit => edit.Change is SqliteChange.Rebuilt)
-            ? Seq((Phase.Rebuild, (SchemaStep)new SchemaStep.Rebuild(table.Descriptor.Name.Name, table.Rebuilt(columns))))
+            ? Seq((Phase.Rebuild, (SchemaStep)new SchemaStep.Rebuild(table.Descriptor.Name.Name, table.Rebuilt(ColumnNames(recorded)))))
             : [];
         Seq<(SqliteObject Row, Option<SqliteObject> Was, Option<SqliteObject> Now)> applied = rebuild.IsEmpty
             ? edits.Filter(static edit => edit.Change is SqliteChange.Altered).Map(static edit => (edit.Row, edit.Was, edit.Now))

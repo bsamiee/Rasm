@@ -69,18 +69,21 @@ public closed record BlobSource {
 
     internal Fin<Unit> SingleFile => Fault.Unless(this is not PathWriter { Output: PathOutput.WithSiblings }, StorageReason.Unsupported, this);
 
-    internal Fin<Func<Stream, IO<Unit>>> Encoder => this switch {
+    internal Fin<Func<Stream, IO<Unit>>> Encoder(Option<string> key = default, Option<int> bufferSize = default) => this switch {
         Bytes bytes => Writing(bytes.Data),
         Writer writer => writer.Encode,
-        File file => Copy(() => IO.lift(file.Path.OpenRead)),
-        Stored or PathWriter => Fault.Of(StorageReason.Unsupported, this),
+        File file => Copy(() => IO.lift(file.Path.OpenRead), bufferSize),
+        PathWriter native => Fin.Succ<Func<Stream, IO<Unit>>>(destination => native.Use(staged => Copy(() => IO.lift(staged.OpenRead), bufferSize)(destination), key)),
+        Stored => Fault.Of(StorageReason.Unsupported, this),
     };
 
     public static BlobSource Reading(Func<IO<Stream>> open) => new Writer(Copy(open));
     internal static Func<Stream, IO<Unit>> Writing(ReadOnlyMemory<byte> data) => stream => IO.liftAsync(env => stream.WriteAsync(data, env.Token).AsTask().ToUnit());
 
-    internal static Func<Stream, IO<Unit>> Copy<T>(Func<IO<T>> open) where T : Stream
-        => destination => open().Using(source => IO.liftAsync(env => source.CopyToAsync(destination, env.Token).ToUnit()));
+    internal static Func<Stream, IO<Unit>> Copy<T>(Func<IO<T>> open, Option<int> bufferSize = default) where T : Stream
+        => destination => open().Using(source => IO.liftAsync(env => bufferSize.Match(
+            Some: size => source.CopyToAsync(destination, size, env.Token),
+            None: () => source.CopyToAsync(destination, env.Token)).ToUnit()));
 }
 
 public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Digest, Option<(ulong VolumeId, ulong FileId)> FileId = default,
@@ -94,14 +97,11 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
                  from head in target.HeadBlob(Key)
                  let full = new BlobRead()
                  from read in target.ReadBlob(Key, full)
-                 select Execution.Direct(head.Run().Bind(found => found.Match(
-                     Some: meta => meta.ByteCount != ByteCount
-                         ? IO.pure(value: false)
-                         : Revision.Exists(expected => meta.Revision == expected) && meta.Digest == Some(Digest)
-                             ? IO.pure(value: true)
-                             : full.Use(read.Run(), (opened, content) => opened.ByteCount == ByteCount ? VerifyBytes(content) : IO.pure(value: false))
-                                 .Map(static opened => opened.IfNone(noneValue: false)),
-                     None: static () => IO.pure(value: false)))),
+                 select Execution.Direct(head.Run().Bind(found => found.Filter(meta => meta.ByteCount == ByteCount)
+                     .Traverse(meta => Revision == Some(meta.Revision) && meta.Digest == Some(Digest)
+                         ? IO.pure(value: true)
+                         : full.Use(read.Run(), (opened, content) => opened.ByteCount == ByteCount ? VerifyBytes(content) : IO.pure(value: false))
+                             .Map(static opened => opened.IfNone(noneValue: false))).As()).Map(static confirmed => confirmed.IfNone(noneValue: false))),
         });
 
     public static IO<Seq<FileReceipt>> Standing(Store store, Seq<FileReceipt> receipts)
@@ -143,11 +143,7 @@ public static class Blob {
 
     internal static Fin<Execution<WriteOutcome<FileReceipt>>> PlanWrite(StoreInterpreter store, Option<Scope> scope, BlobTarget target,
         BlobSource source, BlobHeaders headers, Option<Precondition> when)
-        => Streaming(store, scope, Some(source)).Bind(_ => source.SingleFile).Bind(_ => store.WriteBlob(target,
-            source is BlobSource.PathWriter native
-                ? new BlobSource.Writer(destination => native.Use(staged => BlobSource.Copy(() => IO.lift(staged.OpenRead))(destination),
-                    target is BlobTarget.Named named ? Some(named.Key) : None))
-                : source, headers, when));
+        => Streaming(store, scope, Some(source)).Bind(_ => source.SingleFile).Bind(_ => store.WriteBlob(target, source, headers, when));
 
     public static Operation<long> Scan(Page page, Func<BlobMeta, IO<bool>> continueAfter)
         => new(Replay.Once, (target, scope, _) =>

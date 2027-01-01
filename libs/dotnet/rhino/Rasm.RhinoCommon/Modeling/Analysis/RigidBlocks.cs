@@ -25,7 +25,7 @@ public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double D
                 ? Upright(ring.Intrados.PointAtStart, Vector3d.CrossProduct(plane.ZAxis, Vector3d.ZAxis))
                 : Fault.Of(RhinoReason.Mismatched, (ring.Intrados.ObjectType, ring.Extrados.ObjectType)))
             from outlines in Scopes.Acquired(new RailOutlines(new Spacing.Count(blocks + 1)).Run(conditions, ring))
-            from masses in MassMeasure.Area.Measure(conditions, outlines.Geometry, static mass => (mass.Area, mass.Centroid))
+            from masses in Weighed(MassMeasure.Area, conditions, outlines.Geometry)
             from section in IO.lift(Sectioned(conditions, frame, outlines.Cuts.Map(cut => new Joint(cut.Line.From.ToComplex(frame), cut.Line.To.ToComplex(frame))), masses))
             select section).Bracket());
 
@@ -33,7 +33,7 @@ public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double D
         => Calls.OnGeometry(blocks.Map(static GeometryBase (block) => block), (
             from counted in IO.lift(Counted(blocks.Count, 2))
             from closed in IO.lift(() => Calls.Each(blocks, static (block, index) => Fault.Unless(block.IsSolid, RhinoReason.Mismatched, block.ObjectType, index)))
-            from masses in MassMeasure.Volume.Measure(conditions, blocks.Map(static GeometryBase (block) => block), static mass => (Measure: double.Abs(mass.Volume), mass.Centroid))
+            from masses in Weighed(MassMeasure.Volume, conditions, [.. blocks])
             from frame in IO.lift(through.Match(
                 Some: plane => Fault.Unless(plane.IsValid && plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis, conditions.Tolerances.Angle), RhinoReason.Mismatched, plane)
                     .Bind(_ => Upright(plane.Origin, Vector3d.CrossProduct(Vector3d.ZAxis, plane.ZAxis))),
@@ -57,6 +57,13 @@ public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double D
                 None: () => ordered[^1].Middle.Real < ordered[0].Middle.Real))
             from section in IO.lift(Sectioned(conditions, frame, reverse ? ordered.Map(Reversed).Strict() : ordered, masses))
             select section).Bracket());
+
+    private static IO<Seq<(double Measure, Point3d Centroid)>> Weighed<T>(MassMeasure<T> measure, Conditions conditions, Seq<GeometryBase> blocks) where T : MassProperties
+        => measure.Measure(conditions, blocks, static part =>
+                from mass in part.Measured
+                from center in part.CenterOfMass
+                select (double.Abs(mass.Value), center.Center))
+            .Bind(rows => IO.lift(Calls.Each(rows, static (row, index) => Conversions.Required(row, index))));
 
     private Fin<Unit> Counted(int blocks, int least)
         => Fault.Unless(Density is >= 0d and < double.PositiveInfinity && blocks >= least && blocks < int.MaxValue, RhinoReason.OutOfRange, (Density, blocks));

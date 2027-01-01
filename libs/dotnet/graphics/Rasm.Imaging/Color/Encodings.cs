@@ -3,6 +3,7 @@ using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using MathNet.Numerics;
 using Rasm.Storage.Digests;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
@@ -64,6 +65,9 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     public ColorTransform Encode => Transfer.Transform(decode: false, Gamut);
     public ColorTransform Decode => Transfer.Transform(decode: true, Gamut);
 
+    public Fin<Picture> Table(ReadOnlySpan<Vector4> lights)
+        => Picture.Table(lights).Map(straight => (Transfer is Transfer.Linear ? straight.Opaque : new Picture.Transformed(straight.Opaque, Encode)).WithAlpha(straight));
+
     public ColorTransform To(ColorEncoding target)
         => this == target ? ColorTransform.Of([]) : RelativeWhite(target) switch {
             1f when Gamut == target.Gamut => ColorTransform.Of([Decode, target.Encode]),
@@ -71,10 +75,10 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         };
 
     public Func<Vector4, Vector4> Transform(ColorEncoding target) {
-        (Func<Vector3, Vector3> light, _) = Transfer.Response(Gamut);
-        (_, Func<Vector3, Vector3> signal) = target.Transfer.Response(target.Gamut);
-        Matrix4x4 linear = LinearTo(target, RelativeWhite(target));
-        return sample => new(signal(Vector3.Transform(light(sample.AsVector3()), linear)), sample.W);
+        return this == target ? identity : Converted(Transfer.Response(Gamut).Light, LinearTo(target, RelativeWhite(target)), target.Transfer.Response(target.Gamut).Signal);
+
+        static Func<Vector4, Vector4> Converted(Func<Vector3, Vector3> light, Matrix4x4 linear, Func<Vector3, Vector3> signal)
+            => sample => new(signal(Vector3.Transform(light(sample.AsVector3()), linear)), sample.W);
     }
 
     internal float RelativeWhite(ColorEncoding target) => (float)(Transfer.Range.WhiteLuminance / target.Transfer.Range.WhiteLuminance);
@@ -87,46 +91,46 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         => Transfer switch {
             Transfer.Linear => Fixed(IccTypeSignature.ParametricCurve, [1f], 0u),
             Transfer.Gamma { Offset: 0f } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent], 0u),
-            Transfer.Gamma { Curve: var curve } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent, curve.Scale, curve.Shift, curve.Slope, curve.Joint], 3u << 16),
+            Transfer.Gamma { Curve: var curve } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent, curve.Scale, curve.Shift, curve.Slope, curve.Joint], 3u),
             Transfer.Pq or Transfer.Hlg or Transfer.Log => None,
         };
 
     public static Option<ColorEncoding> Of(IccProfile profile)
-        => from source in Try.lift(() => {
+        => Try.lift(() => {
             byte[] data = profile.ToByteArray();
             BigEndian([0x0001_0001, 0x0001_0000, 0]).CopyTo(data, 24);
-            return (profile.Header, Profile: new Profile(data));
-        }).Run().ToOption()
-           let device = new IccConfiguration(source.Profile, Intent.RelativeColorimetric)
-           where source.Header.ProfileConnectionSpace is IccColorSpaceType.CieXyz && device.Error is null
-               && !source.Profile.Tags.Exists(static tag => tag.Signature.StartsWith("A2B", StringComparison.Ordinal))
-           from encoding in source.Header.DataColorSpace switch {
-               IccColorSpaceType.Rgb =>
-                   from columns in Seq("rXYZ", "gXYZ", "bXYZ").Traverse(signature => Numbers(source.Profile, signature, 3)).As()
-                   let colorants = Matrix4x4.Transpose(Gamut.Homogeneous([.. columns.Flatten()], 3))
-                   from transfer in Matched(device, 3, Vector3.Transform(Vector3.One, colorants))
-                   from gamut in Gamut.Known.Find(known => Apart(s_colorants(known) - colorants) < 2e-3f) | Stated(source.Profile, colorants)
-                   select new ColorEncoding(gamut, transfer),
-               IccColorSpaceType.Gray => Matched(device, 1, s_d50).Map(static transfer => new ColorEncoding(Gamut.StandardRgb, transfer)),
-               _ => None,
-           }
-           select encoding;
+            Profile source = new(data);
+            IccConfiguration device = new(source, Intent.RelativeColorimetric);
+            return (profile.Header.ProfileConnectionSpace, profile.Header.DataColorSpace) switch {
+                _ when device.Error is not null || source.Tags.Exists(static tag => tag.Signature.StartsWith("A2B", StringComparison.Ordinal)) => None,
+                (IccColorSpaceType.CieXyz, IccColorSpaceType.Rgb) =>
+                    from columns in Seq("rXYZ", "gXYZ", "bXYZ").Traverse(signature => Numbers(source, signature, 3)).As()
+                    let colorants = Matrix4x4.Transpose(Gamut.Homogeneous([.. columns.Flatten()], 3))
+                    from transfer in Matched(device, 3, Vector3.Transform(Vector3.One, colorants))
+                    from gamut in Gamut.Known.Find(known => Apart(s_colorants(known) - colorants) < 2e-3f) || Stated(source, colorants)
+                    select new ColorEncoding(gamut, transfer),
+                (IccColorSpaceType.CieXyz, IccColorSpaceType.Gray) => Matched(device, 1, s_d50).Map(static transfer => new ColorEncoding(Gamut.StandardRgb, transfer)),
+                _ => None,
+            };
+        }).Run().ToOption().Flatten();
 
     private static float Apart(Matrix4x4 difference) => Vector4.Sum(Vector4.Abs(difference.X) + Vector4.Abs(difference.Y) + Vector4.Abs(difference.Z));
 
     private static Option<Transfer> Matched(IccConfiguration device, int channels, Vector3 white) {
         Configuration connected = new(xyzConfig: s_pcs.Xyz, iccConfig: device);
-        Seq<(Vector3 Signal, Vector3 Light)> samples = toSeq(Range(0, 33)).Map(static step => step / 32f).Map(signal =>
-            (new Vector3(signal), Gamut.Vector(new Unicolour(connected, new Channels([.. Enumerable.Repeat((double)signal, channels)])).Xyz) / white)).Strict();
-        Option<Transfer> measured = samples[16].Light.Y is > 0f and < 1f and var middle
+        (Vector3 Signal, Vector3 Light)[] samples = Generate.LinearSpacedMap(33, 0d, 1d, signal =>
+            (new Vector3((float)signal), Gamut.Vector(new Unicolour(connected, new Channels([.. Enumerable.Repeat(signal, channels)])).Xyz) / white));
+        Option<Transfer> measured = samples[samples.Length / 2].Light.Y is > 0f and < 1f and var middle
             ? Transfer.Gamma.Of(float.Round(-float.Log2(middle), 4, MidpointRounding.ToEven)).ToOption().Map(static Transfer (gamma) => gamma) : None;
-        return (Seq(s_linear, Transfer.Gamma.Srgb, Transfer.Gamma.Rec709) + measured.ToSeq()).Find(candidate => samples.ForAll(sample =>
-            Vector3.LessThanAll(Vector3.Abs(candidate.Response(Gamut.StandardRgb).Light(sample.Signal) - sample.Light), new Vector3(5e-4f))));
+        return (Seq(s_linear, Transfer.Gamma.Srgb, Transfer.Gamma.Rec709) + measured.ToSeq()).Find(candidate => {
+            (Func<Vector3, Vector3> light, _) = candidate.Response(Gamut.StandardRgb);
+            return samples.All(sample => Vector3.LessThanAll(Vector3.Abs(light(sample.Signal) - sample.Light), new Vector3(5e-4f)));
+        });
     }
 
     private static Option<Gamut> Stated(Profile source, Matrix4x4 colorants)
         => from adapted in Numbers(source, "chad", 9).Map(static held => Gamut.Homogeneous([.. held], 3))
-               | Numbers(source, "wtpt", 3).Map(static white => Adapted(new WhitePoint(white[0], white[1], white[2])))
+               || Numbers(source, "wtpt", 3).Map(static white => Adapted(new WhitePoint(white[0], white[1], white[2])))
            from native in ColorTransform.Affine.Inverted(adapted).ToOption()
            from gamut in Gamut.Of(colorants * native, Vector3.Transform(s_d50, native)).ToOption()
            select gamut;
@@ -139,14 +143,17 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     private static Matrix4x4 Adapted(WhitePoint white) => Gamut.Columns(new Configuration(xyzConfig: new XyzConfiguration(white)), ColourSpace.Xyz, s_pcs, ColourSpace.Xyz);
 
     public Option<IccProfile> Icc(Option<DateTimeOffset> created = default)
-        => Assembled(IccColorSpaceType.Rgb, [
-            ([IccProfileTag.RedMatrixColumn], Fixed(IccTypeSignature.Xyz, s_colorants(Gamut).X.AsVector3())),
-            ([IccProfileTag.GreenMatrixColumn], Fixed(IccTypeSignature.Xyz, s_colorants(Gamut).Y.AsVector3())),
-            ([IccProfileTag.BlueMatrixColumn], Fixed(IccTypeSignature.Xyz, s_colorants(Gamut).Z.AsVector3())),
-            ([IccProfileTag.RedTrc, IccProfileTag.GreenTrc, IccProfileTag.BlueTrc], Trc),
-        ], created);
+        => Trc.Bind(curve => {
+            Matrix4x4 columns = s_colorants(Gamut);
+            return Assembled(IccColorSpaceType.Rgb, [
+                ([IccProfileTag.RedMatrixColumn], Fixed(IccTypeSignature.Xyz, columns.X.AsVector3())),
+                ([IccProfileTag.GreenMatrixColumn], Fixed(IccTypeSignature.Xyz, columns.Y.AsVector3())),
+                ([IccProfileTag.BlueMatrixColumn], Fixed(IccTypeSignature.Xyz, columns.Z.AsVector3())),
+                ([IccProfileTag.RedTrc, IccProfileTag.GreenTrc, IccProfileTag.BlueTrc], curve),
+            ], created);
+        });
 
-    internal Option<IccProfile> Gray(Option<DateTimeOffset> created) => Assembled(IccColorSpaceType.Gray, [([IccProfileTag.GrayTrc], Trc)], created);
+    internal Option<IccProfile> Gray(Option<DateTimeOffset> created) => Trc.Bind(curve => Assembled(IccColorSpaceType.Gray, [([IccProfileTag.GrayTrc], curve)], created));
 
     private Option<IccProfile> Assembled(IccColorSpaceType space, Seq<(Seq<IccProfileTag> Tags, Option<byte[]> Data)> channels, Option<DateTimeOffset> created) {
         Matrix4x4 adaptation = Matrix4x4.Transpose(Adapted(Gamut.Configuration.Rgb.WhitePoint));
@@ -182,14 +189,12 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         return new IccProfile(profile);
     }
 
-    private static Option<byte[]> Fixed(IccTypeSignature type, params ReadOnlySpan<Vector3> values) => Fixed(type, toSeq(MemoryMarshal.Cast<Vector3, float>(values).ToArray()));
+    private static Option<byte[]> Fixed(IccTypeSignature type, params ReadOnlySpan<Vector3> values) => Fixed(type, Seq(MemoryMarshal.Cast<Vector3, float>(values)));
 
-    private static Option<byte[]> Fixed(IccTypeSignature type, Seq<float> values, params ReadOnlySpan<uint> lead) {
-        uint[] opening = [(uint)type, 0, .. lead];
-        return values.Traverse(static value =>
-            double.IsFinite(value) && double.Round(value * 65536d, MidpointRounding.ToEven) is >= int.MinValue and <= int.MaxValue and var scaled ? Some(unchecked((uint)(int)scaled)) : None)
-            .As().Map(words => BigEndian([.. opening, .. words]));
-    }
+    private static Option<byte[]> Fixed(IccTypeSignature type, Seq<float> values, Option<uint> function = default)
+        => values.Traverse(static value =>
+            double.Round(value * 65536d, MidpointRounding.ToEven) is >= int.MinValue and <= int.MaxValue and var scaled ? Some(unchecked((uint)(int)scaled)) : None)
+            .As().Map(words => BigEndian([(uint)type, 0, .. function.Map(static code => code << 16).ToSeq(), .. words]));
 
     private static byte[] MultiLocalizedUnicode(string text)
         => [
@@ -197,7 +202,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         .. Encoding.BigEndianUnicode.GetBytes(text),
     ];
 
-    internal static byte[] BigEndian(ReadOnlySpan<uint> words) {
+    private static byte[] BigEndian(ReadOnlySpan<uint> words) {
         byte[] encoded = new byte[sizeof(uint) * words.Length];
         BinaryPrimitives.ReverseEndianness(words, MemoryMarshal.Cast<byte, uint>(encoded.AsSpan()));
         return encoded;

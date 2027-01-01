@@ -10,7 +10,6 @@ using Rasm.Imaging.Relief;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Layouts;
-using Rasm.Materials.Maps;
 
 namespace Rasm.Materials.Forming;
 
@@ -34,11 +33,10 @@ public sealed record MaterialAtlas(
             new mesh_raster { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height, reach = padding }))).Bracket();
 
     private static unsafe Fin<MaterialAtlas> Laid(MaterialLibrary library, mesh_body body, mesh_raster raster)
-        => library.Called((native, error) => {
+        => library.Created<material_atlas, Fin<MaterialAtlas>>((native, made, error) => {
             (mesh_body stated, mesh_raster over) = (body, raster);
-            material_atlas* made = null;
-            return (library.Table->atlas_create(native, &stated, &over, &made, error), (nint)made);
-        }, nameof(MeshBody)).Bind(made => {
+            return library.Table->atlas_create(native, &stated, &over, made, error);
+        }, nameof(MeshBody), made => {
             try {
                 material_domain domain = library.Table->atlas_domain_read((material_atlas*)made);
                 imaging_continuation[] continuations = new ReadOnlySpan<imaging_continuation>(domain.continuations, checked((int)domain.continuation_count)).ToArray();
@@ -50,7 +48,7 @@ public sealed record MaterialAtlas(
             } finally {
                 library.Table->atlas_destroy((material_atlas*)made);
             }
-        });
+        }).Flatten();
 
     public void Dispose() => ignore(Textures.Iter(static texture => texture.Dispose()));
 }
@@ -260,9 +258,4 @@ public closed record MaterialDomain {
             stretch = tile.Stretch.IfNone(shown.stretch),
         };
     }
-
-    internal MapPlacement Placement(material_domain stated) => this switch {
-        Tile tile => new MapPlacement.Tile(UnitsNet.Length.FromMeters((double)stated.placement.texel * stated.width)) { Edges = tile.Edges },
-        Object { Atlas: var atlas } => new MapPlacement.Unwrapped(atlas.UvMap, atlas.Pitch),
-    };
 }

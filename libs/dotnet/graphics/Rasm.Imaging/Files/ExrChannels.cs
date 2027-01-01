@@ -134,14 +134,14 @@ public sealed class ChannelNaming(string beautyLayer, Func<PlaneRole, string> gu
     public ExrLayer<Picture> InverseDepth(Picture distance)
         => new(inverseDepthLayer, new Picture.Positional(distance, new PositionalOperation.Reciprocal()), ExrChannels.Z);
 
-    public Fin<Seq<ExrLayer<Picture>>> Mattes(PlaneRole role, Picture plane, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities) {
-        return identities.IsEmpty ? Seq<ExrLayer<Picture>>() : Named(MatteLayer(role));
+    public Seq<ExrLayer<Map<ushort, Vector3>>> Mattes(PlaneRole role, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities) {
+        return identities.IsEmpty ? [] : Named(MatteLayer(role));
 
-        Fin<Seq<ExrLayer<Picture>>> Named(string layer)
+        Seq<ExrLayer<Map<ushort, Vector3>>> Named(string layer)
             => (Name: layer, Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color))))
                 .Cons(toSeq(identities.GroupBy(static owner => owner.Name.IfNone(() => owner.Id.ToString(CultureInfo.InvariantCulture)), StringComparer.Ordinal))
                     .Map(group => (Name: $"{layer}.{group.Key}", Colors: toMap(group.Select(static owner => (owner.Id, owner.Color))))))
-                .Traverse(matte => PositionalOperation.Matte.Of(plane, matte.Colors).Map(pixels => new ExrLayer<Picture>(matte.Name, pixels, ExrChannels.Rgba))).As();
+                .Map(static matte => new ExrLayer<Map<ushort, Vector3>>(matte.Name, matte.Colors, ExrChannels.Rgba));
     }
 }
 
@@ -155,12 +155,24 @@ internal static class ExrHeader {
     private const string UtcOffset = "utcOffset";
     private const string XDensity = "xDensity";
 
+    extension(Channel channel) {
+        internal int RowBytes(long width) => (int)width / channel.XSampling * (channel.PixelType is PixelType.Half ? sizeof(ushort) : sizeof(float));
+    }
+
+    extension(BlockInfo block) {
+        internal int Level => int.Min(block.LevelX, block.LevelY);
+    }
+
+    extension(Header header) {
+        internal long Reduced(long size, int level)
+            => long.Max(1L, (header.Tiles is { RoundingMode: TileRoundingMode.RoundUp } ? size + (1L << level) - 1L : size) >> level);
+    }
+
     // --- [WRITING]
 
     internal static Header Describe(Seq<Channel> channels, PictureFile.Exr file, PixelReader shape, Option<string> partName, Option<ColorEncoding> encoding, bool colored,
-        bool lossless, FileMetadata metadata, Seq<HeaderAttribute> attributes) {
-        Header header = new(file.Tiles.IsSome ? PartType.Tiled : PartType.Scanline, Window(shape.Window, file.DisplayOrigin), channels,
-            lossless && file.Compression == ExrCompression.Pxr24 ? TinyEXR.Compression.ZIP : file.Compression.Method,
+        TinyEXR.Compression compression, FileMetadata metadata, Seq<HeaderAttribute> attributes) {
+        Header header = new(file.Tiles.IsSome ? PartType.Tiled : PartType.Scanline, Window(shape.Window, file.DisplayOrigin), channels, compression,
             file.Tiles.Exists(static tiles => tiles.Levels) ? LineOrder.RandomY : LineOrder.IncreasingY,
             displayWindow: Window(new Rectangle(Point.Empty, new Size(shape.Extent.Width, shape.Extent.Height)), file.DisplayOrigin),
             tiles: file.Tiles.Map(static tiles => new TileDescription((uint)tiles.Edge, (uint)tiles.Edge, tiles.Levels ? TileLevelMode.MipmapLevels : TileLevelMode.OneLevel)).ValueUnsafe(),

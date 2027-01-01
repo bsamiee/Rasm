@@ -10,6 +10,7 @@ using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
+using MathNet.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -30,6 +31,8 @@ public sealed partial class PixelExtent {
 
     public int ShortSide => int.Min(Width, Height);
     public PixelExtent Transposed => new(Height, Width);
+    internal long Count => (long)Width * Height;
+    public Fin<int> FrameLength => Count <= MaximumPixels ? (int)Count : Fault.Of(ImagingReason.Oversize, (Width, Height));
     internal static int MaximumPixels => System.Array.MaxLength / (Unsafe.SizeOf<Vector4>() / sizeof(float));
 
     public PixelExtent Reduced(int factor) => factor <= 1 ? this : new((Width - 1) / factor + 1, (Height - 1) / factor + 1);
@@ -59,12 +62,19 @@ public sealed partial class PixelExtent {
     public float Share(double pixels) => (float)(pixels / ShortSide);
     public float Across(float share) => share * ((float)int.Max(Width, Height) / ShortSide);
 
+    public Fin<PixelExtent> Fitted(int longSide) => Validated(int.Min(longSide, Width), int.Min(longSide, Height)).Map(Fitted);
+
     public PixelExtent Fitted(PixelExtent bound)
         => (Width <= bound.Width && Height <= bound.Height, (long)bound.Width * Height <= (long)bound.Height * Width) switch {
             (true, _) => this,
             (_, true) => new(bound.Width, (int)(((long)Height * bound.Width - 1) / Width + 1)),
             (_, false) => new((int)(((long)Width * bound.Height - 1) / Height + 1), bound.Height),
         };
+
+    public Rectangle Scaled(Rectangle window, PixelExtent target)
+        => Rectangle.FromLTRB(
+            (int)((long)window.Left * target.Width / Width), (int)((long)window.Top * target.Height / Height),
+            (int)(((long)window.Right * target.Width + Width - 1) / Width), (int)(((long)window.Bottom * target.Height + Height - 1) / Height));
 
     [MethodShape]
     public static Fin<PixelExtent> Validated(int width, int height)
@@ -138,7 +148,7 @@ public closed record PixelContent {
 public sealed record PixelDamage(Rectangle Area, Error Cause);
 
 public sealed class PixelFrame {
-    private readonly struct Sampling(Vector4[] pixels, Func<int, Vector4> sample) : IAction {
+    private readonly struct Sampling<T>(T[] pixels, Func<int, T> sample) : IAction {
         public void Invoke(int i) => pixels[i] = sample(i);
     }
 
@@ -179,13 +189,17 @@ public sealed class PixelFrame {
     public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Action<Span<float>> fill) : this(origin, size, extent, content)
         => fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
 
-    public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Func<int, Vector4> sample) : this(origin, size, extent, content)
-        => ParallelHelper.For(0, _pixels.Length, new Sampling(_pixels, sample), 1 << 12);
+    public PixelFrame(Point origin, PixelExtent extent, PixelContent content, ReadOnlySpan2D<Vector4> pixels)
+        : this(origin, PixelExtent.Validated(pixels.Width, pixels.Height).ThrowIfFail(), extent, content) => pixels.CopyTo(_pixels);
 
-    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content)
-        : this(origin, size, extent, content, (long)size.Width * size.Height <= PixelExtent.MaximumPixels
-            ? GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)
-            : throw Fault.Of(ImagingReason.Oversize, (size.Width, size.Height)).ToErrorException()) { }
+    public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Action<int, int, Span<Vector4>> fill) : this(origin, size, extent, content)
+        => Parallel.For(0, size.Height, row => fill(origin.Y + row, origin.X, _pixels.AsSpan(row * size.Width, size.Width)));
+
+    public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Func<int, Vector4> sample) : this(origin, size, extent, content)
+        => ParallelHelper.For(0, _pixels.Length, new Sampling<Vector4>(_pixels, sample), 1 << 12);
+
+    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Option<ReadOnlyMemory2D<uint>> uint32Samples = default)
+        : this(origin, size, extent, content, GC.AllocateUninitializedArray<Vector4>(size.FrameLength.IfFail(static error => throw error.ToErrorException())), uint32Samples) { }
 
     internal PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels, Option<ReadOnlyMemory2D<uint>> uint32Samples = default)
         => (Origin, Size, Extent, Content, _pixels, UInt32Samples, _digest, _complete) = (origin, size, extent, content, pixels, uint32Samples, new Lazy<UInt128>(Digested),
@@ -221,17 +235,60 @@ public sealed class PixelFrame {
         return digest.GetCurrentHashAsUInt128();
     }
 
-    private PixelFrame WithUInt32Samples(ReadOnlyMemory2D<uint> samples) => new(Origin, Size, Extent, Content, _pixels, Some(samples));
-
     // --- [CREATION]
 
     public PixelFrame Sampled(PixelContent content, Func<int, Vector4> sample) => new(Origin, Size, Extent, content, sample);
 
-    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content, Option<int> width = default) {
-        Vector4[] held = texels.ToArray();
+    public Func<int, Vector4> Resampled(PixelExtent size, (WrapMode Across, WrapMode Down) edges, bool blended = true,
+        Option<(double X, double Y)> step = default, (int X, int Y) origin = default, int samples = 1) {
+        (double dx, double dy) = step.IfNone(((double)Size.Width / size.Width, (double)Size.Height / size.Height));
+        (Func<int, int> across, Func<int, int> down) = (Folded(edges.Across, Size.Width), Folded(edges.Down, Size.Height));
+        double offset = blended ? 0.5d : 0d;
+        return samples <= 1 && step.IsNone && origin == default && size == Size ? index => _pixels[index] : Sample;
+
+        Vector4 Sample(int index) {
+            (int row, int column) = int.DivRem(index, size.Width);
+            (double x, double y) = ((double)column + origin.X, (double)row + origin.Y);
+            if (samples <= 1) return At(x + 0.5d, y + 0.5d);
+            Vector4 sum = Vector4.Zero;
+            for (int v = 0; v < samples; v++)
+                for (int u = 0; u < samples; u++)
+                    sum += At(x + (u + 0.5d) / samples, y + (v + 0.5d) / samples);
+            return sum / ((float)samples * samples);
+        }
+
+        Vector4 At(double x, double y) {
+            (double u, double v) = (x * dx - offset, y * dy - offset);
+            (int left, int top) = ((int)double.Floor(u), (int)double.Floor(v));
+            (int west, int north) = (across(left), down(top));
+            if (!blended) return Pixel(west, north);
+            (int east, int south) = (across(left + 1), down(top + 1));
+            float right = (float)(u - left);
+            return Vector4.Lerp(Vector4.Lerp(Pixel(west, north), Pixel(east, north), right), Vector4.Lerp(Pixel(west, south), Pixel(east, south), right), (float)(v - top));
+        }
+
+        Vector4 Pixel(int x, int y) => x < 0 || y < 0 ? Vector4.Zero : _pixels[y * Size.Width + x];
+
+        static Func<int, int> Folded(WrapMode mode, int length) => mode switch {
+            WrapMode.TransparentBlack => at => at >= 0 && at < length ? at : -1,
+            WrapMode.Clamp => at => int.Clamp(at, 0, length - 1),
+            WrapMode.Periodic => at => Euclid.Modulus(at, length),
+            WrapMode.Mirror => at => {
+                int turn = Euclid.Modulus(at, 2 * length);
+                return int.Min(turn, 2 * length - 1 - turn);
+            },
+        };
+    }
+
+    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content, Option<int> width = default)
+        => From(ImmutableArray.Create(texels), content, width);
+
+    public static Fin<PixelFrame> From(ImmutableArray<Vector4> texels, PixelContent content, Option<int> width = default) {
+        Vector4[] held = ImmutableCollectionsMarshal.AsArray(texels) ?? [];
         int across = width.IfNone(held.Length);
         return Fault.Unless(across > 0 && held.Length > 0 && held.Length % across is 0, ImagingReason.Miscounted, (across, held.Length))
-            .Bind(_ => PixelExtent.Validated(across, held.Length / across)).Map(extent => new PixelFrame(default, extent, extent, content, held));
+            .Bind(_ => PixelExtent.Validated(across, held.Length / across))
+            .Bind(extent => extent.FrameLength.Map(_ => new PixelFrame(default, extent, extent, content, held)));
     }
 
     public static PixelFrame From<TPixel>(ReadOnlySpan<byte> bytes, int stride, PixelExtent size, PixelContent content)
@@ -248,8 +305,7 @@ public sealed class PixelFrame {
         where TPixel : unmanaged, IPixel<TPixel> {
         ArgumentOutOfRangeException.ThrowIfZero(address);
         ArgumentOutOfRangeException.ThrowIfLessThan(long.Abs(stride), size.Height is 1 ? 0L : (long)Unsafe.SizeOf<TPixel>() * size.Width, nameof(stride));
-        PixelFrame frame = new(origin, size, extent, content);
-        Memory2D<Vector4> target = new(frame._pixels, size.Height, size.Width);
+        (PixelFrame frame, Memory2D<Vector4> target) = Blank(origin, size, extent, content);
         SixLabors.ImageSharp.Configuration configuration = SixLabors.ImageSharp.Configuration.Default;
         PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
         _ = Parallel.For(0, target.Height, y => {
@@ -261,11 +317,12 @@ public sealed class PixelFrame {
     }
 
     public static Fin<PixelFrame> Integers(ReadOnlyMemory2D<uint> samples, PixelExtent extent, Point origin = default)
-        => PixelExtent.Validated(samples.Width, samples.Height).Bind(size => Try.lift(() => new PixelFrame(origin, size, extent, new PixelContent.Values(), block => {
-            Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block);
+        => PixelExtent.Validated(samples.Width, samples.Height).Bind(size => Try.lift(() => {
+            PixelFrame frame = new(origin, size, extent, new PixelContent.Values(), Some(samples));
             for (int y = 0; y < size.Height; y++)
-                samples.Span.GetRowSpan(y).Into(pixels.Slice(y * size.Width, size.Width), default(Replicating));
-        }).WithUInt32Samples(samples)).Run());
+                samples.Span.GetRowSpan(y).Into(frame._pixels.AsSpan(y * size.Width, size.Width), default(Replicating));
+            return frame;
+        }).Run());
 
     internal static IO<PixelFrame> Filled(PixelExtent extent, PixelContent content, Func<Memory2D<Vector4>, IO<Unit>> fill) => Filled(default, extent, extent, content, fill);
 
@@ -285,14 +342,21 @@ public sealed class PixelFrame {
     public PixelFrame Rebased() => Origin.IsEmpty && Size == Extent ? this : Placed(default, Size);
 
     internal PixelFrame Turned(int orientation) {
+        if (orientation is < 2 or > 8) return this;
         (bool transposed, bool mirrored, bool inverted) = (orientation >= 5, orientation is 2 or 3 or 7 or 8, orientation is 3 or 4 or 6 or 7);
-        return orientation is < 2 or > 8 ? this : Upright(transposed ? Size.Transposed : Size);
+        PixelExtent size = transposed ? Size.Transposed : Size;
+        return new(default, size, size, Content, Upright(View), UInt32Samples.Map(samples => new ReadOnlyMemory2D<uint>(Upright(samples), size.Height, size.Width))) {
+            Damage = Damage.Map(held => held with { Area = new Rectangle(0, 0, size.Width, size.Height) }).Strict(),
+        };
 
-        PixelFrame Upright(PixelExtent size)
-            => new(default, size, size, Content, at => {
+        T[] Upright<T>(ReadOnlyMemory2D<T> source) where T : unmanaged {
+            T[] values = GC.AllocateUninitializedArray<T>(_pixels.Length);
+            ParallelHelper.For(0, values.Length, new Sampling<T>(values, at => {
                 (int column, int row) = transposed ? (at / size.Width, at % size.Width) : (at % size.Width, at / size.Width);
-                return _pixels[(inverted ? Size.Height - 1 - row : row) * Size.Width + (mirrored ? Size.Width - 1 - column : column)];
-            }) { Damage = Damage.Map(held => held with { Area = new Rectangle(0, 0, size.Width, size.Height) }).Strict() };
+                return source.Span[inverted ? Size.Height - 1 - row : row, mirrored ? Size.Width - 1 - column : column];
+            }), 1 << 12);
+            return values;
+        }
     }
 
     internal PixelFrame Placed(Point origin, PixelExtent extent) => new(origin, Size, extent, Content, _pixels, UInt32Samples) {
@@ -304,10 +368,11 @@ public sealed class PixelFrame {
             var held when held == Window => this,
             var held => PixelExtent.Validated(held.Width, held.Height).MapFail(_ => Fault.Of(ImagingReason.NoSamples, region)).Map(size => {
                 (int row, int column) = (held.Y - Origin.Y, held.X - Origin.X);
-                PixelFrame frame = new(held.Location, size, Extent, Content);
+                PixelFrame frame = new(held.Location, size, Extent, Content, UInt32Samples.Map(samples => samples.Slice(row, column, held.Height, held.Width))) {
+                    Damage = Damage.Filter(part => part.Area.IntersectsWith(held)).Strict(),
+                };
                 View.Span.Slice(row, column, held.Height, held.Width).CopyTo(frame._pixels);
-                return UInt32Samples.Match(Some: samples => frame.WithUInt32Samples(samples.Slice(row, column, held.Height, held.Width)), None: () => frame)
-                    .Marked(Damage.Filter(part => part.Area.IntersectsWith(held)));
+                return frame;
             }),
         };
 
@@ -318,10 +383,16 @@ public sealed class PixelFrame {
 
     internal PixelFrame Marked(Seq<PixelDamage> damage) => new(Origin, Size, Extent, Content, _pixels, UInt32Samples) { Damage = damage.Strict() };
 
-    public PixelFrame Straight
-        => Content is PixelContent.Colors colors && colors.Alpha != AlphaConvention.Straight
-            ? new PixelFrame(Origin, Size, Extent, colors with { Alpha = AlphaConvention.Straight },
-                block => Content.To(AlphaConvention.Straight)(_pixels, MemoryMarshal.Cast<float, Vector4>(block))) { Damage = Damage }
+    public PixelFrame Straight => Unassociated(AlphaConvention.Straight);
+    public PixelFrame Flattened => Unassociated(AlphaConvention.Opaque);
+
+    private PixelFrame Unassociated(AlphaConvention alpha)
+        => Content is PixelContent.Colors colors && colors.Alpha != alpha
+            ? new PixelFrame(Origin, Size, Extent, colors with { Alpha = alpha }, block => {
+                Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block);
+                Content.To(AlphaConvention.Straight)(_pixels, pixels);
+                if (alpha == AlphaConvention.Opaque) pixels.Into(pixels, new Flattening(Response));
+            }) { Damage = Damage }
             : this;
 
     public PixelFrame Map(PixelContent content, Func<Vector4, Vector4> transform) => new(Origin, Size, Extent, content, index => transform(_pixels[index])) { Damage = Damage };
@@ -335,7 +406,23 @@ public sealed class PixelFrame {
 
     public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default) => ((PixelReader)this).Save(path, depth, metadata);
 
-    public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyRows(0, canvas[..(Extent.Width * Extent.Height)], alpha);
+    public Fin<Unit> CopyTo(Span2D<uint> canvas) {
+        if ((canvas.Width, canvas.Height) != (Extent.Width, Extent.Height))
+            return Fault.Of(ImagingReason.Range, (canvas.Width, canvas.Height, Extent));
+        ReadOnlyMemory2D<uint> samples = UInt32Samples.IfNone(default(ReadOnlyMemory2D<uint>));
+        if (samples.IsEmpty) return Fault.Of(ImagingReason.Missing, nameof(UInt32Samples));
+
+        int left = int.Clamp(Origin.X, 0, canvas.Width);
+        int top = int.Clamp(Origin.Y, 0, canvas.Height);
+        int width = (int)long.Clamp((long)Origin.X + Size.Width - left, 0, canvas.Width - left);
+        int height = (int)long.Clamp((long)Origin.Y + Size.Height - top, 0, canvas.Height - top);
+        if (width != canvas.Width || height != canvas.Height) canvas.Clear();
+        if (width > 0 && height > 0)
+            samples.Span.Slice(top - Origin.Y, left - Origin.X, height, width).CopyTo(canvas.Slice(top, left, height, width));
+        return unit;
+    }
+
+    public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyRows(0, canvas[..int.CreateChecked(Extent.Count)], alpha);
 
     public void CopyTo<TPixel>(Span<byte> bytes, int stride, AlphaConvention alpha) where TPixel : unmanaged, IPixel<TPixel> {
         long offset = (Extent.Height - 1L) * long.Abs(stride);
@@ -361,7 +448,7 @@ public sealed class PixelFrame {
     }
 
     public Fin<Unit> CopyTo(Memory<Vector4> canvas, AlphaConvention alpha, ColorEncoding encoding)
-        => Converting(alpha, encoding).Map(convert => CopyRows(0, canvas[..(Extent.Width * Extent.Height)], alpha, convert.ValueUnsafe()));
+        => Converting(alpha, encoding).Map(convert => CopyRows(0, canvas[..int.CreateChecked(Extent.Count)], alpha, convert.ValueUnsafe()));
 
     private Fin<Option<Action<Span<Vector4>>>> Converting(AlphaConvention alpha, Option<ColorEncoding> encoding)
         => encoding.Filter(target => Content.Encoding != Some(target)).Traverse(target =>
@@ -400,12 +487,10 @@ public sealed class PixelFrame {
     public Fin<T> Read<T>(AlphaConvention alpha, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> encoding = default)
         => Holds(0, Extent.Height, alpha, encoding)
             ? consume(_pixels.AsSpan(-Origin.Y * Extent.Width, Extent.Width * Extent.Height))
-            : Fault.Unless((long)Extent.Width * Extent.Height <= PixelExtent.MaximumPixels, ImagingReason.Oversize, (Extent.Width, Extent.Height)).Bind(_ => Copied(alpha, consume, encoding));
-
-    private Fin<T> Copied<T>(AlphaConvention alpha, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> encoding) {
-        using MemoryOwner<Vector4> canvas = MemoryOwner<Vector4>.Allocate(Extent.Width * Extent.Height);
-        return Converting(alpha, encoding).Map(convert => CopyRows(0, canvas.Memory, alpha, convert.ValueUnsafe())).Map(_ => consume(canvas.Span));
-    }
+            : Extent.FrameLength.Bind(length => {
+                using MemoryOwner<Vector4> canvas = MemoryOwner<Vector4>.Allocate(length);
+                return Converting(alpha, encoding).Map(convert => CopyRows(0, canvas.Memory, alpha, convert.ValueUnsafe())).Map(_ => consume(canvas.Span));
+            });
 
     private Unit CopyRows(int top, Memory<Vector4> rows, AlphaConvention alpha, Action<Span<Vector4>>? convert = null)
         => ignore(Parallel.For(0, rows.Length / Extent.Width, y => {
@@ -413,15 +498,18 @@ public sealed class PixelFrame {
             convert?.Invoke(colors);
         }));
 
+    private (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) Response
+        => Content.Encoding.Map(static encoding => encoding.Transfer.Response(encoding.Gamut)).IfNone((static signal => signal, static light => light));
+
     internal (float Most, double Sum) Light(int top, int bottom) {
-        Func<Vector3, Vector3> light = Content.Encoding.Map(static encoding => encoding.Transfer.Response(encoding.Gamut).Light).IfNone(static signal => signal);
+        (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) response = Response;
         (float Most, double Sum)[] rows = new (float, double)[bottom - top];
         _ = Parallel.For(top, bottom, y => {
-            using SpanOwner<float> samples = SpanOwner<float>.Allocate(3 * Extent.Width);
-            Samples(y, samples.Span);
+            using SpanOwner<Vector4> samples = SpanOwner<Vector4>.Allocate(Extent.Width);
+            Flatten(y, samples.Span, new Flattening(response));
             (float most, double sum) = (0f, 0d);
-            foreach (Vector3 signal in MemoryMarshal.Cast<float, Vector3>(samples.Span)) {
-                Vector3 color = light(signal);
+            foreach (Vector4 signal in samples.Span) {
+                Vector3 color = response.Light(signal.AsVector3());
                 float level = float.MaxNumber(0f, float.MaxNumber(color.X, float.MaxNumber(color.Y, color.Z)));
                 (most, sum) = (float.Max(most, level), sum + level);
             }
@@ -439,11 +527,14 @@ public sealed class PixelFrame {
 
         ArgumentOutOfRangeException.ThrowIfNotEqual(samples.Length, 3 * Extent.Width, nameof(samples));
         using SpanOwner<Vector4> storage = SpanOwner<Vector4>.Allocate(Extent.Width);
-        Scanline(y, storage.Span, AlphaConvention.Straight);
-        Span<Vector4> colors = Content is PixelContent.Values ? [] : storage.Span;
-        colors.Into(colors, new Flattening(Content.Encoding.Map(static encoding => encoding.Transfer.Response(encoding.Gamut))
-            .IfNone((static signal => signal, static light => light))));
+        Flatten(y, storage.Span, new Flattening(Response));
         MemoryMarshal.Cast<Vector4, float>(storage.Span).AsSpan2D(Extent.Width, 4)[.., ..3].CopyTo(samples.AsSpan2D(Extent.Width, 3));
+    }
+
+    private void Flatten(int y, Span<Vector4> line, Flattening flattening) {
+        Scanline(y, line, AlphaConvention.Straight);
+        Span<Vector4> colors = Content is PixelContent.Values ? [] : line;
+        colors.Into(colors, flattening);
     }
 
     private Span<Vector4> Scanline(int y, Span<Vector4> line, AlphaConvention alpha) {

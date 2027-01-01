@@ -24,6 +24,7 @@ internal sealed record Deferred(double Amount) {
 internal sealed record Delays {
     public NodaTime.Duration Rest { get; init; } = NodaTime.Duration.FromMilliseconds(700);
     public NodaTime.Duration Held { get; init; } = NodaTime.Duration.FromMilliseconds(500);
+    public Option<NodaTime.Duration> Repeat { get; init; } = Some(NodaTime.Duration.FromSeconds(2));
 }
 
 internal sealed class PageMargins {
@@ -70,6 +71,20 @@ public sealed class StateShapeTests {
     }
 
     // --- [CONSTRUCTION]
+
+    [Fact]
+    public void AnOmittedOptionKeepsItsInitializerAndAnExplicitNoneClearsIt() {
+        StateShape shape = StateShape.Of<Delays>();
+        Delays declared = new();
+        Delays waiting = declared with { Held = NodaTime.Duration.FromSeconds(3) };
+        Delays cleared = waiting with { Repeat = None };
+        StateShape.Maybe optional = Assert.IsType<StateShape.Maybe>(StateShape.Of<Option<Delays>>());
+
+        Assert.Equal(declared, Assert.IsType<Delays>(Assert.Single(optional.Instance.ToSeq())));
+        Assert.Equal(declared, shape.Built<Delays>(static _ => None).ThrowIfFail());
+        Assert.Equal(waiting, shape.Built<Delays>(member => member.Key is Key.Named(nameof(Delays.Held)) ? member.Held(waiting) : None).ThrowIfFail());
+        Assert.Equal(cleared, shape.Built<Delays>(member => member.Held(cleared)).ThrowIfFail());
+    }
 
     [Fact]
     public void EnablingAnOptionalRecordUsesItsParameterlessConstructorDefaults() {

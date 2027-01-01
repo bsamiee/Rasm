@@ -4,21 +4,10 @@ using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
-using Rhino.Input.Custom;
+using Rhino.Input;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.PlugIns.Commands;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed record PromptOption(int Index, CommandLineOptionType Kind, LocalizeStringPair Name) {
-    public Option<string> Text { get; init; }
-    public Option<double> Number { get; init; }
-    public Seq<LocalizeStringPair> Choices { get; init; }
-    public Option<int> Chosen { get; init; }
-}
-
-public sealed record PromptState(string Text, string Default, Seq<PromptOption> Options);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,49 +36,42 @@ public static class RhinoCommands {
 
     // --- [ACTIVITY]
 
-    public static DocumentEvent<CommandEventArgs> Began { get; } =
-        HostEvent.Of<CommandEventArgs>(static handler => Command.BeginCommand += handler, static handler => Command.BeginCommand -= handler)
-            .Documented(static args => Conversions.Present(args.DocumentRuntimeSerialNumber));
+    internal static bool IsIdle(RhinoDoc doc) => !doc.IsClosing && !doc.IsCommandRunning && !doc.InGet;
 
-    public static DocumentEvent<CommandEventArgs> Ended { get; } =
-        HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
-            .Documented(static args => Conversions.Present(args.DocumentRuntimeSerialNumber));
+    public static IO<Option<GetterKind>> Waiting(RhinoDoc doc)
+        => IO.lift(() => doc switch {
+            { InGet: false } => Option<GetterKind>.None,
+            { InGetObject: true } => Some(GetterKind.GetObject),
+            { InGetPoint: true } => Some(GetterKind.GetPoint),
+            { InGetString: true } => Some(GetterKind.GetString),
+            { InGetNumber: true } => Some(GetterKind.GetNumber),
+            { InGetOption: true } => Some(GetterKind.GetOption),
+            { InGetColor: true } => Some(GetterKind.GetColor),
+            _ => Some(GetterKind.Other),
+        }).OnMainThread;
+
+    public static DocumentEvent<CommandObservation> Observed { get; } = CommandObservation.Recorded
+        .PerTurn().Choose(static rows => toSeq(rows.OrderBy(static row => row.EventSequence)).Strict())
+        .Documented(static row => Conversions.Present(row.DocumentSerialNumber));
+
+    public static DocumentEvent<CommandEvent> Began { get; } = CommandEvent.Of(static h => Command.BeginCommand += h, static h => Command.BeginCommand -= h);
+
+    public static DocumentEvent<CommandEvent> Ended { get; } = CommandEvent.Of(static h => Command.EndCommand += h, static h => Command.EndCommand -= h);
 
     // --- [PROMPT]
 
     public static HostEvent<PromptState> Prompted { get; } =
         HostEvent.Of<CommandPromptChangedEventArgs>(static handler => RhinoApp.CommandPromptChanged += handler, static handler => RhinoApp.CommandPromptChanged -= handler)
-            .Choose(static args => Some(new PromptState(args.Prompt, args.PromptDefault, Conversions.Rows(args.Options).Map(Read).Strict())));
-
-    private static PromptOption Read(CommandLineOption option) {
-        PromptOption read = new(option.Index, option.OptionType, new LocalizeStringPair(option.EnglishName, option.LocalName));
-        return read.Kind switch {
-            CommandLineOptionType.Simple or CommandLineOptionType.Color or CommandLineOptionType.Hidden => read with { Text = Conversions.Present(option.StringOptionValue) },
-            CommandLineOptionType.Number => read with { Number = Conversions.Present(option.CurrentNumericValue) },
-            CommandLineOptionType.Toggle => read with { Choices = Toggled(), Chosen = Optional(option.CurrentToggleValue).Map(static on => on ? 1 : 0) },
-            CommandLineOptionType.List => read with { Choices = Listed(), Chosen = Conversions.Present(option.CurrentListOptionIndex) },
-        };
-
-        Seq<LocalizeStringPair> Toggled() {
-            option.ToggleValues(english: true, out string englishOff, out string englishOn);
-            option.ToggleValues(english: false, out string localOff, out string localOn);
-            return [new(englishOff, localOff), new(englishOn, localOn)];
-        }
-
-        Seq<LocalizeStringPair> Listed() {
-            Seq<string> local = Conversions.Rows(option.ListOptions(english: false));
-            return Conversions.Rows(option.ListOptions(english: true)).Map((word, index) => new LocalizeStringPair(word, local.At(index).IfNone(word))).Strict();
-        }
-    }
+            .Choose(static args => Some(new PromptState(args.Prompt, args.PromptDefault, Conversions.Rows(args.Options).Map(PromptOption.Read).Strict())));
 
     // --- [PROXIES]
 
     public static IO<Unit> RunProxyCommand(RhinoDoc doc, IO<Unit> body)
-        => IO.lift(Command.InCommand).Bind(running => running ? body
-            : Serialized(IO.lift(Command.InCommand).Bind(begun => begun ? body : ExecuteProxy(doc, body)))).OnMainThread;
+        => OpenDocument(doc, includeHeadless: true).Bind(open => open.IsCommandRunning ? body
+            : Serialized(OpenDocument(open).Bind(live => live.IsCommandRunning ? body : ExecuteProxy(live, body)))).OnMainThread;
 
-    private static IO<Unit> ExecuteProxy(RhinoDoc doc, IO<Unit> body)
-        => OpenDocument(doc).Bind(open => IO.lift(Fin<Unit> (EnvIO environment) => {
+    private static IO<Unit> ExecuteProxy(RhinoDoc open, IO<Unit> body)
+        => IO.lift(Fin<Unit> (EnvIO environment) => {
             Fin<Unit> answer = Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber);
             return Guarded(() => {
                 Command.RunProxyCommand((_, _, _) => {
@@ -98,7 +80,7 @@ public static class RhinoCommands {
                 }, open, data: null);
                 return answer;
             }, open.RuntimeSerialNumber).Bind(static result => result);
-        }));
+        });
 
     // --- [MACROS]
 
@@ -110,19 +92,62 @@ public static class RhinoCommands {
     internal static IO<Result> Completed(RhinoDoc doc, Macro macro, Option<string> display, bool echo)
         => IO.lift(() => macro.Script).Bind(script => Serialized(OpenDocument(doc).Bind(open => Completed(open, macro, script, display, echo))));
 
-    private static IO<Result> Completed(RhinoDoc open, Macro macro, (string Text, string Last) script, Option<string> display, bool echo) {
+    private static IO<Result> Completed(RhinoDoc open, Macro macro, (string Text, Seq<string> Commands) script, Option<string> display, bool echo) {
         uint serial = open.RuntimeSerialNumber;
-        Option<Guid> target = Conversions.Present(Command.LookupCommandId(script.Last, searchForEnglishName: true));
-        return (from seen in atomIO(Option<Result>.None)
-                from ended in Ended.In(open).Subscribe(args => ignore(seen.Swap(held => target == Some(args.CommandId) ? Some(args.CommandResult) : held)))
-                let direct = macro.Steps.IsEmpty && macro.Then.IsNone && macro.Entry != MacroEntry.Nested && display.IsNone && !echo
-                    && target.Exists(id => !Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
-                from submitted in direct
-                    ? IO.lift(() => Guarded(() => RhinoApp.ExecuteCommand(open, script.Text[macro.Entry.Prefix.Length..]), macro.Command)).Map(Some)
-                    : Calls.Script(open, script.Text, echo, display).Map(static _ => Option<Result>.None)
-                from result in IO.lift(() => (submitted || seen.Value).ToFin(Fault.Of(target.IsSome ? RhinoReason.Unfinished : RhinoReason.Unknown, macro.Command)))
-                from alive in IO.lift(() => Fault.Unless(RhinoDoc.Live(serial).IsSome, RhinoReason.Unavailable, serial))
-                select result).Bracket()
-            .MapFail(error => RhinoDoc.Live(serial).IsSome ? error : Fault.Of(RhinoReason.Unavailable, serial, inner: error));
+        bool direct = macro.Steps.IsEmpty && macro.Then.IsNone && macro.Entry != MacroEntry.Nested && display.IsNone && !echo
+            && Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true)).Exists(id =>
+                !open.IsCommandRunning || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)));
+        IO<Result> run = direct
+            ? IO.lift(() => Guarded(() => RhinoApp.ExecuteCommand(open, script.Text[macro.Entry.Prefix.Length..]), macro.Command))
+            : Queued();
+        return run.Bind(result => IO.lift(() => Fault.Unless(open.IsLive, RhinoReason.Unavailable, serial).Map(_ => result)).OnMainThread);
+
+        IO<Result> Queued() {
+            TaskCompletionSource<Fin<Result>> done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Atom<Invocation> current = Atom(new Invocation(script.Commands));
+            void Advance(Func<Invocation, Invocation> next)
+                => current.Swap(next).Answer.Iter(answer => ignore(done.TrySetResult(answer)));
+
+            return (from observed in CommandObservation.Dispatch.Choose(row => Conversions.Present(row.DocumentSerialNumber == serial, row))
+                        .Subscribe(row => Advance(held => held.Read(row, script.Text, macro.Entry)))
+                    from ended in Ended.In(open).Subscribe(row => Advance(held => held.End(row)))
+                    from closed in DocumentEvents.Closing.In(open).Subscribe(_ => ignore(done.TrySetResult(Fault.Of(RhinoReason.Unavailable, serial))))
+                    from submitted in Calls.Script(open, script.Text, echo, display)
+                    from received in done.Task.IsCompleted ? IO.liftAsync(environment => done.Task.WaitAsync(environment.Token)) : Session.Waited(done.Task.WaitAsync)
+                    from answer in IO.lift(received)
+                    select answer).Bracket();
+        }
+    }
+
+    private sealed record Invocation(Seq<string> Remaining, Option<uint> Script = default, Option<Guid> Running = default, Option<Fin<Result>> Answer = default) {
+        internal Invocation End(CommandEvent row) => Running != Some(row.CommandId) ? this
+            : Remaining.IsEmpty || row.CommandResult is not Result.Success ? Finished(row.CommandResult) : this with { Running = None };
+
+        internal Invocation Read(CommandObservation row, string text, MacroEntry entry) => row.Value switch {
+            CommandLineScriptStateChangedEventArgs { State: CommandLineScriptState.Queued } queued
+                when Script.IsNone && queued.Text.AsSpan().Trim().SequenceEqual(text.AsSpan(entry == MacroEntry.Cancelling ? entry.Prefix.Length : 0).Trim()) =>
+                this with { Script = Conversions.Present(row.ScriptSerialNumber) },
+            _ when Script.IsNone => this,
+            GetPromptedEventArgs { ScriptInputAvailable: false, WaitDuration: 0 } when Running == Some(row.CommandId) =>
+                Finished(Fault.Of(RhinoReason.Unfinished, row.CommandEnglishName)),
+            CommandLineReadyEventArgs => Finished(Fault.Of(RhinoReason.Unfinished, text)),
+            _ when Script != Some(row.ScriptSerialNumber) => this,
+            CommandLineScriptStateChangedEventArgs { State: CommandLineScriptState.Discarded } discarded => Finished(discarded.Reason switch {
+                CommandLineScriptReason.Cancel or CommandLineScriptReason.ModelessDialogCanceled => Result.Cancel,
+                CommandLineScriptReason.UnknownCommand or CommandLineScriptReason.CommandNameOutsideGetter => Result.UnknownCommand,
+                _ => Result.Failure,
+            }),
+            CommandNameResolvedEventArgs command when Running.IsNone && Remaining.Head.Exists(name => StringComparer.OrdinalIgnoreCase.Equals(name, command.Name)) =>
+                command.Resolution switch {
+                    CommandNameResolution.Unknown => Finished(Result.UnknownCommand),
+                    CommandNameResolution.Command or CommandNameResolution.CommandFromDemandLoadedPlugIn or CommandNameResolution.EnglishNameFallback =>
+                        this with { Running = Conversions.Present(command.ResolvedCommandId), Remaining = Remaining.Tail },
+                    _ => Finished(Result.Failure),
+                },
+            GetPromptedEventArgs or CompletedGet or CommandLineTokenProcessedEventArgs or CommandNameResolvedEventArgs
+                or CommandLineScriptStateChangedEventArgs or CommandLineTokensDiscardedEventArgs or null => this,
+        };
+
+        private Invocation Finished(Fin<Result> answer) => this with { Answer = Some(answer) };
     }
 }

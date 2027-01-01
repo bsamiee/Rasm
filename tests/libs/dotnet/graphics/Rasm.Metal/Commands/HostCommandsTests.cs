@@ -18,11 +18,11 @@ public sealed class HostCommandsTests(TestHost host) {
         CancellationToken token = TestContext.Current.CancellationToken;
         Picture source = new Picture.Frame();
         Picture picture = Range(0, 5).Fold(source, static (held, _) => held.Exposed(1f));
-        using IMTLTexture input = TextureSamples.Texture(host.Device, PixelExtent.Single, [new(0.25f, 0.5f, 1f, 1f)]);
-        using IMTLTexture output = TextureSamples.Texture(host.Device, PixelExtent.Single, [Vector4.UnitW]);
+        using IMTLTexture input = host.Texture(PixelExtent.Single, new(0.25f, 0.5f, 1f, 1f));
+        using IMTLTexture output = host.Texture(PixelExtent.Single, Vector4.UnitW);
         FrameTextures frame = new(input, output, []);
-        using IMTLCommandBuffer unprepared = Opened();
-        using IMTLCommandBuffer prepared = Opened();
+        using IMTLCommandBuffer unprepared = TestHost.CommandBuffer();
+        using IMTLCommandBuffer prepared = TestHost.CommandBuffer();
 
         Fin<Unit> refused = TestHost.Renderer.Encode(picture, frame, unprepared);
         _ = await Ended(unprepared).RunAsync(token);
@@ -43,16 +43,19 @@ public sealed class HostCommandsTests(TestHost host) {
     [InlineData(false)]
     public void AFrameGoesOnFromTheLastWhereItsHostCommittedThat(bool committed) {
         using TemporalHistory history = new();
-        using IMTLCommandBuffer first = Opened();
-        using IMTLCommandBuffer second = Opened();
+        using IMTLCommandBuffer first = TestHost.CommandBuffer();
+        using IMTLCommandBuffer second = TestHost.CommandBuffer();
 
-        _ = Continues(first);
+        Assert.False(Continues(first));
         _ = when(committed, IO.lift(first.Commit)).As().Run();
 
         Assert.Equal(committed, Continues(second));
 
-        bool Continues(IMTLCommandBuffer commands) => history.Begin(1, reset: false, Some(commands)).ThrowIfFail().Continues;
+        bool Continues(IMTLCommandBuffer commands) {
+            TemporalFrame frame = history.Begin(1, reset: false, Some(commands)).ThrowIfFail();
+            (IDisposable state, bool continues) = frame.Step(history, static () => Fin.Succ(new StepClock())).ThrowIfFail();
+            using (state)
+                return continues;
+        }
     }
-
-    private static IMTLCommandBuffer Opened() => Assert.IsType<IMTLCommandBuffer>(TestHost.Renderer.Queue.CommandBuffer(), exactMatch: false);
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 using LanguageExt.ClassInstances;
 using Rasm.Editing;
@@ -6,6 +5,8 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Pixels;
+using Rasm.Traversals;
+using SuperLinq;
 
 namespace Rasm.Materials.Designs;
 
@@ -73,8 +74,18 @@ internal sealed record PlaceDifference : MaterialDifference {
 internal sealed record EntryDifference : MaterialDifference {
     private readonly string _list;
     private readonly Loan _loan;
+    private readonly Option<(string Text, int Index, int Occurrence)> _entry;
 
-    internal EntryDifference(Key key, Seq<string> names, string here, string there, string list, Loan loan) : base(key, names, here, there) => (_list, _loan) = (list, loan);
+    internal EntryDifference(Key key, Seq<string> names, string here, string there, string list, Loan loan) : base(key, names, here, there) {
+        (_list, _loan) = (list, loan);
+        _entry = loan.Design.Stated(loan.Place).Map(node => {
+            string text = node.ToJsonString();
+            return Optional(node.Parent as JsonArray).Map(rows => {
+                int index = node.GetElementIndex();
+                return (text, index, rows.Take(index).Count(row => string.Equals(row?.ToJsonString(), text, StringComparison.Ordinal)));
+            }).IfNone((text, -1, 0));
+        });
+    }
 
     private bool Joins => There.Length > 0;
 
@@ -86,17 +97,18 @@ internal sealed record EntryDifference : MaterialDifference {
         bool stands = (by > 0d) == Joins;
         MaterialEdit edit = At(state).Match(
             Some: at => MaterialEdit.Remove(Entry(at)),
-            None: () => _loan.To(state) + _loan.Json.Map(text => MaterialEdit.Of(new Change.Text($"{_list}[]", text))).IfNone(MaterialEdit.Empty) + Returned(state.Entries(_list).Count));
+            None: () => _loan.To(state) + _entry.Map(held => {
+                int count = state.Entries(_list).Count;
+                return MaterialEdit.Of(new Change.Text($"{_list}[]", held.Text)) + (!Joins && held.Index >= 0 && held.Index < count ? MaterialEdit.Move(Entry(count), Entry(held.Index)) : MaterialEdit.Empty);
+            }).IfNone(MaterialEdit.Empty));
         return design => At(design).IsSome == stands ? design : design.Edit(edit);
     }
 
-    private MaterialEdit Returned(int count)
-        => Some(_loan.Place.LastIndexOf('[')).Filter(at => !Joins && at >= 0).Bind(at => parseInt(_loan.Place[(at + 1)..^1])).Filter(at => at < count)
-            .Map(at => MaterialEdit.Move(Entry(count), Entry(at))).IfNone(MaterialEdit.Empty);
+    private Option<int> At(MaterialDesign design)
+        => _entry.Bind(held => design.Entries(_list).Map(static (row, at) => (Row: row, At: at))
+            .Filter(item => string.Equals(item.Row?.ToJsonString(), held.Text, StringComparison.Ordinal)).Skip(held.Occurrence).Head.Map(static item => item.At));
 
-    private Option<int> At(MaterialDesign design) => design.Entries(_list).Map(static (text, at) => (Text: text, At: at)).Find(held => Some(held.Text) == _loan.Json).Map(static held => held.At);
-
-    private string Entry(int at) => string.Create(CultureInfo.InvariantCulture, $"{_list}[{at}]");
+    private string Entry(int at) => MaterialPath.Indexed(_list, at);
 }
 
 internal sealed record Loan(MaterialDesign Design, string Place) {
@@ -110,18 +122,12 @@ internal sealed record Loan(MaterialDesign Design, string Place) {
         });
 
     internal MaterialEdit To(MaterialDesign borrower) {
-        Seq<string> used = Used([], [Place]);
-        HashMap<string, PixelFrame> pictures = Design.Images.Filter(image => Place.Cons(used).Exists(place => MaterialPath.Within(image.Place, place)))
+        Seq<string> used = GraphSearch.Reach([Place], places => places.Bind(Uses)).Strict();
+        Seq<string> sources = Place.Cons(used);
+        HashMap<string, PixelFrame> pictures = Design.Images.Filter(image => sources.Exists(place => MaterialPath.Within(image.Place, place)))
             .Fold(HashMap<string, PixelFrame>(), static (held, image) => image.Picture.Map(picture => held.AddOrUpdate(image.Path, picture)).IfNone(held));
-        return used.Filter(place => borrower.Stated(place).IsNone).Choose(place => Design.Json(place).Map(text => MaterialEdit.Of(new Change.Text(place, text))))
-            .Fold(MaterialEdit.Holding(pictures), static (edits, edit) => edits + edit);
+        return MaterialEdit.Holding(pictures, used.Filter(place => borrower.Stated(place).IsNone).Choose(place => Design.Json(place).Map<Change>(text => new Change.Text(place, text))));
     }
-
-    private Seq<string> Used(Seq<string> known, Seq<string> places)
-        => places.Bind(Uses).Distinct().Filter(place => !known.Exists(held => string.Equals(held, place, StringComparison.Ordinal))).Strict() switch {
-            [] => known,
-            var found => Used((known + found).Strict(), found),
-        };
 
     private Seq<string> Uses(string place)
         => (Design.Steps + Design.Fields).Bind(step => MaterialPath.Within(step.Place, place) ? step.Reads
@@ -164,7 +170,7 @@ internal static class MaterialComparison {
     }
 
     internal static Fin<Seq<Difference<MaterialDesign>>> Between(MaterialDesign from, MaterialDesign to, Seq<string> states) {
-        Seq<(string Place, string Before, string After)> names = Answered(Steps(from), Steps(to))
+        Seq<(string Place, string Before, string After)> names = Answered(from.Dependencies, to.Dependencies)
             .Choose(pair => pair.Mine.Name.Filter(name => pair.Theirs.Name != Some(name) && to.Step(name).IsNone)
                 .Map(name => (pair.Theirs.Place, Before: pair.Theirs.Key, After: name))).Strict();
         return to.Edit([.. names.Map(static row => MaterialEdit.Rename(row.Place, row.After))])
@@ -172,24 +178,25 @@ internal static class MaterialComparison {
     }
 
     private static Seq<Difference<MaterialDesign>> Rows(MaterialDesign from, MaterialDesign to, Func<string, string> called, Seq<string> states) {
-        (Seq<MaterialStep> mine, Seq<MaterialStep> theirs) = (Steps(from), Steps(to));
+        (Seq<MaterialStep> mine, Seq<MaterialStep> theirs) = (from.Dependencies.Strict(), to.Dependencies.Strict());
         Seq<Pair> stages = Answered(mine, theirs);
         Seq<Pair> pairs = stages + Parted(Left(mine, stages, static pair => pair.Mine), Left(theirs, stages, static pair => pair.Theirs));
-        Seq<(Standing Mine, Standing Theirs)> chains = Matched(Chains(from, mine), Chains(to, theirs), Alike);
-        Seq<Standing> leaving = (Stood(Left(mine, pairs, static pair => pair.Mine)) + Chains(from, mine).Filter(own => !chains.Exists(held => held.Mine == own)))
+        (Seq<Standing> before, Seq<Standing> after) = (Chains(from, mine), Chains(to, theirs));
+        Seq<(Standing Mine, Standing Theirs)> chains = Matched(before, after, Identity);
+        Seq<Standing> leaving = (Stood(Left(mine, pairs, static pair => pair.Mine)) + Left(before, chains, static pair => pair.Mine))
             .Filter(own => Theirs(own.List).IsSome).Strict();
-        Seq<Standing> joining = (Stood(Left(theirs, pairs, static pair => pair.Theirs)) + Chains(to, theirs).Filter(other => !chains.Exists(held => held.Theirs == other)))
+        Seq<Standing> joining = (Stood(Left(theirs, pairs, static pair => pair.Theirs)) + Left(after, chains, static pair => pair.Theirs))
             .Filter(other => Mine(other.List).IsSome).Strict();
-        Seq<(Standing Mine, Standing Theirs)> replaced = Matched(leaving, joining, Alike);
+        Seq<(Standing Mine, Standing Theirs)> replaced = Matched(leaving, joining, Identity);
         return (pairs.Bind(pair => Compared(from, to, called, pair))
-            + stages.Bind(pair => MaterialStep.Inputs.Choose(input => Surface(pair, input.List, input.Title)))
+            + stages.Bind(pair => MaterialStep.Inputs.Choose(surface => Surface(pair, surface.List, surface.Input)))
             + (chains + replaced).Choose(held => Replaced(new Key.Named(held.Mine.Key), held.Mine.Key, held.Mine.Named ? held.Mine.Place : held.Mine.Key, called(held.Theirs.Key), held.Mine.Place, held.Theirs.Place))
-            + joining.Filter(other => !replaced.Exists(held => held.Theirs == other)).Choose(Joining)
-            + leaving.Filter(own => !replaced.Exists(held => held.Mine == own)).Choose(Leaving)
+            + Left(joining, replaced, static pair => pair.Theirs).Choose(Joining)
+            + Left(leaving, replaced, static pair => pair.Mine).Choose(Leaving)
             + states.Map(static state => (Name: state, Place: $"variants.{state}")).Choose(state => Replaced(new Key.Named(state.Place), state.Name, state.Place, state.Place, state.Place, state.Place)))
             .Map<Difference<MaterialDesign>>(static row => row).Strict();
 
-        static bool Alike(Standing own, Standing other) => own.Named == other.Named && string.Equals(own.Key, other.Key, StringComparison.Ordinal);
+        static (bool Named, string Key) Identity(Standing step) => (step.Named, step.Key);
 
         Option<string> Mine(string list) => Answering(from, stages.Map(static pair => (pair.Theirs, pair.Mine)), list);
 
@@ -198,10 +205,10 @@ internal static class MaterialComparison {
         Option<MaterialDifference> Replaced(Key key, string name, string here, string there, string own, string other)
             => from.Json(own) == to.Json(other) ? None : new PlaceDifference(key, [name], here, there, new Loan(from, own), new Loan(to, other));
 
-        Option<MaterialDifference> Surface(Pair pair, Func<string, StageList> list, string title) {
+        Option<MaterialDifference> Surface(Pair pair, Func<string, StageList> list, MaterialInput input) {
             (string own, string other) = (list(pair.Mine.Key).Place, list(pair.Theirs.Key).Place);
             return (Listed(from, own) && Listed(to, other)) || from.Json(own) == to.Json(other) ? None
-                : new PlaceDifference(MaterialPath.KeyOf(pair.Mine.Key, list("").Place.TrimStart('.')), [pair.Mine.Title, title], own, list(called(pair.Theirs.Key)).Place, new Loan(from, own), new Loan(to, other));
+                : new PlaceDifference(MaterialPath.KeyOf(pair.Mine.Key, input.Path), [pair.Mine.Title, input.Title], own, list(called(pair.Theirs.Key)).Place, new Loan(from, own), new Loan(to, other));
         }
 
         Option<MaterialDifference> Joining(Standing stood)
@@ -217,32 +224,27 @@ internal static class MaterialComparison {
 
     // --- [STAGES]
 
-    private static Seq<MaterialStep> Steps(MaterialDesign design) => toSeq((design.Fields + design.Steps).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Strict();
-
     private static Seq<Standing> Stood(Seq<MaterialStep> steps) => steps.Map(static step => new Standing(step.Key, step.Place)).Strict();
 
     private static Seq<Standing> Chains(MaterialDesign design, Seq<MaterialStep> steps)
         => (Seq(StageList.Formed.Place, StageList.Weathered.Place)
                 + design.Stated("chains").ToSeq().Bind(static node => node is JsonObject chains ? toSeq(chains).Map(static chain => $"chains.{chain.Key}.stages") : [])
                 + steps.Bind(static step => MaterialStep.Inputs.Map(input => input.List(step.Place).Place)))
-            .Bind(list => design.Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static (row, at) => (Row: row, At: at))
-                .Choose(held => held.Row is JsonObject lay && lay["chain"] is { } chain ? Some(new Standing($"{lay["name"] ?? chain}", string.Create(CultureInfo.InvariantCulture, $"{list}[{held.At}]"))) : None)).Strict();
+            .Bind(list => design.Entries(list).Map(static (row, at) => (Row: row, At: at))
+                .Choose(held => held.Row is JsonObject lay && lay["chain"] is { } chain ? Some(new Standing($"{lay["name"] ?? chain}", MaterialPath.Indexed(list, held.At))) : None)).Strict();
 
-    private static Seq<MaterialStep> Left(Seq<MaterialStep> steps, Seq<Pair> pairs, Func<Pair, MaterialStep> side)
-        => steps.Filter(step => !pairs.Exists(pair => ReferenceEquals(side(pair), step))).Strict();
+    private static Seq<T> Left<T, TPair>(Seq<T> steps, Seq<TPair> pairs, Func<TPair, T> side)
+        => toSeq(steps.AsEnumerable().Except(pairs.Map(side))).Strict();
 
-    private static Seq<(T Mine, T Theirs)> Matched<T>(Seq<T> mine, Seq<T> theirs, Func<T, T, bool> fits) where T : class
-        => mine.Fold((Pairs: Seq<(T Mine, T Theirs)>(), Left: theirs), (held, own) => held.Left.Find(other => fits(own, other)).Match(
-            Some: other => (held.Pairs.Add((own, other)), held.Left.Filter(kept => !ReferenceEquals(kept, other)).Strict()),
-            None: () => held)).Pairs;
+    private static Seq<(T Mine, T Theirs)> Matched<T, TKey>(Seq<T> mine, Seq<T> theirs, Func<T, TKey> key) where TKey : notnull
+        => toSeq(mine.IndexBy(key).Join(theirs.IndexBy(key), row => (key(row.item), row.index), row => (key(row.item), row.index),
+            static (own, other) => (own.item, other.item))).Strict();
 
     private static Seq<Pair> Answered(Seq<MaterialStep> mine, Seq<MaterialStep> theirs) {
-        Seq<Pair> named = Paired(mine, theirs, static (own, other) => string.Equals(own.Key, other.Key, StringComparison.Ordinal));
-        return named + Paired(Left(mine, named, static pair => pair.Mine), Left(theirs, named, static pair => pair.Theirs), static (_, _) => true);
+        Seq<Pair> named = Matched(mine, theirs, static step => (step.Stage.Name, step.Key)).Map(Paired).Strict();
+        return named + Matched(Left(mine, named, static pair => pair.Mine), Left(theirs, named, static pair => pair.Theirs), static step => step.Stage.Name).Map(Paired).Strict();
 
-        static Seq<Pair> Paired(Seq<MaterialStep> mine, Seq<MaterialStep> theirs, Func<MaterialStep, MaterialStep, bool> fits)
-            => Matched(mine, theirs, (own, other) => string.Equals(own.Stage.Name, other.Stage.Name, StringComparison.Ordinal) && fits(own, other))
-                .Map(static held => new Pair(held.Mine, "", held.Theirs, "", held.Mine.Stage)).Strict();
+        static Pair Paired((MaterialStep Mine, MaterialStep Theirs) held) => new(held.Mine, "", held.Theirs, "", held.Mine.Stage);
     }
 
     private static Seq<Pair> Parted(Seq<MaterialStep> mine, Seq<MaterialStep> theirs) {
@@ -271,13 +273,14 @@ internal static class MaterialComparison {
 
     private static Seq<MaterialDifference> Compared(MaterialDesign from, MaterialDesign to, Func<string, string> called, Pair pair) {
         Seq<(string Path, Field<MaterialDesign> Field)> theirs = MaterialEditor.Leaves(pair.Theirs, pair.Record, pair.There).Strict();
-        Seq<string> lists = Lists(pair.Theirs, pair.Record, pair.There).Strict();
-        return toSeq(MaterialEditor.Leaves(pair.Mine, pair.Record, pair.Here).Choose(own => theirs.Find(other => string.Equals(other.Path, own.Path, StringComparison.Ordinal)).Match(
-                Some: other => Unnamed(MaterialPath.PathOf(other.Field.Property.Key)) ? Whole(own.Path, own.Field.Property)
-                    : own.Field.Read(new Valued(from, to, other.Field, (here, there) => ($"{pair.Mine.Key}.{here}", $"{called(pair.Theirs.Key)}.{there}", Lent(there), Discrete(here)))),
+        ILookup<string, Field<MaterialDesign>> fields = theirs.ToLookup(static row => row.Path, static row => row.Field, StringComparer.Ordinal);
+        FrozenSet<string> lists = Lists(pair.Theirs, pair.Record, pair.There).ToFrozenSet(StringComparer.Ordinal);
+        return toSeq(MaterialEditor.Leaves(pair.Mine, pair.Record, pair.Here).Choose(own => Optional(fields[own.Path].FirstOrDefault()).Match(
+                Some: other => Unnamed(MaterialPath.PathOf(other.Property.Key)) ? Whole(own.Path, own.Field.Property)
+                    : own.Field.Read(new Valued(from, to, other, (here, there) => ($"{pair.Mine.Key}.{here}", $"{called(pair.Theirs.Key)}.{there}", Lent(there), Discrete(here)))),
                 None: () => theirs.Find(other => MaterialPath.Within(other.Path, own.Path) || MaterialPath.Within(own.Path, other.Path))
                     .Bind(other => Whole(other.Path.Length < own.Path.Length ? other.Path : own.Path, own.Field.Property)))).DistinctBy(static row => row.Key))
-            + Lists(pair.Mine, pair.Record, pair.Here).Filter(list => lists.Exists(held => string.Equals(held, list, StringComparison.Ordinal))).Bind(Unshared);
+            + Lists(pair.Mine, pair.Record, pair.Here).Filter(lists.Contains).Bind(Unshared);
 
         bool Unnamed(string path) => pair.Theirs.Reads.Exists(read => MaterialPath.Within(read.Path, path) && read.Field.Contains('.', StringComparison.Ordinal));
 
@@ -298,9 +301,9 @@ internal static class MaterialComparison {
         Seq<MaterialDifference> Unshared(string list) {
             (string here, string there) = (MaterialPath.Joined(pair.Here, list), MaterialPath.Joined(pair.There, list));
             (Seq<string> own, Seq<string> other) = (Entries(pair.Mine, here), Entries(pair.Theirs, there));
-            return own.Filter(entry => !other.Exists(held => string.Equals(held, entry, StringComparison.Ordinal)))
+            return toSeq(own.AsEnumerable().Except(other, StringComparer.Ordinal))
                     .Map<MaterialDifference>(entry => Entry(entry, $"{pair.Mine.Key}.{here}{entry}", "", Own(here + entry)))
-                + other.Filter(entry => !own.Exists(held => string.Equals(held, entry, StringComparison.Ordinal)))
+                + toSeq(other.AsEnumerable().Except(own, StringComparer.Ordinal))
                     .Map<MaterialDifference>(entry => Entry(entry, $"{pair.Mine.Key}.{here}[]", $"{called(pair.Theirs.Key)}.{there}{entry}", Lent(there + entry)));
 
             EntryDifference Entry(string entry, string at, string answer, Loan loan)

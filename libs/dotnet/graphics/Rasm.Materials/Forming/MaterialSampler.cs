@@ -61,10 +61,9 @@ public sealed unsafe class MaterialSampler : IDisposable {
     internal static IO<MaterialSampler> Of(MaterialProgram program, MaterialDomain.Tile domain, ulong memory, WorkPace pace)
         => IO.lift(() => {
             material_interface* table = program.Library.Table;
-            return MaterialSession.Of(program, domain, (form, instance, over, around, error) => {
-                material_sampler* made = null;
-                return (table->sampler_create(form, instance, over, around, memory, pace.Parameters, &made, error), (nint)made);
-            }, (address, next, owner, around, error) => table->sampler_edit((material_sampler*)address, next, owner, around, error),
+            return MaterialSession.Of<material_sampler>(program, domain,
+                (form, instance, over, around, made, error) => table->sampler_create(form, instance, over, around, memory, pace.Parameters, made, error),
+                (address, next, owner, around, error) => table->sampler_edit((material_sampler*)address, next, owner, around, error),
                 address => table->sampler_destroy((material_sampler*)address)).Map(static planned => new MaterialSampler(planned.Session));
         });
 

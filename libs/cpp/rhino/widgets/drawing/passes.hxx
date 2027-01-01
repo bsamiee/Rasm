@@ -35,7 +35,7 @@ struct Stroke_buffers {
             simd_float4 clip;
             ON_3dPoint at;
             double reach;
-            float along;
+            double along;
         };
 
         Node head;
@@ -50,7 +50,24 @@ struct Stroke_buffers {
 };
 
 class Shaders final : private viewport::Pass_pipelines {
+    enum class Entry : std::uint8_t {
+        rhino_widget_stroke_vertex,
+        rhino_widget_path_vertex,
+        rhino_widget_stroke_fragment,
+        rhino_widget_burst_vertex,
+        rhino_widget_burst_fragment,
+        rhino_widget_surface_vertex,
+        rhino_widget_letters_fragment,
+        rhino_widget_inset_fragment,
+        imaging_present_placed_vertex,
+        imaging_present_projected_vertex,
+        imaging_present_fragment,
+        imaging_present_sectioned_fragment
+    };
+
 public:
+    Shaders(id<MTLDevice> _Nonnull device, std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions);
+
     static auto on(Scene& scene, const viewport::Pass& pass) -> std::expected<std::shared_ptr<Shaders>, values::Rhino_error>;
 
     using viewport::Pass_pipelines::bind;
@@ -70,23 +87,6 @@ public:
     auto picture(bool flat, bool sectioned) const -> viewport::Stage;
 
 private:
-    enum class Entry : std::uint8_t {
-        rhino_widget_stroke_vertex,
-        rhino_widget_path_vertex,
-        rhino_widget_stroke_fragment,
-        rhino_widget_burst_vertex,
-        rhino_widget_burst_fragment,
-        rhino_widget_surface_vertex,
-        rhino_widget_letters_fragment,
-        rhino_widget_inset_fragment,
-        imaging_present_placed_vertex,
-        imaging_present_projected_vertex,
-        imaging_present_fragment,
-        imaging_present_sectioned_fragment
-    };
-
-    Shaders(id<MTLDevice> _Nonnull device, std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions);
-
     auto at(Entry entry) const -> id<MTLFunction> _Nonnull;
 
     Stroke_buffers strokes_{};
@@ -96,7 +96,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto draw_shaded(const Draw_pass& target, std::invocable<Shaders&, const viewport::Pass&> auto&& draw) -> std::expected<void, values::Rhino_error> {
+auto draw_shaded(const Draw_pass& target, std::invocable<Shaders&, const viewport::Pass&> auto&& draw) {
     return viewport::draw_in_pass(target.pipeline,
         [&](const viewport::Pass& pass) { return Shaders::on(target.scene, pass).and_then([&](const std::shared_ptr<Shaders>& shaders) { return std::invoke(draw, *shaders, pass); }); });
 }

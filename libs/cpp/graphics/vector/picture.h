@@ -55,7 +55,7 @@ vector_picture_update(vector_picture* picture, const vector_drawing* drawing, ve
 
 [[gnu::nothrow]] MEANING("Traces and sorts pictures of one session for their views, and waits for all of them at once. A picture is named once, with every view it is to be drawn in, and one "
                          "prepared for retained views selects them again. No image of a paint is read, so an image may be filled later") scheduling_status
-vector_picture_prepare(const vector_preparation* _Nullable COUNTED_BY(count) pictures [[clang::noescape]], size_t count, void* _Nullable* _Nullable error);
+vector_picture_prepare(const vector_preparation* _Nullable COUNTED_BY(count) pictures __attribute__((noescape)), size_t count, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Draws the views last prepared, over their backgrounds, into every texture given. All have one size, and shaders can write them. Without commands it waits for the "
                          "picture. With them it records. With a render encoder it takes no results and blends the views over the first color attachment of the open pass, each at its place, with "

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <compare>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -33,14 +34,18 @@ struct Font {
     std::reference_wrapper<const ON_Font> face;
 };
 
-struct Word {
-    ON_wString text;
-    std::uint32_t font;
-    rhino_range field{};
+struct Text_attributes {
+    std::optional<std::uint32_t> component{};
     std::uint32_t format{};
     std::uint16_t accelerator{};
     bool refused{};
     bool accent{};
+};
+
+struct Word {
+    ON_wString text;
+    std::uint32_t font;
+    Text_attributes attributes{};
     bool tabular{};
     double size{};
 };
@@ -57,11 +62,7 @@ struct Line {
     std::vector<Glyph> glyphs;
     ON_2dVector origin;
     ON_BoundingBox box;
-    rhino_range field;
-    std::uint32_t format;
-    std::uint16_t accelerator;
-    bool refused;
-    bool accent;
+    Text_attributes attributes;
 };
 
 struct Placed_glyph {
@@ -139,6 +140,10 @@ struct Field {
     std::uint16_t accelerator{};
     Candidate_key candidate{};
     std::size_t occurrence{};
+
+    static auto at(const Text_attributes& text, std::invocable auto bounds) -> std::optional<Field> {
+        return text.component.transform([&](std::uint32_t index) { return Field{.component = index, .format = text.format, .box = std::invoke(bounds), .accelerator = text.accelerator}; });
+    }
 };
 
 struct Anchor {

@@ -93,14 +93,14 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         (Memory2D<float> raw, FilePath file) = await RhinoHost.RunAsync((
             from moved in Orbited(doc, new Point3d(-8, 16, 5))
             from print in Studio.Opened(doc, kept[0])
-            from pixels in print.Read(Rhino.Render.RenderWindow.StandardChannels.RGBA, Some(new System.Drawing.Rectangle(12, 8, 96, 64)))
+            from pixels in print.Read(Rhino.Render.RenderWindow.StandardChannels.RGBA, Some(Studio.Print))
             from settings in PlugInSettings.Stored.Read
             from undenoised in PlugInSettings.Stored.Held(settings with { DenoiseCompleted = false })
             from files in Written(doc, capture, new LookLibrary([bright], []), EffectChain.Empty, shot)
             select (pixels, Assert.Single(files))).OnMainThread);
 
         Assert.Equal(ExrResult.Success, Exr.LoadEXR(file.To(), out float[] rgba, out int width, out int height));
-        Assert.Equal((96, 64), (width, height));
+        Assert.Equal(Studio.Print.Size, new System.Drawing.Size(width, height));
         float[] light = [.. raw.ToArray().Cast<float>()];
         Assert.Contains(light.Index(), static lane => lane.Index % 4 is not 3 && lane.Item > 0.01f);
         float[] doubled = [.. light.Select(static (value, lane) => lane % 4 is 3 ? value : value * 2f)];
@@ -133,7 +133,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.Distinct(files);
         Assert.Equal(Seq(OutputDepth.Float32, OutputDepth.UInt16, OutputDepth.UInt8, OutputDepth.Float32, OutputDepth.UInt16, OutputDepth.UInt8),
             documents.Map(static document => document.Depth));
-        Assert.All(documents, static document => Assert.Equal(new System.Drawing.Size(96, 64), document.Merged.Window.Size));
+        Assert.All(documents, static document => Assert.Equal(Studio.Print.Size, document.Merged.Window.Size));
         Seq<Seq<string>> sheets = documents.Map(static document => document.Layers.Map(static layer => layer.Name).Strict()).Strict();
         Assert.All(rows, (row, index) => {
             Assert.Single(sheets[index], name => string.Equals(name, row.Name, StringComparison.Ordinal));
@@ -236,7 +236,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         QueuedRender chosen = Studio.Shot("Pool");
         QueuedRender other = Studio.Shot("Roof");
         (RhinoDoc doc, CameraView camera, _) = await studio.PhotographAsync(chosen, other);
-        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Flat(ImageFormat.Png));
+        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(OutputTarget.Png);
         ViewList queue = new([chosen, other], capture with { ExportLut = true, ExportStMap = true });
         StateSource<DeliveryReading> delivery = DeliveryReading.Of(doc);
         Workspace room = Studio.Room(doc);
@@ -275,17 +275,17 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.All(published, static file => Assert.Equal(Some(new FileInfo(file.Destination.To()).Length), file.Receipt.Map(static receipt => receipt.ByteCount)));
 
         using SKBitmap image = SKBitmap.Decode(Made(".png").To());
-        Assert.Equal((96, 64), (image.Width, image.Height));
+        Assert.Equal((Studio.Print.Width, Studio.Print.Height), (image.Width, image.Height));
         Assert.Single((await RhinoHost.RunAsync(LutFormat.Read(Made(".cube").To()))).Steps.OfType<ColorTransform.Cube>());
         Header header = await HeaderAsync(Made(".exr"));
         Assert.Equal(camera, Viewed(header));
         Assert.All(header.Channels, static channel => Assert.Equal(PixelType.Float, channel.PixelType));
         PixelFrame map = await RhinoHost.RunAsync(PictureFile.Read(Made(".exr").To(), values: true));
-        Assert.Equal((96, 64), (map.Size.Width, map.Size.Height));
-        Assert.All(Enumerable.Range(0, 96 * 64), index => {
-            (int y, int x) = int.DivRem(index, 96);
+        Assert.Equal(Studio.Print.Size, map.Window.Size);
+        Assert.All(Enumerable.Range(0, map.Size.Width * map.Size.Height), index => {
+            (int y, int x) = int.DivRem(index, map.Size.Width);
             Vector4 place = map.View.Span[y, x];
-            Expect.Close(new Vector4((x + 0.5f) / 96f, 1f - (y + 0.5f) / 64f, place.Z, 1f), place, 1e-3d);
+            Expect.Close(new Vector4((x + 0.5f) / map.Size.Width, 1f - (y + 0.5f) / map.Size.Height, place.Z, 1f), place, 1e-3d);
         });
 
         FilePath Made(string extension) => Assert.Single(files, file => string.Equals(Path.GetExtension(file.To()), extension, StringComparison.Ordinal));
@@ -298,7 +298,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         QueuedRender unrendered = Studio.Shot("Attic");
         QueuedRender bare = Studio.Shot("Entry") with { Look = Some(Guid.NewGuid()) };
         (RhinoDoc doc, _, _) = await studio.PhotographAsync(ready, lost, bare);
-        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Flat(ImageFormat.Png), new OutputTarget.Flat(ImageFormat.Jpeg), new OutputTarget.Dng());
+        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(OutputTarget.Png, new OutputTarget.Flat(ImageFormat.Jpeg), new OutputTarget.Dng());
         Option<Guid> raw = Some(capture.Targets[2].Recipe);
 
         (DeliveryPlan plan, Fin<DeliveryPlan> sent, DeliveryReading report) = await RhinoHost.RunAsync((
@@ -321,7 +321,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.Equal(made, toHashSet(Assert.Single(report.Plan.ToSeq()).Files.Filter(static file => file.Receipt.IsSome).Map(static file => file.Destination)));
         Assert.All(written.Filter(file => file.Target != raw), static file => {
             using SKBitmap bitmap = SKBitmap.Decode(file.Destination.To());
-            Assert.Equal((96, 64), (bitmap.Width, bitmap.Height));
+            Assert.Equal((Studio.Print.Width, Studio.Print.Height), (bitmap.Width, bitmap.Height));
         });
         Assert.False(report.AllWritten(plan));
         Assert.True(report.Active.IsNone);

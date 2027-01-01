@@ -1,4 +1,3 @@
-using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
@@ -18,6 +17,7 @@ using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -123,8 +123,8 @@ internal static class Atmospheres {
             return graph.Lowered(MemoryMarshal.AsBytes([Applied(default, Deck(sky, deck, pins))]).ToArray());
         }
 
-        static Seq<FieldControl> At(Option<Field> field, FieldMember<effect_cloud_deck, float> member)
-            => field.Map(value => FieldControl.Of(member, value)).ToSeq();
+        static Seq<FieldPart.Following> At(Option<Field> field, FieldMember<effect_cloud_deck, float> member)
+            => field.Map(value => FieldPart.Following.Of(member, value)).ToSeq();
     }
 
     private static effect_cloud_deck Applied(effect_cloud_deck deck, effect_cloud_deck values)
@@ -141,7 +141,7 @@ internal static class Atmospheres {
         field_picture reading = grid.Map(static held => held.Reading).IfNone(default(field_picture));
         uint world = deck.WorldMap.Bind(path => sky.CloudMaps.Map((map, index) => (map.Path, Slot: (uint)(sky.CloudGrids.Count + index + 1)))
             .Find(map => string.Equals(map.Path, path, StringComparison.Ordinal)).Map(static map => map.Slot)).IfNone(0u);
-        return deck.Parameters(pins: pins, volume_lane: reading.first, volume_scale: reading.scale, volume_z_up: grid.Exists(static held => held.Up.Z > 0.5f) ? 1u : 0u, working: Gamut.StandardRgb, paint_look_colors: default, paint_look_glow: default, world: world);
+        return deck.Parameters(pins: pins, volume_lane: reading.first, volume_scale: reading.scale, volume_z_up: grid.Exists(static held => held.Up.Z > 0.5f).Flag, working: Gamut.StandardRgb, paint_look_colors: default, paint_look_glow: default, world: world);
     }
 
     private static unsafe effect_sky_scene Scene(Weather view, double interval, PinnedMemory pins) {
@@ -165,9 +165,9 @@ internal static class Atmospheres {
     }
 
     private static unsafe effect_aurora Curtained(Aurora aurora, SkyView sky, PinnedMemory pins) {
-        field_waypoint[] way = [.. aurora.Ways.Fold(Seq<field_waypoint>(), static (held, places) => held + places.Map((place, index) => new field_waypoint {
-            position = new Vector3(place.X, 0f, place.Y), facing = Vector3.UnitY, pressure = 1f, from = index is 0 ? ShadingTypes.field_none : (uint)(held.Count + index - 1), smoothness = 1f,
-        }).Strict())];
+        field_waypoint[] way = [.. aurora.Ways.Offsets(0, static (first, places) => first + places.Count, static (places, first) => places.Map((place, index) => new field_waypoint {
+            position = new Vector3(place.X, 0f, place.Y), facing = Vector3.UnitY, pressure = 1f, from = index is 0 ? ShadingTypes.field_none : (uint)(first + index - 1), smoothness = 1f,
+        })).Flatten()];
         return new() {
             way = pins.Of<field_waypoint>(way), way_count = (uint)way.Length, curtains = aurora.Curtains.Parameters(), green = aurora.Green, red = aurora.Red, nitrogen = aurora.Nitrogen,
             seconds = sky.Time, seed = Seeded(sky, aurora.Seed), axis = Upright(aurora.Axis), area = aurora.Current.Map(static current => new Vector4(current.Middle, current.Half.X, current.Half.Y)).IfNone(Vector4.Zero),
@@ -181,7 +181,7 @@ internal static class Atmospheres {
             bodies = sky.Lights.Map(static light => light.Body.Parameters(
                 direction: Upright(light.Direction), lit: light.Lit.Map(Upright).IfNone(Vector3.Zero), north: Upright(light.North))).ToArray(), count = (uint)sky.Lights.Count,
             towns = sky.Towns.Map(static town => town.Parameters()).ToArray(), town_count = (uint)sky.Towns.Count,
-            discs = sky.Discs ? 1u : 0u, samples = (uint)sky.Samples, exposure = (float)(1d / sky.White.CandelasPerSquareMeter),
+            discs = sky.Discs.Flag, samples = (uint)sky.Samples, exposure = (float)(1d / sky.White.CandelasPerSquareMeter),
             view = Upright(camera), most = float.MaxValue,
         };
 
@@ -192,14 +192,11 @@ internal static class Atmospheres {
     internal static shading_light_mask Upright(LampMask mask) => mask.Placed(s_upright).Parameters();
     internal static shading_camera_view Upright(Camera camera) => (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric();
 
-    internal static shading_camera_view Whole(Camera camera, Option<(PixelExtent Extent, System.Drawing.Point Origin)> window)
-        => window.Whole(Upright(camera));
-
-    internal static shading_light_environment Around(Option<shading_light_environment> given)
-        => given.Map(static held => held with {
+    internal static shading_light_environment Around(Option<(KernelVolume Radiance, shading_light_environment Environment)> given)
+        => given.Map(static held => held.Environment with {
             radiance = default,
             filtered = default,
-            turn = Quaternion.Concatenate(Quaternion.CreateFromRotationMatrix(Matrix4x4.Transpose(s_upright)), held.turn),
+            turn = Quaternion.Concatenate(Quaternion.CreateFromRotationMatrix(Matrix4x4.Transpose(s_upright)), held.Environment.turn),
         }).IfNone(new shading_light_environment { turn = Quaternion.Identity });
 
     internal static Vector3 Level(Vector3 direction) => Vector3.TransformNormal(direction, Matrix4x4.Transpose(s_upright));
@@ -224,8 +221,8 @@ internal static class Atmospheres {
         Option<Field> thickness = fog.Variation is 0f ? bank
             : Field.Max(Field.Of(fog.Source.Field(fog.Width, fog.Seed)) * fog.Variation + 1f, 0f) * bank.IfNone(() => extinction);
         return new FieldGraph {
-            Time = (float)fog.Time, Controls = thickness.Map(static field => FieldControl.Of(static (ref effect_sky_fog held) => ref held.extinction, field)).ToSeq(),
-        }.Lowered(record).Map(chain => (fog, chain, ColorKernels.Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer)));
+            Time = (float)fog.Time, Controls = thickness.Map(static field => FieldPart.Following.Of(static (ref effect_sky_fog held) => ref held.extinction, field)).ToSeq(),
+        }.Lowered(record).Map(chain => (fog, chain, fog.Encoding.Table(fog.Colors.Samples.AsSpan()).ThrowIfFail()));
     }
 
     private static unsafe PlannedOperation Veiled((FogLayer Fog, FieldChain Chain, Picture Colors) held)
@@ -242,8 +239,6 @@ internal static class Atmospheres {
 }
 
 internal static class Starfields {
-    private static readonly Vector2 s_down = new(1f, -1f);
-
     internal static Fin<Work> Encode(StarfieldLayer field, PixelExtent extent)
         => DrawnEffect.Of(
             nameof(Planners.effect_star_field_plan), (effect_star_field_role.picture, effect_star_field_role.followed), BoundRecord.Of(bind => Record(field, extent, source => bind(source))),
@@ -262,15 +257,15 @@ internal static class Starfields {
             radius = (float)(telescope.Airy / telescope.Resolution), scale = telescope.Resolution, dispersion = 1f, bands = 1e-3f * telescope.Bands, bandwidth = telescope.Bandwidth, samples = (uint)telescope.Samples, gamut = Gamut.StandardRgb.Parameters(),
         };
         return PlannedOperation.Of(nameof(Planners.imaging_diffraction_plan), _ => star, [imaging_diffraction_role.picture, imaging_diffraction_role.reach])
-            .Run(tile, Some(XxHash128.HashToUInt128(MemoryMarshal.AsBytes([star]))), new KernelOutput.Picture(tile), new KernelOutput.Picture(rings, Channels: 1));
+            .Run(tile, Some(Reliefs.Version(star)), new KernelOutput.Picture(tile), new KernelOutput.Picture(rings, Channels: 1));
     }
 
     private static effect_star_field Record(StarfieldLayer field, PixelExtent extent, Func<Picture, shading_texture_table> bind) {
         Starfield sky = field.Settings;
         Option<KernelRun> opened = sky.Instrument.Map(Opened);
         float shutter = (float)sky.Shutter.TotalSeconds;
-        effect_population_scatter population = Populations.Downward(
-            field.Stars.Parameters(bind), Vector2.Transform(DistanceField.Point(extent, sky.Placement.Center) * s_down, Matrix3x2.CreateRotation((float)sky.Placement.Rotation.Radians)) * s_down);
+        float turn = -(float)sky.Placement.Rotation.Radians;
+        effect_population_scatter population = Populations.Downward(field.Stars.Parameters(bind), DistanceField.Point(extent, sky.Placement.Center), turn);
         return new() {
             stars = population.elements, clusters = population.clusters, cluster = population.cluster,
             spread = new effect_star_spread {
@@ -278,10 +273,10 @@ internal static class Starfields {
                 halo = sky.Halo, halo_radius = sky.HaloRadius, halo_falloff = sky.HaloFalloff, spikes = sky.Spikes, spike_length = sky.SpikeLength, spike_width = sky.SpikeWidth,
                 spike_count = sky.Points, spike_angle = -(float)double.Ieee754Remainder(sky.SpikeRotation.Radians.ToDouble(), double.Tau), floor = sky.Floor,
             },
-            streak = sky.Velocity * shutter * s_down, flight = sky.Flight * shutter, shutter = shutter, zenith = new Vector3(0f, (float)sky.View.Radians, (float)sky.Zenith.Radians),
+            streak = sky.Velocity * shutter * Populations.Down, flight = sky.Flight * shutter, shutter = shutter, zenith = new Vector3(0f, (float)sky.View.Radians, (float)sky.Zenith.Radians),
             extinction = sky.AirOpacity, twinkle = sky.Twinkle, twinkle_rate = sky.TwinkleRate, twinkle_color = sky.TwinkleColor, crowding = sky.Crowding,
             colors = (uint)field.StarColors.Samples.Length, gas_colors = (uint)field.NebulaColors.Samples.Length, gas = Gas(sky), dust = sky.Dust, reddening = sky.Extinction, dimming = 1f,
-            turn = -(float)sky.Placement.Rotation.Radians,
+            turn = turn,
         };
     }
 
@@ -292,24 +287,22 @@ internal static class Starfields {
     private static FieldGraph Followed(StarfieldLayer field, PixelExtent extent) {
         Starfield sky = field.Settings;
         PointScatter stars = field.Stars.Elements;
-        FieldGraph places = field.Stars.Clusters.Fold(
-            Populations.Followed(new FieldGraph { Time = (float)stars.Time }, stars, Field.Offset(static (ref effect_star_field held) => ref held.stars)),
-            static (graph, clusters) => Populations.Followed(graph, clusters.Places, Field.Offset(static (ref effect_star_field held) => ref held.clusters)));
+        FieldGraph places = Populations.Followed<effect_star_field>(field.Stars, static (ref held) => ref held.stars, static (ref held) => ref held.clusters);
         Field gas = sky.Nebula.Drawn(stars.Seed.Use(3u), sky.Placement, extent);
         return places with {
             Controls = places.Controls
-                + (Gas(sky) is 0f ? [] : Seq(FieldControl.Of(static (ref effect_star_field held) => ref held.gas_color, gas.Y),
+                + (Gas(sky) is 0f ? [] : Seq(FieldPart.Following.Of(static (ref effect_star_field held) => ref held.gas_color, gas.Y),
                     Clouded(gas, new Vector2(1f - sky.NebulaDensity, 1f), sky.NebulaAlignment, sky.NebulaPower, field.NebulaMask, Gas(sky), static (ref held) => ref held.gas)))
                 + (sky.Dust is 0f ? [] : Seq(Clouded(
                     sky.DustNoise.IfNone(sky.Nebula).Drawn(stars.Seed.Use(4u), sky.Placement, extent), sky.DustBand, sky.DustAlignment, 1f, field.DustMask, sky.Dust, static (ref held) => ref held.dust))),
         };
 
-        FieldControl Clouded(Field noise, Vector2 band, float alignment, float power, Option<Picture> mask, float strength, FieldMember<effect_star_field, float> number) {
+        FieldPart.Following Clouded(Field noise, Vector2 band, float alignment, float power, Option<Picture> mask, float strength, FieldMember<effect_star_field, float> number) {
             Field level = Field.Above(noise.Y, (band.X + band.Y) / 2f, band.Y - band.X);
             float least = 1f - alignment * (1f - stars.Density.Least);
             Field gathered = stars.Density.Coverage.Filter(_ => stars.Density.IsVarying && alignment > 0f)
                 .Map(body => level * Field.Pow(Field.Of(Some(body), scale: 1f - least, offset: least).X, power)).IfNone(level);
-            return FieldControl.Of(number, mask.Map(plane => gathered * plane).IfNone(gathered).Through((0f, 0f), (1f, strength)));
+            return FieldPart.Following.Of(number, mask.Map(plane => gathered * plane).IfNone(gathered).Through((0f, 0f), (1f, strength)));
         }
     }
 }

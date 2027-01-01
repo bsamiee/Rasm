@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino.DocObjects;
 using Rhino.Render;
 using Xunit;
@@ -68,12 +69,15 @@ public sealed class MaterialSamplingTests(Fixtures fixtures) {
             PropertyPlane.Of(MaterialProperty.Height, PixelFrame.Row([new Vector4(-0.0005f), new Vector4(0.0005f)], new PixelContent.Values()).ThrowIfFail()),
         ]).ThrowIfFail() with { Placement = new MapPlacement.Tile(UnitsNet.Length.FromMeters(1)) };
 
+        MaterialX file = new();
+        IO<Seq<MaterialMaps>> variants =
+            from written in file.Write(maps, path)
+            from read in file.Read(path)
+            let original = read[0].Maps
+            from wide in IO.lift(original.At(UnitsNet.Length.FromMeters(2)))
+            select Seq(original, wide);
         Seq<(double Metallic, double Roughness, double Relief, float[] Image)> imported = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(doc =>
-            from written in new MaterialX().Write(maps, path)
-            from read in new MaterialX().Read(path)
-            from wide in IO.lift(() => read[0].Maps.At(UnitsNet.Length.FromMeters(2)))
-            from rows in Seq(read[0].Maps, wide).MapM(held => MaterialSampling.Import(held, Some(doc)).Bind(Measured))
-            select rows)));
+            variants.Bind(rows => rows.MapM(held => MaterialSampling.Import(held, Some(doc)).Bind(Measured))))));
 
         Assert.All(imported, static row => {
             Expect.Close([0.25f, 0.375f], [(float)row.Metallic, (float)row.Roughness], 2e-3f);

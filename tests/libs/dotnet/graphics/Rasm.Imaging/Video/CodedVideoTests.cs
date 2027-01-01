@@ -20,7 +20,7 @@ public sealed class CodedVideoTests {
     [InlineData(2, 2)]
     [InlineData(6, 8)]
     public void AnAspectRatioHalfwayBetweenTwoCodedWidthsRoundsToTheEvenWidth(int lines, int width) {
-        EffectContext context = EffectSamples.Context() with { Extent = PixelExtent.Validated(5, 4).ThrowIfFail() };
+        EffectContext context = EffectSamples.Context with { Extent = PixelExtent.Validated(5, 4).ThrowIfFail() };
 
         Assert.True(ScanLines.TryCreate(lines, out ScanLines? coded, out _));
         EffectGraph graph = EffectSamples.Chain(new CodedVideo { Saves = 1, Coded = Some(coded) }).Graph(new Picture.Frame(), context, EffectFiles.Create()).Run();

@@ -53,7 +53,7 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
                     None: () => NurbsSurface.CreateFromPoints(points, uCount, vCount, uDegree, vDegree))))
                 select surface,
             Spline { Net: { Axes.Count: not 2 } net } => IO.fail<Surface>(Fault.Of(RhinoReason.Mismatched, (nameof(ControlNet.Axes), net.Axes.Count))),
-            Spline { Net: var net } => Placed(frame, Calls.Of(() => Lowered(net))),
+            Spline { Net: var net } => Placed(frame, Lowered(net)),
             Hermite { U: var u, V: var v, Stations: var stations } when !Rising(u) || !Rising(v) || stations.Count != (long)u.Count * v.Count =>
                 IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, (U: u.Count, V: v.Count, Stations: stations.Count))),
             Hermite grid => Placed(frame,
@@ -94,14 +94,12 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
 
     private static bool Rising(Seq<double> values) => values.Count >= 2 && values.ForAll(RhinoMath.IsValidDouble) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
 
-    internal static NurbsSurface? Lowered(ControlNet net) {
+    internal static IO<NurbsSurface> Lowered(ControlNet net) {
         (KnotVector u, KnotVector v) = (net.Axes[0], net.Axes[1]);
-        NurbsSurface surface = NurbsSurface.Create(dimension: 3, net.IsRational, u.Degree + 1, v.Degree + 1, u.Count, v.Count);
-        if (surface is null) return null;
-        u.HostKnots.ForEach((knot, index) => surface.KnotsU[index] = knot);
-        v.HostKnots.ForEach((knot, index) => surface.KnotsV[index] = knot);
-        net.Controls.ForEach((control, index) => surface.Points.SetPoint(index % u.Count, index / u.Count, control.ToPoint4d()));
-        return surface;
+        return net.Filled(() => NurbsSurface.Create(dimension: 3, net.IsRational, u.Degree + 1, v.Degree + 1, u.Count, v.Count), surface => {
+            u.HostKnots.ForEach((knot, index) => surface.KnotsU[index] = knot);
+            v.HostKnots.ForEach((knot, index) => surface.KnotsV[index] = knot);
+        }, (surface, index, point) => surface.Points.SetPoint(index % u.Count, index / u.Count, point));
     }
 
     private static IO<Surface> Placed(Plane frame, IO<NurbsSurface> made)

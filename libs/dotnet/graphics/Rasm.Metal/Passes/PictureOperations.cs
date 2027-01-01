@@ -46,9 +46,9 @@ internal static class PictureOperations {
             TracedWarp traced => WarpMaps.Traced(pass.Input, traced.Warp),
             SeparatedColors colors => Work.Transform(pass.Input, colors, static (scope, held, source, destination) =>
                 (from size in IO.lift(source.Dimensions)
-                 from radii in held.Blur.Traverse(lens => scope.Record(Lenses.Stated(lens, None, size), size)).As()
+                 from radii in held.Blur.Traverse(lens => scope.Record(Cameras.Stated(lens, None, size), size)).As()
                  let radius = radii.Bind(static made => made.Find((uint)imaging_defocus_role.radius)).Bind(static plane => plane.As<IMTLTexture>())
-                 from shown in scope.Record(Lenses.Stated(held, source, radius), size, destination)
+                 from shown in scope.Record(Cameras.Stated(held, source, radius), size, destination)
                  select unit).Bracket()),
             LocalToneFilter { Whole.IsSome: true, SurveysWholePicture: true } tone => LocalContrast.Parted(pass.Input, tone),
             ReliefMap { Measure.Halved: not 0 } relief => Reliefs.Leveled(pass.Input, relief),
@@ -67,7 +67,8 @@ internal static class PictureOperations {
 
     internal static Fin<EffectReach> Reach(PictureStep step, PixelExtent whole)
         => step switch {
-            Outlines outlines => Contours.Reach(outlines, whole),
+            Outlines outlines => Contours.Stated(outlines, new Picture.Frame(), whole, static _ => new imaging_contour_mark { kind = imaging_contour_kind.mask, limit = 0.5f })
+                .Bind(operation => operation.Reach(whole, typeof(Outlines))),
             ImageFilter filter => Stated(filter, new Picture.Frame(), whole, Unread).Bind(operation => operation.Reach(whole, filter.GetType())),
             STMap map => WarpMaps.Reach(map, whole),
             Printing.Stage { Sheet: var sheet, Wanted: PrintStage.Proof } => Impressions.Reach(sheet, whole),
@@ -103,11 +104,11 @@ internal static class PictureOperations {
             FilmFilter film => Films.Stated(film, input),
             FilmBurnFilter film => Films.Stated(film, input),
             FilmWearFilter worn => Films.Stated(worn, input),
-            CaptureFilter captured => Sensors.Stated(captured, input),
-            BrightPass bright => Lenses.Stated(bright, input),
-            DefocusFilter lens => Lenses.Stated(lens, Some(input), size),
-            SeparatedColors colors => Lenses.Stated(colors, input, colors.Blur.Bind(static lens => lens.Depth)),
-            GlareFilter glare => Lenses.Stated(glare, input),
+            CaptureFilter captured => Cameras.Stated(captured, input),
+            BrightPass bright => Cameras.Stated(bright, input),
+            DefocusFilter lens => Cameras.Stated(lens, Some(input), size),
+            SeparatedColors colors => Cameras.Stated(colors, input, colors.Blur.Bind(static lens => lens.Depth)),
+            GlareFilter glare => Cameras.Stated(glare, input),
             Brushwork brushwork => WarpMaps.Brushed(brushwork, size),
             GlassFilter glazed => Panes.Stated(glazed, input, size),
             LocalToneFilter tone => LocalContrast.Stated(tone, input, [imaging_local_tone_role.picture]),
@@ -144,7 +145,7 @@ internal static class PictureOperations {
             PaintFilter painted => Painting.Stated(painted, input, size, textures),
             ReliefMap relief => Reliefs.Stated(relief, input),
             ReliefPadding padded => Reliefs.Stated(padded, input),
-            Outlines outlines => Contours.Stated(outlines, input, size, textures),
+            Outlines outlines => Contours.Stated(outlines, input, size, guide => textures(guide).Map(Contours.Identity)),
             AdaptiveSharpen sharpen => PlannedOperation.Of(nameof(Planners.imaging_sharpening_plan), sharpen.Parameters(sharpen.Working.Weights), imaging_sharpening_role.sharp,
                 [(imaging_sharpening_role.picture, input)]),
             EdgeMatte { Matte: var matte } edge => PlannedOperation.Of(nameof(Planners.imaging_edge_matte_plan), new imaging_edge_matte {
@@ -276,8 +277,8 @@ internal static class PictureOperations {
             SurfacePicture drawn => Surfaces.Stated(drawn, textures),
             DepthVeil veil => LocalContrast.Stated(veil),
             FilmTable table => PlannedOperation.Of(nameof(Planners.imaging_film_table_plan), table.Process.Parameters(table.Working), imaging_film_role.table),
-            FlareLayer flare => Flares.Stated(flare),
-            PointSpreadPicture spread => Lenses.Stated(spread),
+            FlareLayer flare => Cameras.Stated(flare),
+            PointSpreadPicture spread => Cameras.Stated(spread),
             WeatherView weather => Storms.Stated(weather),
             StreamFrame frame => Streams.Stated(frame, size, textures),
             GroundWeatherView ground => Grounds.Stated(ground),

@@ -6,6 +6,7 @@ using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using Rasm.Testing;
+using Rasm.Typography;
 using SkiaSharp;
 using Xunit;
 using Xunit.Sdk;
@@ -18,9 +19,9 @@ public sealed class AppKitPaneHostTests {
     private static readonly Key s_pane = new Key.Ordinal(1u);
     private static readonly SKRect s_frame = SKRect.Create(20f, 24f, 100f, 60f);
 
-    private static Atom<Seq<InputEvent>> Heard(AppKitPaneHost host, Func<InputEvent, bool> of) {
-        Atom<Seq<InputEvent>> heard = Atom(Seq<InputEvent>());
-        host.Listen(signal => signal is InputEvent input && of(input)
+    private static Atom<Seq<T>> Heard<T>(AppKitPaneHost host) where T : InputEvent {
+        Atom<Seq<T>> heard = Atom(Seq<T>());
+        host.Listen(signal => signal is InputEvent value && value is T input
             ? heard.SwapIO(prior => prior.Add(input)).Map(static _ => true)
             : IO.pure(value: false)).Run();
         return heard;
@@ -32,6 +33,50 @@ public sealed class AppKitPaneHostTests {
     // --- [KEYBOARD]
 
     [Fact]
+    public Task ProtectingAnEditDisconnectsThePreviousInputMethodBeforeItsLastCallback()
+        => TestHost.CoverAsync(new CGRect(25, 40, 320, 240), 3u, static (window, host) => {
+            PresentedPane pane = host.Pane(s_pane, PanePlane.Above, s_frame);
+            TextSelection marked = new("A🌙!", 3, 3) { Marked = Some((1, 3)) };
+            TextSession editing = new(s_pane, new Key.Ordinal(2u), marked, new()) { Frame = SKRect.Create(s_frame.Size), Revision = 7 };
+            Presentation shown = new([pane]) { Entering = editing };
+            Atom<Seq<InputEvent.TextInput>> heard = Heard<InputEvent.TextInput>(host);
+            host.Present(shown).Run();
+            NSView view = window.Pane;
+            AppKitTextInput prior = Assert.IsType<AppKitTextInput>(view.InputContext?.Client);
+            NSRange missing = new(NSRange.NotFound, 0);
+            NSRange requested = new(2, 1);
+            using NSAttributedString? fragment = prior.GetAttributedSubstring(requested, out NSRange actual);
+            Assert.Equal(new NSRange(1, 2), actual);
+            Assert.Equal(actual, prior.MarkedRange);
+            Assert.Equal("🌙", fragment?.Value);
+
+            TextSession protectedEdit = editing with { Selection = marked.Unmarked(), Rules = new() { Secret = true }, Revision = editing.Revision + 1 };
+            host.Present(shown with { Entering = protectedEdit }).Run();
+            Assert.Same(view, window.Pane);
+            AppKitTextInput current = Assert.IsType<AppKitTextInput>(view.InputContext?.Client);
+            Assert.NotSame(prior, current);
+            using NSString late = new("late");
+            prior.UnmarkText();
+            prior.InsertText(late, missing);
+            current.SetMarkedText(late, new NSRange(0, late.Length), missing);
+            Assert.Empty(heard.Value);
+            Assert.All([prior, current], client => {
+                Assert.False(client.HasMarkedText);
+                Assert.Equal(missing, client.MarkedRange);
+                using NSAttributedString? unavailable = client.GetAttributedSubstring(requested, out NSRange hidden);
+                Assert.Null(unavailable);
+                Assert.Equal(missing, hidden);
+            });
+
+            using NSString written = new("x");
+            current.InsertText(written, missing);
+            InputEvent.Inserted inserted = Assert.IsType<InputEvent.Inserted>(Assert.Single(heard.Value));
+            Assert.Equal(("x", Some(s_pane), Some(editing.Field), Some(protectedEdit.Revision)), (inserted.Text, inserted.Pane, inserted.Field, inserted.Revision));
+            Assert.True(inserted.Replaced.IsNone);
+            Assert.False(inserted.Unmark);
+        });
+
+    [Fact]
     public Task AShortcutForTheOverlayLeavesTheNativeTextEditorAlone()
         => TestHost.RunAsync(static () => {
             using TestHost.Window window = new(new CGRect(25, 40, 400, 300));
@@ -40,11 +85,11 @@ public sealed class AppKitPaneHostTests {
             window.Content.AddSubview(editor);
             host.Cover([window.Covered(2u)]).Run();
             host.Present(host.Pane(s_pane, PanePlane.Above, s_frame));
-            Atom<Seq<InputEvent>> presses = Heard(host, static input => input is InputEvent.Pressed);
+            Atom<Seq<InputEvent.Pressed>> presses = Heard<InputEvent.Pressed>(host);
             using NSEvent command = Undo(window);
 
             Assert.True(window.Overlay.PerformKeyEquivalent(command));
-            InputEvent expected = new InputEvent.Pressed('z') { Modifiers = KeyModifiers.Primary, Pane = s_pane };
+            InputEvent.Pressed expected = new('z') { Modifiers = KeyModifiers.Primary, Pane = s_pane };
             Assert.Equal(expected, Assert.Single(presses.Value));
             Assert.True(window.MakeFirstResponder(editor));
 
@@ -62,7 +107,7 @@ public sealed class AppKitPaneHostTests {
             using AppKitPaneHost host = new(TimeProvider.System);
             host.Cover([main.Covered(2u), another.Covered(3u)]).Run();
             host.Present(new Presentation([host.Pane(s_pane, PanePlane.Above, s_frame)]) { Focused = Some(s_pane) }).Run();
-            Atom<Seq<InputEvent>> presses = Heard(host, static input => input is InputEvent.Pressed);
+            Atom<Seq<InputEvent.Pressed>> presses = Heard<InputEvent.Pressed>(host);
             using NSEvent elsewhere = Undo(another);
             using NSEvent here = Undo(main);
 
@@ -84,15 +129,14 @@ public sealed class AppKitPaneHostTests {
             PresentedPane apart = host.Pane(s_pane, PanePlane.Above, SKRect.Create(620f, 120f, 80f, 40f)) with { Region = region.Key };
             host.Cover([main.Covered(3u), region]).Run();
             host.Present(apart);
-            NSView view = Assert.Single(floating.Panes);
-            Assert.Same(floating, view.Window);
+            NSView view = floating.Pane;
 
             host.Cover([main.Covered(2u)]).Run();
             SKRect home = SKRect.Create(30f, 20f, 80f, 40f);
             host.Present(apart with { Frame = home, Clip = home });
 
             Assert.Empty(floating.Content.Subviews);
-            Assert.Same(view, Assert.Single(main.Panes));
+            Assert.Same(view, main.Pane);
             Assert.Equal(new CGRect(home.Left, home.Top, home.Width, home.Height), main.Overlay.ConvertRectFromView(view.Frame, view.Superview));
         });
 
@@ -111,14 +155,12 @@ public sealed class AppKitPaneHostTests {
 
     [Fact]
     public Task PanesStackInTheOrderTheyArePresented()
-        => TestHost.RunAsync(static () => {
-            using TestHost.Window window = new(new CGRect(0, 0, 400, 300));
-            using AppKitPaneHost host = new(TimeProvider.System);
-            host.Cover([window.Covered(9u)]).Run();
+        => TestHost.CoverAsync(new CGRect(0, 0, 400, 300), 9u, static (window, host) => {
             PresentedPane below = host.Pane(s_pane, PanePlane.Above, s_frame);
             PresentedPane above = host.Pane(new Key.Ordinal(2u), PanePlane.Above, s_frame);
             host.Present(below, above);
             NSView[] opened = window.Panes;
+            Assert.Collection(opened, pane => Assert.Same(window, pane.Window), pane => Assert.Same(window, pane.Window));
 
             host.Present(above, below);
 
@@ -129,42 +171,69 @@ public sealed class AppKitPaneHostTests {
 
     [Fact]
     public Task AFramedPlaneIsRefusedWhileTheOtherPanesAreShown()
-        => TestHost.RunAsync(static () => {
-            using TestHost.Window window = new(new CGRect(0, 0, 320, 240));
-            using AppKitPaneHost host = new(TimeProvider.System);
-            host.Cover([window.Covered(9u)]).Run();
-
+        => TestHost.CoverAsync(new CGRect(0, 0, 320, 240), 9u, static (window, host) => {
             Expect.FailedReason(host.Present(new Presentation([
                 host.Pane(s_pane, PanePlane.Framed, s_frame), host.Pane(new Key.Ordinal(2u), PanePlane.Above, s_frame),
             ])).RunSafe(), SkiaReason.Refused);
 
-            _ = Assert.Single(window.Panes);
+            _ = window.Pane;
         });
 
     // --- [ACCESSIBILITY]
 
+    [Theory]
+    [InlineData("e\u0301")]
+    [InlineData("🌙")]
+    public Task ProtectingTextHidesTheGraphemeUnderTheSameScreenPoint(string character)
+        => TestHost.CoverAsync(new CGRect(0, 0, 320, 240), 3u, (window, host) => {
+            TextSelection selection = new($"a{character}b", 1, 1 + character.Length);
+            View.Text field = new(selection.Text) { Accessibility = new() { Role = AccessibilityRole.TextBox, Selection = selection } };
+            PresentedPane rendered = Assert.Single(field.Renderer(host.Appearance.Run().Solved().ThrowIfFail(), s_frame.Size).ThrowIfFail().Panes);
+            PresentedPane pane = rendered with { Plane = PanePlane.Above, Frame = s_frame, Clip = s_frame };
+            AccessibilityNode node = Assert.Single(pane.Accessibility.Roots);
+            host.Present(pane);
+            NSAccessibilityElement element = window.Element;
+            NSRange grapheme = new(1, character.Length);
+            SKRect local = Assert.Single(node.Text().Rectangles(selection.Range));
+            CGRect bounds = element.GetAccessibilityFrame(grapheme);
+            CGPoint point = new(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+
+            Assert.Equal(window.OnScreen(local), bounds);
+            Assert.Equal(bounds, element.GetAccessibilityFrame(new NSRange(2, 1)));
+            Assert.Equal(grapheme, element.GetAccessibilityRange(point));
+            Assert.Equal(grapheme, element.GetAccessibilityRange(2));
+            Assert.Equal(character, element.GetAccessibilityString(grapheme));
+
+            AccessibilityNode masked = node with { Properties = node.Properties with { Secret = true } };
+            host.Present(pane with { Accessibility = pane.Accessibility with { Roots = [masked] } });
+
+            Assert.Same(element, window.Element);
+            Assert.Equal(default, element.GetAccessibilityRange(point));
+            Assert.Equal(default, element.GetAccessibilityRange(2));
+            Assert.Equal(CGRect.Empty, element.GetAccessibilityFrame(grapheme));
+            Assert.Null(element.GetAccessibilityString(grapheme));
+            Assert.False(element.IsAccessibilitySelectorAllowed(new Selector("accessibilityRangeForPosition:")));
+        });
+
     [Fact]
     public Task UpdatingAnAccessibilityNodeKeepsTheNativeActionOnTheSameElement()
-        => TestHost.RunAsync(static () => {
-            using TestHost.Window window = new(new CGRect(0, 0, 320, 240));
-            using AppKitPaneHost host = new(TimeProvider.System);
+        => TestHost.CoverAsync(new CGRect(0, 0, 320, 240), 3u, static (window, host) => {
             Key button = new Key.Ordinal(2u);
-            host.Cover([window.Covered(3u)]).Run();
             AccessibilityNode first = new(button, new() { Role = AccessibilityRole.Button, Label = "Start" }, [InputAction.Press], ViewPhase.Of([]), SKRect.Create(12f, 18f, 64f, 24f), []);
             PresentedPane shown = host.Pane(s_pane, PanePlane.Above, s_frame) with { Accessibility = AccessibilityTree.Empty with { Roots = [first] } };
             host.Present(shown);
-            NSView surface = Assert.Single(window.Panes);
-            NSAccessibilityElement focused = Assert.IsType<NSAccessibilityElement>(Assert.Single(surface.AccessibilityChildren ?? []), exactMatch: false);
-            Atom<Seq<InputEvent>> performed = Heard(host, static _ => true);
+            NSView surface = window.Pane;
+            NSAccessibilityElement focused = window.Element;
+            Atom<Seq<InputEvent>> performed = Heard<InputEvent>(host);
 
             AccessibilityNode next = first with { Properties = first.Properties with { Label = "Resume" } };
             host.Present(shown with { Accessibility = AccessibilityTree.Empty with { Roots = [next] } });
-            NSAccessibilityElement current = Assert.IsType<NSAccessibilityElement>(Assert.Single(surface.AccessibilityChildren ?? []), exactMatch: false);
+            NSAccessibilityElement current = window.Element;
 
+            Assert.Same(surface, window.Pane);
             Assert.Same(focused, current);
             Assert.Equal("Resume", current.AccessibilityLabel);
-            Assert.Equal(Assert.IsType<NSWindow>(surface.Window, exactMatch: false).ConvertRectToScreen(surface.ConvertRectToView(
-                new CGRect(next.Frame.Left, next.Frame.Top, next.Frame.Width, next.Frame.Height), aView: null)), current.AccessibilityFrame);
+            Assert.Equal(window.OnScreen(next.Frame), current.AccessibilityFrame);
             Assert.True(current.IsAccessibilitySelectorAllowed(new Selector("accessibilityPerformPress")));
             Assert.False(current.IsAccessibilitySelectorAllowed(new Selector("accessibilityPerformIncrement")));
             Assert.False(current.AccessibilityPerformIncrement());
@@ -174,11 +243,8 @@ public sealed class AppKitPaneHostTests {
 
     [Fact]
     public Task ACaptionNodeTitlesTheElementItLabelsAndListsItAsTitled()
-        => TestHost.RunAsync(static () => {
-            using TestHost.Window window = new(new CGRect(0, 0, 320, 240));
-            using AppKitPaneHost host = new(TimeProvider.System);
+        => TestHost.CoverAsync(new CGRect(0, 0, 320, 240), 3u, static (window, host) => {
             Key caption = new Key.Ordinal(2u);
-            host.Cover([window.Covered(3u)]).Run();
             AccessibilityNode label = new(caption, new() { Role = AccessibilityRole.Text, Value = "Width" }, [],
                 ViewPhase.Of([]), SKRect.Create(12f, 18f, 64f, 20f), []);
             AccessibilityNode field = new(new Key.Ordinal(4u), new() { Role = AccessibilityRole.TextBox, LabelledBy = caption }, [],
@@ -186,7 +252,7 @@ public sealed class AppKitPaneHostTests {
 
             host.Present(host.Pane(s_pane, PanePlane.Above, s_frame) with { Accessibility = AccessibilityTree.Empty with { Roots = [label, field] } });
 
-            (NSAccessibilityElement captionElement, NSAccessibilityElement fieldElement) = Assert.Single(window.Panes).AccessibilityChildren switch {
+            (NSAccessibilityElement captionElement, NSAccessibilityElement fieldElement) = window.Pane.AccessibilityChildren switch {
                 [NSAccessibilityElement titling, NSAccessibilityElement titled] => (titling, titled),
                 var other => throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture, $"expected the caption and its field as two elements, got {other?.Length ?? 0}")),
             };

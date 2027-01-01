@@ -46,26 +46,15 @@ internal sealed record DeliverySettings {
     internal static string Named(DocumentUnits units, DrawingScale scale) => Series(units).Notation(scale).IfNone(scale.ToString);
 }
 
-internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<MaterialFormat> Format, bool OnObject) {
+internal sealed record OfferedFile(MaterialFinish Finish, Option<MaterialFormat> Format, Option<BakeSide> Side) {
     private const int Texels = 256;
 
-    internal Key Key => new Key.Named(Name).Under(new Key.Ordinal(unchecked((uint)HashCode.Combine(Finish.Design, Finish.Formed, Format, OnObject))));
-
-    internal static Seq<OfferedFile> Repeating(StudioState state)
-        => state.Finish.ToSeq().Bind(finish => new OfferedFile("Physically Based, for any Rhino", finish, None, OnObject: false)
-            .Cons(Formats(state.Bench.Delivery).Map(format => new OfferedFile(format.Name, finish, Some(format), OnObject: false))));
-
-    internal static Seq<OfferedFile> OfObject(StudioState state)
-        => state.Finish.ToSeq().Bind(finish => Formats(state.Bench.Delivery).Map(format => new OfferedFile(format.Name, finish, Some(format), OnObject: true)));
-
-    private static Seq<MaterialFormat> Formats(DeliverySettings asked) => MaterialFormat.Listed.Map(format => format switch {
-        TextureSet => asked.Textures,
-        _ => format,
-    });
+    private string Name => Format.Map(static format => format.Name).IfNone("Physically Based, for any Rhino");
+    private Key Key => new Key.Named(Name).Under(new Key.Ordinal(unchecked((uint)HashCode.Combine(Finish.Design, Finish.Formed, Format, Side.IsSome))));
 
     // --- [LOSSES]
 
-    internal static IO<Unit> Weigh(StudioState state, Seq<OfferedFile> offered)
+    private static IO<Unit> Weigh(StudioState state, Seq<OfferedFile> offered)
         => offered.Filter(file => !state.Bench.Delivery.Losses.ContainsKey(file.Key)).Strict() switch {
             [] => unitIO,
             [var first, ..] fresh => from read in MaterialFiles.Maps(state, first.Finish, Texels)
@@ -74,22 +63,30 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
                                      select kept,
         };
 
-    internal Fin<Seq<PropertyFidelity>> Lost(MaterialMaps maps)
-        => (Format.IsNone || (OnObject && DesignMaterial.Forming.IsFail) ? MaterialSampling.Losses(maps) : Seq<PropertyFidelity>(), Format.Traverse(format => format.Fidelity(maps)).As()).Apply(static (host, file) =>
+    private Fin<Seq<PropertyFidelity>> Lost(MaterialMaps maps)
+        => (Format.IsNone || (Side.IsSome && DesignMaterial.Forming.IsFail) ? MaterialSampling.Losses(maps) : Seq<PropertyFidelity>(), Format.Traverse(format => format.Fidelity(maps)).As()).Apply(static (host, file) =>
             (host + file.IfNone([]).Filter(row => !host.Exists(held => held.Property == row.Property && held.Fidelity is Fidelity.Dropped)))
                 .Filter(static row => row.IsSeen && row.Fidelity is not Fidelity.Kept).Strict()).As();
 
     // --- [ROWS]
 
-    internal static Items<StudioState, OfferedFile> Listed(string name, Func<StudioState, Seq<OfferedFile>> offered, string action, Func<StudioState, OfferedFile, IO<Unit>> save)
-        => Row.Each<StudioState, OfferedFile>(name, state => Some(offered(state))) with {
+    internal static Items<StudioState, OfferedFile> Listed(string name, string action, Func<DeliverySettings, Option<BakeSide>> side) {
+        return Row.Each<StudioState, OfferedFile>(name, state => Some(Offered(state))) with {
             Ordered = false,
             Removable = false,
             Identity = Some<Func<OfferedFile, Key>>(static file => file.Key),
-            Face = (state, file) => file.Shown(state.Bench.Delivery.Losses.Find(file.Key)) with { Actions = [Row.Run<OfferedFile>(action, held => save(state, held))] },
-            Activated = Some(save),
-            Viewed = Some<Func<StudioState, HashSet<Key>, IO<Unit>>>((state, _) => Weigh(state, offered(state))),
+            Face = (state, file) => file.Shown(state.Bench.Delivery.Losses.Find(file.Key)) with { Actions = [Row.Run<OfferedFile>(action, held => MaterialFiles.Save(state, held))] },
+            Activated = Some(MaterialFiles.Save),
+            Viewed = Some<Func<StudioState, HashSet<Key>, IO<Unit>>>((state, _) => Weigh(state, Offered(state))),
         };
+
+        Seq<OfferedFile> Offered(StudioState state) => state.Finish.ToSeq().Bind(finish => {
+            DeliverySettings asked = state.Bench.Delivery;
+            Option<BakeSide> target = side(asked);
+            Seq<OfferedFile> files = MaterialFormat.Listed.Map(format => new OfferedFile(finish, Some(format is TextureSet ? asked.Textures : format), target));
+            return target.IsSome ? files : new OfferedFile(finish, None, None).Cons(files);
+        });
+    }
 
     private Item<OfferedFile> Shown(Option<Fin<Seq<PropertyFidelity>>> losses)
         => losses.Match(
@@ -104,7 +101,7 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
                 Fail: error => new Item<OfferedFile>(Name) { Note = error.Message }),
             None: () => new Item<OfferedFile>(Name) { Progress = new Progress.Running(None) });
 
-    internal static string Summary(Seq<PropertyFidelity> losses) {
+    private static string Summary(Seq<PropertyFidelity> losses) {
         (Seq<PropertyFidelity> near, Seq<PropertyFidelity> gone) = losses.Partition(static loss => loss.Fidelity is Fidelity.Approximated);
         return (Named(gone), Named(near)) switch {
             ("", "") => "Keeps every property of this material",

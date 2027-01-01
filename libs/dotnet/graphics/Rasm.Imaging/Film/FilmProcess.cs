@@ -169,7 +169,7 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
            from dodging in Dodging.Traverse(part => part.Stops(scene.Input, scene.Context)).As()
            select (scene.Context.Decoded(scene.Input), film with {
                Run = film.Run with { Guide = guide },
-               Dodging = Some(dodging).Filter(static parts => !parts.IsEmpty).Map(Picture (parts) => parts.Reduce(static (held, part) => held + part).Measured(scene.Context.Extent)),
+               Dodging = dodging.Head.Map(Picture (first) => dodging.Tail.Fold(first, static (held, part) => held + part).Measured(scene.Context.Extent)),
            });
 
     private Fin<HashMap<FilmRole, Picture>> Halo((Picture Input, EffectContext Context) scene, FilmFilter film)
@@ -181,7 +181,7 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     private Option<FilmBurn> Burns(NodaTime.Duration time) => Burn.Filter(burn => burn.Stop.Stood(time) > NodaTime.Duration.Zero);
 
     private Fin<FilmFilter> Film(EffectContext context, int standing, Seq<string> drawings)
-        => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), drawings, None)
+        => from run in FilmRun.Of(context, Seen(context), Seed, drawings)
            from heat in Burns(run.Time).Traverse(burn => burn.Heat(context, standing, run, small => new FilmFilter(this, small, context.Working) { Wanted = FilmRole.Heat })).As()
            select new FilmFilter(this, run, context.Working) { Held = [.. heat.Flatten().ToSeq().Map(static held => (FilmRole.Heat, held))] };
 

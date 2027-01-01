@@ -168,8 +168,12 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
             StateShape.Cases or StateShape.Mapping or StateShape.Maybe => [field, .. Nested(field, shape, path).Rows],
         };
 
-    private static Group<TState> Nested<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull
-        => new Group<T>(Group<T>.Expanded(shape, path)).Under(field.Member);
+    private static Group<TState> Nested<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull {
+        StateScope<TState, T> scope = StateScope.Of(field.Member);
+        return new Group<T>(Group<T>.Expanded(shape, path)).Under(shape is StateShape.Maybe { Inner: not StateShape.Record }
+            ? scope with { Key = new Key.Slot(nameof(StateShape.Maybe.Inner)).Under(field.Member.Key) }
+            : scope);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

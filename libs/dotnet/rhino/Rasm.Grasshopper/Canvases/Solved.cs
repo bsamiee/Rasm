@@ -32,7 +32,7 @@ internal interface IStateHost {
 internal static class ObjectState {
     private sealed record Field(Side Side, StateShape Shape, Seq<StateMember> Members, Option<Port> Port, Seq<Field> Children) {
         internal Key Path { get; } = Members.Fold(s_input, static (outer, member) => member.Key.Under(outer));
-        internal bool Compact { get; } = Shape is StateShape.Sequence { Element: not StateShape.Maybe } && Slot.Element(Shape.Type).IsNone;
+        internal bool Compact { get; } = ParameterBinding.Compact(Shape);
         internal Func<object?, Fin<object?>>? Read { get; } = Port.IsSome ? Inlet.Plain(Shape.Type, new Slot()).Project : null;
         internal Func<object?, Fin<object?>>? Write { get; } = Port.IsSome && Side is Side.Input ? Outlet.Projection(Shape) : null;
 
@@ -50,8 +50,7 @@ internal static class ObjectState {
             bool expand = match.IsNone && (members.IsEmpty || members.Last.Exists(last => ports.Exists(port => port.MemberPaths.Exists(path =>
                 path.Count > members.Count && path.Take(path.Count - 1).Exists(step => step.Owner == last.Owner && string.Equals(step.Member, last.Key.Identifier, StringComparison.Ordinal))))));
             return new(side, shape, members, match, expand
-                ? toSeq((shape.Parameters + shape.Stored).DistinctBy(static member => member.Key))
-                    .Map(member => Of(member.Shape, ports, side, members.Add(member))).Strict() : []);
+                ? ShapeArchive.FormatOf(shape).Members.Map(member => Of(member.Shape, ports, side, members.Add(member))).Strict() : []);
         }
 
         internal Option<object> Held(object owner) => Members.Fold(Some(owner), static (held, member) => held.Bind(member.Held));
@@ -63,11 +62,8 @@ internal static class ObjectState {
             => Children.IsEmpty && (Port.IsSome || !Members.IsEmpty)
                 ? bindings.Find(Path).Traverse(static bound => bound.Value).As().Map(static value => value.Flatten())
                 : Children.Traverse(child => child.Decoded(bindings).Map(value => (child.Members[^1].Key, value))).As()
-                    .Bind(values => Shape.Read(new Constructing(Shape, toHashMap(values))));
-    }
-
-    private sealed class Constructing(StateShape shape, HashMap<Key, Option<object>> values) : IShapeReader<Fin<Option<object>>> {
-        public Fin<Option<object>> Read<T>() where T : notnull => shape.Built<T>(member => values.Find(member.Key).Flatten()).Map(static value => Some<object>(value));
+                    .Map(static values => toHashMap(values))
+                    .Bind(values => ShapeArchive.FormatOf(Shape).Build(member => values.Find(member.Key).Flatten())).Map(static value => Some(value));
     }
 
     private sealed record Bound(Component Owner, Field Field, Port Port, Seq<ParameterBinding> Targets) {
@@ -100,7 +96,7 @@ internal static class ObjectState {
                from matched in Fault.Unless(Port.Placement is not Placement.Repeated || targets.Count == data.LeafCount,
                    RhinoReason.Mismatched, (Port.Key, targets.Count, data.LeafCount))
                from edits in targets.Map((target, index) => target.Written(target.Site.ToSeq()
-                   .Map(at => (Site: at, Data: data, Leaf: index, Preserve: held is not (IPear or ITwig or ITree))), Field.Compact, cancellationToken: cancellationToken)).Traverse(identity).As()
+                   .Map(at => (Site: at, Data: data, Leaf: index)), Field.Shape, cancellationToken: cancellationToken)).Traverse(identity).As()
                select edits;
     }
 
@@ -145,7 +141,7 @@ internal static class ObjectState {
         Seq<Field> members = input.Leaves;
         Seq<Field> outputs = output.Leaves;
         Atom<(Option<TInput> Input, Option<TOutput> Output)> kept = Atom((Option<TInput>.None, Option<TOutput>.None));
-        IO<ParameterLayout> layout = IO.lift(() => new ParameterLayout(owner, host.Ports));
+        IO<ParameterLayout> layout = IO.lift(() => host.Layout);
         HashMap<Key, Bound> Bindings(ParameterLayout ports, Seq<Field> fields)
             => toHashMap(fields.Choose(field => field.Port.Bind(port => {
                 Option<Site> site = focus?.Invoke(port) ?? Option<Site>.None;
@@ -159,26 +155,22 @@ internal static class ObjectState {
             from ports in layout
             let inputs = Bindings(ports, members)
             let state = owner.State
-            let progress = state.Phase switch {
-                Grasshopper2.Doc.Phase.Completed => (Progress)new Progress.Done(),
-                Grasshopper2.Doc.Phase.Computing => new Progress.Running(None),
-                Grasshopper2.Doc.Phase.Expired or Grasshopper2.Doc.Phase.Irrelevant => new Progress.Waiting(),
-                Grasshopper2.Doc.Phase.Cancelled => new Progress.Failed(Errors.Cancelled),
-                Grasshopper2.Doc.Phase.Faulted => new Progress.Failed(Error.New(state.FaultException)),
-            }
+            let phase = state.Phase
             let current = input.Value<TInput>(inputs)
             let result = output.Value<TOutput>(Bindings(ports, outputs))
-            from held in kept.SwapIO(prior => (current.ToOption() || prior.Input, progress is Progress.Done ? result.ToOption() : prior.Output || result.ToOption()))
+            from held in kept.SwapIO(prior => (current.ToOption() || prior.Input, phase is Grasshopper2.Doc.Phase.Completed ? result.ToOption() : prior.Output || result.ToOption()))
             let notices = toSeq(owner.IterateOverAllMessages()).Strict()
-            let errors = notices.Filter(static message => message.Level is MessageLevel.Error)
-                .Map(static Error (message) => Fault.Of(RhinoReason.Unfinished, message.Text,
-                    inner: Conversions.Present(message.Info).Map(static info => Error.New(info))))
-                .Strict()
             let status = current.Match(
-                Succ: _ => progress switch {
-                    Progress.Done when !errors.IsEmpty => new Progress.Failed(Error.Many(errors)),
-                    Progress.Done => result.Match(Succ: _ => progress, Fail: static error => new Progress.Failed(error)),
-                    Progress.Waiting or Progress.Running or Progress.Failed => progress,
+                Succ: _ => phase switch {
+                    Grasshopper2.Doc.Phase.Completed => notices.Filter(static message => message.Level is MessageLevel.Error).Strict() switch {
+                        [] => result.Match<Progress>(Succ: static _ => new Progress.Done(), Fail: static error => new Progress.Failed(error)),
+                        var errors => new Progress.Failed(Error.Many(errors.Map(static Error (message) => Fault.Of(RhinoReason.Unfinished, message.Text,
+                            inner: Conversions.Present(message.Info).Map(static info => Error.New(info)))))),
+                    },
+                    Grasshopper2.Doc.Phase.Computing => new Progress.Running(None),
+                    Grasshopper2.Doc.Phase.Expired or Grasshopper2.Doc.Phase.Irrelevant => new Progress.Waiting(),
+                    Grasshopper2.Doc.Phase.Cancelled => new Progress.Failed(Errors.Cancelled),
+                    Grasshopper2.Doc.Phase.Faulted => new Progress.Failed(Error.New(state.FaultException)),
                 },
                 Fail: static error => new Progress.Failed(error))
             from shown in IO.lift(held.Input.Match(Some: static value => value, None: () => current))

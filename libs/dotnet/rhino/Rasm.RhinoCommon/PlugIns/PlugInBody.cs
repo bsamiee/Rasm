@@ -13,16 +13,15 @@ namespace Rasm.RhinoCommon.PlugIns;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class PlugInBody {
-    private readonly Ref<Option<Func<Fin<Unit>>>> _stop = Ref(Option<Func<Fin<Unit>>>.None);
     private readonly PlugInDefinition _definition;
+    private HostSession? _active;
 
     internal HostSession Owner { get; }
 
     public PlugInBody(PlugIn host, Assembly assembly, PlugInDefinition definition) {
         _definition = definition;
         Owner = SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner =>
-            _stop.Exchange(_ => Some(() => SessionLogger.Told(owner, "Closing").Return(owner.Shutdown()))).Map(unit)
-            >> RhinoProcess.Ending.Subscribe(_ => ignore(Stop()))).ThrowIfFail();
+            IO.lift(() => ignore(_active = owner)) >> RhinoProcess.Ending.Subscribe(_ => ignore(Stop()))).ThrowIfFail();
     }
 
     // --- [KINDS]
@@ -119,7 +118,7 @@ public sealed class PlugInBody {
 
     public void OnShutdown() => ignore(Stop());
 
-    private Fin<Unit> Stop()
-        => atomic(() => (Held: _stop.Value, Next: _stop.Swap(static _ => None)).Held)
-            .Match(Some: static stop => stop(), None: static () => unit);
+    private Fin<Unit> Stop() => Interlocked.Exchange(ref _active, value: null) is { } live
+        ? live.Shutdown(IO.lift(() => SessionLogger.Told(live, "Closing")), nameof(OnShutdown))
+        : unit;
 }

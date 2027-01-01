@@ -61,6 +61,7 @@ public sealed partial class InputAction {
 
     internal Option<Bearing> Toward { get; }
     internal bool Offered { get; }
+    internal bool RequiresVisibleText => this == Copy || this == Cut || this == SelectAll;
     internal bool Activates { get; }
     public bool Repeats { get; }
     public string Name { get; }

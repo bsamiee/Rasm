@@ -418,64 +418,55 @@ internal readonly record struct LayoutRoom(int Units, int Corners, int Joints, i
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class LayoutReading {
-    internal delegate Fin<Unit> UnitCall(material_unit_request* request, material_unit_list* list);
-    internal delegate Fin<Unit> StartCall(material_unit_request* request, material_unit_start* starts, nuint capacity, nuint* count);
+    private delegate Fin<T> ReadCall<T>(MaterialDesign.Held design, material_instance* instance, material_unit_request* request);
 
     // --- [CALLS]
 
     internal static Fin<MaterialPieces> Units(MaterialDesign design, LayoutRequest request, LayoutRoom room)
-        => design.Bound.Bind(held => held.Retained(() => {
-            using PinnedMemory pins = new();
-            material_instance* instance = request.Instance.Parameters(held, pins);
-            return Units(request, (asked, list) => held.Library.Called((_, error) =>
-                (held.Library.Table->design_units_read(held.Native, instance, asked, list, error), unit), nameof(LayoutRequest)), room);
-        }));
+        => Read(design, request, (held, instance, asked) => Units(held, instance, asked, request.Instance, room));
 
     internal static Fin<Seq<LayoutStart>> Starts(MaterialDesign design, LayoutRequest request)
+        => Read(design, request, static (held, instance, asked) => Starts(held, instance, asked, 16));
+
+    private static Fin<T> Read<T>(MaterialDesign design, LayoutRequest request, ReadCall<T> read)
         => design.Bound.Bind(held => held.Retained(() => {
             using PinnedMemory pins = new();
-            material_instance* instance = request.Instance.Parameters(held, pins);
-            return Starts(request, (asked, starts, capacity, count) => held.Library.Called((_, error) =>
-                (held.Library.Table->design_starts_read(held.Native, instance, asked, starts, capacity, count, error), unit), nameof(LayoutRequest)));
+            material_unit_request asked = request.Parameters(pins);
+            return read(held, request.Instance.Parameters(held, pins), &asked);
         }));
 
     // --- [READING]
 
-    internal static Fin<MaterialPieces> Units(LayoutRequest request, UnitCall call, LayoutRoom room) {
+    private static Fin<MaterialPieces> Units(MaterialDesign.Held design, material_instance* instance, material_unit_request* asked, MaterialInstance model, LayoutRoom room) {
         using PinnedMemory pins = new();
-        material_unit_request asked = request.Parameters(pins);
-        material_set_unit[] units = GC.AllocateUninitializedArray<material_set_unit>(room.Units);
-        material_set_corner[] corners = GC.AllocateUninitializedArray<material_set_corner>(room.Corners);
-        material_set_joint[] joints = GC.AllocateUninitializedArray<material_set_joint>(room.Joints);
-        material_unit_zone[] zones = GC.AllocateUninitializedArray<material_unit_zone>(room.Zones);
-        material_unit_tally[] tallies = GC.AllocateUninitializedArray<material_unit_tally>(room.Tallies);
-        material_unit_order[] orders = GC.AllocateUninitializedArray<material_unit_order>(room.Orders);
+        T* Rows<T>(int capacity, out T[] rows) where T : unmanaged => pins.Of<T>(rows = GC.AllocateUninitializedArray<T>(capacity));
         material_unit_list list = new() {
-            units = pins.Of<material_set_unit>(units), unit_capacity = (nuint)room.Units,
-            corners = pins.Of<material_set_corner>(corners), corner_capacity = (nuint)room.Corners,
-            joints = pins.Of<material_set_joint>(joints), joint_capacity = (nuint)room.Joints,
-            zones = pins.Of<material_unit_zone>(zones), zone_capacity = (nuint)room.Zones,
-            tallies = pins.Of<material_unit_tally>(tallies), tally_capacity = (nuint)room.Tallies,
-            orders = pins.Of<material_unit_order>(orders), order_capacity = (nuint)room.Orders,
+            units = Rows(room.Units, out material_set_unit[] units), unit_capacity = (nuint)room.Units,
+            corners = Rows(room.Corners, out material_set_corner[] corners), corner_capacity = (nuint)room.Corners,
+            joints = Rows(room.Joints, out material_set_joint[] joints), joint_capacity = (nuint)room.Joints,
+            zones = Rows(room.Zones, out material_unit_zone[] zones), zone_capacity = (nuint)room.Zones,
+            tallies = Rows(room.Tallies, out material_unit_tally[] tallies), tally_capacity = (nuint)room.Tallies,
+            orders = Rows(room.Orders, out material_unit_order[] orders), order_capacity = (nuint)room.Orders,
         };
-        Fin<Unit> called = call(&asked, &list);
+        material_unit_list* output = &list;
+        Fin<Unit> called = design.Library.Called((_, error) => (design.Library.Table->design_units_read(design.Native, instance, asked, output, error), unit), nameof(LayoutRequest));
         (int unplaced, Vector2 repeat) = (checked((int)list.unplaced), list.repeat);
         LayoutRoom counted = new(checked((int)list.unit_count), checked((int)list.corner_count), checked((int)list.joint_count), checked((int)list.zone_count),
             checked((int)list.tally_count), checked((int)list.order_count));
         LayoutRoom found = room.Units > 0 ? counted : counted with { Units = 0, Corners = 0, Joints = 0, Zones = 0 };
-        return called.Bind(_ => room.Holds(found) ? Read() : Units(request, call, found));
+        return called.Bind(_ => room.Holds(found) ? Read() : Units(design, instance, asked, model, found));
 
         MaterialPieces Read() {
-            Seq<material_unit_tally> laid = toSeq(tallies).Take(found.Tallies).Strict();
-            Seq<LayoutZone> areas = request.Instance.Walls.Bind(static wall => wall.Zones).Strict();
+            Seq<material_unit_tally> laid = Seq(tallies.AsSpan(0, found.Tallies));
+            Seq<LayoutZone> areas = model.Walls.Bind(static wall => wall.Zones).Strict();
             Seq<LayoutEntry> ringKinds = areas.Bind(static area => area.Rings).Bind(static ring => Seq(ring.Kind, ring.Key, ring.Springers, ring.Alternate, ring.Band).Somes()).Strict();
             Seq<LayoutShare> shares = areas.Bind(static area => area.Lots).Strict();
             FrozenDictionary<uint, LayoutEntry> kinds = Entries(laid.Map(static tally => (tally.kind, (nint)tally.kind_name)), ringKinds + shares.Choose(static share => share.Kind));
             FrozenDictionary<uint, LayoutEntry> lots = Entries(laid.Map(static tally => (tally.lot, (nint)tally.lot_name)),
-                shares.Map(static share => share.Lot) + request.Instance.Walls.Bind(static wall => wall.Choices).Choose(static choice => choice.Lot));
-            Seq<material_set_joint> met = toSeq(joints).Take(found.Joints).Strict();
+                shares.Map(static share => share.Lot) + model.Walls.Bind(static wall => wall.Choices).Choose(static choice => choice.Lot));
+            Seq<material_set_joint> met = Seq(joints.AsSpan(0, found.Joints));
             FrozenDictionary<uint, LayoutEntry> named = Entries(met.Map(static joint => (joint.joint, (nint)joint.joint_name)));
-            Seq<material_unit_zone> stood = toSeq(zones).Take(found.Zones).Strict();
+            Seq<material_unit_zone> stood = Seq(zones.AsSpan(0, found.Zones));
             FrozenDictionary<uint, LayoutEntry> titles = Entries(stood.Map(static zone => (zone.named, (nint)zone.name)));
             FrozenDictionary<uint, LayoutEntry> given = areas.Choose(static zone => zone.Name)
                 .DistinctBy(static name => name.Number).ToFrozenDictionary(static name => name.Number);
@@ -484,7 +475,7 @@ internal static unsafe class LayoutReading {
             Seq<MaterialPiece> pieces = toSeq(Enumerable.Range(0, found.Units)).Map(index => Piece(units[index], corners, kinds, lots, numbered)).Strict();
             return new(pieces, new(
                 laid.Map(tally => new LaidUnits(Entry(kinds, tally.kind), Entry(lots, tally.lot), (int)tally.whole, (int)tally.cut, UnitsNet.Area.FromSquareMeters(tally.area))).Strict(),
-                toSeq(orders).Take(found.Orders).Map(order => new BoughtUnits(Entry(lots, order.lot), Entry(kinds, order.kind),
+                Seq(orders.AsSpan(0, found.Orders)).Map(order => new BoughtUnits(Entry(lots, order.lot), Entry(kinds, order.kind),
                     (UnitsNet.Length.FromMeters(order.size.X), UnitsNet.Length.FromMeters(order.size.Y), UnitsNet.Length.FromMeters(order.size.Z)), (int)order.count)).Strict(),
                 unplaced)) {
                 Joints = met.Map(joint => new LayoutJoint(
@@ -496,14 +487,13 @@ internal static unsafe class LayoutReading {
         static Option<UnitsNet.Length> Side(float meters) => Some(UnitsNet.Length.FromMeters(meters)).Filter(static side => side > UnitsNet.Length.Zero);
     }
 
-    internal static Fin<Seq<LayoutStart>> Starts(LayoutRequest request, StartCall call, int room = 16) {
+    private static Fin<Seq<LayoutStart>> Starts(MaterialDesign.Held design, material_instance* instance, material_unit_request* asked, int room) {
         using PinnedMemory pins = new();
-        material_unit_request asked = request.Parameters(pins);
         material_unit_start[] starts = GC.AllocateUninitializedArray<material_unit_start>(room);
-        nuint count = 0;
-        Fin<Unit> called = call(&asked, pins.Of<material_unit_start>(starts), (nuint)room, &count);
-        int found = checked((int)count);
-        return called.Bind(_ => found <= room ? toSeq(starts).Take(found).Map(Start).Strict() : Starts(request, call, found));
+        return design.Library.Called((_, error) => {
+            nuint count = 0;
+            return (design.Library.Table->design_starts_read(design.Native, instance, asked, pins.Of<material_unit_start>(starts), (nuint)room, &count, error), int.CreateChecked(count));
+        }, nameof(LayoutRequest)).Bind(found => found <= room ? Seq(starts.AsSpan(0, found)).Map(Start).Strict() : Starts(design, instance, asked, found));
     }
 
     // --- [ROWS]
@@ -542,7 +532,7 @@ internal static unsafe class LayoutReading {
         };
 
         ArcPolygon Traced() {
-            Seq<Seq<ArcVertex>> rings = toSeq(corners.AsSpan((int)unit.first_corner, (int)unit.corner_count).ToArray().GroupBy(static corner => corner.ring, static corner =>
+            Seq<Seq<ArcVertex>> rings = toSeq(new ArraySegment<material_set_corner>(corners, (int)unit.first_corner, (int)unit.corner_count).GroupBy(static corner => corner.ring, static corner =>
                 new ArcVertex(Planar(corner.place), corner.bulge) { IsCut = corner.sawn > 0 })).Map(static ring => toSeq(ring).Strict()).Strict();
             return new ArcPolygon(rings[0], rings.Tail);
         }

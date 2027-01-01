@@ -20,7 +20,6 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
 
@@ -41,15 +40,6 @@ public sealed record WallStone(
     Placed<LayoutZone> Side);
 
 public sealed record ObjectForming(SurfaceMeasurement Measurement) {
-    private sealed record Sheet(LaidSheet On) : MaterialPlacement(TextureMappingType.MeshMappingPrimitive) {
-        public override IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
-            => On.Rows.MapM(row =>
-                from faces in IO.lift(() => Textured(row.Object.Measured.Mesh).Filter(static face => face.ForAll(static corner => corner.Lengths is { X: >= 0d, Y: >= 0d }))
-                    .Map(face => face.Map(corner => (corner.At, On.At(row.Place, corner.Lengths))).Strict()).Strict())
-                from mapping in MeshMapping(new Rhino.Geometry.Plane(row.Object.Measured.Mesh.GetBoundingBox(accurate: false).Center, Vector3d.XAxis, Vector3d.YAxis), Transform.Identity, 1d, faces)
-                select new TexturePlacement(channel, mapping));
-    }
-
     private sealed record Subject(ReachedSurface Surface, Option<MaterialFinish> Finish, WallSetting Setting, MeasuredObject Measured) : IDisposable {
         public void Dispose() => Measured.Dispose();
     }
@@ -58,9 +48,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     private sealed record Ready(LaidSheet Laid, Dressing Worn, FormedSurface Surface, FinishMaps Maps, Seq<PixelExtent> Stages) {
         internal bool Moved => Worn.Surface.Sheet != Surface.Sheet;
-        internal Option<IO<Unit>> Standing => Worn.Held.Bind(held => held.Standing(Worn.Surface, Maps, Stages[^1]).Map(bake => held.Kept(bake)));
-
-        internal IO<MaterialBake> Baked(PixelExtent extent, float gamma) => MaterialBake.Of(Maps, Worn.Finish, extent, gamma);
+        internal IO<MaterialBake> Baked(PixelExtent extent, (float Color, float Texture) gamma) => MaterialBake.Of(Maps, Worn.Finish, extent, gamma);
     }
 
     public Func<PlacedObject, MaterialFinish, IO<WallSetting>> Settings { get; init; } = static (_, _) => IO.pure(new WallSetting());
@@ -92,14 +80,14 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
             : target.Reached(doc);
 
     private static IO<Seq<ReachedSurface>> Whole(RhinoDoc doc, Seq<ReachedSurface> surfaces)
-        => from own in IO.lift(() => surfaces.Filter(static row => CanForm(row.Placed)).Strict()).OnMainThread
-           from worn in own.ChooseM(row => row.Material(doc).Map(static material => Optional(material as FormedMaterial)))
-           let shared = toSeq(worn.DistinctBy(static material => material.Id)).Choose(static held => held.Binding.Read().ToOption()
-               .Filter(static surface => surface.Wearers.Count > 1).Map(surface => (held.Id, surface.Wearers))).Strict()
-           from reached in shared.IsEmpty ? IO.pure(Seq<ReachedSurface>()) : new MaterialTarget.Uses(shared.Map(static row => row.Id).Strict()).Reached(doc)
-           let paths = own.Map(static row => row.Placed.Path).ToFrozenSet()
-           let wearers = shared.Bind(static held => held.Wearers).Map(static wearer => wearer.Object).ToFrozenSet()
-           select (own + reached.Filter(row => CanForm(row.Placed) && !paths.Contains(row.Placed.Path) && wearers.Contains(row.Placed.Object.Id))).Strict();
+        => (from own in IO.lift(() => surfaces.Filter(static row => CanForm(row.Placed)).Strict())
+            from worn in own.ChooseM(row => row.Material(doc).Map(static material => Optional(material as FormedMaterial)))
+            let shared = toSeq(worn.DistinctBy(static material => material.Id)).Choose(static held => held.Binding.Read().ToOption()
+                .Filter(static surface => surface.Wearers.Count > 1).Map(surface => (held.Id, surface.Wearers))).Strict()
+            from reached in shared.IsEmpty ? IO.pure(Seq<ReachedSurface>()) : new MaterialTarget.Uses(shared.Map(static row => row.Id).Strict()).Reached(doc)
+            let paths = own.Map(static row => row.Placed.Path).ToFrozenSet()
+            let wearers = shared.Bind(static held => held.Wearers).Map(static wearer => wearer.Object).ToFrozenSet()
+            select (own + reached.Filter(row => CanForm(row.Placed) && !paths.Contains(row.Placed.Path) && wearers.Contains(row.Placed.Object.Id))).Strict()).OnMainThread;
 
     private SurfaceMeasurement Measuring(params Seq<MaterialFinish> finishes)
         => Measurement with { Measures = Measurement.Measures with { Properties = finishes.Bind(static finish => SurfaceMeasures.Reads(finish.Design)).Distinct().Strict() } };
@@ -113,7 +101,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     public IO<Seq<RenderMaterial>> Assign(RhinoDoc doc, Seq<ReachedSurface> surfaces, Option<(string Name, IO<Unit> Change)> edit = default)
         => (from whole in Whole(doc, surfaces)
             from measured in Scopes.Acquired(Measured(doc, whole))
-            from gamma in MaterialBake.Decoding(Some(doc))
+            from gamma in Lights.PreProcessGammas(doc)
             let first = Together(measured).ChooseM(set => Readied(doc, set)).Bind(rows => rows.MapM(row => row.Baked(row.Stages[0], gamma).Map(bake => (Row: row, Bake: bake))))
             from placed in edit.Match(
                 Some: change => Commits.Commit(doc, change.Name, change.Change >> first.Bind(rows => rows.MapM(row => Placed(doc, row.Row, row.Bake)))),
@@ -124,7 +112,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
         => (from reached in Walls(doc, target)
             from formed in Formed(doc, reached).Bind(rows => Whole(doc, rows))
             from measured in Scopes.Acquired(Measured(doc, formed))
-            from gamma in MaterialBake.Decoding(Some(doc))
+            from gamma in Lights.PreProcessGammas(doc)
             from settled in Together(measured).IterM(set => Settled(doc, set, gamma, Atom(HashSet<(Guid Owner, UInt128 Sheet)>())))
             select settled).Bracket();
 
@@ -167,8 +155,8 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                from laid in IO.lift(LaidSheet.Of(objects))
                from maps in laid.Source
                let finest = Texel.IfNone(() => row.Finish.Width / row.Finish.Texels)
-               let texel = set.Choose(static subject => subject.Setting.Wall).Map(wall => Quantities.From(wall.Object.Geometry.GetBoundingBox(accurate: false).Diagonal.MaximumCoordinate / Side, doc.ModelUnits))
-                   .Fold(finest, static (held, width) => width > held ? width : held)
+               from texel in IO.lift(() => set.Choose(static subject => subject.Setting.Wall).Map(wall => Quantities.From(wall.Object.Geometry.GetBoundingBox(accurate: false).Diagonal.MaximumCoordinate / Side, doc.ModelUnits))
+                   .Fold(finest, static (held, width) => width > held ? width : held)).OnMainThread
                from stages in IO.lift(Seq(texel * 4, texel).Traverse(width => laid.Extent(Side, Some(width))).As())
                select new Ready(laid, row, row.Surface with {
                    Wearers = set.Bind(static subject => Targets(subject.Surface.Faces, subject.Measured.Identity)).Strict(),
@@ -195,13 +183,20 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
         };
 
     private static IO<FormedMaterial> Placed(RhinoDoc doc, Ready row, MaterialBake bake) {
-        Sheet sheet = new(row.Laid);
         return row.Worn.Held.Match(Some: held => Renewed(held).Map(_ => held), None: Dressed).Bracket().OnMainThread;
+
+        IO<Unit> Mapped(int channel) => row.Laid.Rows.IterM(part =>
+            from piece in part.Object.Measured.Current(doc)
+            let mesh = part.Object.Measured.Mesh
+            let faces = MaterialPlacement.Textured(mesh).Filter(static face => face.ForAll(static corner => corner.Lengths is { X: >= 0d, Y: >= 0d }))
+                .Map(face => face.Map(corner => (corner.At, row.Laid.At(part.Place, corner.Lengths))).Strict()).Strict()
+            from mapping in MaterialPlacement.MeshMapping(new Rhino.Geometry.Plane(mesh.GetBoundingBox(accurate: false).Center, Vector3d.XAxis, Vector3d.YAxis), Transform.Identity, 1d, faces)
+            from placed in new TexturePlacement(channel, mapping).Assign(piece.Object)
+            select placed);
 
         IO<Unit> Renewed(FormedMaterial held)
             => row.Moved ? from joined in when(!row.Worn.Strays.IsEmpty, new MaterialTarget.Surfaces(row.Worn.Strays).Assign(doc, new StoredMaterial(held)).Map(static _ => unit)).As()
-                           from laid in sheet.Laid(doc, None, row.Surface.Channel, [])
-                           from placed in row.Laid.Rows.Zip(laid).IterM(pair => pair.First.Object.Measured.Current(doc).Bind(piece => pair.Second.Assign(piece.Object)))
+                           from placed in Mapped(row.Surface.Channel)
                            from written in held.Write(row.Surface, row.Worn.Finish, bake)
                            select written
                 : held.Kept(bake);
@@ -215,8 +210,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                let channel = TexturePlacement.AvailableChannel(owners)
                from made in Contents.Pending(FormedMaterial.Create(doc, row.Surface with { Channel = channel }, row.Worn.Finish, bake, row.Worn.Name))
                from worn in new MaterialTarget.Surfaces(targets).Assign(doc, new StoredMaterial(made))
-               from laid in sheet.Laid(doc, None, channel, [])
-               from placed in row.Laid.Rows.Zip(laid).IterM(pair => pair.First.Object.Measured.Current(doc).Bind(piece => pair.Second.Assign(piece.Object)))
+               from placed in Mapped(channel)
                select made;
     }
 
@@ -246,33 +240,35 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                              from prior in held.Exchange(_ => next)
                              from dropped in SurfaceMeasurement.Dropped(prior, next)
                              select made).BracketFail()
-           from gamma in MaterialBake.Decoding(Some(doc))
+           from gamma in Lights.PreProcessGammas(doc)
            from formed in Together(measured).IterM(set => Settled(doc, set, gamma, offered)
                | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error, nameof(ObjectForming)))))
            select formed;
 
-    private IO<Unit> Settled(RhinoDoc doc, Seq<Subject> set, float gamma, Atom<HashSet<(Guid Owner, UInt128 Sheet)>> offered)
-        => from ready in Readied(doc, set)
-           from formed in ready.Traverse(row => {
-               (Guid, UInt128) place = (row.Surface.Wearers[0].Object, row.Surface.Sheet);
-               return (row.Standing, row.Moved, Known: offered.Value.Contains(place)) switch {
-                   ( { IsSome: true } standing, _, _) => standing.IfNone(unitIO),
-                   (_, true, true) => unitIO,
-                   (_, true, false) => from first in row.Baked(row.Stages[0], gamma)
-                                       from told in offered.SwapIO(places => places.TryAdd(place))
-                                       from material in Commits.Commit(doc, "Follow the Building", Placed(doc, row, first)).OnMainThread
-                                       from finer in row.Stages.Tail.IterM(extent => row.Baked(extent, gamma).Bind(bake => material.Kept(bake)))
-                                       select finer,
-                   (_, false, _) => row.Worn.Held.Traverse(material => row.Stages.IterM(extent => row.Baked(extent, gamma).Bind(bake => material.Kept(bake)))).As().Map(static _ => unit),
-               };
-           }).As()
-           select unit;
+    private IO<Unit> Settled(RhinoDoc doc, Seq<Subject> set, (float Color, float Texture) gamma, Atom<HashSet<(Guid Owner, UInt128 Sheet)>> offered)
+        => Readied(doc, set).Bind(ready => ready.ToSeq().IterM(row => {
+            (Guid, UInt128) place = (row.Surface.Wearers[0].Object, row.Surface.Sheet);
+            return IO.lift(() => row.Worn.Held.Bind(material => material.Standing(row.Worn.Surface, row.Maps, row.Stages[^1])
+                    .Map(bake => bake.Coded(gamma).Bind(coded => material.Kept(coded))))).OnMainThread
+                .Bind(standing => standing.IfNone(() => row.Moved
+                    ? unless(offered.Value.Contains(place),
+                        from first in row.Baked(row.Stages[0], gamma)
+                        from told in offered.SwapIO(places => places.TryAdd(place))
+                        from material in Commits.Commit(doc, "Follow the Building", Placed(doc, row, first)).OnMainThread
+                        from finer in Refined(material, row.Stages.Tail)
+                        select finer).As()
+                    : row.Worn.Held.ToSeq().IterM(material => Refined(material, row.Stages))));
+
+            IO<Unit> Refined(FormedMaterial material, Seq<PixelExtent> stages)
+                => stages.IterM(extent => row.Baked(extent, gamma).Bind(bake => material.Kept(bake)));
+        }));
 
     public IO<(InfluenceProbe Probe, Mesh Mesh)> Influence(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, int side)
         => from measured in Scopes.Acquired(Measuring(finish).Measure(doc, [surface]))
            from setting in Settings(surface.Placed, finish)
            from worn in surface.Material(doc)
-           from laid in LaidObject.Of(doc, finish, measured[0], Measurement.Measures.Reach, Some(setting), DesignId(worn))
+           from design in IO.lift(() => DesignId(worn)).OnMainThread
+           from laid in LaidObject.Of(doc, finish, measured[0], Measurement.Measures.Reach, Some(setting), design)
            from raster in laid.Raster(side).OffMainThread
            from probe in use(() => new InfluenceProbe(raster))
            from mesh in Scopes.Acquired(Calls.Copied(measured[0].Mesh, static copy => ignore(SurfaceMeasurement.DropUnplaced(copy))))
@@ -286,16 +282,16 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     public IO<(MaterialMaps Maps, Option<MaterialShape> Shape)> Maps(
         RhinoDoc doc, SurfaceTarget target, int side, Seq<MaterialProperty> properties = default, BakeSide face = BakeSide.Front, Option<MaterialFinish> finish = default, bool saved = false) {
-        return (from found in Calls.Of(() => doc.Objects.FindId(target.Object)).OnMainThread
+        return (from found in Calls.Of(() => doc.Objects.FindId(target.Object))
                 from worn in target.Material(doc, face)
                 let own = Conversions.Present(face is BakeSide.Front, worn)
-                from stated in finish.IsSome || !own.Exists(static held => held is DesignMaterial or FormedMaterial) ? IO.pure(finish) : IO.lift(() => MaterialFinish.Of(worn)).OnMainThread
+                from stated in finish.IsSome || !own.Exists(static held => held is DesignMaterial or FormedMaterial) ? IO.pure(finish) : IO.lift(() => MaterialFinish.Of(worn))
                 from read in stated.Filter(_ => !saved && DesignMaterial.Forming.IsSucc).Match(
                     Some: held => Formed(doc, new ReachedSurface(found, target.Face.IsSet ? [target.Face] : []), held, side, properties, DesignId(worn)),
                     None: () => own.Bind(static held => Optional(held as FormedMaterial)).Filter(static held => held.Shown.IsSome).Match(
                         Some: held => Saved(doc, found, held, properties),
                         None: () => BakedObject(found, worn)))
-                select read).Bracket();
+                select read).Bracket().OnMainThread;
 
         IO<(MaterialMaps Maps, Option<MaterialShape> Shape)> BakedObject(RhinoObject found, RenderMaterial worn)
             => from maps in Pictured(doc, new TextureBake(found, new Size(side, side)) { Material = Some(worn), Side = face, AllowCancel = true }, worn, properties)
@@ -329,30 +325,22 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
            select (saved.Maps, shape);
 
     private static IO<MaterialMaps> Pictured(RhinoDoc doc, TextureBake bake, RenderMaterial material, Seq<MaterialProperty> properties)
-        => from held in Slots(doc, material)
-           from maps in MaterialSampling.Restored(held.Slots, slot => slot.Textured ? Baked(bake, slot.Role).Map(static picture => Some(picture)) : IO.pure(Option<PixelFrame>.None), held.Spans, properties)
+        => from held in Slots(material, Lights.PreProcessGammas(doc))
+           from maps in MaterialSampling.Restored(held.Slots, slot => Baked(bake, slot.Role).Map(static picture => Some(picture)), held.Spans, properties)
            select maps with { Placement = new MapPlacement.Unwrapped(Some("1")) };
 
-    public static IO<MaterialValues> Even(RhinoDoc doc, RenderMaterial material)
-        => from held in Slots(doc, material)
-           from gamma in MaterialBake.Decoding(Some(doc))
+    public static IO<MaterialValues> Even(RenderMaterial material, (float Color, float Texture) gamma)
+        => from held in Slots(material, IO.pure(gamma))
            from maps in MaterialSampling.Restored(held.Slots.Filter(static slot => slot.Role is not (TextureType.Bump or TextureType.PBR_ClearcoatBump)).Strict(),
-               slot => slot.Textured ? Mean(material, slot.Role, gamma) : IO.pure(Option<PixelFrame>.None), held.Spans, [])
+               slot => Mean(material, slot.Role, held.TextureGamma), held.Spans, [])
            select maps.Values;
 
     private static IO<Option<PixelFrame>> Mean(RenderMaterial material, TextureType role, float gamma) {
         const int SampleSide = 16;
-        return (from texture in IO.lift(() => MaterialTexture.Slot(material, role).Bind(slot => Optional(material.FindChild(slot) as RenderTexture)))
-                let power = MaterialTexture.Colored(role) && !texture.Exists(static held => held.IsHdrCapable()) ? gamma : 1f
-                from evaluator in texture.Traverse(static held => use(Calls.Of(() => held.CreateEvaluator(RenderTexture.TextureEvaluatorFlags.Normal)))).As()
-                from mean in IO.lift(() => evaluator.Traverse(read =>
-                    PixelFrame.Row([Enumerable.Range(0, SampleSide * SampleSide).Aggregate(Vector4.Zero, (sum, at) => sum + Light(read, at, power)) / (SampleSide * SampleSide)], new PixelContent.Values())).As())
-                select mean).Bracket().OnMainThread;
-
-        static Vector4 Light(TextureEvaluator read, int at, float power) {
-            Color4f color = read.GetColor(new Point3d((at % SampleSide + 0.5d) / SampleSide, (at / SampleSide + 0.5d) / SampleSide, 0d), new Vector3d(1d / SampleSide, 0d, 0d), new Vector3d(0d, 1d / SampleSide, 0d));
-            return new(float.Pow(float.Max(color.R, 0f), power), float.Pow(float.Max(color.G, 0f), power), float.Pow(float.Max(color.B, 0f), power), 1f);
-        }
+        return IO.lift(() => MaterialTexture.Slot(material, role).Bind(slot => Optional(material.FindChild(slot) as RenderTexture)))
+            .Bind(texture => texture.Traverse(held => MaterialSampling.Samples(held, MaterialTexture.Colored(role) ? gamma : 1f, SampleSide, SampleSide)
+                .Bind(sample => IO.lift(() => PixelFrame.Row([Enumerable.Range(0, SampleSide * SampleSide).Aggregate(Vector4.Zero,
+                    (sum, at) => sum + sample((at % SampleSide + 0.5d) / SampleSide, (at / SampleSide + 0.5d) / SampleSide)) / (SampleSide * SampleSide)], new PixelContent.Values())).OffMainThread)).As()).Bracket().OnMainThread;
     }
 
     private static IO<PixelFrame> Baked(TextureBake bake, TextureType role)
@@ -362,12 +350,12 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                .Bind(static picture => IO.lift(() => picture.Content.Encoding.IsSome ? picture.Converted(ColorEncoding.LinearSrgb) : picture)).OffMainThread
            select picture;
 
-    private static IO<(Seq<MaterialSlot> Slots, (double Emission, double Relief, double Radius) Spans)> Slots(RhinoDoc doc, RenderMaterial material)
+    private static IO<(Seq<MaterialSlot> Slots, (double Emission, double Relief, double Radius) Spans, float TextureGamma)> Slots(RenderMaterial material, IO<(float Color, float Texture)> workflow)
         => material switch {
             DesignMaterial design => from finish in IO.lift(design.Binding.Read).OnMainThread
                                      from bake in design.Baked
-                                     select (bake.Lit(bake.SlotsFor(finish.Displacement)), (bake.Emission, bake.Relief * finish.Scale, bake.ScatteringRadius * finish.Scale)),
-            _ => (from gamma in MaterialBake.Decoding(doc)
+                                     select (bake.SlotsFor(finish.Displacement).Map(slot => slot.Powered(bake.Gamma)).Strict(), (bake.Emission, bake.Relief * finish.Scale, bake.ScatteringRadius * finish.Scale), bake.TextureGamma),
+            _ => (from gamma in workflow
                   from simulation in Scopes.Acquired(Calls.Of(() => material.ToMaterial(RenderTexture.TextureGeneration.Allow)))
                   from textures in Scopes.Acquired(IO.lift(() => Conversions.Rows(simulation.GetTextures())))
                   from surface in material.TypeId == ContentUuids.PhysicallyBasedMaterialType ? PhysicalMaterial.Read(material) : IO.lift(() => {
@@ -375,7 +363,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                       return PhysicalMaterial.Surface(simulation.PhysicallyBased, material.ModelUnits, 1d, []);
                   })
                   let slots = Stated(surface, textures.Filter(static texture => texture.Enabled).Map(static texture => texture.TextureType).ToFrozenSet())
-                  select (new MaterialBake([], 0d) { Gamma = gamma }.Lit(slots), (surface.EmissionMultiplier, 0d, surface.SubsurfaceScatteringRadius.Meters.ToDouble()))).Bracket().OnMainThread,
+                  select (slots.Map(slot => slot.Powered(gamma.Color)).Strict(), (surface.EmissionMultiplier, 0d, surface.SubsurfaceScatteringRadius.Meters.ToDouble()), gamma.Texture)).Bracket().OnMainThread,
         };
 
     private static Seq<MaterialSlot> Stated(PhysicalMaterial surface, FrozenSet<TextureType> pictured) {

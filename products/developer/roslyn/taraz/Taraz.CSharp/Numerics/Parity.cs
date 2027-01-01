@@ -30,7 +30,7 @@ public sealed class IntegralParityRule() : CompilationStartAnalyzer(Descriptors.
                     && TypePatterns.Components(pattern).All(static part => part is IBinaryPatternOperation or INegatedPatternOperation or IConstantPatternOperation or IRelationalPatternOperation)
                     && Numeric.Pattern(pattern, 1d, Numeric.Constant) is { } odd && Numeric.Pattern(pattern, -1d, Numeric.Constant) == odd
                     && Numeric.Pattern(pattern, 0d, Numeric.Constant) is { } even && even != odd && !IsCapturedAsSyntax(test, host)
-                    && (usage == remainder || (host.Flow(remainder, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(usage) is [var source]
+                    && (usage == remainder || (host.Flow(analysis).ReachingDefinitions(usage) is [var source]
                         && source.Syntax == remainder.Syntax))
                         ? [
                             Descriptors.IntegralParity.With(

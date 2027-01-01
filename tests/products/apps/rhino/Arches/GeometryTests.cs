@@ -146,7 +146,7 @@ public sealed class GeometryTests {
 
     [Fact]
     public async Task RemovingAndRedrawingTheRingChangesTheObjectKindWithoutMovingTheStiltedSoffit() {
-        ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d), Stilt = 2d }, [], 1d);
+        ArchState state = Springings.InMetres(Springings.Semicircle with { Ring = new ArchRing(1d, 2d), Stilt = 2d });
         ArchState bare = ArchParameters.Ring.Written(state, 0d).ThrowIfFail();
         using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, bare.Arch));
         Curve outline = Assert.IsType<Curve>(geometry, exactMatch: false);

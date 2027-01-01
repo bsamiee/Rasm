@@ -14,14 +14,14 @@ public sealed record CurveFrame(Vector2 Low, Vector2 High);
 public sealed partial class HueCurveKind {
     private static readonly CurveFrame s_gain = new(Vector2.Zero, new Vector2(1f, 2f));
 
-    public static readonly HueCurveKind HueHue = new("hue-hue", periodic: true, slope: 1f, level: 0f, static _ => new CurveFrame(new Vector2(0f, -0.5f), new Vector2(1f, 1.5f)));
-    public static readonly HueCurveKind HueSat = new("hue-sat", periodic: true, slope: 0f, level: 1f, static _ => s_gain);
-    public static readonly HueCurveKind HueLum = new("hue-lum", periodic: true, slope: 0f, level: 1f, static _ => s_gain);
-    public static readonly HueCurveKind LumSat = new("lum-sat", periodic: false, slope: 0f, level: 1f, static style => new CurveFrame(new Vector2(style.Levels.Low, 0f), new Vector2(style.Levels.High, 2f)));
-    public static readonly HueCurveKind SatSat = new("sat-sat", periodic: false, slope: 1f, level: 0f, static _ => s_gain);
-    public static readonly HueCurveKind LumLum = new("lum-lum", periodic: false, slope: 1f, level: 0f, static style => new CurveFrame(new Vector2(style.Levels.Low), new Vector2(style.Levels.High)));
-    public static readonly HueCurveKind SatLum = new("sat-lum", periodic: false, slope: 0f, level: 1f, static _ => s_gain);
-    public static readonly HueCurveKind HueFx = new("hue-fx", periodic: true, slope: 0f, level: 0f, static _ => new CurveFrame(new Vector2(0f, -0.5f), new Vector2(1f, 0.5f)));
+    public static readonly HueCurveKind HueHue = new(Preset.Key(), periodic: true, slope: 1f, level: 0f, static _ => new CurveFrame(new Vector2(0f, -0.5f), new Vector2(1f, 1.5f)));
+    public static readonly HueCurveKind HueSat = new(Preset.Key(), periodic: true, slope: 0f, level: 1f, static _ => s_gain);
+    public static readonly HueCurveKind HueLum = new(Preset.Key(), periodic: true, slope: 0f, level: 1f, static _ => s_gain);
+    public static readonly HueCurveKind LumSat = new(Preset.Key(), periodic: false, slope: 0f, level: 1f, static style => new CurveFrame(new Vector2(style.Levels.Low, 0f), new Vector2(style.Levels.High, 2f)));
+    public static readonly HueCurveKind SatSat = new(Preset.Key(), periodic: false, slope: 1f, level: 0f, static _ => s_gain);
+    public static readonly HueCurveKind LumLum = new(Preset.Key(), periodic: false, slope: 1f, level: 0f, static style => new CurveFrame(new Vector2(style.Levels.Low), new Vector2(style.Levels.High)));
+    public static readonly HueCurveKind SatLum = new(Preset.Key(), periodic: false, slope: 0f, level: 1f, static _ => s_gain);
+    public static readonly HueCurveKind HueFx = new(Preset.Key(), periodic: true, slope: 0f, level: 0f, static _ => new CurveFrame(new Vector2(0f, -0.5f), new Vector2(1f, 0.5f)));
 
     private readonly bool _periodic;
     private readonly float _slope;

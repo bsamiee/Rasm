@@ -8,34 +8,24 @@ namespace Rasm.RhinoCommon.Benchmarks.Documents.Tables;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Contents")]
-public class UnusedRowsBenchmarks {
-    private RhinoBenchHost.Scope? _scope;
-    private IO<UnusedRows>? _read;
-
+public class UnusedRowsBenchmarks : OperationBenchmark<UnusedRows> {
     [Params(1_024, 16_384)]
     public int Curves { get; init; }
 
     [Params(8, 400)]
     public int Blocks { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
+        => _ = Open(HeadlessDocument, (document, cancellation) => {
             SceneSpec scene = new(CurveCount: Curves, BlockDefinitionCount: Blocks, InstancesPerBlock: 0);
-            _ = RhinoBenchHost.Run(IO.lift(() => scene.Populate(document, cancellation)).OnMainThread, cancellation);
-            _read = UnusedRows.Read(document);
-            Counted(RhinoBenchHost.Run(_read, cancellation));
-        }, Cancellation).Scope;
+            _ = Run(IO.lift(() => scene.Populate(document, cancellation)).OnMainThread, cancellation);
+            PrepareWork(UnusedRows.Read(document), Counted, cancellation);
+        });
 
     [Benchmark]
-    public UnusedRows Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
+    public UnusedRows Read() => Measure();
 
     private void Counted(UnusedRows rows)
         => DigestValidator.Require(nameof(Read), rows.Counts.Find(ModelComponentType.InstanceDefinition) == Some(Blocks) && rows.Counts.Find(ModelComponentType.Layer).IsNone);
-
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.Required(_read)).Flatten().Bind(rows => IO.lift(() => Counted(rows))));
 }

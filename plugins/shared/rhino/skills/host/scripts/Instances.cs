@@ -44,15 +44,17 @@ internal sealed partial class Wire : JsonSerializerContext;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Listing {
-    public static void Print(IReadOnlyDictionary<int, string> slots)
-        => Console.Write(string.Join('\n', [
+    public static void Print(IReadOnlyDictionary<int, string> slots) {
+        uint? active = RhinoDoc.ActiveDoc?.RuntimeSerialNumber;
+        Console.Write(string.Join('\n', [
             Line($"Rhino {RhinoApp.Version}", RhinoApp.IsPreRelease ? "pre-release" : null, string.Create(CultureInfo.InvariantCulture, $"Process ID {Environment.ProcessId}")),
             .. Section("Documents", RhinoDoc.OpenDocuments().Select(document => Line(
                 Entry(document.Name, document.Modified),
                 TryGetPortFor(host: null, document, out int port) && slots.TryGetValue(port, out string? slot) ? $"slot={slot}" : null,
-                document.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber ? "active" : null))),
+                document.RuntimeSerialNumber == active ? "active" : null))),
             .. PlugIn.GetPlugInInfo(PlugIn.IdFromName(nameof(Grasshopper2))) is { IsLoaded: true } ? Canvases() : [],
         ]));
+    }
 
     private static string Line(params IEnumerable<string?> facts) => string.Join(", ", facts.OfType<string>());
 
@@ -61,10 +63,12 @@ internal static class Listing {
     private static IEnumerable<string> Section(string title, IEnumerable<string> entries) => [$"  {title}", .. entries.DefaultIfEmpty("none").Select(static entry => $"    {entry}")];
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static IEnumerable<string> Canvases()
-        => Section(
-            Line("Grasshopper 2 definitions", Editor.Instance is { Visible: true } ? "editor open" : null),
-            Editor.Instance?.Documents.All.Select(static stack => Entry(Path.GetFileName(stack.Root.File.Path), stack.Root.Modified)) ?? []);
+    private static IEnumerable<string> Canvases() {
+        Editor? editor = Editor.Instance;
+        return Section(
+            Line("Grasshopper 2 definitions", editor is { Visible: true } ? "editor open" : null),
+            editor?.Documents.All.Select(static stack => Entry(Path.GetFileName(stack.Root.File.Path), stack.Root.Modified)) ?? []);
+    }
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = nameof(TryGetPortFor))]
     private static extern bool TryGetPortFor([UnsafeAccessorType("Rhino.AI.RhinoAIHost, RhinoAI")] object? host, RhinoDoc document, out int port);
@@ -81,44 +85,47 @@ internal static class Program {
         => from text in IO.liftAsync(static env => File.ReadAllTextAsync(
                Path.Combine($"{AppContext.GetData("EntryPointFileDirectoryPath")}", "..", "..", "..", ".mcp.json"), env.Token))
            from plugin in Read(text, Wire.Default.Plugin)
-           from slots in Call(plugin.McpServers["rhino-mcp-platform"].Url, "list_slots", [with(StringComparer.Ordinal)], Wire.Default.Slots)
-           from applications in toSeq(slots.Payload.GroupBy(static slot => slot.Pid)).Traverse(Ask).As()
+           from slots in Call(plugin.McpServers.GetValueOrDefault("rhino-mcp-platform")?.Url, "list_slots", Wire.Default.Slots)
+           from applications in toSeq(slots.Payload.GroupBy(static slot => slot?.Pid ?? throw new JsonException("Null Rhino slot"))).Traverse(Ask).As()
            select applications.IsEmpty ? "No Rhino serves a document" : string.Join('\n', applications);
 
-    private static IO<string> Ask(IGrouping<int, Slot> application)
-        => Call(application.First().Endpoint, "run_csharp", new(StringComparer.Ordinal) { ["script"] = Loader(application) }, Wire.Default.Output)
+    private static IO<string> Ask(IGrouping<int, Slot> application) {
+        Dictionary<string, object?> arguments = new(StringComparer.Ordinal) { ["script"] = Loader(application) };
+        return application.Select(static slot => slot.Endpoint).Distinct()
+            .Select(endpoint => Call(endpoint, "run_csharp", Wire.Default.Output, arguments))
+            .Aggregate(static (first, next) => first | @catch(Unanswered, _ => next))
             .Map(static output => output.Stdout)
             | @catch(Unanswered, error => IO.pure(string.Create(CultureInfo.InvariantCulture, $"Process ID {application.Key} listing failed. {error.Message}")));
+    }
 
-    private static IO<T> Call<T>(Uri endpoint, string tool, Dictionary<string, object?> arguments, JsonTypeInfo<T> answer)
-        => from result in IO.liftVAsync(async env => {
+    private static IO<T> Call<T>(Uri? endpoint, string tool, JsonTypeInfo<T> answer, IReadOnlyDictionary<string, object?>? arguments = null)
+        => endpoint is not { IsAbsoluteUri: true } ? IO.fail<T>($"Missing or invalid endpoint for {tool}") : IO.liftVAsync(async env => {
             HttpClientTransport transport = new(new() { Endpoint = endpoint });
             await using (transport.ConfigureAwait(false)) {
                 McpClient client = await McpClient.CreateAsync(transport, cancellationToken: env.Token).ConfigureAwait(false);
                 await using (client.ConfigureAwait(false))
                     return await client.CallToolAsync(tool, arguments, cancellationToken: env.Token).ConfigureAwait(false);
             }
-        })
-           let text = string.Join('\n', result.Content.OfType<TextContentBlock>().Select(static block => block.Text))
-           from decoded in result.IsError is true ? IO.fail<T>(text) : Read(text, answer)
-           select decoded;
+        }).Bind(result => {
+            string text = string.Join('\n', result.Content.OfType<TextContentBlock>().Select(static block => block.Text));
+            return result.IsError is true ? IO.fail<T>(text) : Read(text, answer);
+        });
 
     private static IO<T> Read<T>(string json, JsonTypeInfo<T> type) => IO.lift(() => Optional(JsonSerializer.Deserialize(json, type)).ToFin(Error.New($"{type.Type.Name} JSON is null")));
 
-    private static bool Unanswered(Error error) => (error.IsExpected && !error.Is(Errors.Cancelled)) || error.HasException<HttpRequestException>() || error.HasException<McpException>();
+    private static bool Unanswered(Error error)
+        => !error.Is(Errors.Cancelled) && (error.IsExpected || error.HasException<HttpRequestException>() || error.HasException<McpException>() || error.HasException<JsonException>());
 
     private static string Loader(IEnumerable<Slot> slots)
         => string.Create(CultureInfo.InvariantCulture, $$"""
         var context = new System.Runtime.Loader.AssemblyLoadContext(null, isCollectible: true);
         try {
-            context.LoadFromStream(new System.IO.MemoryStream(System.IO.File.ReadAllBytes({{JsonSerializer.Serialize(typeof(Listing).Assembly.Location)}})))
-                .ManifestModule.ResolveMethod({{((Action<IReadOnlyDictionary<int, string>>)Listing.Print).Method.MetadataToken}})
-                .Invoke(null, System.Reflection.{{nameof(BindingFlags)}}.{{nameof(BindingFlags.DoNotWrapExceptions)}},
-                    null,
-                    new object[] { new Dictionary<int, string> {
-                        {{string.Join(", ", slots.Select(static slot => string.Create(CultureInfo.InvariantCulture, $"[{slot.Port}] = {JsonSerializer.Serialize(slot.SlotId)}")))}}
-                    } },
-                    null);
+            using var source = System.IO.File.OpenRead({{JsonSerializer.Serialize(typeof(Listing).Assembly.Location)}});
+            var print = (System.Reflection.{{nameof(MethodInfo)}})context.LoadFromStream(source)
+                .ManifestModule.ResolveMethod({{((Action<IReadOnlyDictionary<int, string>>)Listing.Print).Method.MetadataToken}});
+            print.CreateDelegate<System.Action<IReadOnlyDictionary<int, string>>>()(new Dictionary<int, string> {
+                {{string.Join(", ", slots.Select(static slot => string.Create(CultureInfo.InvariantCulture, $"[{slot.Port}] = {JsonSerializer.Serialize(slot.SlotId)}")))}}
+            });
         } finally {
             context.Unload();
         }

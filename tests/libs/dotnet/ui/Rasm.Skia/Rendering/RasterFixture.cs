@@ -1,7 +1,9 @@
 using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
@@ -21,6 +23,7 @@ public sealed class RasterFixture : IDisposable {
     internal static Key Pane { get; } = new Key.Named(nameof(Pane));
 
     private readonly SKColorSpace _srgb = SKColorSpace.CreateSrgb();
+    private readonly SKSurfaceProperties _properties = new(SKPixelGeometry.Unknown);
     private readonly ViewFixture _views = new();
 
     // --- [APPEARANCE]
@@ -36,6 +39,12 @@ public sealed class RasterFixture : IDisposable {
     }
 
     // --- [INPUT]
+
+    internal static Snapshot<T> Held<T>(T state, Func<Edit<T>, IO<Unit>>? edited = null) where T : notnull
+        => new([state], (_, edit) => edited?.Invoke(edit) ?? unitIO);
+
+    internal static Bound<T> Recorded<T>(Key key, string name, Option<T> value, Atom<Seq<Edit<T>>> edits) where T : notnull
+        => new(key, name, value, DrawnViews.Observe(edits)) { Settable = true };
 
     internal static InputEvent.Pointer Pointer(EditPhase phase, SKPoint position, int clicks = 1) => new(phase, position, PointerButton.Primary, clicks);
     internal static T Latest<T>(Atom<Seq<Edit<T>>> events, T initial) where T : notnull => events.Value.Rev().Choose(static edit => edit.Value).Head.IfNone(initial);
@@ -53,28 +62,38 @@ public sealed class RasterFixture : IDisposable {
         => mount.Show([new PaneContent(Pane, new Place.Floating(UnitPoint.Start), Tier.Panel, view) { Width = Sizing.Fill }], now)
             .ThrowIfFail().Next;
 
-    internal static Mount Dispatch(Mount mount, params (InputEvent Event, int At, Option<Func<View>> Rebuild)[] steps) {
+    internal static Mount Dispatch(Mount mount, params (InputEvent Event, int At)[] steps) {
         using EnvIO scope = EnvIO.New(token: TestContext.Current.CancellationToken);
         return steps.Aggregate(mount, (current, step) => {
-            NodaTime.Duration now = NodaTime.Duration.FromMilliseconds(step.At);
-            (Mount next, Dispatch output) = current.Receive(Pane, step.Event, now);
+            (Mount next, Dispatch output) = current.Receive(Pane, step.Event, NodaTime.Duration.FromMilliseconds(step.At));
             output.Effects.Iter(effect => effect.Run(scope));
-            return step.Rebuild.Map(rebuild => Show(next, rebuild(), now + NodaTime.Duration.FromMilliseconds(1))).IfNone(next);
+            return next;
         });
     }
 
     internal Mount Over(Stage stage, SolvedTheme? theme = null) => Mount.Over(stage, theme ?? Solved, Host.Fonts);
     internal Mount Stage(SKRect bounds, SolvedTheme? theme = null) => Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, theme);
-    internal Mount Open(View view, SKSize size) => Show(Over(new Stage(SKRect.Create(size), 1f)), view, NodaTime.Duration.Zero);
+    internal Mount Open(View view, SKSize size, SolvedTheme? theme = null) => Show(Over(new Stage(SKRect.Create(size), 1f), theme), view, NodaTime.Duration.Zero);
 
     // --- [CAPTURE]
 
+    internal PaneRenderer Renderer(SKImageInfo info) => new(new PaintDevice.Raster(), info, _properties);
     internal ViewRenderer Still(View view, SKRect bounds, SolvedTheme? theme = null) => view.Renderer(theme ?? Solved, bounds.Size, Tier.Panel).ThrowIfFail();
+
+    internal ImageSource.Still Solid(SKRect bounds, SKColor color)
+        => new(Snapshots.Draw(Format.WithSize(SKRectI.Round(bounds).Size), canvas => canvas.Clear(color)));
+
+    internal T Read<T>(View view, SKRect bounds, Func<SKPixmap, T> read, float scale = 1f, SolvedTheme? theme = null) {
+        using SKImage image = Still(view, bounds, theme).Image(Format, scale).Run();
+        using SKPixmap pixels = image.PeekPixels();
+        return read(pixels);
+    }
 
     // --- [CLEANUP]
 
     public void Dispose() {
         _views.Dispose();
+        _properties.Dispose();
         _srgb.Dispose();
     }
 }

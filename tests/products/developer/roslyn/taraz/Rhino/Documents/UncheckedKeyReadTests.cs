@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Documents;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Documents;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class UncheckedKeyReadTests : CodeFixVerifier<UncheckedKeyReadRule, RhinoCodeFix, CSharpCodeFixTest<UncheckedKeyReadRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UncheckedKeyReadTests : RhinoRuleTest<UncheckedKeyReadRule> {
     [Fact]
     public Task AKeyTestProtectsOnlyThatKeyInThatDictionaryUntilTheKeyChanges()
         => VerifyAnalyzerAsync("""

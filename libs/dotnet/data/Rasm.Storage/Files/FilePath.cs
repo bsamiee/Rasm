@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using LanguageExt.Traits.Domain;
 using Rasm.Storage.Serialization;
+using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
 
@@ -111,7 +112,7 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
 [TypeShape(Marshaler = typeof(KeyMarshaler<FolderPath, string, Fault<StorageReason>>))]
 public sealed partial class FolderPath : DomainType<FolderPath, string> {
     public FilePath this[NamePart name, FileExtension extension] => FilePath.Joined(this, name, extension);
-    public IO<long> FreeBytes => NativeFiles.OffUi(NativeFiles.Answered(this, IO.lift(() => new DriveInfo(Existing(new DirectoryInfo(_value)).FullName).AvailableFreeSpace)));
+    public IO<long> FreeBytes => NativeFiles.Answered(this, IO.lift(() => new DriveInfo(Existing(new DirectoryInfo(_value)).FullName).AvailableFreeSpace)).OffUi;
 
     public Fin<FilePath> File(Seq<NamePart> segments)
         => segments.IsEmpty

@@ -36,14 +36,14 @@ public sealed record Painting {
 
     public bool Extended
         => SkiaColors.ExceedsSrgb(Gamut)
-            || Roots.Exists(static root => root.HasTrait(NodeTrait.Extended))
-            || (Root.Cascade.Theme.Host.Headroom > 1f && Roots.Exists(static root =>
-                root.Preorder.Exists(static node => (node.View.Style.Role.IsSome && node.Style.Inputs.RequestsHeadroom)
-                    || node.View is View.Image { Rules.Scale.IsSome: true } || (node.View is View.Mark && node.Style.Cascaded.Scale.IsSome))));
+            || Roots.Exists(root => root.HasTrait(NodeTrait.Extended) || (Root.Cascade.Theme.Host.Headroom > 1f && root.HasTrait(NodeTrait.Headroom)));
 
     internal Configuration Gamut => Root.Cascade.Theme.Theme.ColorScheme.Gamut;
     internal bool Blends => Roots.Exists(static root => root.HasTrait(NodeTrait.Blended));
-    internal Seq<LayoutNode> Roots => (Root.Cons(Leaving.Map(static left => left.Last)) + Overlays.Values.ToSeq().Map(static held => held.Overlay)).Strict();
+    internal Seq<LayoutNode> Roots => Leaving.IsEmpty && Overlays.IsEmpty ? Seq(Root)
+        : (Root.Cons(Leaving.Map(static left => left.Last)) + Overlays.Values.ToSeq().Map(static held => held.Overlay)).Strict();
+    internal Seq<(LayoutNode Layout, View.Image Image)> Images
+        => Roots.Bind(static root => root.Bearing(NodeTrait.Image)).Map(static node => (node, (View.Image)node.View));
 
     public Option<Seq<SKRect>> Placed(params Seq<Key> nodes) {
         Seq<LayoutNode> laid = Root.Preorder.Strict();
@@ -51,10 +51,11 @@ public sealed record Painting {
         return nodes.Traverse(node => laid.Find(held => node.Ends(held.Path)).Bind(held => places.Frame(held.Path))).As();
     }
 
-    public ResourceLease Retain() {
+    public ResourceLease Retain() => Retain(Images);
+
+    internal static ResourceLease Retain(Seq<(LayoutNode Layout, View.Image Image)> images) {
         ResourceLease lease = new();
-        Roots.Bind(static root => root.Preorder).Choose(static node => node.View.Case<View.Image>().Map(static image => image.Source))
-            .Distinct().Choose(static source => source.Retain()).Iter(lease.Pin);
+        images.Map(static held => held.Image.Source).Distinct().Choose(static source => source.Leased().ToOption()).Iter(held => lease.Pin(held));
         return lease;
     }
 }
@@ -69,13 +70,10 @@ internal sealed record PaintContext(SKMatrix Device) {
 
     internal SKPoint Snapped(SKPoint shift)
         => Device switch {
-            { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, ScaleX: not 0f and var x, ScaleY: not 0f and var y }
+            { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f, ScaleX: not 0f and var x, ScaleY: not 0f and var y }
                 => new SKPoint(MathF.Round(shift.X * x, MidpointRounding.ToEven) / x, MathF.Round(shift.Y * y, MidpointRounding.ToEven) / y),
             _ => shift,
         };
-
-    internal PaintContext Translated(SKPoint at)
-        => this with { Device = Device.PreConcat(SKMatrix.CreateTranslation(at.X, at.Y)), Plot = Plot.Map(plot => plot.Translated(new SKPoint(-at.X, -at.Y))) };
 
     internal Pen Pen(RoleStyle style) => new(style[LengthProperty.Stroke], style[LengthProperty.Spacing]) { Device = Grid, Icon = style[LengthProperty.Icon] };
 
@@ -117,14 +115,13 @@ internal sealed record PaintContext(SKMatrix Device) {
     }
 }
 
-internal sealed record PaintPass(PaintCache Cache, ResourceLease Resources, Painting Painting, PaintAssets Assets) {
-    internal Option<(Option<SKImage> Image, SKRect Frame, SKMatrix Device)> Backdrop { get; init; }
-    internal Func<BackdropShape, Option<(SKImage Picture, SKRect Frame)>> Finished { get; init; } = static _ => None;
+internal sealed record PaintPass(PaintCache Cache, ResourceLease Resources, Painting Painting, PaintAssets Assets, SKMatrix Pane, PaneBackdrop Backdrop,
+    Option<(SKImage Picture, SKRect Frame)> Behind) {
     internal Option<SKMatrix> RecordingDevice { get; init; }
 
     internal HashSet<Seq<Key>> Moving { get; } = Enclosing(Painting.Shifts.Keys.ToSeq());
 
-    private HashSet<Seq<Key>> Changing { get; } = Enclosing(Painting.Shifts.Keys.ToSeq() + Painting.Tones.Keys.ToSeq() + Painting.Scrollers.Keys.ToSeq()
+    private HashSet<Seq<Key>> Changing { get; } = Enclosing(Painting.Tones.Keys.ToSeq() + Painting.Scrollers.Keys.ToSeq()
         + Painting.Overlays.Keys.ToSeq() + Painting.InFlight.ToSeq() + Painting.Backed.Keys.ToSeq());
 
     internal SKMatrix DeviceOf(SKCanvas canvas) => RecordingDevice.Fold(canvas.TotalMatrix, static (local, device) => device.PreConcat(local));
@@ -132,17 +129,9 @@ internal sealed record PaintPass(PaintCache Cache, ResourceLease Resources, Pain
     internal Option<(ArtKey Key, LoadedArtwork Media)> Art(LayoutNode layout, Icon.Art icon) => Assets.Scene.Art.Find((layout, icon)).Bind(key => Assets.Art.Find(key).Map(media => (key, media)));
     internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art icon) => Art(layout, icon).Bind(entry => Cache.ArtFrame(Resources, Painting.Fonts, entry.Key, entry.Media, Time(layout)));
     internal Option<SKPoint> PointerAt(LayoutNode layout) => Painting.Pointer.Filter(held => held.Path == layout.Path).Map(static held => held.At);
-    internal Option<TextSession> Entering(Seq<Key> path) => Painting.Entering.Filter(session => session.Field is Key.Path { Segments: var target } && Matched(target, path) == Some(target.Count));
-    internal bool Changes(Seq<Key> path) => Changing.Contains(path) || Painting.Entering.Exists(session => session.Field is Key.Path { Segments: var target } && Matched(target, path).IsSome);
-    internal Option<Outline> Outlined(LayoutNode layout, SKRect frame, float offset) => Outline.Keyed(Cache, Resources, OutlineKey.Of(layout.Style.Shape, layout, frame, offset));
+    internal Option<TextSession> Entering(Seq<Key> path) => Painting.Entering.Filter(session => session.Field is Key.Path target && target.Matched(path) == Some(target.Segments.Count));
+    internal bool Changes(Seq<Key> path) => Moving.Contains(path) || Changing.Contains(path) || Painting.Entering.Exists(session => session.Field is Key.Path target && target.Matched(path).IsSome);
+    internal Option<Outline> Outlined(LayoutNode layout, SKRect frame, float offset) => Outline.Keyed(Cache, Resources, OutlineKey.Of(layout.Style.Shape, layout, frame, offset)).ToOption();
 
     private static HashSet<Seq<Key>> Enclosing(Seq<Seq<Key>> paths) => toHashSet(paths.Bind(static path => path.Inits));
-
-    private static Option<int> Matched(Seq<Key> target, Seq<Key> path)
-        => path.Fold(Some(0), (position, segment) => position.Bind(at => segment switch {
-            Key.Path nested => at + nested.Segments.Count <= target.Count && target.AsSpan().Slice(at, nested.Segments.Count).SequenceEqual(nested.Segments.AsSpan())
-                ? Some(at + nested.Segments.Count)
-                : None,
-            Key.Named or Key.Ordinal or Key.Position or Key.Slot => at < target.Count && target[at] == segment ? Some(at + 1) : None,
-        }));
 }

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -51,7 +52,7 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
     private static readonly ConditionalWeakTable<Compilation, ConcurrentDictionary<AnalyzerOptions, CompilationFacts>> s_facts = new();
 
     private readonly CompilationFacts _facts = FactsOf(compilation, options);
-    private readonly ConcurrentDictionary<string, byte> _unknownRules = new(StringComparer.Ordinal);
+    private ImmutableHashSet<string> _unknownRules = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
 
     internal Compilation Compilation { get; } = compilation;
     internal AnalyzerOptions Options { get; } = options;
@@ -71,16 +72,17 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
     internal ImmutableArray<string> Unresolved
         => [
             .. _facts.Symbols.Where(static row => row.Value.IsEmpty).Select(static row => row.Key)
-                .Concat(_unknownRules.Keys).OrderBy(static id => id, StringComparer.Ordinal),
+                .Concat(_unknownRules).OrderBy(static id => id, StringComparer.Ordinal),
         ];
 
     internal DiagnosticDescriptor? Descriptor(string id) {
         DiagnosticDescriptor? rule = Rules.GetValueOrDefault(id);
-        if (rule is null) _unknownRules.TryAdd(id, 0);
+        if (rule is null) ImmutableInterlocked.Update(ref _unknownRules, static (missing, key) => missing.Add(key), id);
         return rule;
     }
 
     internal INamedTypeSymbol? Type(string id) => Members(id).OfType<INamedTypeSymbol>().FirstOrDefault();
+    internal ISymbol? Member(string id) => Members(id) is [var member] ? member : null;
     internal ImmutableArray<ISymbol> Members(string id) => _facts.Symbols.GetOrAdd(id, Resolve);
     internal ImmutableArray<ISymbol> Members(params ImmutableArray<string> ids) => [.. ids.SelectMany(id => Members(id))];
     internal ImmutableArray<ISymbol> Members(MemberRole role) => Table(static host => host.RoleMembers).TryGetValue(role, out Lazy<ImmutableArray<ISymbol>>? members) ? members.Value : [];
@@ -103,11 +105,17 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
     internal T Table<T>(Func<CompilationStart, T> build) where T : class
         => (T)_facts.Tables.GetOrAdd(typeof(T), _ => new(() => build(_facts.Host.Value))).Value;
 
-    internal IEnumerable<ImmutableArray<string>> Rows(string table)
+    internal ImmutableArray<ImmutableArray<string>> Rows(string table)
         => _facts.Rows.GetOrAdd(table, name => [
-            .. EmbeddedRows(name),
+            .. from resource in typeof(CompilationStart).Assembly.GetManifestResourceNames()
+               where resource.StartsWith("Tables/", StringComparison.Ordinal) && Includes(resource["Tables/".Length..], name)
+               from row in ParseRows(ReadResource(resource))
+               select row,
             .. string.Equals(name, "MemberRoles", StringComparison.OrdinalIgnoreCase) ? MetadataRoleRows() : [],
-            .. AdditionalRows(name),
+            .. from file in Options.AdditionalFiles
+               where MatchesTable(Path.GetFileName(file.Path), name)
+               from row in ParseRows(file.GetText(CancellationToken.None))
+               select row,
         ]);
 
     private ImmutableDictionary<MemberRole, Lazy<ImmutableArray<ISymbol>>> RoleMembers
@@ -116,66 +124,46 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
             (role, entries) => (Role: role, Symbols: new Lazy<ImmutableArray<ISymbol>>(() => Members([.. entries.Select(static row => row[0])]))),
             StringComparer.Ordinal).ToImmutableDictionary(static item => item.Role, static item => item.Symbols);
 
-    private IEnumerable<ImmutableArray<string>> EmbeddedRows(string table) {
-        bool hasRhino = Compilation.ReferencedAssemblyNames.Any(static reference => reference.Name is "RhinoCommon" or "Grasshopper2" or "Eto");
-        bool isLibrary = Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary
-            && Compilation.GetTypeByMetadataName("RhinoEntry.Entry") is null
-            && !HasAssemblyMetadata(Compilation.Assembly, "Body");
-        return from resource in typeof(CompilationStart).Assembly.GetManifestResourceNames()
-               where resource.StartsWith("Tables/", StringComparison.Ordinal)
-               let file = resource["Tables/".Length..]
-               where MatchesTable(file, table)
-                   && (hasRhino || !file.EndsWith(".Rhino.txt", StringComparison.OrdinalIgnoreCase))
-                   && (isLibrary || !string.Equals(file, "BannedSymbols.Library.txt", StringComparison.OrdinalIgnoreCase))
-               from row in ReadResource(resource)
-               select row;
-    }
+    private bool Includes(string file, string table)
+        => MatchesTable(file, table)
+        && (!file.EndsWith(".Rhino.txt", StringComparison.OrdinalIgnoreCase) || Compilation.ReferencedAssemblyNames.Any(static reference => reference.Name is "RhinoCommon" or "Grasshopper2" or "Eto"))
+        && (!string.Equals(file, "BannedSymbols.Library.txt", StringComparison.OrdinalIgnoreCase)
+            || (Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary && Compilation.GetTypeByMetadataName("RhinoEntry.Entry") is null && !Metadata(Compilation.Assembly, "Body").Any()));
 
     private IEnumerable<ImmutableArray<string>> MetadataRoleRows()
         => from assembly in Compilation.SourceModule.ReferencedAssemblySymbols.Prepend(Compilation.Assembly)
-           from attribute in assembly.GetAttributes()
-           where IsAssemblyMetadata(attribute)
-           let entry = attribute.ConstructorArguments is [{ Value: "Taraz.MemberRole" }, { Value: string value }] ? value.Trim() : ""
-           where entry.Length > 0
-           select entry.Split(';').Select(static field => field.Trim()).ToImmutableArray();
+           from entry in Metadata(assembly, typeof(MemberRole).FullName).OfType<string>()
+           where !string.IsNullOrWhiteSpace(entry)
+           select ParseRow(entry);
 
-    private IEnumerable<ImmutableArray<string>> AdditionalRows(string table)
-        => from file in Options.AdditionalFiles
-           let path = Path.GetFileName(file.Path)
-           where MatchesTable(path, table)
-           let text = file.GetText(CancellationToken.None)
-           where text is not null
-           from row in ParseRows(text)
-           select row;
+    private static IEnumerable<string?> Metadata(IAssemblySymbol assembly, string key)
+        => from attribute in assembly.GetAttributes()
+           where attribute.AttributeClass is {
+               Name: nameof(AssemblyMetadataAttribute),
+               ContainingNamespace: { Name: "Reflection", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } },
+           } && attribute.ConstructorArguments is [{ Value: string name }, _] && string.Equals(name, key, StringComparison.Ordinal)
+           select attribute.ConstructorArguments[1].Value as string;
 
     private static bool MatchesTable(string fileName, string table)
-        => fileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
-        && (string.Equals(fileName, $"{table}.txt", StringComparison.OrdinalIgnoreCase)
-            || fileName.StartsWith($"{table}.", StringComparison.OrdinalIgnoreCase));
+        => fileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) && fileName.StartsWith($"{table}.", StringComparison.OrdinalIgnoreCase);
 
-    private static IEnumerable<ImmutableArray<string>> ReadResource(string resource) {
+    internal static SourceText? ReadResource(string resource) {
         using Stream? stream = typeof(CompilationStart).Assembly.GetManifestResourceStream(resource);
-        return stream is null ? [] : [.. ParseRows(SourceText.From(stream))];
+        return stream is null ? null : SourceText.From(stream);
     }
 
-    private static IEnumerable<ImmutableArray<string>> ParseRows(SourceText text)
-        => from line in text.Lines
-           let row = line.ToString().Trim()
-           where row.Length > 0 && !row.StartsWith("//", StringComparison.Ordinal)
-           select row.Split(';').Select(static field => field.Trim()).ToImmutableArray();
+    private static IEnumerable<ImmutableArray<string>> ParseRows(SourceText? text)
+        => text is null ? [] : from line in text.Lines
+                               let row = line.ToString().Trim()
+                               where row.Length > 0 && !row.StartsWith("//", StringComparison.Ordinal)
+                               select ParseRow(row);
 
-    private static bool HasAssemblyMetadata(IAssemblySymbol assembly, string key)
-        => assembly.GetAttributes().Any(attribute => IsAssemblyMetadata(attribute)
-            && attribute.ConstructorArguments is [{ Value: string name }, _]
-            && string.Equals(name, key, StringComparison.Ordinal));
-
-    private static bool IsAssemblyMetadata(AttributeData attribute)
-        => attribute.AttributeClass is {
-            Name: "AssemblyMetadataAttribute",
-            ContainingNamespace: { Name: "Reflection", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } },
-        };
+    private static ImmutableArray<string> ParseRow(string row) => [.. row.Split(';').Select(static field => field.Trim())];
 
     // --- [FLOW]
+
+    internal DataFlow Flow(OperationAnalysisContext analysis, IOperation? site = null)
+        => Flow(site ?? analysis.Operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
 
     internal DataFlow Flow(IOperation operation, ControlFlowGraph root, CancellationToken token)
         => new(_facts.Graphs.GetValue(root, static graph => new(graph)).Containing(operation, token), token);

@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using QuikGraph.Collections;
 using Rasm.ClangSharp;
 using Rasm.RhinoCommon.Bindings;
@@ -66,10 +64,6 @@ public sealed record BooleanShapes<T> : Shapes<T> where T : GeometryBase {
     private IO<BooleanShapes<T>> Revised(Conditions conditions, Operands operands, bool attempt)
         => _operation.Match(Some: operation => operation.Combined(conditions, operands, Some(this), attempt),
             None: static () => IO.fail<BooleanShapes<T>>(Fault.Of(RhinoReason.Unsupported, nameof(Updated))));
-
-    internal Fin<Unit> Released(IEnumerable<IDisposable> kept)
-        => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated)))
-            .Map(owned => Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(kept, ReferenceEqualityComparer.Instance))));
 
     private static Seq<int> Numbered(Seq<int> places, Seq<int> at) => at.Map(index => places[index]).Strict();
 
@@ -152,16 +146,19 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
             from values in IO.lift(Shapes<T>.Typed([.. ordered.Bind(static solid => solid.Pieces.Map(static piece => piece.Brep))]))
             let whole = new BooleanShapes<T>(this, ordered, values)
             from complete in IO.lift(attempt ? unit : whole.Complete)
-            from replaced in IO.lift(() => prior.Match(Some: old => old.Released(values.AsEnumerable()), None: static () => unit)
-                .Bind(_ => fresh.Released(values.AsEnumerable())))
-            select whole).BracketFail();
+            from replaced in IO.lift(() => {
+                Fin<BooleanShapes<T>> Done() => whole;
+                return fresh.Transferred(nameof(BooleanShapes<>.Updated), () => prior.Match(
+                    Some: old => old.Transferred(nameof(BooleanShapes<>.Updated), Done), None: Done));
+            })
+            select replaced).BracketFail();
 
     private IO<BooleanShapes<Brep>> Made(Conditions conditions, Seq<Brep> breps, int inputs, Seq<SolidGroup> groups) {
         Seq<int> needed = toSeq(groups.Bind(group => group.Inputs + group.Cutters.Map(at => inputs + at)).Distinct().Order()).Strict();
         return groups.IsEmpty ? IO.lift(static () => Fresh([])) : Operations.Abandonable(needed.Map(at => breps[at]).Strict(), held => (
             from ready in needed.Zip(held).MapM(row => Ready(conditions, row.Second).Try().runFin.As().Map(brep => (At: row.First, Brep: brep)))
             let usable = ready.ToFrozenDictionary(static row => row.At, static row => row.Brep)
-            from rows in groups.Map(static (solid, at) => (Source: at, Item: solid)).Apart(conditions, solid => Scopes.Captured(
+            from rows in groups.Apart(conditions, solid => Scopes.Captured(
                 Combined(conditions.Tolerances.Absolute, solid, solid.Inputs.Map(at => usable[at]).Strict(), solid.Cutters.Map(at => usable[inputs + at]).Strict()),
                 static made => made.Pieces.Map(static piece => piece.Brep).AsEnumerable())).BracketFail()
             let refused = rows.Refused.Map(row => groups[row.At[0]] with { Refused = groups[row.At[0]].Inputs.Map((_, at) => (at, row.Error)).Strict() })
@@ -180,30 +177,50 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
            select ready;
 
     private IO<SolidGroup> Combined(double tolerance, SolidGroup part, Seq<Fin<Brep>> inputs, Seq<Fin<Brep>> cutters) {
-        return Operation.Map(
-            union: United(tolerance, part, inputs),
-            intersection: Parted(Inside),
-            difference: Parted(Outside),
-            split: Parted((solid, tools, asked) => Scopes.Transfer(Seq(Outside(solid, tools, asked), Inside(solid, tools, asked))).Map(static halves => halves.Flatten().Strict())));
+        return Operation == SetOperation.Union ? United(tolerance, part, inputs)
+            : from solid in IO.lift(inputs[0])
+              from tools in IO.lift(Calls.Each(cutters, static (cutter, at) => cutter.Map(brep => (At: at, Brep: brep)).MapFail(error =>
+                  Fault.Contextualize(error, error.Reasons<RhinoReason>().Head.IfNone(RhinoReason.Declined), Seq<Finding>(new Finding.FailedCutters([at]))))))
+              from result in Parted(solid, tools, tolerance)
+                  | @catch(RhinoResults.NotCancelled, error => LooserTolerance.Match(
+                      Some: looser => Parted(solid, tools, looser) | @catch(RhinoResults.NotCancelled, _ => IO.fail<SolidGroup>(error)),
+                      None: () => IO.fail<SolidGroup>(error)))
+              select result;
 
-        IO<SolidGroup> Parted(Func<Brep, Seq<(int At, Brep Brep)>, double, IO<Seq<Brep>>> cut)
-            => (from solid in IO.lift(inputs[0])
-                from tools in IO.lift(Calls.Each(cutters, static (cutter, at) => cutter.Map(brep => (At: at, Brep: brep)).MapFail(error =>
-                    Fault.Contextualize(error, error.Reasons<RhinoReason>().Head.IfNone(RhinoReason.Declined), Seq<Finding>(new Finding.FailedCutters([at]))))))
-                from exact in Scopes.Acquired(cut(solid, tools, tolerance)).Map(static made => (Pieces: made, Raised: false))
-                    | @catch(RhinoResults.NotCancelled, error => LooserTolerance.Match(
-                        Some: looser => Scopes.Acquired(cut(solid, tools, looser)).Map(static made => (Pieces: made, Raised: true))
-                            | @catch(RhinoResults.NotCancelled, _ => IO.fail<(Seq<Brep> Pieces, bool Raised)>(error)),
-                        None: () => IO.fail<(Seq<Brep> Pieces, bool Raised)>(error)))
-                from pieces in IO.lift(() => exact.Pieces.Map(piece => (Brep: piece, Sources: Seq(0),
-                    Cutters: Reached(exact.Raised ? LooserTolerance.IfNone(tolerance) : tolerance, solid, piece, tools))).Strict())
-                select part with { Pieces = pieces, Raised = exact.Raised }).BracketFail();
+        IO<SolidGroup> Parted(Brep solid, Seq<(int At, Brep Brep)> tools, double asked)
+            => Scopes.Transferred((Operation == SetOperation.Split ? Seq(SetOperation.Difference, SetOperation.Intersection) : Seq(Operation))
+                    .Map(operation => Cut(operation, solid, tools, asked)), static pieces => pieces.Map(static row => row.Brep))
+                .Map(halves => part with { Pieces = halves.Flatten().Strict(), Raised = asked != tolerance });
     }
 
-    private IO<Seq<Brep>> Closed(Brep solid, double tolerance, IO<Seq<Brep>> cut)
-        => (from pieces in Scopes.Acquired(cut)
-            from closed in IO.lift(() => Calls.Each(pieces, (piece, _) => Closed(solid.IsSolid, tolerance, piece)))
-            select pieces).BracketFail();
+    private IO<(Seq<(Brep Brep, Seq<int> Sources, Seq<int> Cutters)> Pieces, Seq<(Seq<int> Sources, Error Error)> Faults)> Report(
+        SetOperation operation, Seq<(int At, Brep Brep)> inputs, Seq<(int At, Brep Brep)> cutters, double tolerance) {
+        Seq<Brep> shapes = inputs.Map(static input => input.Brep).Strict();
+        Seq<Brep> tools = cutters.Map(static cutter => cutter.Brep).Strict();
+        return from report in Scopes.Captured(() => operation == SetOperation.Union
+                   ? BrepBoolean.Union(shapes, tolerance, ManifoldOnly, stopOnFirstError: false, tryLooserTolerance: false)
+                   : operation == SetOperation.Difference
+                       ? BrepBoolean.Difference(shapes, tools, tolerance, ManifoldOnly, stopOnFirstError: false, tryLooserTolerance: false)
+                       : BrepBoolean.Intersection(shapes, tools, tolerance, ManifoldOnly, stopOnFirstError: false, tryLooserTolerance: false),
+                   static result => result.Results.Select(static row => row.Brep))
+               let faults = toSeq(report.Failures).Map(row => (Sources: From(row), Error: Declined(row.SecondSetIndices, Finding.Locations(
+                   (DefectKind.NakedEdges, Conversions.Rows(row.NakedEdgePoints)),
+                   (DefectKind.BadIntersections, Conversions.Rows(row.BadIntersectionPoints)),
+                   (DefectKind.NonManifoldEdges, Conversions.Rows(row.NonManifoldEdgePoints)))))).Strict()
+               from pieces in IO.lift(Calls.Each(toSeq(report.Results), (row, index) => row.Outcome is BrepBooleanOutcome.Removed
+                   ? Option<(Brep Brep, Seq<int> Sources, Seq<int> Cutters)>.None
+                   : Conversions.Required(row.Brep, index, row.Outcome).Map(brep => Some((Brep: brep, Sources: From(row), Cutters: Tools(row.SecondSetIndices))))))
+               select (Pieces: pieces.Somes().Strict(), Faults: faults.IsEmpty && !report.Succeeded ? Seq((Sources: Seq<int>(), Error: Declined([], []))) : faults);
+
+        Seq<int> From(BrepBooleanResult row) => toSeq(row.FirstSetIndices).Map(index => inputs[index].At).Strict();
+        Seq<int> Tools(int[] indices) => toSeq(indices).Map(index => cutters[index].At).Strict();
+
+        Error Declined(int[] at, Seq<Finding> places) => Fault.Of(RhinoReason.Declined, places + (cutters, at) switch {
+            ([var only], _) => [new Finding.FailedCutters([only.At])],
+            (_, []) => Seq<Finding>(),
+            _ => [new Finding.FailedCutters(Tools(at))],
+        });
+    }
 
     private Fin<Brep> Closed(bool closed, double tolerance, Brep piece)
         => Calls.Validated<Brep>(piece, nameof(GeometryBoolean)).Bind(valid => !closed || !ManifoldOnly || valid.IsSolid
@@ -262,16 +279,14 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
             ([var only], _) => GeometrySplit.Shells(only.Brep)
                 .Map(parts => (Pieces: parts.Values.Map(piece => (Brep: piece, Sources: Seq(only.At), Cutters: Seq<int>())).Strict(), Refused: Seq<(int Source, Error Error)>())),
             _ => (
-                from answer in BrepBooleans.Union(rows, tolerance, ManifoldOnly)
-                from faults in IO.lift(() => answer.Faults + answer.Pieces.Choose(row => Closed(
-                        rows.Filter(input => row.Sources.Exists(input.At.Equals)).ForAll(static input => input.Brep.IsSolid), tolerance, row.Brep)
-                    .Match(Succ: static _ => Option<(Seq<int> Sources, Error Error)>.None, Fail: error => Some((row.Sources, Error: error)))).Strict())
-                let blamed = toHashSet(faults.Bind(static fault => fault.Sources))
-                let sorted = answer.Pieces.Partition(row => row.Sources.ForAll(blamed.Contains))
-                from dropped in IO.lift(() => Calls.Disposed(sorted.First.Map(static row => row.Brep).Strict()))
-                let kept = sorted.Second.Map(static row => (row.Brep, row.Sources, Cutters: Seq<int>())).Strict()
-                let settled = toHashSet(kept.Bind(static piece => piece.Sources))
-                select (Pieces: kept, Refused: rows.Map(static row => row.At).Filter(at => !settled.Contains(at)).Choose(at => Told(faults, at)).Strict())).BracketFail(),
+                from answer in Report(SetOperation.Union, rows, [], tolerance)
+                let open = toHashSet(rows.Filter(static input => !input.Brep.IsSolid).Map(static input => input.At))
+                let parts = answer.Pieces.Map(row => (Piece: row, Result: Closed(!row.Sources.Exists(open.Contains), tolerance, row.Brep))).Strict()
+                let failed = parts.Choose(static row => row.Result is Fin<Brep>.Fail failure ? Some((row.Piece.Brep, row.Piece.Sources, failure.Error)) : None).Strict()
+                from dropped in IO.lift(() => Calls.Disposed(failed.Map(static row => row.Brep)))
+                let faults = answer.Faults + failed.Map(static row => (row.Sources, row.Error))
+                let kept = parts.Filter(static row => row.Result.IsSucc).Map(static row => row.Piece).Strict()
+                select (Pieces: kept, Refused: rows.Choose(row => Told(faults, row.At)).Strict())).BracketFail(),
         };
 
     private static Option<(int Source, Error Error)> Told(Seq<(Seq<int> Sources, Error Error)> faults, int source) {
@@ -290,42 +305,49 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
 
     // --- [CUTS]
 
-    private IO<Seq<Brep>> Outside(Brep solid, Seq<(int At, Brep Brep)> cutters, double tolerance) {
-        return (cutters, Planar.ToSeq()) switch {
-            ([], _) => Calls.Copied(solid).Map(static copy => Seq(copy)),
-            (_, [var plane, ..]) => InTurn((piece, cutter) => Calls.Many(() => Brep.CreatePlanarDifference(piece, cutter.Brep, plane, tolerance), minimum: 0)),
-            ([_], _) => Together(solid, cutters),
-            _ => Together(solid, cutters) | @catch(RhinoResults.NotCancelled, _ => InTurn((piece, cutter) => Together(piece, [cutter]))),
-        };
-
-        IO<Seq<Brep>> Together(Brep piece, Seq<(int At, Brep Brep)> tools) => Closed(piece, tolerance, BrepBooleans.Cut(SetOperation.Difference, piece, tools, tolerance, ManifoldOnly));
-
-        IO<Seq<Brep>> InTurn(Func<Brep, (int At, Brep Brep), IO<Seq<Brep>>> cut)
-            => Shapes.Successive(Seq(solid), cutters, (pieces, cutter) => Scopes.Transfer(pieces.Map(piece => cut(piece, cutter))).Map(static cuts => cuts.Flatten().Strict()),
-                static prior => prior.AsEnumerable());
-    }
-
-    private IO<Seq<Brep>> Inside(Brep solid, Seq<(int At, Brep Brep)> cutters, double tolerance)
-        => (cutters, Planar.ToSeq()) switch {
-            ([], _) => IO.pure(Seq<Brep>()),
-            (_, [var plane, ..]) => (
+    private IO<Seq<(Brep Brep, Seq<int> Sources, Seq<int> Cutters)>> Cut(SetOperation operation, Brep solid, Seq<(int At, Brep Brep)> cutters, double tolerance) {
+        return (cutters, Planar.ToSeq(), operation == SetOperation.Difference) switch {
+            ([], _, false) => IO.pure(Seq<(Brep Brep, Seq<int> Sources, Seq<int> Cutters)>()),
+            ([], _, true) => Calls.Copied(solid).Map(static copy => Seq((Brep: copy, Sources: Seq(0), Cutters: Seq<int>()))),
+            (_, [var plane], true) => InTurn((piece, cutter) => Calls.Many(() => Brep.CreatePlanarDifference(piece, cutter.Brep, plane, tolerance), minimum: 0)),
+            (_, [var plane], false) => Attributed((
                 from regions in cutters is [var only]
                     ? IO.pure(Seq(only.Brep))
                     : Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarUnion(cutters.Map(static cutter => cutter.Brep), plane, tolerance)))
                 from pieces in Scopes.Transfer(regions.Map(region => Calls.Many(() => Brep.CreatePlanarIntersection(solid, region, plane, tolerance), minimum: 0)))
-                select pieces.Flatten().Strict()).Bracket(),
-            _ => Closed(solid, tolerance, BrepBooleans.Cut(SetOperation.Intersection, solid, cutters, tolerance, ManifoldOnly)),
+                select pieces.Flatten().Strict()).Bracket()),
+            ([_, _, ..], _, true) => Together(solid, cutters) | @catch(RhinoResults.NotCancelled,
+                _ => InTurn((piece, cutter) => Together(piece, [cutter]).Map(static rows => rows.Map(static row => row.Brep).Strict()))),
+            _ => Together(solid, cutters),
         };
+
+        IO<Seq<(Brep Brep, Seq<int> Sources, Seq<int> Cutters)>> Together(Brep piece, Seq<(int At, Brep Brep)> tools)
+            => (from answer in Report(operation, [(0, piece)], tools, tolerance)
+                from accepted in IO.lift(answer.Faults.IsEmpty ? Fin.Succ(unit) : Error.Many(answer.Faults.Map(static fault => fault.Error)))
+                from pieces in IO.lift(() => Calls.Each(answer.Pieces, (row, _) => Closed(piece.IsSolid, tolerance, row.Brep)
+                    .Map(brep => (Brep: brep, Sources: Seq(0), Cutters: row.Cutters.Count > 1
+                        ? Reached(tolerance, piece, brep, row.Cutters.Map(at => cutters[at]))
+                        : row.Cutters))))
+                select pieces).BracketFail();
+
+        IO<Seq<(Brep Brep, Seq<int> Sources, Seq<int> Cutters)>> InTurn(Func<Brep, (int At, Brep Brep), IO<Seq<Brep>>> cut)
+            => Attributed(Shapes.Successive(Seq(solid), cutters, (pieces, cutter) => Scopes.Transfer(pieces.Map(piece => cut(piece, cutter))).Map(static cuts => cuts.Flatten().Strict()),
+                static prior => prior.AsEnumerable()));
+
+        IO<Seq<(Brep Brep, Seq<int> Sources, Seq<int> Cutters)>> Attributed(IO<Seq<Brep>> pieces)
+            => Scopes.Acquired(pieces).Map(rows => rows.Map(piece => (Brep: piece, Sources: Seq(0), Cutters: Reached(tolerance, solid, piece, cutters))).Strict()).BracketFail();
+    }
 
     private Seq<int> Reached(double tolerance, Brep solid, Brep piece, Seq<(int At, Brep Brep)> cutters) {
         bool On(Brep brep, Point3d point) => Planar.IsSome ? brep.Edges.Any(edge => edge.ClosestPoint(point, out double _, tolerance)) : Touches(tolerance, brep, point);
-        Seq<Point3d> points = (cutters.IsEmpty, Planar.IsSome) switch {
-            (true, _) => [],
-            (_, true) => toSeq(piece.Edges).Map(static edge => edge.PointAtMid),
-            (_, false) => toSeq(piece.Faces).Choose(static face => face.InteriorPoint().ToOption()),
-        };
-        return toSeq(points.Bind(point => cutters.Filter(cutter => On(cutter.Brep, point)).Strict() is { IsEmpty: false } found && !On(solid, point) ? found.Map(static cutter => cutter.At) : [])
-            .Distinct().Order()).Strict();
+        Seq<Point3d> Interior(Brep brep) => Planar.IsSome
+            ? toSeq(brep.Edges).Map(static edge => edge.PointAtMid)
+            : toSeq(brep.Faces).Choose(static face => face.InteriorPoint().ToOption());
+
+        Seq<Point3d> exposed = Interior(piece).Filter(point => !On(solid, point)).Strict();
+        return toSeq(cutters.Filter(cutter => exposed.Exists(point => On(cutter.Brep, point))
+                || Interior(cutter.Brep).Exists(point => On(piece, point) && !On(solid, point)))
+            .Map(static cutter => cutter.At).Distinct().Order()).Strict();
     }
 
     // --- [PLANAR_CURVES]
@@ -357,14 +379,17 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
                 : result with { Findings = result.Unused(sources.Count) });
 
         IO<Shapes<Curve>> PerFirst(Func<Curve, IO<Seq<Curve>>> step)
-            => Scopes.Transfer(sources.Map(step)).Map(static groups => Shapes<Curve>.Sourced(groups, static pieces => new Shapes<Curve>(pieces)));
+            => Scopes.Transfer(sources.Map(step)).Map(Shapes<Curve>.Sourced);
     }
 
     // --- [MESHES]
 
     private IO<Shapes<Mesh>> OnMeshes(Conditions conditions, Seq<Mesh> subjects, Seq<Mesh> cutters) {
-        return (Cutting.SplitAtCoplanar is HostSetting.Kept && Cutting.CreateNgons is HostSetting.Kept, OverlapTolerance.IsNone) switch {
+        bool shared = OverlapTolerance.ForAll(tolerance => tolerance == conditions.Tolerances.MeshIntersection);
+        bool self = Operation == SetOperation.Union && subjects.Count + cutters.Count is 1;
+        return (Cutting.SplitAtCoplanar is HostSetting.Kept && Cutting.CreateNgons is HostSetting.Kept, shared) switch {
             _ when Operation != SetOperation.Union && cutters.IsEmpty => Untouched(),
+            (true, true) when !Cutting.CompleteOpenCuts && (!self || !Native.Available) => Managed(),
             (true, _) when Native.Available => (
                 from token in cancelToken
                 from called in Scopes.Captured(() => Answered(conditions, subjects, cutters, token), static made => made.Map(static held => held.Pieces).IfFail([]).AsEnumerable())
@@ -372,7 +397,6 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
                 from answer in IO.lift(called)
                 from settled in Settled(answer)
                 select settled).BracketFail(),
-            (true, true) when !Cutting.CompleteOpenCuts => Managed(),
             (_, true) when Operation == SetOperation.Split && !ResolveSelfIntersections => Split(),
             _ => IO.fail<Shapes<Mesh>>(Fault.Of(RhinoReason.Unsupported, this)),
         };
@@ -391,7 +415,7 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
             return answer.Outcome switch {
                 Result.Success => IO.pure(new Shapes<Mesh>(answer.Pieces) { Sources = answer.Sources, Refused = refused })
                     .Map(made => made with { Findings = answer.Findings + made.Unused(subjects.Count + cutters.Count) }),
-                Result.Nothing => IO.lift(() => Calls.Disposed(answer.Pieces)).Bind(_ => Untouched()).Map(copies => copies with { Findings = answer.Findings }),
+                Result.Nothing => IO.lift(() => Calls.Disposed(answer.Pieces)).Bind(_ => Untouched()).Map(copies => copies with { Findings = answer.Findings, Refused = refused }),
                 Result.Cancel or Result.CancelModelessDialog => IO.fail<Shapes<Mesh>>(Errors.Cancelled),
                 _ => IO.fail<Shapes<Mesh>>(Refusal(answer.Findings + refused.Bind(static row => row.Error.Findings))),
             };
@@ -428,7 +452,7 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
             return Scopes.Transfer(subjects.Map((mesh, index) => Scopes.Transfer(cut.Run<Mesh>(conditions.Part(index, subjects.Count), mesh), made => made.Values.IsEmpty
                     ? Calls.Copied(mesh).Map(copy => made with { Values = [copy] })
                     : IO.pure(made))))
-                .Map(static rows => Shapes<Mesh>.Sourced(rows.Map(static row => row.Values), static made => new Shapes<Mesh>(made)) with {
+                .Map(static rows => Shapes<Mesh>.Sourced(rows.Map(static row => row.Values)) with {
                     Findings = rows.Bind(static row => row.Findings).Strict(),
                 });
         }
@@ -482,70 +506,5 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
 
         static Seq<(int First, int Second)> Paired(Seq<rhino_mesh_boolean_fact> noted, rhino_mesh_boolean_fact_kind held)
             => noted.Filter(fact => fact.kind == held).Map(static fact => (fact.first, fact.second)).Strict();
-    }
-}
-
-file sealed record BooleanAnswer(Seq<(Brep Brep, Seq<int> Sources)> Pieces, Seq<(Seq<int> Sources, Error Error)> Faults);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-file static class BrepBooleans {
-    internal static IO<BooleanAnswer> Union(Seq<(int At, Brep Brep)> inputs, double tolerance, bool manifoldOnly)
-        => Answered(SetOperation.Union, inputs, [], tolerance, manifoldOnly, () => {
-            Brep[]? made = Brep.CreateBooleanUnionWithIndexMap(inputs.Map(static input => input.Brep), tolerance, manifoldOnly, out int[][]? map);
-            return made?.Zip(map ?? [], static (piece, owners) => (piece, owners));
-        });
-
-    internal static IO<Seq<Brep>> Cut(SetOperation operation, Brep solid, Seq<(int At, Brep Brep)> cutters, double tolerance, bool manifoldOnly) {
-        Seq<Brep> tools = cutters.Map(static cutter => cutter.Brep).Strict();
-        return (from answer in Answered(operation, [(0, solid)], cutters, tolerance, manifoldOnly, () => Plain()?.Select(static piece => (piece, System.Array.Empty<int>())))
-                from accepted in IO.lift(answer.Faults.IsEmpty ? Fin.Succ(unit) : Error.Many(answer.Faults.Map(static fault => fault.Error)))
-                select answer.Pieces.Map(static row => row.Brep).Strict()).BracketFail();
-
-        Brep[]? Plain() => operation == SetOperation.Difference
-            ? Brep.CreateBooleanDifferenceWithIndexMap([solid], tools, tolerance, manifoldOnly, out int[] _)
-            : Brep.CreateBooleanIntersection([solid], tools, tolerance, manifoldOnly) switch {
-                null => null,
-                var made when Diagnosis.Located(tolerance, toSeq(made), DefectKind.LooseEdges).IsEmpty => made,
-                var loose => Calls.Disposed(toSeq(loose)).Return(default(Brep[])),
-            };
-    }
-
-    private static IO<BooleanAnswer> Answered(SetOperation operation, Seq<(int At, Brep Brep)> inputs, Seq<(int At, Brep Brep)> cutters,
-        double tolerance, bool manifoldOnly, Func<IEnumerable<(Brep Piece, int[] Sources)>?> plain) {
-        return Captured(Detailed)
-            | @catch(static error => error.HasException<MissingMemberException>() || error.HasException<TypeLoadException>(), _ => Captured(() => plain() is { } made
-                ? new BooleanAnswer(toSeq(made).Map(row => (row.Piece, From(row.Sources))).Strict(), [])
-                : new BooleanAnswer([], [([], Declined([], []))])));
-
-        static IO<BooleanAnswer> Captured(Func<BooleanAnswer> answer) => Scopes.Captured(answer, static made => made.Pieces.Map(static row => row.Brep).AsEnumerable());
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        BooleanAnswer Detailed() {
-            Seq<Brep> shapes = inputs.Map(static input => input.Brep).Strict();
-            Seq<Brep> tools = cutters.Map(static cutter => cutter.Brep).Strict();
-            BrepBooleanResults report = operation == SetOperation.Union
-                ? BrepBoolean.Union(shapes, tolerance, manifoldOnly, stopOnFirstError: false, tryLooserTolerance: false)
-                : operation == SetOperation.Difference
-                    ? BrepBoolean.Difference(shapes, tools, tolerance, manifoldOnly, stopOnFirstError: false, tryLooserTolerance: false)
-                    : BrepBoolean.Intersection(shapes, tools, tolerance, manifoldOnly, stopOnFirstError: false, tryLooserTolerance: false);
-            Seq<(Seq<int> Sources, Error Error)> named = toSeq(report.Failures).Map<(Seq<int> Sources, Error Error)>(row => (
-                toSeq(row.FirstSetIndices).Map(index => inputs[index].At).Strict(),
-                Declined(row.SecondSetIndices, Finding.Locations(
-                    (DefectKind.NakedEdges, Conversions.Rows(row.NakedEdgePoints)),
-                    (DefectKind.BadIntersections, Conversions.Rows(row.BadIntersectionPoints)),
-                    (DefectKind.NonManifoldEdges, Conversions.Rows(row.NonManifoldEdgePoints)))))).Strict();
-            return new(
-                toSeq(report.Results).Choose(row => Optional(row.Brep).Map(brep => (brep, From(row.FirstSetIndices)))).Strict(),
-                named.IsEmpty && !report.Succeeded ? [([], Declined([], []))] : named);
-        }
-
-        Seq<int> From(int[] at) => (at is [] ? inputs : toSeq(at).Map(index => inputs[index])).Map(static input => input.At).Strict();
-
-        Error Declined(int[] at, Seq<Finding> places) => Fault.Of(RhinoReason.Declined, places + (cutters, at) switch {
-            ([var only], _) => [new Finding.FailedCutters([only.At])],
-            (_, []) => Seq<Finding>(),
-            _ => [new Finding.FailedCutters(toSeq(at).Map(index => cutters[index].At).Strict())],
-        });
     }
 }

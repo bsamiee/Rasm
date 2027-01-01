@@ -26,11 +26,13 @@ public class ParametricCurveBenchmarks {
         ParametricCurve curve = ParametricCurve.Harmonic.Validated(terms).ThrowIfFail();
         _curve = curve;
         _parameters = [.. Enumerable.Range(0, Samples).Select(index => (index + random.NextDouble()) * double.Tau / Samples)];
-        toSeq(_parameters.Where(static (_, index) => index % 17 is 0)).Iter(at => {
+        Vector3D<double> expected = _parameters.Aggregate(default(Vector3D<double>), (total, at) => {
             Vector3D<double> reference = terms.Fold(default(Vector3D<double>), (sum, term) =>
                 sum + term.Cosine * double.Cos(term.Frequency * at) + term.Sine * double.Sin(term.Frequency * at));
             DigestValidator.RequireFiniteInRange(nameof(Evaluate), (curve.At(at) - reference).Length(), 0d, 1e-10d);
+            return total + reference;
         });
+        DigestValidator.RequireFiniteInRange(nameof(Evaluate), (Evaluate() - expected).Length(), 0d, Samples * 1e-10d);
 
         double Drawn() => double.Lerp(-1d, 1d, random.NextDouble());
     }
@@ -57,8 +59,13 @@ public class CurveCrossingBenchmarks {
         _cosine = new ParametricCurve.Function(static at => new(at, DDScalar1<double>.Cos(at), DDScalar1<double>.Zero), domain, breaks);
         Seq<(CurvePoint First, CurvePoint Second)> crossings = Cross();
         DigestValidator.RequireEqual(nameof(Cross), 2 * Waves, crossings.Count);
-        crossings.Map(static (crossing, index) => double.Abs(crossing.First.Parameter - double.Pi * (index + 0.25d)))
-            .Iter(static error => DigestValidator.RequireFiniteInRange(nameof(Cross), error, 0d, 1e-9d));
+        crossings.Map(static (crossing, index) => (crossing.First, crossing.Second, At: double.Pi * (index + 0.25d))).Iter(static pair => {
+            Vector3D<double> expected = new(pair.At, double.Sin(pair.At), 0d);
+            DigestValidator.RequireFiniteInRange(nameof(Cross), double.Abs(pair.First.Parameter - pair.At), 0d, 1e-9d);
+            DigestValidator.RequireFiniteInRange(nameof(Cross), double.Abs(pair.Second.Parameter - pair.At), 0d, 1e-9d);
+            DigestValidator.RequireFiniteInRange(nameof(Cross), (pair.First.Position - expected).Length(), 0d, 1e-9d);
+            DigestValidator.RequireFiniteInRange(nameof(Cross), (pair.Second.Position - expected).Length(), 0d, 1e-9d);
+        });
     }
 
     [Benchmark]

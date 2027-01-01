@@ -19,6 +19,7 @@ public sealed record ImeClause(int Start, int End, ImeClauseRole Role);
 
 public sealed record TextSelection(string Text, int Anchor, int Focus) {
     public Option<(int Start, int End)> Marked { get; init; }
+    public Option<float> PreferredX { get; init; }
     public CaretAffinity Affinity { get; init; } = CaretAffinity.Leading;
     public Seq<ImeClause> Clauses { get; init; }
 
@@ -84,6 +85,7 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
             Text = string.Concat(Text.AsSpan(..start), inserted.Text, Text.AsSpan(end..)),
             Anchor = start + Clamp(inserted.Text, inserted.Anchor),
             Focus = start + Clamp(inserted.Text, inserted.Focus),
+            PreferredX = None,
             Marked = marked ? Some((start, limit)) : None,
             Clauses = marked && clauses.IsEmpty ? [new ImeClause(start, limit, ImeClauseRole.Input)] : clauses,
         };
@@ -132,7 +134,6 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
     private Option<TextSelection> BeforeComposition { get; init; }
     private Seq<TextSelection> Earlier { get; init; }
     private Seq<TextSelection> Later { get; init; }
-    private Option<float> PreferredX { get; init; }
     private Change LastChange { get; init; }
 
     public TextEditorState(TextSelection selection) : this(selection, selection.Text) { }
@@ -176,7 +177,8 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
         string normalized = Normalized(text);
         TextSelection next = Selection.Replaced(new TextSelection(normalized), replaced, marking: false);
         bool reads = text.Length is 0 || (replaced.IsNone && Selection.Marked.Exists(held => Selection.Text.AsSpan(held.Start..held.End).SequenceEqual(normalized)));
-        bool typed = !IsComposing && replaced.IsNone && !Selection.HasSelection && normalized is [var glyph] && !char.IsWhiteSpace(glyph);
+        bool typed = !IsComposing && replaced.IsNone && !Selection.HasSelection && Rune.DecodeFromUtf16(normalized, out Rune glyph, out _) is OperationStatus.Done
+            && normalized.Length == StringInfo.GetNextTextElementLength(normalized) && !Rune.IsWhiteSpace(glyph);
         return unmark && reads ? FinishComposition()
             : Fits(next.Text) ? Saved(next, typed ? Change.Typing : Change.None)
             : this;
@@ -211,7 +213,7 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
                 => ToEnd() ? (end, CaretAffinity.Trailing, None) : (start, CaretAffinity.Leading, None),
             _ => Reached(TextSelection.Clamp(Selection.Text, Selection.Focus), direction, by, layout, pageHeight),
         };
-        return Navigated(Selection.WithRange(extend ? Selection.Anchor : offset, offset, affinity), x);
+        return Navigated(Selection.WithRange(extend ? Selection.Anchor : offset, offset, affinity) with { PreferredX = x });
 
         bool ToEnd() => direction is CaretDirection.Forward || (direction is not CaretDirection.Backward
             && (direction is CaretDirection.Right) == TextLayout.Matching(Selection.Text, layout).ForAll(set => set.Rises(start, end)));
@@ -228,7 +230,7 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
 
     public TextEditorState Synced(TextSelection external)
         => string.Equals(external.Text, Selection.Text, StringComparison.Ordinal)
-            ? external == Selection ? this : this with { Selection = external, Revision = Revision + 1 }
+            ? external == Selection ? this : Navigated(external)
             : Advanced(external) with { SavedText = external.Text, Earlier = [], Later = [] };
 
     // --- [HISTORY]
@@ -243,20 +245,18 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
 
     // --- [TRANSITIONS]
 
-    private TextEditorState Navigated(TextSelection selection, Option<float> preferredX = default)
+    private TextEditorState Navigated(TextSelection selection)
         => this with {
             Selection = selection,
-            PreferredX = preferredX,
             Revision = selection == Selection ? Revision : Revision + 1,
             LastChange = Change.None,
         };
 
     private TextEditorState Advanced(TextSelection next, bool composing = false)
         => this with {
-            Selection = next,
+            Selection = next with { PreferredX = None },
             BeforeComposition = composing ? Some(BeforeEdit) : None,
             Revision = Revision + 1,
-            PreferredX = None,
             LastChange = Change.None,
         };
 
@@ -285,7 +285,7 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
                 .Map(static stop => (stop.Offset, stop.Affinity, Option<float>.None))
                 .IfNone(() => (by is TextGranularity.Word ? WordStep(Selection.Text, offset, ahead, laid) : GraphemeStep(Selection.Text, offset, ahead, laid), CaretAffinity.Leading, None)),
             (TextGranularity.Line, _) => Edge(laid.Map(set => set.LineRange(offset, Selection.Affinity)).IfNone(() => TextBoundaries.ParagraphAt(Selection.Text, offset))),
-            (TextGranularity.Paragraph, _) => Edge(TextBoundaries.ParagraphAt(Selection.Text, ahead ? offset + 1 : offset - 1)),
+            (TextGranularity.Paragraph, _) => Edge(TextBoundaries.ParagraphAt(Selection.Text, GraphemeStep(Selection.Text, offset, ahead, laid))),
             (TextGranularity.Document, _) => Edge((0, Selection.Length)),
         };
 
@@ -293,7 +293,7 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
 
         (int, CaretAffinity, Option<float>) Vertical(float distance) {
             Option<TextCaret> caret = laid.Map(set => set.Caret(offset, Selection.Affinity));
-            Option<float> x = PreferredX || caret.Map(static held => held.Primary.Left);
+            Option<float> x = Selection.PreferredX || caret.Map(static held => held.Primary.Left);
             return (from set in laid
                     from current in caret
                     let adjacent = current.Line + (ahead ? 1 : -1)

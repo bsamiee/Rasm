@@ -56,7 +56,7 @@ public sealed class MutatedInputRule() : CompilationStartAnalyzer(Descriptors.Mu
         ];
 
         IEnumerable<Diagnostic> Mutation(IOperation operation, IOperation receiver, OperationAnalysisContext analysis) {
-            DataFlow flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            DataFlow flow = host.Flow(analysis);
             bool editsBrepDirect = IsOneOf(TargetSymbol(operation), directBrepEdits);
             return flow.ReachingDefinitions(receiver, step => Container(step, flow, editsBrepDirect)).Select(origin => origin switch {
                 IArgumentOperation { Parameter.RefKind: RefKind.Out, Parent: IInvocationOperation { TargetMethod: var read } } when HasContract(read, reads) => read,

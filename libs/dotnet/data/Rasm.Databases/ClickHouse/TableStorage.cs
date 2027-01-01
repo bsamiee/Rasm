@@ -157,7 +157,7 @@ public sealed record TableStorage<T>(MergeEngine<T> Engine, Seq<ColumnRef<T>> Or
 
     internal Fin<TableLayout> Layout(EntityDescriptor entity) {
         Fin<ColumnDescriptor> Described(ColumnRef<T> column)
-            => entity.Described(column.MemberName)
+            => entity.Described(column)
                 .Bind(static held => ClickHouseTypes.ValidateIdentifier(held.ColumnName).Map(_ => held));
 
         Fin<string> Named(ColumnRef<T> column) => Described(column).Map(static held => held.ColumnName);

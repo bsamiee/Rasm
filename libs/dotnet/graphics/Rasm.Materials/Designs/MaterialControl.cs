@@ -148,7 +148,7 @@ public sealed class MaterialControl<T> where T : unmanaged {
     // --- [EDITS]
 
     public MaterialEdit Set(T value)
-        => At(place => _value.Match(Some: held => held.Set(place, value), None: () => MaterialEdit.Of(new Change.Node(place, typeof(T), _name, [.. MaterialPath.Bytes(in value)]))));
+        => At(place => _value.Match(Some: held => held.Set(place, value), None: () => MaterialEdit.Node(place, value, _name)));
 
     public MaterialEdit Set(Driven<T> value) => Driving((place, held) => held.Set(place, value));
     public MaterialEdit Set(MaterialPreset preset) => MaterialEdit.At(Place.Bind(place => preset.Fits(typeof(T).Name, place)), place => MaterialEdit.Preset(place, preset.Name));
@@ -188,56 +188,58 @@ public sealed class MaterialRows {
     internal MaterialRows(MaterialListing listing, string step, Fin<string> path, Fin<MaterialRecord> record) => (_listing, Step, _path, _record) = (listing, step, path, record);
 
     public Fin<string> Place => _path.Map(path => MaterialPath.Joined(Step, path));
-    private Key Key => MaterialPath.KeyOf(Step, _path.IfFail(""));
-    private string Titled => _path.Map(static path => path[(path.LastIndexOf('.') + 1)..]).IfFail(Step);
+
+    private Property<MaterialDesign, T> Column<T>(Func<MaterialStep, string, Option<T>> read, Func<MaterialDesign, T, Fin<MaterialDesign>> write) where T : notnull
+        => new(MaterialPath.KeyOf(Step, _path.IfFail("")), _path.Map(static path => path[(path.LastIndexOf('.') + 1)..]).IfFail(Step), design => Read(design, read)) {
+            Section = [Step],
+            Write = Some(write),
+        };
+
+    private Option<T> Read<T>(MaterialDesign design, Func<MaterialStep, string, Option<T>> read)
+        => from path in _path.ToOption() from step in design.Step(Step) from value in read(step, path) select value;
 
     // --- [ENTRIES]
 
     public Seq<MaterialPreset> Presets => _record.Map(static record => record.Presets).IfFail([]);
 
     public Seq<(Option<string> Name, TRow Row)> In<TRow>(MaterialDesign design) where TRow : unmanaged
-        => (from path in _path.ToOption() from step in design.Step(Step) select step.Names(path).Map((name, index) => (Name: name, Row: step.Record<TRow>(string.Create(CultureInfo.InvariantCulture, $"{path}[{index}]")))))
-            .ToSeq().Flatten().Choose(static entry => entry.Row.Map(row => (entry.Name, Row: row))).Strict();
+        => Read(design, static (step, path) => Some(step.Names(path).Map((name, index) => (Name: name, Row: step.Record<TRow>(MaterialPath.Indexed(path, index))))
+            .Choose(static entry => entry.Row.Map(row => (entry.Name, Row: row))).Strict())).IfNone([]);
 
     public MaterialControl<TRow> Row<TRow>(string row) where TRow : unmanaged
         => new(_listing, Step, _path.Map(path => row.StartsWith('[') ? path + row : $"{path}.{row}"), Some(row).Filter(static name => !name.StartsWith('[')));
 
     public MaterialControl<TRow> Row<TRow>(long index) where TRow : unmanaged
-        => new(_listing, Step, _path.Map(path => string.Create(CultureInfo.InvariantCulture, $"{path}[{index}]")), None);
+        => new(_listing, Step, _path.Map(path => MaterialPath.Indexed(path, index)), None);
 
-    public static string Entry(Option<string> name, int index) => name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"));
+    public static string Entry(Option<string> name, int index) => name.IfNone(() => MaterialPath.Indexed("", index));
 
     public MaterialEdit Set<TRow>(params ReadOnlySpan<TRow> rows) where TRow : unmanaged => Filled(Seq(rows).Map(static row => (Option<string>.None, row)).Strict());
 
     public MaterialEdit Set<TRow>(params ReadOnlySpan<(string Name, TRow Row)> rows) where TRow : unmanaged
         => Filled(Seq(rows).Map(static row => (Some(row.Name), row.Row)).Strict());
 
-    public MaterialEdit Add<TRow>(string name, TRow row) where TRow : unmanaged => MaterialEdit.At(Place, place => StageStart.Of(row).Entered($"{place}[]", name));
+    public MaterialEdit Add<TRow>(string name, TRow row) where TRow : unmanaged => MaterialEdit.At(Place, place => MaterialEdit.Node($"{place}[]", row, name));
 
     public MaterialEdit Add(string name, MaterialPreset preset)
-        => MaterialEdit.At(from place in Place from record in _record from held in preset.Fits(record.Name, place) select held, place => StageStart.Of(preset).Entered($"{place}[]", name));
+        => MaterialEdit.At(from place in Place from record in _record from held in preset.Fits(record.Name, place) select held, place => MaterialEdit.Listed($"{place}[]", None, preset.Name, name));
 
     private MaterialEdit Filled<TRow>(Seq<(Option<string> Name, TRow Row)> rows) where TRow : unmanaged
-        => MaterialEdit.At(Place, place => rows.Fold(MaterialEdit.Json(place, static () => new JsonArray()), (held, row) => held + StageStart.Of(row.Row).Entered($"{place}[]", row.Name)));
+        => MaterialEdit.At(Place, place => rows.Fold(MaterialEdit.Json(place, static () => new JsonArray()), (held, row) => held + MaterialEdit.Node($"{place}[]", row.Row, row.Name)));
 
     // --- [WEIGHTS]
 
     public Property<MaterialDesign, Shares> Weights {
         get {
-            return new(Key, Titled, design => Weighed(design, static (step, place) => step.Lanes(place))) {
-                Section = [Step],
-                Default = Some(Standard),
-                Write = Some<Func<MaterialDesign, Shares, Fin<MaterialDesign>>>((design, shares) => design.Edit(Standard(design).Map(static usual => usual.Weights) == Some(shares.Weights)
-                    ? Weighing(static (place, _) => MaterialEdit.Remove(place), shares.Weights) : Weigh(shares))),
-            };
+            return Column((step, path) => Weighed(step, path, step.Lanes), (design, shares) =>
+                design.Edit(Standard(design).Map(static usual => usual.Weights) == Some(shares.Weights)
+                    ? Weighing(static (place, _) => MaterialEdit.Remove(place), shares.Weights) : Weigh(shares))) with { Default = Some(Standard) };
 
-            Option<Shares> Standard(MaterialDesign design) => Weighed(design, static (step, place) => step.Standard(place));
+            Option<Shares> Standard(MaterialDesign design) => Read(design, (step, path) => Weighed(step, path, step.Standard));
 
-            Option<Shares> Weighed(MaterialDesign design, Func<MaterialStep, string, Option<Seq<double>>> read)
+            Option<Shares> Weighed(MaterialStep step, string path, Func<string, Option<Seq<double>>> read)
                 => from weight in Weight.ToOption()
-                   from path in _path.ToOption()
-                   from step in design.Step(Step)
-                   from weights in toSeq(Range(0, step.Count(path))).Traverse(index => read(step, string.Create(CultureInfo.InvariantCulture, $"{path}[{index}].{weight}")).Bind(static lanes => lanes.Head)).As()
+                   from weights in toSeq(Range(0, step.Count(path))).Traverse(index => read($"{MaterialPath.Indexed(path, index)}.{weight}").Bind(static lanes => lanes.Head)).As()
                    from shares in Shares.Of(weights).ToOption()
                    select shares;
         }
@@ -251,47 +253,31 @@ public sealed class MaterialRows {
 
     private MaterialEdit Weighing(Func<string, double, MaterialEdit> edit, Seq<double> weights)
         => (from weight in Weight from place in Place select (Weight: weight, Place: place)).Match(
-            Succ: held => weights.Map((weight, index) => edit(string.Create(CultureInfo.InvariantCulture, $"{held.Place}[{index}].{held.Weight}"), weight)).Fold(MaterialEdit.Empty, static (edits, next) => edits + next),
+            Succ: held => weights.Map((weight, index) => edit($"{MaterialPath.Indexed(held.Place, index)}.{held.Weight}", weight)).Fold(MaterialEdit.Empty, static (edits, next) => edits + next),
             Fail: MaterialEdit.Failed);
 
     // --- [DRAWINGS]
 
     public Property<MaterialDesign, CellGrid<string>> Squares
-        => new(Key, Titled, design =>
-            from path in _path.ToOption()
-            from step in design.Step(Step)
-            from letter in Letter.ToOption()
+        => Drawing(Member.Bind(static member => (member is MaterialParameter.Entry entry ? Some(entry) : None)
+            .ToFin(Fault.Of(MaterialReason.Unfit, new MaterialRefusal(member.Name)))), static (step, path, letter) =>
             from columns in step.Lanes(MaterialPath.Beside(path, Columns)).Bind(static lanes => lanes.Head)
             let names = step.Names(MaterialPath.Beside(path, letter.List)).Map(Entry).Strict()
-            select new CellGrid<string>((int)columns, [.. step.Each(path, letter.Name).Map(number => MaterialLibrary.Text(names.At(int.Max(0, (int)number - 1)).Filter(_ => number > 0d)))])) {
-            Section = [Step],
-            Write = Some<Func<MaterialDesign, CellGrid<string>, Fin<MaterialDesign>>>((design, drawing) =>
-                from place in Place
-                from letter in Letter
-                from drawn in design.Edit(MaterialEdit.Set(MaterialPath.Beside(place, Columns), drawing.Columns) + Listed(place, letter, toSeq(drawing.Cells), static name =>
-                    MaterialPath.Numbered(name).Match<JsonNode>(Some: static number => JsonValue.Create(number), None: () => JsonValue.Create(name))))
-                select drawn),
-        };
+            select new CellGrid<string>((int)columns, [.. step.Each(path, letter.Name).Map(number => MaterialLibrary.Text(names.At(int.Max(0, (int)number - 1)).Filter(_ => number > 0d)))]),
+            static (place, letter, drawing) => MaterialEdit.Set(MaterialPath.Beside(place, Columns), drawing.Columns) + Listed(place, letter, toSeq(drawing.Cells), static name =>
+                MaterialPath.Numbered(name).Match<JsonNode>(Some: static number => JsonValue.Create(number), None: () => JsonValue.Create(name))));
 
     public Property<MaterialDesign, Seq<int>> Numbers
-        => new(Key, Titled, design =>
-            from path in _path.ToOption()
-            from step in design.Step(Step)
-            from member in Member.ToOption()
-            select step.Each(path, member.Name).Map(static number => (int)number - 1).Strict()) {
-            Section = [Step],
-            Write = Some<Func<MaterialDesign, Seq<int>, Fin<MaterialDesign>>>((design, numbers) =>
-                from place in Place
-                from member in Member
-                from drawn in design.Edit(Listed(place, member, numbers, static number => JsonValue.Create(number + 1)))
-                select drawn),
-        };
+        => Drawing(Member, static (step, path, member) => Some(step.Each(path, member.Name).Map(static number => (int)number - 1).Strict()),
+            static (place, member, numbers) => Listed(place, member, numbers, static number => JsonValue.Create(number + 1)));
+
+    private Property<MaterialDesign, T> Drawing<TMember, T>(Fin<TMember> member, Func<MaterialStep, string, TMember, Option<T>> read, Func<string, TMember, T, MaterialEdit> write)
+        where TMember : MaterialParameter where T : notnull
+        => Column((step, path) => member.ToOption().Bind(held => read(step, path, held)),
+            (design, value) => from place in Place from held in member from drawn in design.Edit(write(place, held, value)) select drawn);
 
     private Fin<MaterialParameter> Member
         => _record.Bind(static record => (record.Parameters is [var only] ? Some(only) : None).ToFin(Fault.Of(MaterialReason.Unfit, new MaterialRefusal(record.Name))));
-
-    private Fin<MaterialParameter.Entry> Letter
-        => Member.Bind(static member => (member is MaterialParameter.Entry letter ? Some(letter) : None).ToFin(Fault.Of(MaterialReason.Unfit, new MaterialRefusal(member.Name))));
 
     internal static Option<Field<MaterialDesign, CellGrid<string>>> Drawn(MaterialStep step, MaterialPlace place)
         => from record in place is { IsList: true, Parameter: MaterialParameter.Rows } ? step.Listing.Inside(place.Parameter) : None
@@ -360,11 +346,12 @@ internal static class MaterialValue {
         => new(static held => [held.Value], lanes => lanes is [var value] ? choice.Cases.Find(held => held.Value == value) : None);
 
     internal static Option<MaterialValue<T>> Of<T>(MaterialPlace place) where T : unmanaged
-        => from valued in place.Parameter is MaterialParameter.Valued held ? Some(held) : None
+        => from valued in place.Value
            let count = int.Min(place.Lanes, Unsafe.SizeOf<T>() / valued.Scalar.Size)
-           select new MaterialValue<T>(value => valued.Read(MaterialPath.Bytes(in value), count), lanes => {
+           let conversion = valued.Conversion
+           select new MaterialValue<T>(value => conversion.Read(MaterialPath.Bytes(in value), count), lanes => {
                T value = default;
-               _ = valued.Write(lanes.Take(count).AsSpan(), MemoryMarshal.AsBytes(new Span<T>(ref value)));
+               conversion.Write(lanes.Take(count).AsSpan(), MemoryMarshal.AsBytes(new Span<T>(ref value)));
                return value;
            }) { Counts = Named(valued) };
 
@@ -383,6 +370,8 @@ internal static class FieldDriver {
 }
 
 internal static class MaterialPath {
+    internal static string Indexed(string path, long index) => string.Create(CultureInfo.InvariantCulture, $"{path}[{index}]");
+
     internal static bool Within(string place, string outer)
         => outer.Length is 0 || (place.StartsWith(outer, StringComparison.Ordinal) && (place.Length == outer.Length || place[outer.Length] is '.' or '['));
 

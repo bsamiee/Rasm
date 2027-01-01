@@ -10,7 +10,6 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup>
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Meziantou.Framework.Unicode" />
         <PackageReference Include="Meziantou.Framework.Unicode.Dictionaries" />
         <PackageReference Include="SuperLinq" />

@@ -86,7 +86,6 @@ auto tube() -> std::unique_ptr<ON_SubD> {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEMPLATE_LIST_TEST_CASE("A rejected edge selection publishes no slider and identifies the bad input", "[rhino][edge_slider]", decltype(std::tuple<ON_Mesh, ON_SubD>{})) {
-    ON::Begin();
     std::unique_ptr<rhino_edge_slider, std::constant_wrapper<rhino_edge_slider_destroy>> slider;
     SECTION("A selection or a shortest length") {
         const auto [edges, vertices, shortest, want] = GENERATE(table<std::vector<std::int32_t>, std::vector<std::int32_t>, double, rhino_status>(
@@ -109,7 +108,6 @@ TEMPLATE_LIST_TEST_CASE("A rejected edge selection publishes no slider and ident
 }
 
 TEMPLATE_LIST_TEST_CASE("Sliding a released mesh or SubD measures each side against its own edge length", "[rhino][edge_slider]", decltype(std::tuple<ON_Mesh, ON_SubD>{})) {
-    ON::Begin();
     auto source = tube<TestType>();
     const auto ring = middle_ring_of(*source);
     REQUIRE(ring.size() == std::size_t{sides});

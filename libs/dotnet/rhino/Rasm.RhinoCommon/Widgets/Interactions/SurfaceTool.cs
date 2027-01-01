@@ -1,12 +1,12 @@
 using System.Drawing;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Views;
+using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
-using Rhino.Input;
 using Rhino.UI;
 using Rhino.UI.Gumball;
 
@@ -42,7 +42,7 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
             _site = site;
             _ = mouse.Button is MouseButton.None && !settled && Abandoned();
             return mouse.Button switch {
-                MouseButton.None => Reported(!IsIdle(doc) || Yields ? None : settled ? _hovered : Under(mouse)).Return(_hovered.IsSome),
+                MouseButton.None => Reported(!RhinoCommands.IsIdle(doc) || Yields ? None : settled ? _hovered : Under(mouse)).Return(_hovered.IsSome),
                 MouseButton.Left => _armed.IsSome || (settled && _hovered.IsSome),
                 _ => false,
             };
@@ -51,7 +51,7 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
         protected override void OnMouseLeave(MouseState mouse) => ignore(Reported(None));
 
         protected override void OnMouseDown(MouseState mouse)
-            => _armed = Conversions.Present(IsIdle(doc) && mouse.Button is MouseButton.Left, mouse).Bind(Under).Map(hit => (hit, mouse.DeviceLocation, false));
+            => _armed = Conversions.Present(RhinoCommands.IsIdle(doc) && mouse.Button is MouseButton.Left, mouse).Bind(Under).Map(hit => (hit, mouse.DeviceLocation, false));
 
         protected override void OnMouseMove(MouseState mouse)
             => _armed.Filter(press => tool.Dragged.IsSome && (press.Dragged || Apart(press.At, mouse))).Iter(press => {
@@ -89,7 +89,7 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
     public Func<EditPhase, IO<bool>> Carried(RhinoDoc doc) {
         Ref<(Option<FaceHit> Hit, HeldKey Keys)> hovered = Ref((Hit: Option<FaceHit>.None, Keys: HeldKey.None));
         return phase => IO.lift(() => Session.Run(
-            from hit in phase != EditPhase.Cancel && IsIdle(doc) ? Under() : IO.pure(Option<FaceHit>.None)
+            from hit in phase != EditPhase.Cancel && RhinoCommands.IsIdle(doc) ? Under() : IO.pure(Option<FaceHit>.None)
             from keys in HeldKeys.Read
             from answered in phase == EditPhase.Commit
                 ? hit.Traverse(held => Picked(held, keys)).As().Map(static _ => unit).Ensuring(Told(None, keys)) : Told(hit, keys)
@@ -107,10 +107,8 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
             from added in Scopes.Acquired(Calls.Accepted(() => doc.ViewUserInterface.Add(surfaces)),
                 _ => IO.lift(surfaces.Unregister).Ensuring(IO.lift(() => (surfaces.Abandoned(), surfaces.Reported(None)))).OnMainThread)
             from moved in Pointer.Events.In(doc).Within(mouse => IO.lift(() => ignore(surfaces.Yields = mouse.Kind is not MouseEventKind.Leave && mouse.Args.IsOverGumball() is not GumballMode.None)))
-            from escaped in HeldKeys.Escaped.Within(_ => IO.lift(() => !surfaces.Abandoned() && IsIdle(doc)).Bind(ends => when(ends, ended).As()))
+            from escaped in HeldKeys.Escaped.Within(_ => IO.lift(() => !surfaces.Abandoned() && RhinoCommands.IsIdle(doc)).Bind(ends => when(ends, ended).As()))
             select unit).OnMainThread;
 
     private IO<Unit> Drag(FaceHit from, Option<FaceHit> over, EditPhase phase) => Dragged.Map(run => run(from, over, phase)).IfNone(unitIO);
-
-    private static bool IsIdle(RhinoDoc doc) => !doc.IsClosing && !doc.IsCommandRunning && !RhinoGet.InGet(doc);
 }

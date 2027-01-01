@@ -15,12 +15,12 @@ namespace Rasm.Metal.Passes;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Lenses {
+internal static class Cameras {
     internal static PlannedOperation Stated(DefocusFilter pass, Option<Picture> input, PixelExtent size) {
         float radius = (float)(pass.Radius / pass.Window.Map(static held => held.Extent).IfNone(size).Height);
         return PlannedOperation.Of(nameof(Planners.imaging_defocus_plan), new imaging_defocus_shot {
             defocus = new imaging_defocus {
-                lens = pass.Lens.Map(static held => new imaging_lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).ValueUnsafe() with {
+                lens = pass.Lens.Map(static held => new imaging_lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(imaging_lens)) with {
                     pupil = pass.Pupil.Parameters(),
                     glass = pass.Glass.Parameters(),
                     widest = pass.Widest,
@@ -55,8 +55,8 @@ internal static class Lenses {
 
     internal static PlannedOperation Stated(GlareFilter pass, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_glare_plan), pins => pass.Scene.Parameters(
-pins: pins, glare_spread: default, glare_radian: (float)pass.Radian, working: pass.Working,
-glare_stored: default, glare_destination: default, halvings: (uint)pass.Halvings, origin: pass.Window.Corner, whole: pass.Window.Size), pass.Gathers ? imaging_glare_role.far : imaging_glare_role.picture, [
+            pins: pins, glare_spread: default, glare_radian: (float)pass.Radian, working: pass.Working,
+            glare_stored: default, glare_destination: default, halvings: (uint)pass.Halvings, origin: pass.Window.Corner, whole: pass.Window.Size), pass.Gathers ? imaging_glare_role.far : imaging_glare_role.picture, [
             (imaging_glare_role.scene, input), (imaging_glare_role.coverage, pass.From), (imaging_glare_role.distance, pass.Distance), (imaging_glare_role.dirt, pass.Soil),
             (imaging_glare_role.far, pass.Gathers ? None : pass.Far),
         ]).Asking(beside: [imaging_glare_role.coverage, imaging_glare_role.distance, imaging_glare_role.dirt]);
@@ -77,9 +77,7 @@ glare_stored: default, glare_destination: default, halvings: (uint)pass.Halvings
                 shapes = new imaging_defocus_shapes { radii = new Vector2(bokeh.Widest), columns = 1, rows = 1 },
             }, imaging_defocus_role.shapes),
         };
-}
 
-internal static class Flares {
     internal static PlannedOperation Stated(FlareLayer flare)
         => PlannedOperation.Of(nameof(Planners.imaging_flare_plan), pins => Scene(flare, pins), imaging_flare_role.light, [
             (imaging_flare_role.scene, flare.Scene), (imaging_flare_role.coverage, flare.From), (imaging_flare_role.depth, flare.Depth), (imaging_flare_role.aperture, flare.Opening),
@@ -97,20 +95,16 @@ internal static class Flares {
             flare_lens_projection: flare.View.Map(static view => view.Parameters()).IfNone(default(shading_camera_lens)), flare_lens_pupil_iris_circumradius: settings.Flare.Lens.Pupil.Iris.Circumradius,
             flare_lens_glass_seed: new HashSeed(settings.Flare.Lens.Glass.Seed, 0u, 0u).Parameters(), flare_seconds: flare.Seconds, flare_elements: (uint)settings.Elements.Count,
             lamps: new imaging_lamp_rows { first = pins.Of<imaging_lamp>(lamps), count = (uint)lamps.Length }, pins: pins, working: flare.Working,
-shafts_lamp: default, shafts_seed: flare.Draw.Parameters(), halvings: (uint)flare.Halvings, origin: flare.Window.Corner, whole: flare.Window.Size);
+            shafts_lamp: default, shafts_seed: flare.Draw.Parameters(), halvings: (uint)flare.Halvings, origin: flare.Window.Corner, whole: flare.Window.Size);
         return lamps is [] ? scene with { shafts = default } : scene;
     }
-}
 
-internal static class Sensors {
     internal static PlannedOperation Stated(CaptureFilter pass, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_sensor_plan), pass.Camera.Parameters(working: pass.Working, seed: pass.Frame.Parameters(), origin: pass.Window.Corner, whole: pass.Window.Size),
             pass.Result.Map(picture: imaging_sensor_role.picture, raw: imaging_sensor_role.raw, developed: imaging_sensor_role.developed, columns: imaging_sensor_role.columns), [
                 (imaging_sensor_role.scene, input), (imaging_sensor_role.infrared, pass.Infrared), (imaging_sensor_role.lamp, pass.Lamp), (imaging_sensor_role.columns, pass.Columns),
             ]).Asking(beside: [imaging_sensor_role.infrared, imaging_sensor_role.lamp]) with { Resizes = pass.Result != SensorResult.Picture };
-}
 
-internal static class PictureWindows {
     extension(Option<(PixelExtent Extent, Point Origin)> window) {
         internal shading_kernel_origin Corner => window.Map(static held => new shading_kernel_origin { x = (uint)held.Origin.X, y = (uint)held.Origin.Y }).IfNone(default(shading_kernel_origin));
         internal shading_kernel_origin Size => window.Map(static held => new shading_kernel_origin { x = (uint)held.Extent.Width, y = (uint)held.Extent.Height }).IfNone(default(shading_kernel_origin));

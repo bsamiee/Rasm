@@ -155,11 +155,15 @@ internal sealed class TableReader(PostgresSources sources) : EntityReader<Fin<Ta
 file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity, Seq<SchemaSpec<T>> specs, Seq<Retirement<T>> retirements) where T : class {
     private readonly PostgresqlObjectName _name = PostgresSources.Named(entity);
 
-    private readonly Seq<Retirement<T>> _retirements = toSeq(retirements.OrderBy(static retirement => retirement switch {
-        Retirement<T>.RenamedTable => 0,
-        Retirement<T>.RenamedColumn => 1,
-        Retirement<T>.DroppedColumn or Retirement<T>.RetypedColumn => 2,
-    })).Strict();
+    private readonly Seq<Retirement<T>> _retirements = toSeq(retirements
+        .Filter(old => old is not Retirement<T>.DroppedColumn drop || !(entity.Columns.Any(column => string.Equals(column.ColumnName, drop.Column, StringComparison.Ordinal))
+            || retirements.Exists(other => other is Retirement<T>.RenamedColumn rename && string.Equals(rename.From, drop.Column, StringComparison.Ordinal))))
+        .Distinct()
+        .OrderBy(static retirement => retirement switch {
+            Retirement<T>.RenamedTable => 0,
+            Retirement<T>.RenamedColumn => 1,
+            Retirement<T>.DroppedColumn or Retirement<T>.RetypedColumn => 2,
+        })).Strict();
 
     private readonly Set<string> _virtual = toSet(specs.Choose(static spec => spec is SchemaSpec<T>.Computed { Column.MemberName: var member } ? Some(member) : None));
     private readonly Seq<SchemaSpec<T>.Partitioned> _partitions = toSeq(specs.OfType<SchemaSpec<T>.Partitioned>()).Strict();
@@ -288,8 +292,8 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             SchemaSpec<T>.Notices { Channel: var channel, Of: var watched } => (
                     channel.Match(
                         static name => (Expression: SqlCheck.Literal(name), Column: Option<ColumnDescriptor>.None),
-                        field => Column(field).Map(static column => (Expression: $"changed.{Quoted(column)}", Column: Some(column)))),
-                    watched.Traverse(Column).As(),
+                        field => entity.Described(field).Map(static column => (Expression: $"changed.{Quoted(column)}", Column: Some(column)))),
+                    watched.Traverse(column => entity.Described(column)).As(),
                     Fault.Unless(!_keys.IsEmpty, StorageReason.Invalid, (entity.TableName, Spec: spec.Name)))
                 .Apply((raised, held, _) => {
                     Seq<ColumnDescriptor> remaining = raised.Column.Match(
@@ -328,7 +332,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                 .Map(expression => Seq(Validated(CheckPhase.Define, name, $"CHECK ({expression})"))),
             SchemaSpec<T>.ForeignKey { Name: var name, Target: var target, Columns: var columns, OnDelete: var action, Period: var period } =>
                 from held in Indexable(columns.Map(static pair => pair.From))
-                from spanned in period.Traverse(pair => Column(pair.From)).As()
+                from spanned in period.Traverse(pair => entity.Described(pair.From)).As()
                 let other = sources.Mapping.GetEntityDescriptor(target)
                 from linked in (columns.Map(static pair => pair.To) + period.Map(static pair => pair.To).ToSeq()).Traverse(other.Described).As()
                 from allowed in Fault.Unless(period.IsNone || action is DeleteAction.NoAction, StorageReason.Invalid, (Key: name, Period: period, OnDelete: action))
@@ -338,23 +342,18 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                     } && leading.Take(held.Count).Map(static column => column.MemberName) == held.Map(static column => column.MemberName))
                 let local = string.Join(", PERIOD ", PostgresSources.Listed(held).Cons(spanned.Map(Quoted).ToSeq()))
                 let remote = string.Join(", PERIOD ", PostgresSources.Listed(linked.Take(held.Count)).Cons(linked.Skip(held.Count).Map(Quoted)))
-                let fk = Validated(CheckPhase.Reference, name, $"FOREIGN KEY ({local}) REFERENCES {PostgresSources.Named(other)} ({remote}) ON DELETE {action switch {
-                    DeleteAction.NoAction => "NO ACTION",
-                    DeleteAction.Restrict => "RESTRICT",
-                    DeleteAction.Cascade => "CASCADE",
-                    DeleteAction.SetNull => "SET NULL",
-                }}")
+                let fk = Validated(CheckPhase.Reference, name, $"FOREIGN KEY ({local}) REFERENCES {PostgresSources.Named(other)} ({remote}) ON DELETE {SqlDialect.OnDelete(action)}")
                 select indexed ? Seq(fk) : Seq(fk, Indexed($"ix_{name}", $"btree ({Names(held)})")),
             SchemaSpec<T>.TemporalUnique { Name: var name, Keys: var keys, Period: var period } => Indexable(keys.Add(period))
                 .Map(held => $"UNIQUE ({PostgresSources.Listed(held)} WITHOUT OVERLAPS)")
                 .Map(rule => Seq(Constrained(CheckPhase.Define, name, rule, $"ADD CONSTRAINT {PostgresSources.Quote(name)} {rule}"))),
-            SchemaSpec<T>.Default { Column: var member, Expression: var expression } => Column(member).Map(column => Seq(
+            SchemaSpec<T>.Default { Column: var member, Expression: var expression } => entity.Described(member).Map(column => Seq(
                 Expressed(column, expression, $"SET DEFAULT {expression}",
                     $"{_oid} IS NOT NULL AND NOT {Has(Aliases(column))} AND EXISTS (SELECT 1 FROM pg_proc WHERE provolatile = 'v'"
                     + $" AND proname ~ '^\\w+$' AND {SqlCheck.Literal(expression)} ~* ('\\m' || proname || '\\s*\\('))"))),
-            SchemaSpec<T>.Stored { Column: var member } => Column(member).Map(static _ => Seq<SqlCheck>()),
+            SchemaSpec<T>.Stored { Column: var member } => entity.Described(member).Map(static _ => Seq<SqlCheck>()),
             SchemaSpec<T>.Computed { Column: var member, Expression: var expression } =>
-                from column in Column(member)
+                from column in entity.Described(member)
                 from type in Typed(column)
                 select Seq(
                     Altered(Has(Aliases(column)), [$"ADD COLUMN {Quoted(column)} {type} GENERATED ALWAYS AS ({expression}) VIRTUAL"]),
@@ -366,14 +365,14 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             Retirement<T>.RenamedTable { From: var from } => SqlCheck.Unless(CheckPhase.Retire, Sibling(from), $"{Located(from)} IS NULL",
                 [$"ALTER TABLE {Sibling(from)} RENAME TO {PostgresSources.Quote(_name.Name)}"],
                 hazard: $"CASE WHEN {Located(_name.Name)} IS NOT NULL THEN 'rename would replace an existing table' END"),
-            Retirement<T>.RenamedColumn { From: var from, To: var to } => Column(to).Map(column => SqlCheck.Unless(CheckPhase.Retire, _name, $"NOT {Has([from])}",
+            Retirement<T>.RenamedColumn { From: var from, To: var to } => entity.Described(to).Map(column => SqlCheck.Unless(CheckPhase.Retire, _name, $"NOT {Has([from])}",
                 [$"ALTER TABLE {_name} RENAME COLUMN {PostgresSources.Quote(from)} TO {Quoted(column)}"],
                 hazard: $"CASE WHEN {Has([column.ColumnName])} THEN 'rename would replace an existing column' END",
                 subject: Former(from))),
             Retirement<T>.DroppedColumn { Column: var name } => SqlCheck.Unless(CheckPhase.Retire, _name, $"NOT {Has([name])}",
                 [$"ALTER TABLE {_name} DROP COLUMN {PostgresSources.Quote(name)}"]),
             Retirement<T>.RetypedColumn { Column: var member } =>
-                from column in Column(member)
+                from column in entity.Described(member)
                 from type in Typed(column)
                 let target = SqlCheck.Literal(type)
                 select SqlCheck.Unless(CheckPhase.Retire, _name,
@@ -384,7 +383,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
     // --- [PARTITIONS]
 
     private Fin<(ColumnDescriptor Key, RollingWindowPolicy Policy)> Partitioned(SchemaSpec<T>.Partitioned partition)
-        => from column in Column(partition.Column)
+        => from column in entity.Described(partition.Column)
            from period in (partition.Period switch {
                PeriodUnits.Hours => Some(PartitionPeriod.Hour),
                PeriodUnits.Days => Some(PartitionPeriod.Day),
@@ -530,11 +529,9 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
     private static string Names(Seq<ColumnDescriptor> columns, Seq<ColumnDescriptor> descending = default)
         => string.Join(", ", columns.Map(column => descending.Exists(reversed => ReferenceEquals(reversed, column)) ? $"{Quoted(column)} DESC" : Quoted(column)));
 
-    private Fin<ColumnDescriptor> Column(ColumnRef<T> column) => entity.Described(column.MemberName);
-
     private Fin<Seq<ColumnDescriptor>> Indexable(Seq<ColumnRef<T>> columns)
         => Fault.Unless(!columns.Exists(column => _virtual.Contains(column.MemberName)), StorageReason.Unsupported, (entity.TableName, Virtual: _virtual))
-            .Bind(_ => columns.Traverse(Column).As());
+            .Bind(_ => columns.Traverse(column => entity.Described(column)).As());
 
     private Fin<string> Typed(ColumnDescriptor column)
         => (toSeq(_dimensions[column.MemberName]).Head.Map(static dimensions => string.Create(CultureInfo.InvariantCulture, $"vector({dimensions})"))

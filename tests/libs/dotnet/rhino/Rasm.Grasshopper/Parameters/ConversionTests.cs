@@ -56,7 +56,7 @@ public sealed class ConversionTests {
 
     [Fact]
     public Task ASocketThatWasANumberKeepsItsWireValueAndLabelWhenTheComponentReopens()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from former in Definition.With<FormerWeathering>(Garden.TreeFromList([0.25]))
             from current in Definition.With<Weathering>()
             from observed in IO.lift(() => {
@@ -72,11 +72,11 @@ public sealed class ConversionTests {
                 Assert.Equal([source], socket.Inputs.ToArray());
                 Assert.Equal(new Wear.Even(0.25), Assert.Single(socket.PersistentData.NonNullItems));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task ValuesStoredUnderAnEarlierNameOfTheirTypeStillOpen()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in Definition.With<Weathering>(Garden.TreeFromList([0.25]))
             from observed in IO.lift(() => {
                 IParameter socket = graph.Component.Parameters.Input(0);
@@ -86,5 +86,5 @@ public sealed class ConversionTests {
                 IParameter<Wear> reopened = Assert.IsType<IParameter<Wear>>(Activator.CreateInstance(socket.GetType(), archive), exactMatch: false);
                 Assert.Equal(new Wear.Even(0.25), Assert.Single(reopened.PersistentData.NonNullItems));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 }
