@@ -4,9 +4,9 @@ Press one shortcut, type an address or search, and press `Enter`. Rahi opens the
 
 ## [01]-[SETUP]
 
-Chrome reserves its New Tab shortcut until assigned manually. On first install, open Keyboard shortcuts from Rahi's options. Find Rahi, select the field for Open the command bar, and press `Ctrl+T` (`Command+T` on a Mac) or another shortcut. Change the shortcut any time at `chrome://extensions/shortcuts`.
+Chrome reserves its New Tab shortcut until you assign it. In Rahi's options, select Open Chrome's shortcuts. Find Rahi, select the field for Open the command bar, and press `Ctrl+T` (`Command+T` on a Mac) or another shortcut. Change it any time at `chrome://extensions/shortcuts`.
 
-In options, select whether new tabs open at the end of the tab strip or beside the current tab, inside its group.
+To change the shortcut for closing tabs, select Close the highlighted tab in Rahi's options and press the new shortcut. You can also choose whether new tabs open at the end of the tab strip or beside the current tab, inside its group.
 
 ## [02]-[USE]
 
@@ -14,7 +14,9 @@ The address field opens over the current page. Type straight away. Results expan
 
 The shortcut works on pages where Chrome lets extensions run. On protected pages such as New Tab and the Chrome Web Store, the shortcut leaves the page untouched.
 
-With the field empty, select New Tab, a recent tab, or a frequently visited site. With text in the field, the first row shows what `Enter` opens.
+With the field empty, select New Tab, an open tab, or a frequently visited site. With text in the field, the first row shows what `Enter` opens.
+
+Highlight an open tab to see Close tab and its shortcut in the footer. Click Close tab, press the shortcut, or press `Mod+K` and choose Close tab. Closing another tab keeps your search in place. Closing the current tab also dismisses the bar.
 
 Matching behavior:
 - Addresses include explicit schemes, `localhost`, IP addresses, hosts with ports or paths, and domains (`linear.app`)
@@ -28,7 +30,7 @@ Shortcuts:
 | :-----: | :--------------------------- | :------------------------------------------------ |
 |  [01]   | `Enter`                      | Open new tab or switch to highlighted tab         |
 |  [02]   | `Mod+Enter`                  | Open new tab in background                        |
-|  [03]   | `Mod+Backspace`              | Close highlighted tab when field is empty         |
+|  [03]   | `Mod+Backspace`              | Close highlighted tab (default shortcut)          |
 |  [04]   | `Mod+K`                      | Show actions for highlighted row                  |
 |  [05]   | `↑`, `↓`, `Ctrl+P`, `Ctrl+N` | Move through rows                                 |
 |  [06]   | `Alt+↑`, `Alt+↓`             | Jump between groups                               |

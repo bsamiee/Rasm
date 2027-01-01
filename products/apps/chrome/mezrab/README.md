@@ -1,12 +1,14 @@
 # [MEZRAB]
 
-Mezrab is a Chrome extension: one shortcut copies a tab's link, and a toast matching Chrome's Link copied toast confirms it.
+Mezrab copies the current tab's URL and confirms it with a Link copied toast.
 
 ## [01]-[ACTION]
 
-Mezrab's toolbar button and keyboard shortcut run one action:
+Mezrab's toolbar button and Copy link shortcut both copy the tab's URL, even when you select text in Chrome's address bar.
+
 - Mezrab binds `Command+Shift+U` on macOS, `Alt+Shift+U` on Linux where IBus holds `Ctrl+Shift+U` for Unicode input, and `Ctrl+Shift+U` elsewhere
-- Mezrab opens `chrome://extensions/shortcuts` on install when another extension holds its shortcut and Chrome leaves it unassigned
+- If Chrome leaves Copy link unassigned at installation, Mezrab opens `chrome://extensions/shortcuts`
+- If an update leaves the shortcut on Activate the extension, move it to Copy link at `chrome://extensions/shortcuts`
 - Copied links keep their query, fragment, and non-ASCII characters as the URL standard serializes them
 - Each first action after Chrome stops the service worker copies the tab's link
 

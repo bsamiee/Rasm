@@ -130,7 +130,7 @@ const InputShortcut = <Msg, R = never>(h: Localized<Msg>, options: InputShortcut
             return InputField<Msg, R>(h, { ...options, key: undefined, labelElement: 'legend', hasFrame: true, filled: value !== null, errors: [...errors, ...Option.toArray(rejectionText)], warnings: [...warnings, ...conflictTexts], trailing: View.children([trailing, clearButton]) }, (field) =>
                 recorder
                     .control(field.control(h.button))
-                    .attr('aria-label', `${label}, ${spoken === '' ? prompt : spoken}`)
+                    .attr('aria-label', Array.dedupe(visible === '' ? [label, prompt] : [label, visible, spoken]).join(', '))
                     .children(visible === '' ? h.span.class('part-InputShortcut-placeholder').children(prompt) : h.kbd.attrs({ 'aria-hidden': 'true', dir: 'ltr' }).children(visible)),
             );
         },

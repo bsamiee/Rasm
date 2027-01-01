@@ -27,6 +27,7 @@ const DEFAULT_KEYS = {
     select: ['Enter'],
     back: ['Backspace'],
     escape: ['Escape'],
+    actions: ['Mod+K'],
 } as const satisfies Record.ReadonlyRecord<string, readonly AppHotkeyBinding[]>;
 
 const OPTION_ATTRIBUTE = 'data-command-option';
@@ -47,7 +48,7 @@ interface Section {
 }
 
 const FormValues = Schema.Record(Schema.String, Schema.String);
-const KeyAction = Schema.Literals([...Record.keys(DEFAULT_KEYS), 'actions']);
+const KeyAction = Schema.Literals(Record.keys(DEFAULT_KEYS));
 const KeyBinding = Schema.Struct({ hotkey: Shortcuts.Binding, action: Schema.optionalKey(KeyAction) });
 const Page = Schema.Struct({ id: Schema.String, kind: Schema.Literals(['list', 'actions', 'form']), query: Schema.String, highlightedId: Schema.NullOr(Schema.String), values: FormValues, error: Schema.NullOr(Schema.String) });
 const Placement = Schema.Literals(['dialog', 'inline']);
@@ -60,9 +61,8 @@ const Message = UiSchema.TaggedEnum({
     FinishedClosing: {},
     ChangedQuery: { query: Schema.String },
     PressedKey: { action: KeyAction, isRepeat: Schema.Boolean },
-    PressedShortcut: { hotkey: Shortcuts.Binding },
     HighlightedOption: { id: Schema.String },
-    ClickedOption: { id: Schema.String },
+    SelectedOption: { id: Schema.String },
     ClickedBreadcrumb: { depth: Schema.Int },
     PaintedClosed: { request: CommandRegistry.Message },
 });
@@ -115,6 +115,10 @@ const rootPage = ({ root = '', query = '' }: { readonly root?: string | undefine
 const takeField = ({ query }: typeof Page.Type, root: typeof Page.Type) => [focusField, ...(query !== '' && query === root.query ? [selectField] : [])];
 
 const firstChords = (hotkey: AppHotkeyBinding) => resolveHotkeys(hotkey).flatMap((resolved) => (isHotkeySequence(resolved) ? parseHotkey(resolved).slice(0, 1) : parseHotkey(resolved)));
+
+const commandAttrs = ({ tone, disabled, busy, shortcut }: OfferedCommand): Html.Attributes => ({ 'data-tone': tone, 'aria-disabled': disabled ? 'true' : undefined, 'aria-busy': busy ? 'true' : undefined, 'aria-keyshortcuts': shortcut === undefined ? undefined : (formatForAria(shortcut) ?? undefined) });
+
+const shortcutsOf = ({ id, quick, shortcut }: OfferedCommand) => Array.fromNullishOr(shortcut).map((hotkey) => ({ id, quick, hotkey }));
 
 // --- [LISTING]
 
@@ -222,31 +226,45 @@ const buildListing = (registry: RegistryValue, reachableOffers: typeof Reachable
 
 const REPEATING_ACTIONS: ReadonlySet<typeof KeyAction.Type> = new Set(['next', 'previous', 'nextGroup', 'previousGroup']);
 
-const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: { bindings: Schema.Array(KeyBinding), enabledHotkeys: Schema.Array(Shortcuts.Binding), ...Struct.Record(['isNested', 'isOpen', 'clearOnEscape'], Schema.Boolean), scope: Schema.String } }, (node: HTMLInputElement, args, changes) => {
-    const latest = MutableRef.make(args);
-    const getBinding = (id: string) => MutableRef.get(latest).bindings[globalThis.Number(id)];
-    const getKeys = ({ bindings, scope }: typeof args) => Record.fromEntries(bindings.map(({ hotkey, action }, index) => [`${index}`, { hotkey, scope, options: { conflictBehavior: 'allow' as const, ...(action !== undefined && { requireReset: !REPEATING_ACTIONS.has(action) }) } }]));
-    const accepts = (id: string) => {
-        const { isNested, isOpen, enabledHotkeys, clearOnEscape } = MutableRef.get(latest);
-        const isEmpty = node.value === '';
-        return UndefinedOr.match(getBinding(id), {
-            onUndefined: Function.constFalse,
-            onDefined: ({ action, hotkey }) => {
-                const leavesCaret = isEmpty || firstChords(hotkey).some(({ ctrl, meta }) => ctrl || meta);
-                const conditions: Partial<Record.ReadonlyRecord<typeof KeyAction.Type, boolean>> = { first: leavesCaret, last: leavesCaret, back: isEmpty && isNested, escape: isNested || (clearOnEscape && !isEmpty) };
-                return action === undefined ? (isEmpty || !Shortcuts.editsText(hotkey)) && enabledHotkeys.some((enabled) => Shortcuts.overlaps(enabled, hotkey)) : isOpen && (conditions[action] ?? true);
-            },
-        });
-    };
-    const keyChanges = changes.pipe(
-        Stream.map((next) => getKeys(MutableRef.setAndGet(latest, next))),
-        Stream.changes,
-    );
-    return Shortcuts.stream(getKeys(args), { target: node, accepts }, keyChanges).pipe(
-        Stream.map(({ id, repeat }) => UndefinedOr.map(getBinding(id), ({ action, hotkey }) => (action === undefined ? Message.PressedShortcut({ hotkey }) : Message.PressedKey({ action, isRepeat: repeat })))),
-        Stream.filter(Predicate.isNotUndefined),
-    );
-});
+const FieldShortcuts = Mount.makeStream(
+    'CommandFieldShortcuts',
+    { args: { bindings: Schema.Array(KeyBinding), enabledHotkeys: Schema.Array(Schema.Struct({ id: Schema.String, hotkey: Shortcuts.Binding, quick: Schema.Boolean })), ...Struct.Record(['isNested', 'isOpen', 'clearOnEscape'], Schema.Boolean), scope: Schema.String } },
+    (node: HTMLInputElement, args, changes) => {
+        const latest = MutableRef.make(args);
+        const getBinding = (id: string) => {
+            const { bindings, enabledHotkeys } = MutableRef.get(latest);
+            return UndefinedOr.map(bindings[globalThis.Number(id)], ({ action, hotkey }) =>
+                action === undefined
+                    ? UndefinedOr.map(
+                          enabledHotkeys.find((enabled) => Shortcuts.overlaps(enabled.hotkey, hotkey)),
+                          (command) => ({ command, hotkey }),
+                      )
+                    : { action, hotkey },
+            );
+        };
+        const getKeys = ({ bindings, scope }: typeof args) => Record.fromEntries(bindings.map(({ hotkey, action }, index) => [`${index}`, { hotkey, scope, options: { conflictBehavior: 'allow' as const, ...(action !== undefined && { requireReset: !REPEATING_ACTIONS.has(action) }) } }]));
+        const accepts = (id: string) => {
+            const { isNested, isOpen, clearOnEscape } = MutableRef.get(latest);
+            const isEmpty = node.value === '';
+            return UndefinedOr.match(getBinding(id), {
+                onUndefined: Function.constFalse,
+                onDefined: (binding) => {
+                    const leavesCaret = isEmpty || firstChords(binding.hotkey).some(({ ctrl, meta }) => ctrl || meta);
+                    const conditions: Partial<Record.ReadonlyRecord<typeof KeyAction.Type, boolean>> = { first: leavesCaret, last: leavesCaret, back: isEmpty && isNested, escape: isNested || (clearOnEscape && !isEmpty) };
+                    return 'action' in binding ? isOpen && (conditions[binding.action] ?? true) : binding.command.quick || isEmpty || !Shortcuts.editsText(binding.hotkey);
+                },
+            });
+        };
+        const keyChanges = changes.pipe(
+            Stream.map((next) => getKeys(MutableRef.setAndGet(latest, next))),
+            Stream.changes,
+        );
+        return Shortcuts.stream(getKeys(args), { target: node, accepts }, keyChanges).pipe(
+            Stream.map(({ id, repeat }) => UndefinedOr.map(getBinding(id), (binding) => ('action' in binding ? Message.PressedKey({ action: binding.action, isRepeat: repeat }) : Message.SelectedOption({ id: binding.command.id })))),
+            Stream.filter(Predicate.isNotUndefined),
+        );
+    },
+);
 
 const exclusiveScopes = Stream.callback<string | undefined>((queue) => {
     const { scopes } = getHotkeyManager();
@@ -428,9 +446,8 @@ const Palette = Part(
                         Match.when('escape', escape),
                         Match.orElse((navigation) => highlight(findTargetIndex(navigation, isRepeat, listing))),
                     ),
-                PressedShortcut: ({ hotkey }) => select([...actions, ...commands].find(({ shortcut }) => shortcut !== undefined && Shortcuts.overlaps(shortcut, hotkey))),
                 HighlightedOption: ({ id }) => $.evolve({ pages: changePage({ highlightedId: id }) }),
-                ClickedOption: ({ id }) => select(commands.find((command) => command.id === id)),
+                SelectedOption: ({ id }) => select([...actions, ...commands].find((command) => command.id === id)),
                 ClickedBreadcrumb: ({ depth }) => goBack(depth),
                 PaintedClosed: ({ request }) => $.send(CommandRegistry, request),
             });
@@ -452,11 +469,10 @@ const Palette = Part(
             const lists = [...(page.kind === 'list' ? [] : pages.slice(-2, -1).map(buildList)), list];
             const { highlightedCommand, runnableCommand, commands, actions, commandsById, hiddenCount, resultCount, isLoading, hasFailed, hasNoMatch, isLoadingFirstResults, pageCommand, field } = list;
             const defaultCommand = (field && pageCommand) ?? runnableCommand;
-            const enabledHotkeys = isOpen ? [...actions, ...commands].flatMap((command) => Array.fromNullishOr(command.shortcut)) : [];
-            const visibleShortcuts = Array.dedupeWith(
-                commands.flatMap((command) => Array.fromNullishOr(command.shortcut).map((hotkey) => ({ id: command.id, hotkey }))),
-                (left, right) => Shortcuts.overlaps(left.hotkey, right.hotkey),
-            );
+            const quickActions = actions.filter((action) => action.quick && action.id !== defaultCommand?.id);
+            const commandShortcuts = commands.flatMap(shortcutsOf);
+            const enabledHotkeys = isOpen ? [...actions.flatMap(shortcutsOf), ...commandShortcuts] : [];
+            const visibleShortcuts = Array.dedupeWith(commandShortcuts, (left, right) => Shortcuts.overlaps(left.hotkey, right.hotkey));
             const commandBindings = list.hotkeys.filter((commandHotkey) => !keyBindings.some(({ hotkey }) => Shortcuts.overlaps(hotkey, commandHotkey))).map((hotkey) => ({ hotkey }));
             const scope = p.id('scope');
             const statusId = p.id('status');
@@ -484,6 +500,7 @@ const Palette = Part(
                     isLoading,
                     highlightedCommand,
                     defaultCommand,
+                    quickActions,
                     hasActions: actions.length > 0 || page.kind === 'actions',
                     kind: page.kind,
                     fieldTitle: field?.title,
@@ -518,31 +535,30 @@ const Palette = Part(
                         b
                             .attrs({ id: getPartId(commandList, 'list'), role: 'listbox', 'aria-label': commandList.title, 'aria-busy': commandList.isLoading ? 'true' : undefined, inert: commandList.isInert ? '' : undefined })
                             .on('mousedown', () => undefined, { preventDefault: 'always' })
-                            .onMount(Hover({ item: OPTION_ATTRIBUTE, current: commandList.highlightedId }).pipe(Mount.map(Option.match({ onNone: () => Component.noop, onSome: (id) => Message.HighlightedOption({ id }) })))),
+                            .onMount(Hover({ item: OPTION_ATTRIBUTE, current: commandList.highlightedId, popup: UndefinedOr.map(quickActions[0], ({ id }) => `#${getPartId(commandList, 'quick', id)}`) }).pipe(Mount.map(Option.match({ onNone: () => Component.noop, onSome: (id) => Message.HighlightedOption({ id }) })))),
                     ),
                     section: p.part('div', (b, commandList: (typeof lists)[number], index: number, hasLabel: boolean) => b.attrs({ role: hasLabel ? 'group' : 'presentation', 'aria-labelledby': hasLabel ? getPartId(commandList, 'section-label', `${index}`) : undefined })),
                     sectionLabel: p.part('div', (b, commandList: (typeof lists)[number], index: number) => b.attrs({ id: getPartId(commandList, 'section-label', `${index}`), 'aria-hidden': 'true' })),
-                    option: p.part('div', (b, commandList: (typeof lists)[number], { id, checked, disabled, busy, tone, shortcut: commandShortcut, disabledReason, description }: OfferedCommand) =>
-                        b
+                    option: p.part('div', (b, commandList: (typeof lists)[number], command: OfferedCommand) => {
+                        const { id, checked, disabledReason, description } = command;
+                        return b
                             .ref(OptionRef.at(id))
                             .attrs({
                                 id: getPartId(commandList, 'option', id),
                                 role: 'option',
                                 [OPTION_ATTRIBUTE]: id,
-                                'data-tone': tone,
+                                ...commandAttrs(command),
                                 'data-highlighted': commandList.highlightedId === id ? '' : undefined,
                                 'aria-selected': `${commandList.highlightedId === id}`,
                                 'aria-checked': checked === undefined ? undefined : `${checked}`,
-                                'aria-disabled': disabled ? 'true' : undefined,
-                                'aria-busy': busy ? 'true' : undefined,
-                                'aria-keyshortcuts': commandShortcut === undefined ? undefined : (formatForAria(commandShortcut) ?? undefined),
                                 'aria-describedby': (disabledReason ?? description) === undefined ? undefined : getPartId(commandList, 'description', id),
                             })
-                            .on('click', Message.ClickedOption({ id })),
-                    ),
+                            .on('click', Message.SelectedOption({ id }));
+                    }),
                     description: p.part('span', (b, commandList: (typeof lists)[number], id: string) => b.attrs({ id: getPartId(commandList, 'description', id), 'aria-hidden': 'true' })),
                     status: p.part('p', (b) => b.attr('id', statusId)),
                     selectButton: p.part('button', (b) => b.attrs({ type: 'button', 'aria-disabled': defaultCommand === undefined ? 'true' : undefined }).on('click', Message.PressedKey({ action: 'select', isRepeat: false }))),
+                    quickButton: p.part('button', (b, command: OfferedCommand) => b.attrs({ type: 'button', id: getPartId(list, 'quick', command.id), ...commandAttrs(command) }).on('click', Message.SelectedOption({ id: command.id }))),
                     actionsButton: p.part('button', (b) => b.attrs({ type: 'button', 'aria-expanded': `${page.kind === 'actions'}` }).on('click', Message.PressedKey({ action: 'actions', isRepeat: false }))),
                 }),
             });
@@ -550,7 +566,7 @@ const Palette = Part(
     }),
 );
 
-const CommandPalette = <Msg, R = never>(
+const draw = <Msg, R = never>(
     h: Html.H<Msg>,
     {
         placement = 'dialog',
@@ -596,7 +612,7 @@ const CommandPalette = <Msg, R = never>(
         readonly key?: string;
     } = {},
 ): View.Child<Msg, Component.Shared.Of<typeof CommandRegistry> | R> => {
-    const keyBindings = Record.toEntries({ ...DEFAULT_KEYS, actions: [shortcut ?? ('Mod+K' as const)] }).flatMap(([action, hotkeys]) => hotkeys.map((hotkey) => ({ action, hotkey })));
+    const keyBindings = Record.toEntries({ ...DEFAULT_KEYS, actions: shortcut === undefined ? DEFAULT_KEYS.actions : [shortcut] }).flatMap(([action, hotkeys]) => hotkeys.map((hotkey) => ({ action, hotkey })));
     const drawShortcut = (keys: typeof Shortcuts.Binding.Type) => h.span.attr('aria-hidden', 'true').children(DisplayShortcut(h, { keys }));
     const drawKey = (action: typeof KeyAction.Type) =>
         UndefinedOr.map(
@@ -676,6 +692,7 @@ const CommandPalette = <Msg, R = never>(
                         .on('mousedown', () => undefined, { preventDefault: 'always' })
                         .children(
                             palette.selectButton(Part(h.button, 'button')).children(h.span.children(defaultCommand?.label ?? highlightedCommand?.disabledReason ?? texts.noResults), drawKey('select')),
+                            palette.quickActions.map((action) => palette.quickButton(Part(h.button, 'button').key(action.id), action).children(h.span.children(action.label), UndefinedOr.map(action.shortcut, drawShortcut))),
                             palette.hasActions ? palette.actionsButton(Part(h.button, 'button')).children(h.span.children(texts.actions), drawKey('actions')) : undefined,
                         ),
                 );
@@ -695,6 +712,8 @@ const CommandPalette = <Msg, R = never>(
             }),
     });
 };
+
+const CommandPalette = Object.assign(draw, { reserved: Object.freeze(Record.values(DEFAULT_KEYS).flat()) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

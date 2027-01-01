@@ -22,7 +22,7 @@ const recentCommands = Preference.of('RecentCommands', { schema: Schema.Array(Sc
 
 type CommandForm<out Msg> = { readonly fields: readonly { readonly name: string; readonly title: string }[]; readonly validate: (name: string, text: string) => Option.Option<string>; readonly toMessage: (values: Record.ReadonlyRecord<string, string>) => Option.Option<Msg> };
 
-type Command<Msg, R> = (ActionButton<Msg, R> & { readonly repeats?: boolean | undefined; readonly form?: CommandForm<Msg> | undefined; readonly actions?: undefined }) | CommandMenu<Msg, R>;
+type Command<Msg, R> = (ActionButton<Msg, R> & { readonly repeats?: boolean | undefined; readonly quick?: boolean | undefined; readonly form?: CommandForm<Msg> | undefined; readonly actions?: undefined }) | CommandMenu<Msg, R>;
 
 interface CommandMenu<Msg, R> extends Omit<ActionMenu<Msg, R>, 'actions'>, Pick<ActionButton<Msg, R>, 'keywords' | 'shortcut'> {
     readonly result?: AsyncResult.AsyncResult<unknown, unknown> | undefined;
@@ -34,7 +34,7 @@ interface CommandMenu<Msg, R> extends Omit<ActionMenu<Msg, R>, 'actions'>, Pick<
 const OfferedCommand = Schema.Struct({
     ...Struct.Record(['id', 'actionId', 'label', 'parentId'], Schema.String),
     ...Struct.Record(['description', 'disabledReason', 'group', 'tone', 'parentLabel', 'rowId', 'defaultActionId'], Schema.optional(Schema.String)),
-    ...Struct.Record(['disabled', 'busy', 'hasFailed', 'repeats', 'isMenu', 'isChoice', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
+    ...Struct.Record(['disabled', 'busy', 'hasFailed', 'repeats', 'quick', 'isMenu', 'isChoice', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
     checked: Schema.optional(Schema.Boolean),
     keywords: Schema.optional(Schema.Array(Schema.String)),
     shortcut: Schema.optional(Shortcuts.Binding),
@@ -79,6 +79,7 @@ const collect = <Msg, R>(actions: readonly (Command<Msg, R> | null)[], parent?: 
             defaultActionId: UndefinedOr.map(menu?.defaultAction, (chosen) => `${id}/${chosen}`),
             checked: button?.checked,
             repeats: button?.repeats ?? false,
+            quick: parent?.isMenu === false && button?.quick === true,
             form: button?.form,
             isMenu: menu !== undefined && menu.defaultAction === undefined && menu.message === undefined && menu.href === undefined,
         };

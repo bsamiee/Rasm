@@ -19,26 +19,28 @@ const SHARE_ICONS: Partial<Record<chrome.runtime.PlatformInfo['os'], string>> = 
 
 const failWith = (reason: keyof typeof BADGES) => (cause: unknown) => ({ cause, action: new ExtensionAction({ badge: BADGES[reason], title: browser.i18n.getMessage(reason) }) });
 
+const copy = ({ id = browser.tabs.TAB_ID_NONE, url, pendingUrl }: chrome.tabs.Tab) =>
+    Effect.gen(function* () {
+        const link = yield* Effect.fromNullishOr([url, pendingUrl].find(Boolean)).pipe(Effect.mapError(failWith('unreadable')));
+        yield* Effect.tryPromise({ try: () => navigator.clipboard.writeText(link), catch: failWith('uncopied') });
+        const [{ os }, title, zoom] = yield* Effect.tryPromise({ try: () => Promise.all([browser.runtime.getPlatformInfo(), browser.action.getTitle({}), browser.tabs.getZoom(id)]), catch: failWith('unconfirmed') });
+        const shareProps = SHAREABLE_URLS.test(link) ? { share: { url: link, label: browser.i18n.getMessage('share'), icon: SHARE_ICONS[os] ?? share } } : {};
+        yield* Effect.tryPromise({ try: () => browser.scripting.executeScript({ target: { tabId: id }, injectImmediately: true, func: showToast, args: [{ text: browser.i18n.getMessage('copied'), zoom, ...shareProps }] }), catch: failWith('unconfirmed') }).pipe(
+            Effect.filterOrFail(([frame]) => frame?.result === true, failWith('unconfirmed')),
+        );
+        return new ExtensionAction({ badge: '', title });
+    }).pipe(
+        Effect.tapError(({ cause }) => Effect.logWarning(cause)),
+        Effect.catch(({ action }) => Effect.succeed(action)),
+        Effect.flatMap((action) => action.show(id)),
+    );
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Effect.gen(function* () {
     ExtensionOverlay.forwardPageZoom();
     yield* listen(browser.runtime.onInstalled, ({ reason }) => (reason === 'install' ? ExtensionShortcut.openMissing() : Effect.void));
-    yield* listen(browser.action.onClicked, ({ id = browser.tabs.TAB_ID_NONE, url }) =>
-        Effect.gen(function* () {
-            const link = yield* Effect.fromNullishOr(url).pipe(Effect.mapError(failWith('unreadable')));
-            yield* Effect.tryPromise({ try: () => navigator.clipboard.writeText(link), catch: failWith('uncopied') });
-            const [{ os }, title, zoom] = yield* Effect.tryPromise({ try: () => Promise.all([browser.runtime.getPlatformInfo(), browser.action.getTitle({}), browser.tabs.getZoom(id)]), catch: failWith('unconfirmed') });
-            const shareProps = SHAREABLE_URLS.test(link) ? { share: { url: link, label: browser.i18n.getMessage('share'), icon: SHARE_ICONS[os] ?? share } } : {};
-            yield* Effect.tryPromise({ try: () => browser.scripting.executeScript({ target: { tabId: id }, injectImmediately: true, func: showToast, args: [{ text: browser.i18n.getMessage('copied'), zoom, ...shareProps }] }), catch: failWith('unconfirmed') }).pipe(
-                Effect.filterOrFail(([frame]) => frame?.result === true, failWith('unconfirmed')),
-            );
-            return new ExtensionAction({ badge: '', title });
-        }).pipe(
-            Effect.tapError(({ cause }) => Effect.logWarning(cause)),
-            Effect.catch(({ action }) => Effect.succeed(action)),
-            Effect.flatMap((action) => action.show(id)),
-        ),
-    );
+    yield* listen(browser.action.onClicked, copy);
+    yield* ExtensionShortcut.onCommand(copy);
     return yield* Effect.never;
 }).pipe(Effect.scoped, Effect.runFork);

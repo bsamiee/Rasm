@@ -1,6 +1,7 @@
 import { detectPlatform, type HotkeyChord, normalizeHotkey, type ResolvableModifier, resolvePlatformHotkey } from '@tanstack/hotkeys';
 import { Data, Effect, Option, Predicate, type Record } from 'effect';
 import { ExtensionError } from '#/errors';
+import { listen } from '#/listen';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -21,6 +22,14 @@ const manifestKeys: Record.ReadonlyRecord<string, HotkeyChord | ResolvableModifi
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class ExtensionShortcut extends Data.Class<{ readonly name: string; readonly description: string; readonly keys: string; readonly suggestion: Option.Option<HotkeyChord> }> {
+    static readonly onCommand = <E, R>(handle: (tab: chrome.tabs.Tab, command: string) => Effect.Effect<unknown, E, R>) =>
+        listen(browser.commands.onCommand, (command, supplied) =>
+            Effect.gen(function* () {
+                const tab = supplied ?? (yield* ExtensionError.call('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true }), { _tag: 'Unreadable' })).at(0);
+                yield* tab === undefined ? Effect.void : handle(tab, command);
+            }),
+        );
+
     static readonly list = ExtensionError.call('commands', () => Promise.all([browser.commands.getAll(), browser.runtime.getPlatformInfo()]), { _tag: 'Unreadable' }).pipe(
         Effect.map(([commands, { os }]) => {
             const { commands: declared = {} } = browser.runtime.getManifest();

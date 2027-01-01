@@ -11,19 +11,17 @@ import themeCss from 'virtual:@rasm/web-ui/theme.css?inline';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const open = Effect.fnUntraced(function* (commandTab: chrome.tabs.Tab | undefined) {
-    const tab = commandTab ?? (yield* ExtensionError.call('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true }))).at(0);
-    const tabId = tab?.id;
+const open = Effect.fnUntraced(function* ({ id }: chrome.tabs.Tab) {
     const page = yield* Effect.fromNullishOr(manifest.web_accessible_resources.flatMap(({ resources }) => resources).find((path) => path.endsWith('.html')));
     const frame = { src: browser.runtime.getURL(page), title: browser.i18n.getMessage('bar' satisfies keyof typeof messages), css: themeCss + frameCss };
-    yield* tabId === undefined || tabId === browser.tabs.TAB_ID_NONE ? Effect.void : ExtensionError.call('overlay', () => browser.scripting.executeScript({ target: { tabId }, injectImmediately: true, func: openFrame, args: [frame] })).pipe(Effect.ignore({ log: 'Debug' }));
+    yield* id === undefined || id === browser.tabs.TAB_ID_NONE ? Effect.void : ExtensionError.call('overlay', () => browser.scripting.executeScript({ target: { tabId: id }, injectImmediately: true, func: openFrame, args: [frame] })).pipe(Effect.ignore({ log: 'Debug' }));
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Effect.gen(function* () {
     ExtensionOverlay.forwardPageZoom();
-    yield* listen(browser.commands.onCommand, (_, tab) => open(tab));
+    yield* ExtensionShortcut.onCommand(open);
     yield* listen(browser.runtime.onInstalled, ({ reason }) => (reason === 'install' ? ExtensionShortcut.openMissing(ExtensionError.call('options page', () => browser.runtime.openOptionsPage())) : Effect.void));
     return yield* Effect.never;
 }).pipe(Effect.scoped, Effect.runFork);

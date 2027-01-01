@@ -1,11 +1,12 @@
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { ExtensionStorage } from '@rasm/web-extension/storage';
+import { ShortcutRecording } from '@rasm/web-interaction/keyboard/recording';
 import { Effect, Schema } from 'effect';
 import type { Destination } from '#/bar/destination';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const options = new ExtensionStorage({ area: 'sync', schema: Schema.Struct({ placement: Schema.Literals(['end', 'beside']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('end' as const))) }) });
+const options = new ExtensionStorage({ area: 'sync', schema: Schema.Struct({ placement: Schema.Literals(['end', 'beside']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('end' as const))), closeTab: ShortcutRecording.Value.pipe(Schema.withDecodingDefaultKey(Effect.succeed('Mod+Backspace' as const))) }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,22 +1,23 @@
 import { SearchMatcher } from '@rasm/search/matcher';
 import { ExtensionError } from '@rasm/web-extension/errors';
-import { Array, Effect, Number, Order, Schema, Struct } from 'effect';
+import { listen } from '@rasm/web-extension/listen';
+import { Array, Effect, Function, Number, Order, Queue, Schema, Stream, Struct } from 'effect';
 import type messages from '#/_locales/en/messages.json';
 import { Destination } from '#/bar/destination';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const OWN = browser.runtime.getURL('');
-const LIMITS = { tabs: 6, bookmarks: 4, visits: 5, sites: 6 } as const satisfies Partial<Record<keyof typeof messages, number>>;
+const LIMITS = { bookmarks: 4, visits: 5, sites: 6 } as const satisfies Partial<Record<keyof typeof messages, number>>;
 const VISIT_ORDER = Order.Tuple([Number.Order, Number.Order, Number.Order]);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Page = Schema.Struct(Struct.Record(['title', 'url', 'host'], Schema.String));
-const OpenTab = Schema.Struct({ ...Page.fields, ...Struct.Record(['tabId', 'windowId'], Schema.Int), lastAccessed: Schema.Finite });
+const OpenTab = Schema.Struct({ ...Page.fields, ...Struct.omit(Destination.cases.Tab.fields, ['_tag']), lastAccessed: Schema.Finite });
 const Sources = Schema.Struct({ tabs: Schema.Array(OpenTab), sites: Schema.Array(Page) });
 const Found = Schema.Struct({ bookmarks: Schema.Array(Page), visits: Schema.Array(Page) });
-const Row = Schema.Struct({ ...Page.fields, id: Schema.String, group: Schema.optionalKey(Schema.Literals(Struct.keys(LIMITS))), destination: Destination });
+const Row = Schema.Struct({ ...Page.fields, id: Schema.String, group: Schema.optionalKey(Schema.Literals(['tabs', ...Struct.keys(LIMITS)])), destination: Destination });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,22 +35,28 @@ const collect = <A, B>(subject: string, read: () => Promise<readonly A[]>, proje
         Effect.orElseSucceed(Array.empty<B>),
     );
 
-const readSources = (originId: number) =>
-    Effect.all(
-        {
-            tabs: collect(
-                'open tabs',
-                () => browser.tabs.query({ windowType: 'normal' }),
-                (tabs) => tabs.flatMap(({ id, windowId, lastAccessed, title, url, pendingUrl }) => (id === undefined || id === originId || (pendingUrl ?? url ?? '').startsWith(OWN) ? [] : [{ ...toPage({ title, url: [url, pendingUrl].find(Boolean) }), tabId: id, windowId, lastAccessed }])),
-            ),
-            sites: collect(
-                'frequent sites',
-                () => browser.topSites.get(),
-                (sites) => sites.map(toPage),
-            ),
-        },
-        { concurrency: 'unbounded' },
-    );
+const sources = Stream.unwrap(
+    Effect.gen(function* () {
+        const removed = yield* Queue.unbounded<number>();
+        yield* listen(browser.tabs.onRemoved, (tabId) => Queue.offer(removed, tabId));
+        const initial = yield* Effect.all(
+            {
+                tabs: collect(
+                    'open tabs',
+                    () => browser.tabs.query({ windowType: 'normal' }),
+                    (tabs) => tabs.flatMap(({ id, windowId, lastAccessed, title, url, pendingUrl }) => (id === undefined || id === browser.tabs.TAB_ID_NONE || (pendingUrl ?? url ?? '').startsWith(OWN) ? [] : [{ ...toPage({ title, url: [url, pendingUrl].find(Boolean) }), tabId: id, windowId, lastAccessed }])),
+                ),
+                sites: collect(
+                    'frequent sites',
+                    () => browser.topSites.get(),
+                    (sites) => sites.map(toPage),
+                ),
+            },
+            { concurrency: 'unbounded' },
+        );
+        return Stream.scan(Stream.fromQueue(removed), Function.constant(initial), ({ tabs, sites }, id) => ({ tabs: tabs.filter(({ tabId }) => tabId !== id), sites }));
+    }),
+);
 
 const find = (text: string) =>
     Effect.all(
@@ -87,7 +94,7 @@ const list = ({ text, sources: { tabs, sites }, found: { bookmarks, visits } }: 
             ),
             LIMITS[group],
         ).map((page): typeof Row.Type => ({ ...page, id: `${group}:${page.url}`, group, destination: Destination.cases.Address.make({ url: page.url }) }));
-    const openTabs = Array.take(isEmpty ? Array.sortWith(tabs, ({ lastAccessed }) => -lastAccessed, Number.Order) : rankTabs(tabs, query).map(Struct.get('item')), LIMITS.tabs).map(({ tabId, windowId, lastAccessed: _, ...page }): typeof Row.Type => ({
+    const openTabs = (isEmpty ? Array.sortWith(tabs, ({ lastAccessed }) => -lastAccessed, Number.Order) : rankTabs(tabs, query).map(Struct.get('item'))).map(({ tabId, windowId, lastAccessed: _, ...page }): typeof Row.Type => ({
         ...page,
         id: `tabs:${tabId}`,
         group: 'tabs',
@@ -102,7 +109,7 @@ const list = ({ text, sources: { tabs, sites }, found: { bookmarks, visits } }: 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Suggestion = Object.assign(Row, { Sources, Found, readSources, find, list });
+const Suggestion = Object.assign(Row, { Sources, Found, sources, find, list });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
