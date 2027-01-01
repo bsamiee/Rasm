@@ -43,7 +43,7 @@ const materialize = (root: string) => {
     globSync('**/module.modulemap', { cwd: cpp })
         .map((map) => dirname(map))
         .filter((directory) => existsSync(join(cpp, directory, 'CMakeLists.txt')))
-        .forEach((directory) => writeFileSync(join(cpp, directory, 'project.json'), Formatter.formatJson({ name: `native-${directory.replaceAll('/', '-')}` })));
+        .forEach((directory) => writeFileSync(join(cpp, directory, 'project.json'), `${Formatter.formatJson({ name: `native-${directory.replaceAll('/', '-')}` })}\n`));
     globSync('.cache/listing-tools', { cwd: checkout }).forEach((path) => {
         const destination = join(root, path);
         mkdirSync(dirname(destination), { recursive: true });
