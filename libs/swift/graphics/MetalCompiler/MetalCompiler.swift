@@ -364,7 +364,7 @@ private func rules(in report: String, target: String, expecting sources: [String
         let digests = try settings.map { name throws(CompilerError) in try CompilerError.require(inputs[name]?.digest, or: .modifiedInputs([name])) }
         func modules(in directory: String) -> [String] { ["-fmodules-validate-input-files-content", "-fmodules-cache-path=\(directory)"] }
         let emit = ["-Xclang", "-module-file-deps", "-Xclang", "-emit-module", "-Xclang", "-fmodule-name=textures", "-x", "metal", "-c", "-MD", "-MP", "-MF", "-"]
-        let recipe = flags + modules(in: "Modules") + emit + names
+        let recipe = [store.path(percentEncoded: false)] + flags + modules(in: "Modules") + emit + names
         let key = fingerprint((identity + recipe).map { Data($0.utf8) } + digests)
         let folder = store.appending(path: "pcm/\(key)", directoryHint: .isDirectory)
         let module = folder.appending(component: "textures.pcm")
