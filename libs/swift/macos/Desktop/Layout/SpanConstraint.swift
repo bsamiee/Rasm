@@ -53,16 +53,19 @@ public struct SpanConstraint: Hashable, Sendable {
 extension [SpanConstraint] {
     public func spans(in availableSpace: Double, gap: Double) -> [Double] {
         let usable = Swift.min(Swift.max(0, availableSpace - Swift.max(0, gap) * Double(Swift.max(0, count - 1))), .greatestFiniteMagnitude)
-        let preferred = map { constraint in constraint.preferred.map(constraint.clamped) }
-        let slack = zip(self, preferred).reduce(usable) { remaining, pair in remaining - (pair.1 ?? pair.0.min) }
-        let spans = zip(self, preferred).map { (constraint: SpanConstraint, length: Double?) -> SpanConstraint in
-            switch (slack, length) {
-            case (..<0, _): SpanConstraint(min: constraint.min, max: length ?? constraint.min, weight: length ?? constraint.min)
-            case (_, let length?): SpanConstraint(min: length, max: length)
-            case (_, nil): constraint
-            }
+        switch first(where: { $0.preferred != nil }) {
+        case nil: return allSatisfy { $0.min == 0 && $0.max == .infinity } ? map(\.weight).distributing(usable) : filled(to: usable)
+        case .some:
+            let preferred = map { constraint in constraint.preferred.map(constraint.clamped) }
+            let slack = zip(self, preferred).reduce(usable) { remaining, pair in remaining - (pair.1 ?? pair.0.min) }
+            return zip(self, preferred).map { (constraint: SpanConstraint, length: Double?) -> SpanConstraint in
+                switch (slack, length) {
+                case (..<0, _): SpanConstraint(min: constraint.min, max: length ?? constraint.min, weight: length ?? constraint.min)
+                case (_, let length?): SpanConstraint(min: length, max: length)
+                case (_, nil): constraint
+                }
+            }.filled(to: usable)
         }
-        return spans.filled(to: usable)
     }
 
     private func filled(to usable: Double) -> [Double] {

@@ -76,7 +76,7 @@ auto planned(const imaging_region_search& asked, const scheduling_request& reque
         const auto picture = plan.required(imaging_region_role_values, plan.picture());
         const auto elements = texture(1U, plan.supplied(imaging_region_role_elements));
         const auto labels = plan.scratch(plan.picture(scheduling_format_r32_uint));
-        const auto counts = plan.result(imaging_region_role_counts, scheduling::counts(height));
+        const auto counts = plan.scratch(buffer<std::uint32_t>(height));
         const auto regions = plan.holds(imaging_region_role_regions) ? plan.required(imaging_region_role_regions, shaped) : plan.result(imaging_region_role_regions, shaped);
         const auto lies = charted(plan,
             {.coverage = imaging_region_role_coverage, .numbers = imaging_region_role_charts, .positions = imaging_region_role_positions, .continuations = imaging_region_role_continuations},
@@ -104,6 +104,7 @@ auto planned(const imaging_region_search& asked, const scheduling_request& reque
         ruled(over("region_continuations", asked.continuations, rule.diagonal != 0U ? 9U : 5U), scheduling_access_updated, {storage(2U, lies.sites), storage(3U, lies.rows)}, on_rule);
         plan.add(over("region_roots", width, height), {texture(2U, labels, scheduling_access_updated), storage(2U, counts, scheduling_access_updated)});
         const auto above = scheduling::summed(plan, counts, height);
+        plan.deliver(imaging_region_role_counts, above);
         plan.add(by_row("region_numbers"), {texture(2U, labels, scheduling_access_updated), storage(2U, above), storage(3U, pieces, scheduling_access_written)}, on_rule);
 
         // --- [SEAMS]

@@ -64,6 +64,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     }
 
     public var padding = PaddingPolicy()
+    public var initialZoneKind: ZoneLayoutKind?
     public var radialMetrics = RadialMetrics.standard
     public var radialSlotCount = Self.radialCommands.count
     public var radialSlotCommands = Dictionary(uniqueKeysWithValues: zip(Self.radialCommands.indices, Self.radialCommands))

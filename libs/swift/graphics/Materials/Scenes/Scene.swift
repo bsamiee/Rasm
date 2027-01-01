@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
-internal import Denoising
+public import Denoising
 internal import Encoding
 public import MaterialsLayout
 internal import MemberwiseInit
@@ -195,7 +195,9 @@ extension MaterialSurface: Equatable {
                 reflections: reflections.map(library.unretained), changes: changes.map(library.unretained), identities: identities.map(library.unretained), follows: follows.map(library.unretained))
         }
 
-        fileprivate func cleaning(on device: any MTLDevice, reusing saved: () -> Picture?) throws(RenderingError) -> (guides: Picture, run: @Sendable () async throws(RenderingError) -> Void)? {
+        fileprivate func cleaning(
+            on device: any MTLDevice, quality: denoising_quality, memory: UInt64?, reusing saved: () -> Picture?
+        ) throws(RenderingError) -> (guides: Picture, denoise: @Sendable () async throws(RenderingError) -> Void)? {
             try cleaned.map { cleaned throws(RenderingError) in
                 try RenderingError.require(cleaned.denoiser.queue.device === device, .sameDevice)
                 try RenderingError.requireMatchingExtent([radiance], cleaned.picture)
@@ -206,7 +208,7 @@ extension MaterialSurface: Equatable {
                     default: try Picture(radiance: device.linearPlane(as: radiance), reflected: device.linearPlane(as: radiance))
                     }
                 let subject = Denoiser.Subject.beauty(guides: Denoiser.Guides(albedo: guides.radiance, normal: guides.reflected, state: .clean))
-                let request = Denoiser.Request(radiance, into: cleaned.picture, subject: subject, quality: .high)
+                let request = Denoiser.Request(radiance, into: cleaned.picture, subject: subject, quality: quality, memory: memory)
                 return (guides, { () async throws(RenderingError) in try await cleaned.denoiser.denoise(request) })
             }
         }
@@ -251,13 +253,25 @@ extension MaterialSurface: Equatable {
         return withExtendedLifetime(self) { unsafe library.runtime.scene_samples_read(handle, radiance) }
     }
 
-    @concurrent public func render(_ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace()) async throws(RenderingError) {
-        let cleaning = try picture.cleaning(on: library.requiredDevice) { guides.withLock { held in exchange(&held, with: nil) } }
-        let drawings = [(shots: shots, picture: picture)] + (cleaning.map { cleaning in [(shots: shots.map(\.guiding), picture: cleaning.guides)] } ?? [])
+    @concurrent public func render(
+        _ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace(), guideSamples: UInt32 = 32, quality: denoising_quality = .high,
+        memory: UInt64? = nil
+    ) async throws(RenderingError) {
+        let cleaning = try picture.cleaning(on: library.requiredDevice, quality: quality, memory: memory) { guides.withLock { held in exchange(&held, with: nil) } }
+        let guidance: [(shots: [material_shot], picture: Picture)] =
+            cleaning.map { cleaning in
+                let guides = shots.map { original in
+                    var shot = original
+                    (shot.sampling.method, shot.sampling.samples, shot.restarts) = (.surfaces, guideSamples, 1)
+                    return shot
+                }
+                return [(shots: guides, picture: cleaning.guides)]
+            } ?? []
+        let drawings = [(shots: shots, picture: picture)] + guidance
         try await withLighting(studio) { () async throws(RenderingError) in
             try await drawings.async.forEach { drawing async throws(RenderingError) in try await draw(drawing.shots, by: studio, into: drawing.picture, pace: pace) }
         }
-        try await cleaning?.run()
+        try await cleaning?.denoise()
         cleaning.map { completed in extendLifetime(guides.withLock { held in exchange(&held, with: completed.guides) }) }
     }
 
@@ -306,14 +320,6 @@ extension MaterialSurface: Equatable {
 extension MaterialLibrary { public var drawsScenes: Bool { withExtendedLifetime(self) { unsafe runtime.scene_supported(handle) } } }
 
 extension mesh_frame { var axes: simd_float3x3 { simd_float3x3(SIMD3(x), SIMD3(y), SIMD3(z)) } }
-
-extension material_shot {
-    fileprivate var guiding: Self {
-        var shot = self
-        (shot.sampling.method, shot.sampling.samples, shot.restarts) = (.surfaces, 32, 1)
-        return shot
-    }
-}
 
 extension MTLDevice {
     fileprivate func linearPlane(as picture: any MTLTexture) throws(RenderingError) -> any MTLTexture {

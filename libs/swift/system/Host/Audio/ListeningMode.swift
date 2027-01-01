@@ -60,9 +60,9 @@ extension AudioDevice {
 extension AudioSystem {
     func listening(on device: AudioDevice) throws(HostError) -> AudioDevice.Listening? {
         try admit(device.target)
-        let candidate = device.isAlive && device.transportType == kAudioDeviceTransportTypeBluetooth
-        switch try candidate ? device.channelCount(in: .output).get() : 0 {
-        case 1...: break
+        let current = try describe(device.target, controls: device.controls)
+        switch (current.transportType, current.isAlive) {
+        case (kAudioDeviceTransportTypeBluetooth, true) where try current.channelCount(in: .output).get() > 0: break
         default: return nil
         }
         let (active, supported) = (AudioDevice.ListeningMode.address(on: device.objectID), AudioDevice.ListeningMode.capabilities(on: device.objectID))

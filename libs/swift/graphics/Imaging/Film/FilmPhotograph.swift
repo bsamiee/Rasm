@@ -164,9 +164,10 @@ extension imaging_film_stage {
 }
 
 extension imaging_film_process {
-    public init(exposing camera: imaging_film_stage, printedOn print: imaging_film_stage? = nil, by printing: imaging_film_printing = .timed, shownBy projection: imaging_film_projection = .xenon) {
-        self.init(camera: camera, print: print ?? .init(), printing: printing, projection: projection, working: shading_color_gamut.rec709)
-    }
+    public init(
+        exposing camera: imaging_film_stage, printedOn print: imaging_film_stage? = nil, by printing: imaging_film_printing = .timed, shownBy projection: imaging_film_projection = .xenon,
+        working: shading_color_gamut = .rec709
+    ) { self.init(camera: camera, print: print ?? .init(), printing: printing, projection: projection, working: working) }
 }
 
 extension imaging_picture_grain {
@@ -188,10 +189,11 @@ extension imaging_film_burning {
 
 extension Dictionary where Key: RawRepresentable<UInt32>, Value == FieldPicture {
     fileprivate func resolved(beside reading: [Key: Pass.Plan.Resource?], writing: [Key: Pass.Plan.Resource]) throws(RenderingError) -> [Key: Pass.Plan.Resource?] {
-        let written = writing.sorted { one, other in one.key.rawValue < other.key.rawValue }.compactMap(\.value.texture)
-        let read = reading.sorted { one, other in one.key.rawValue < other.key.rawValue }.compactMap { _, given in given?.texture }
-        let device = (written + read).first?.device
         let absent = filter { role, _ in reading.index(forKey: role) == nil }
+        func firstDevice(in resources: [Key: Pass.Plan.Resource?]) -> (any MTLDevice)? {
+            resources.lazy.filter { _, resource in resource?.texture != nil }.min { left, right in left.key.rawValue < right.key.rawValue }?.value?.texture?.device
+        }
+        let device = absent.isEmpty ? nil : firstDevice(in: writing) ?? firstDevice(in: reading)
         return try absent.mapValues { picture throws(RenderingError) in Pass.Plan.Resource?.some(.texture(try picture.texture(on: device))) }.merging(reading) { _, given in given }
     }
 }

@@ -1,4 +1,4 @@
-internal import AppKit
+public import AppKit
 internal import Observation
 public import SwiftUI
 
@@ -28,17 +28,16 @@ private struct TooltipCard<Content: View>: View {
     @Environment(\.theme) private var theme
 
     let insets: EdgeInsets?
+    let role: Typography.Role
     let content: @MainActor () -> Content
 
     var body: some View {
         let spacing = theme.spacing
-        content().font(theme.typography.caption).padding(insets ?? EdgeInsets(top: spacing.xs, leading: spacing.sm, bottom: spacing.xs, trailing: spacing.sm))
+        content().textRole(role).padding(insets ?? EdgeInsets(top: spacing.xs, leading: spacing.sm, bottom: spacing.xs, trailing: spacing.sm))
     }
 }
 
 private struct TooltipModifier<Card: View>: ViewModifier {
-    private static var interruptions: NSEvent.EventTypeMask { [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel] }
-
     @Environment(\.hoverSession) private var shared
 
     @State private var own = HoverSession()
@@ -49,38 +48,39 @@ private struct TooltipModifier<Card: View>: ViewModifier {
     @State private var monitor: EventMonitor?
 
     let overlay: Overlay
-    let edge: Edge
+    let placement: (@MainActor (CGRect) -> PanelPlacement)?
     let dwell: HoverDwell
     let isPresented: Binding<Bool>?
+    let interruptions: NSEvent.EventTypeMask
     let insets: EdgeInsets?
+    let role: Typography.Role
     let card: @MainActor () -> Card
 
     private var session: HoverSession { shared ?? own }
 
     private var placed: Overlay {
-        Overlay(overlay) { overlay in
-            switch (overlay.placement, place) {
-            case (.panel(let profile, _, let size), let place?):
-                overlay.placement = .panel(profile, at: .anchored(rect: place, edge: edge), size: size)
-                overlay.handoff = .cut
-            case (.panel, nil), (.window, _), (.inline, _): ()
-            }
+        switch (overlay.placement, place, placement) {
+        case (.panel(let profile, _, let size), let place?, let placement?): Overlay(overlay) { $0.placement = .panel(profile, at: placement(place), size: size) }
+        default: overlay
         }
     }
 
     func body(content: Content) -> some View {
         let followsPointer = isPresented == nil
         let stated = isPresented.map { $0.wrappedValue && anchor.settledFrame != nil }
+        let events = followsPointer && place != nil ? interruptions : []
         let label = content.windowAnchor(anchor.follow).onHoverIntent(dwell: { session.dwell(dwell) }, isEnabled: followsPointer, { isInside in hover(label: isInside) })
         return label.overlay(
             placed, item: $place, id: \.self, onEnd: { _ in (place == nil ? isPresented : nil)?.wrappedValue = false },
             content: { _ in
-                TooltipCard(insets: insets, content: card).onHoverIntent(dwell: { HoverDwell(exitDelay: dwell.exitDelay) }, isEnabled: followsPointer, { isInside in hover(card: isInside) })
+                TooltipCard(insets: insets, role: role, content: card).onHoverIntent(
+                    dwell: { HoverDwell(exitDelay: dwell.exitDelay) }, isEnabled: followsPointer, { isInside in hover(card: isInside) })
             }
         ).onChange(of: stated, initial: true) { _, stated in place = stated.map { $0 ? anchor.frame : nil } ?? place }.onChange(of: anchor.settledFrame) { _, frame in
             place = place.flatMap { place in followsPointer && frame != place ? nil : frame }
-        }.onChange(of: place != nil) { _, isOpen in settle(isOpen: isOpen) }.onDisappear {
+        }.onChange(of: events) { _, mask in monitor = mask.isEmpty ? nil : EventMonitor.local(matching: mask, watch) }.onChange(of: place != nil) { _, isOpen in settle(isOpen: isOpen) }.onDisappear {
             place = nil
+            monitor = nil
             settle(isOpen: false)
         }
     }
@@ -93,7 +93,6 @@ private struct TooltipModifier<Card: View>: ViewModifier {
     private func settle(isOpen: Bool) {
         hovered = isOpen ? hovered : (false, false)
         hold = isOpen ? hold ?? session.hold() : nil
-        monitor = isOpen && isPresented == nil ? monitor ?? EventMonitor.local(matching: Self.interruptions, watch) : nil
     }
 
     private func watch(_ event: NSEvent) -> NSEvent? {
@@ -115,7 +114,10 @@ private struct TooltipModifier<Card: View>: ViewModifier {
 
 extension View {
     public func tooltip<Card: View>(
-        edge: Edge = .bottom, dwell: HoverDwell = .tooltip, overlay: Overlay = .tooltip, isPresented: Binding<Bool>? = nil, insets: EdgeInsets? = nil,
-        @ContentBuilder content: @escaping @MainActor () -> Card
-    ) -> some View { modifier(TooltipModifier(overlay: overlay, edge: edge, dwell: dwell, isPresented: isPresented, insets: insets, card: content)) }
+        placement: (@MainActor (CGRect) -> PanelPlacement)? = { .anchored(rect: $0) }, dwell: HoverDwell = .tooltip, overlay: Overlay = Overlay(.tooltip) { $0.handoff = .cut },
+        isPresented: Binding<Bool>? = nil, interruptions: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel], insets: EdgeInsets? = nil,
+        role: Typography.Role = .caption, @ContentBuilder content: @escaping @MainActor () -> Card
+    ) -> some View {
+        modifier(TooltipModifier(overlay: overlay, placement: placement, dwell: dwell, isPresented: isPresented, interruptions: interruptions, insets: insets, role: role, card: content))
+    }
 }

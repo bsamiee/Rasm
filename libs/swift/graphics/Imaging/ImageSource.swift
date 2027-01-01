@@ -2,7 +2,6 @@ internal import AVFoundation
 internal import Algorithms
 internal import Concurrency
 public import CoreGraphics
-@unsafe @preconcurrency internal import CoreImage
 internal import CoreMedia
 internal import Encoding
 internal import Files
@@ -51,6 +50,10 @@ public enum ImageSource: Hashable, Sendable {
         var region: CGRect? = nil
         var longestSide: Int? = nil
         var colorSpace: CGColorSpace? = nil
+        let range: DynamicRangeMode?
+
+        var isWhole: Bool { region == nil && colorSpace == nil }
+        var maximumSide: Int? { region == nil ? longestSide : nil }
 
         func layout(_ source: BitmapLayout, in range: DynamicRangeMode?) -> BitmapLayout {
             var output = source.covering(range)
@@ -149,8 +152,7 @@ public enum ImageSource: Hashable, Sendable {
         within memory: PixelBudget = .memory
     ) async throws(RenderingError) -> CGImage {
         try RenderingError.require(longestSide > 0, .parameters)
-        let isWhole = topLeftRegion == nil && colorSpace == nil
-        let selection = Selection(region: topLeftRegion, longestSide: longestSide, colorSpace: colorSpace)
+        let selection = Selection(region: topLeftRegion, longestSide: longestSide, colorSpace: colorSpace, range: range)
         func shown(_ picture: RasterRevision, _ reservation: Reservation) async throws(RenderingError) -> CGImage {
             defer { extendLifetime(reservation) }
             return try await picture.preview(
@@ -158,20 +160,20 @@ public enum ImageSource: Hashable, Sendable {
         }
         switch self {
         case .movie(let url, let time):
-            let (image, reservation) = try await moment(of: url, at: time, selection, range: range, within: memory)
-            return try await isWhole ? image : shown(RasterRevision(image), reservation)
+            let (image, reservation) = try await moment(of: url, at: time, selection, within: memory)
+            return try await selection.isWhole ? image : shown(RasterRevision(image), reservation)
         case .file, .data:
             let stored = try await stored(index)
             let direct: CGImage? =
-                switch (stored.isDocument, isWhole) {
-                case (true, _): try await page(stored, selection, range: range, within: memory).image
+                switch (stored.isDocument, selection.isWhole) {
+                case (true, _): try await page(stored, selection, within: memory).image
                 case (false, true): try await thumbnail(of: stored, longestSide: longestSide, range: range, allowsEmbedded: allowsEmbedded, within: memory)
                 case (false, false): nil
                 }
             switch direct {
             case let image?: return image
             case nil:
-                let (picture, reservation) = try await decoded(stored, selection, holds: .color, range: range, within: memory)
+                let (picture, reservation) = try await decoded(stored, selection, holds: .color, within: memory)
                 return try await shown(picture, reservation)
             }
         }
@@ -181,21 +183,18 @@ public enum ImageSource: Hashable, Sendable {
         try await revision(at: index, holds: .color, range: range, within: memory)
     }
 
-    @concurrent package func revision(at index: Int, holds content: field_picture_content, within memory: PixelBudget = .memory) async throws(RenderingError) -> RasterRevision {
-        try await revision(at: index, holds: content, range: nil, within: memory)
-    }
-
-    private func revision(at index: Int?, holds content: field_picture_content, range: DynamicRangeMode?, within memory: PixelBudget) async throws(RenderingError) -> RasterRevision {
+    @concurrent package func revision(
+        at index: Int?, holds content: field_picture_content, range: DynamicRangeMode? = nil, within memory: PixelBudget = .memory
+    ) async throws(RenderingError) -> RasterRevision {
+        let selection = Selection(range: range)
         let version = fileVersion
         let picture: RasterRevision
         switch self {
-        case .movie(let url, let time): picture = RasterRevision(try await moment(of: url, at: time, Selection(), range: range, within: memory).image)
+        case .movie(let url, let time): picture = RasterRevision(try await moment(of: url, at: time, selection, within: memory).image)
         case .file, .data:
             let stored = try await stored(index)
             try RenderingError.require(!stored.isDocument || content == .color, .unsupported, stating: "A page is drawn in color and holds no numbers")
-            picture =
-                try await stored.isDocument
-                ? RasterRevision(page(stored, Selection(), range: range, within: memory).image) : decoded(stored, Selection(), holds: content, range: range, within: memory).picture
+            picture = try await stored.isDocument ? RasterRevision(page(stored, selection, within: memory).image) : decoded(stored, selection, holds: content, within: memory).picture
         }
         try RenderingError.checkCancellation()
         try RenderingError.require(version == nil || fileVersion == version, .cancelled)
@@ -260,14 +259,9 @@ public enum ImageSource: Hashable, Sendable {
     }
 
     private func decoded(
-        _ stored: StoredPicture, _ selection: Selection, holds content: field_picture_content, range: DynamicRangeMode?, within memory: PixelBudget
+        _ stored: StoredPicture, _ selection: Selection, holds content: field_picture_content, within memory: PixelBudget
     ) async throws(RenderingError) -> (picture: RasterRevision, reservation: Reservation) {
-        struct Decoded: Sendable {
-            let pixels: CGImage
-            let tags: Data?
-            let companions: [AuxiliaryImageKind: AuxiliaryImage]
-        }
-        let (bounds, decoding) = (stored.bounds, content == .color ? stored.decoding(range) : nil)
+        let (bounds, decoding) = (stored.bounds, content == .color ? stored.decoding(selection.range) : nil)
         let shown = bounds.selecting(selection.region)
         try RenderingError.require(shown.hasFinitePixels, .region)
         let output = try selection.longestSide.map { side throws(RenderingError) in
@@ -279,31 +273,32 @@ public enum ImageSource: Hashable, Sendable {
             let margin = min(shown.width, shown.height) / 2
             return stored.combines(decoding) ? nil : [8, 4, 2].first { factor in CGFloat(factor) <= scale && CGFloat(factor) < margin }
         }
-        func attempt(charging share: Int) async throws(RenderingError) -> (held: (Decoded, Reservation)?, needed: Int) {
+        func attempt(charging share: Int) async throws(RenderingError) -> (held: (RasterRevision, Reservation)?, needed: Int) {
             let reservation = try await memory.reserve(Int128(share) + Int128(output ?? stored.companionBytes))
-            let decoded = try await reading(stored) { [self] frame throws(RenderingError) in
+            return try await reading(stored) { [self] frame throws(RenderingError) -> (held: (RasterRevision, Reservation)?, needed: Int) in
                 defer { extendLifetime(reservation) }
                 var options = stored.options(decoding, holds: content)
                 options[kCGImageSourceSubsampleFactor] = factor
                 options[kCGImageSourcePrioritizeQuality] = factor == nil
-                return Decoded(
-                    pixels: try read(CGImageSourceCreateImageAtIndex(frame.source, frame.index, options as CFDictionary)),
-                    tags: output == nil ? CGImageSourceCopyMetadataAtIndex(frame.source, frame.index, nil).flatMap { metadata in CGImageMetadataCreateXMPData(metadata, nil) as Data? } : nil,
-                    companions: output == nil ? frame.companions : [:])
+                let image = try read(CGImageSourceCreateImageAtIndex(frame.source, frame.index, options as CFDictionary))
+                let needed = try memory.admit(image)
+                switch needed {
+                case ...share:
+                    let tags = output == nil ? CGImageSourceCopyMetadataAtIndex(frame.source, frame.index, nil).flatMap { metadata in CGImageMetadataCreateXMPData(metadata, nil) as Data? } : nil
+                    let picture = RasterRevision(image, holds: content, orientation: stored.orientation, tags: tags, auxiliaryImages: output == nil ? frame.companions : [:])
+                    return ((picture, reservation), needed)
+                default: return (nil, needed)
+                }
             }
-            try RenderingError.checkCancellation()
-            let needed = try memory.admit(decoded.pixels)
-            return (needed <= share ? (decoded, reservation) : nil, needed)
         }
         let first = try await attempt(charging: memory.admit(width: stored.width, height: stored.height, bytesPerPixel: stored.bytesPerPixel(in: decoding)))
-        let held = try await first.held == nil ? attempt(charging: first.needed).held : first.held
-        let (decoded, reservation) = try RenderingError.require(held, or: .unmet(.capacity(first.needed, limit: memory.bytes)))
-        let picture = RasterRevision(decoded.pixels, holds: content, orientation: stored.orientation, tags: decoded.tags, auxiliaryImages: decoded.companions)
+        let result = try await first.held == nil ? attempt(charging: first.needed) : first
+        try RenderingError.checkCancellation()
+        let (picture, reservation) = try RenderingError.require(result.held, or: .unmet(.capacity(result.needed, limit: memory.bytes)))
         return (picture.bounds == bounds ? picture : picture.spread(over: bounds, keeping: shown), reservation)
     }
 
-    private func page(_ stored: StoredPicture, _ selection: Selection, range: DynamicRangeMode?, within memory: PixelBudget) async throws(RenderingError) -> (image: CGImage, reservation: Reservation)
-    {
+    private func page(_ stored: StoredPicture, _ selection: Selection, within memory: PixelBudget) async throws(RenderingError) -> (image: CGImage, reservation: Reservation) {
         let paper = try stored.frame.withLock { frame throws(RenderingError) in
             let page = try read(frame.page)
             let box = page.getBoxRect(.cropBox)
@@ -313,7 +308,7 @@ public enum ImageSource: Hashable, Sendable {
         let area = paper.selecting(selection.region)
         try RenderingError.require(area.hasFinitePixels, .region)
         let (width, height) = try area.size.scaledPixels(by: selection.longestSide.map { side in CGFloat(side) / max(area.width, area.height) } ?? 1)
-        let layout = BitmapLayout(.byte, isGray: selection.colorSpace?.model == .monochrome, isOpaque: true).covering(range)
+        let layout = selection.layout(BitmapLayout(.byte, isOpaque: true), in: selection.range)
         let space =
             selection.colorSpace.flatMap { space in layout.isFloating ? CGColorSpaceCreateExtendedLinearized(space) : CGColorSpaceCreateCopyWithStandardRange(space) }
             ?? (layout.isFloating || layout.isGray ? nil : CGColorSpace(name: CGColorSpace.sRGB)) ?? layout.colorSpace
@@ -333,27 +328,25 @@ public enum ImageSource: Hashable, Sendable {
         return (drawn, reservation)
     }
 
-    private func moment(
-        of url: URL, at time: Duration, _ selection: Selection, range: DynamicRangeMode?, within memory: PixelBudget
-    ) async throws(RenderingError) -> (image: CGImage, reservation: Reservation) {
+    private func moment(of url: URL, at time: Duration, _ selection: Selection, within memory: PixelBudget) async throws(RenderingError) -> (image: CGImage, reservation: Reservation) {
         try await [url].withSecurityScope { () async throws(RenderingError) in
             let asset = AVURLAsset(url: url)
-            let failure: (NSError) -> RenderingError = { error in Task.isCancelled ? .cancelled : .operationFailed(.failed, error) }
-            let (descriptions, natural) = try await RenderingError.bridging(as: failure) { try await read(asset.shownVideoTrack()).load(.formatDescriptions, .naturalSize) }
+            let range = selection.range
+            let (descriptions, natural) = try await RenderingError.bridging(as: RenderingError.interrupted) { try await read(asset.shownVideoTrack()).load(.formatDescriptions, .naturalSize) }
             let isDeep = descriptions.contains { description in description.extensions[.bitsPerComponent]?.propertyListRepresentation as? Int ?? UInt8.bitWidth > UInt8.bitWidth }
             let layout = (isDeep && range != .sdr ? BitmapLayout.rgba16Float : .rgba8).covering(range)
             let sizes = try (descriptions.isEmpty ? [natural] : descriptions.map { description in description.presentationDimensions() }).map { size throws(RenderingError) in
-                let (width, height) = try size.fittedPixels(longestSide: selection.region == nil ? selection.longestSide ?? .max : .max)
+                let (width, height) = try size.fittedPixels(longestSide: selection.maximumSide ?? .max)
                 return (width: width, height: height, bytesPerPixel: layout.bytesPerPixel)
             }
-            let reservation = try await memory.reserve((selection.region == nil && selection.colorSpace == nil ? 1 : 2) * Int128(memory.admit(sizes)))
-            let image = try await RenderingError.bridging(as: failure) {
+            let reservation = try await memory.reserve((selection.isWhole ? 1 : 2) * Int128(memory.admit(sizes)))
+            let image = try await RenderingError.bridging(as: RenderingError.interrupted) {
                 let generator = AVAssetImageGenerator(asset: asset)
                 generator.appliesPreferredTrackTransform = true
                 generator.requestedTimeToleranceBefore = .zero
                 generator.requestedTimeToleranceAfter = .zero
                 generator.dynamicRangePolicy = range == .sdr ? .forceSDR : .matchSource
-                generator.maximumSize = (selection.region == nil ? selection.longestSide : nil).map { side in CGSize(width: side, height: side) } ?? .zero
+                generator.maximumSize = selection.maximumSide.map { side in CGSize(width: side, height: side) } ?? .zero
                 return try await generator.image(at: CMTime(time)).image
             }
             try RenderingError.checkCancellation()

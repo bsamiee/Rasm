@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,7 +22,7 @@ extension DomainError {
         }
     }
 
-    public var underlyingRecoverySuggestion: String? { underlyingErrors.lazy.compactMap { error in (error as NSError).localizedRecoverySuggestion }.first { _ in true } }
+    public var underlyingRecoverySuggestion: String? { underlyingErrors.firstNonNil { ($0 as NSError).localizedRecoverySuggestion } }
 
     public func encode(to encoder: any Encoder) throws(any Error) { try EncodedError(self, causes: .nested).encode(to: encoder) }
 
@@ -44,24 +45,17 @@ extension ClassifyingError {
 extension Error {
     package func raise() throws(Self) { throw self }
 
-    package static func require(_ condition: Bool, _ failure: @autoclosure () -> Self) throws(Self) { try (condition ? nil : failure())?.raise() }
+    public static func require(_ condition: Bool, _ failure: @autoclosure () -> Self) throws(Self) { try (condition ? nil : failure())?.raise() }
 
-    package static func require<Value: ~Copyable>(_ value: consuming Value?, or failure: @autoclosure () -> Self) throws(Self) -> Value {
+    public static func require<Value: ~Copyable>(_ value: consuming Value?, or failure: @autoclosure () -> Self) throws(Self) -> Value {
         switch consume value {
         case let value?: value
         case nil: throw failure()
         }
     }
 
-    package static func failure(of body: () throws(Self) -> Void) -> Self? {
-        do throws(Self) { try body() } catch { return error }
-        return nil
-    }
-
-    package static func failure(of body: () async throws(Self) -> Void) async -> Self? {
-        do throws(Self) { try await body() } catch { return error }
-        return nil
-    }
+    package static func failure(of body: () throws(Self) -> Void) -> Self? { Result(catching: body).failure }
+    package static func failure(of body: () async throws(Self) -> Void) async -> Self? { await Result(catching: body).failure }
 }
 
 extension Sequence { package func forEach<Failure: Error>(_ body: (Element) throws(Failure) -> Void) throws(Failure) { for element in self { try body(element) } } }

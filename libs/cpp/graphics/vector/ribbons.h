@@ -9,7 +9,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_ribbon_group_pieces = 64U, vector_ribbon_group_limit = 1024U };
+enum : uint32_t { vector_ribbon_group_pieces = 64U, vector_ribbon_group_limit = 1024U, vector_sketch_pass_limit = 8U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -71,7 +71,7 @@ typedef struct SUBJECT(form) vector_ribbon_end {
 } vector_ribbon_end;
 
 typedef struct SUBJECT(variation) vector_sketch {
-    uint32_t passes PARAMETER(parameter_unit_one, 0U, 8U, "Times a line is drawn over, each a little beside the others. 0 for once") USUAL(1U, 3U);
+    uint32_t passes PARAMETER(parameter_unit_one, 0U, vector_sketch_pass_limit, "Times a line is drawn over, each a little beside the others. 0 for once") USUAL(1U, 3U);
     float overshoot MEANING("Farthest a pass runs on past an end of its path, in units of the stroke. The end of a stretch that goes into hiding stays where it is");
     float wobble MEANING("Standard deviation by which a pass strays to a side, in equal parts for its whole length and on its way, in units of the stroke");
     float wavelength PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length of path over which it strays and comes back, 0 for a straight pass");
@@ -122,3 +122,13 @@ static_assert(sizeof(vector_ribbon_view) == 84U && alignof(vector_ribbon_view) =
 static_assert(sizeof(vector_ribbon) == 80U && alignof(vector_ribbon) == 4U && __builtin_offsetof(vector_ribbon, stroke) == 52U);
 static_assert(sizeof(vector_ribbon_range) == 8U && alignof(vector_ribbon_range) == 4U && __builtin_offsetof(vector_ribbon_range, first_group) == 4U);
 static_assert(sizeof(vector_ribbon_dispatch) == 16U && alignof(vector_ribbon_dispatch) == 4U && __builtin_offsetof(vector_ribbon_dispatch, first_range) == 12U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("One layer per sketch pass and one for a halo, each paired with a resolve layer when gathering ink") MEMBER(vector_ribbon, layerCount(passes:halo:gathers:)) static inline uint32_t
+vector_ribbon_layers(const uint32_t passes, const bool halo, const bool gathers) {
+    const uint32_t limit = vector_sketch_pass_limit;
+    const uint32_t drawn = passes == 0U ? 1U : passes;
+    const uint32_t layers = (drawn > limit ? limit : drawn) + STATIC_CAST(uint32_t, halo);
+    return layers * (1U + STATIC_CAST(uint32_t, gathers));
+}

@@ -77,9 +77,10 @@ struct CanvasViewportTests {
     }
 
     @Test(arguments: [(0.1, 0.5), (0.5, 0.5), (3, 3), (4, 4), (9, 4)] as [(CGFloat, CGFloat)]) func aScaleOutsideItsRangeStopsAtTheNearestEnd(requested: CGFloat, reached: CGFloat) throws {
-        let viewport = try #require(CanvasViewport(scaleRange: 0.5...4))
+        let limits: ClosedRange<CGFloat> = 0.5...4
+        let viewport = try #require(CanvasViewport(scaleRange: limits))
         expectNoDifference(viewport.transformed(to: requested, anchoredAt: .zero).scale, reached)
-        expectNoDifference(CanvasViewport(scale: requested, scaleRange: 0.5...4)?.scale, reached)
+        expectNoDifference(CanvasViewport(scale: requested, scaleRange: limits)?.scale, reached)
     }
 
     @Test(arguments: [(90, 90), (190, -170), (-190, 170), (450, 90)] as [(Double, Double)]) func aTurnReadsAsTheShorterWayRound(degrees: Double, read: Double) throws {
@@ -90,11 +91,12 @@ struct CanvasViewportTests {
     @Test(arguments: [0.4, 3, 10] as [CGFloat], [0, 45, 200] as [Double]) func zoomingAndTurningKeepThePointUnderThePointer(scale: CGFloat, degrees: Double) throws {
         let viewport = try #require(CanvasViewport(offset: CGPoint(x: -35, y: 60), scale: 1.5, rotation: .degrees(20)))
         let pointer = CGPoint(x: 120, y: 80)
-        let turned = viewport.transformed(to: scale, anchoredAt: pointer, rotation: .degrees(degrees))
+        let angle = Angle.degrees(degrees)
+        let turned = viewport.transformed(to: scale, anchoredAt: pointer, rotation: angle)
         let landed = pointer.applying(viewport.viewportToWorld).applying(turned.worldToViewport)
         #expect(hypot(landed.x - pointer.x, landed.y - pointer.y) < 1e-6)
         let edge = CGVector(dx: turned.worldToViewport.a, dy: turned.worldToViewport.b)
-        #expect(hypot(edge.dx - scale * cos(degrees * .pi / 180), edge.dy - scale * sin(degrees * .pi / 180)) < 1e-6)
+        #expect(hypot(edge.dx - scale * cos(angle.radians), edge.dy - scale * sin(angle.radians)) < 1e-6)
     }
 
     @Test func resizingPastContentExtentsCentersOnlyTheBoundedAxes() throws {
@@ -240,10 +242,10 @@ struct CanvasViewportTests {
 
     @Test(arguments: [true, false]) func simultaneousZoomAndRotationKeepTheFirstPivotAndBothChanges(zoomFirst: Bool) throws {
         let anchor = CGPoint(x: 30, y: 40)
-        let zoom = CanvasGesture.transform(2, nil, zoomFirst ? anchor : .zero)
-        let turn = CanvasGesture.transform(nil, .degrees(90), zoomFirst ? .zero : anchor)
-        let began = try #require(Self.navigator(Self.panned(0)).beginning(zoomFirst ? zoom : turn))
-        let moved = try #require(began.tracking(zoomFirst ? turn : zoom))
+        let (first, second): (CanvasGesture, CanvasGesture) =
+            zoomFirst ? (.transform(2, nil, anchor), .transform(nil, .degrees(90), .zero)) : (.transform(nil, .degrees(90), anchor), .transform(2, nil, .zero))
+        let began = try #require(Self.navigator(Self.panned(0)).beginning(first))
+        let moved = try #require(began.tracking(second))
         let ended = try #require(moved.finishing(.transform(nil, nil, nil)))
         expectNoDifference(ended.viewport, moved.live)
         let placed = CGPoint(x: 35, y: 41).applying(ended.viewport.worldToViewport)
@@ -252,15 +254,15 @@ struct CanvasViewportTests {
     }
 
     @Test func anImpulseWhileAScrollAwaitsItsMomentumMovesOnFromIt() throws {
-        func event(_ delta: CGVector, _ phase: NSEvent.Phase, at milliseconds: Int) -> WheelEvent {
-            WheelEvent(delta: delta, unit: .points, timing: .init(direct: phase, timestamp: .milliseconds(milliseconds)))
+        func event(_ delta: CGVector, _ phase: NSEvent.Phase, at milliseconds: Int, momentum: NSEvent.Phase = []) -> WheelEvent {
+            WheelEvent(delta: delta, unit: .points, timing: .init(direct: phase, timestamp: .milliseconds(milliseconds), momentum: momentum))
         }
         let (began, impulse) = (event(CGVector(dx: 10, dy: 0), .began, at: 1_000), event(CGVector(dx: 0, dy: 5), [], at: 1_050))
         let waiting = try #require(Self.navigator(Self.panned(0)).scrolling(began, from: began, at: .zero)?.scrolling(event(.zero, .ended, at: 1_020)))
         let nudged = try #require(waiting.scrolling(impulse, from: impulse, at: .zero))
         expectNoDifference(nudged.viewport.offset, CGPoint(x: 10, y: 5))
         #expect(nudged.motion?.scrolling != nil)
-        let continued = WheelEvent(delta: CGVector(dx: 3, dy: 0), unit: .points, timing: .init(direct: [], timestamp: .milliseconds(1_060), momentum: .changed))
+        let continued = event(CGVector(dx: 3, dy: 0), [], at: 1_060, momentum: .changed)
         let coast = try #require(nudged.scrolling(continued))
         expectNoDifference(coast.viewport.offset, CGPoint(x: 13, y: 5))
         let retired = try #require(coast.releasingWheel)

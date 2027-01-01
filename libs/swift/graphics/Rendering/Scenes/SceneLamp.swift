@@ -1,3 +1,4 @@
+internal import Containers
 internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -6,15 +7,9 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct SceneLamp: Codable, Equatable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case record
-        case picture
-        case profile
-        case emitter
-        case masks
-    }
+private enum LampKey: CodingKey { case record, picture, profile, emitter, masks }
 
+@MemberwiseInit(.public) public struct SceneLamp: Codable, Equatable, Sendable {
     @Init(label: "_") public var record: shading_light
     public var picture: FieldPicture? = nil
     public var profile: FieldPicture? = nil
@@ -22,7 +17,7 @@ public import ShadingLayout
     public var masks: [LightMask] = []
 
     public init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let fields = try decoder.container(keyedBy: LampKey.self)
         self.init(
             try fields.decode(forKey: .record), picture: try fields.decodeIfPresent(FieldPicture.self, forKey: .picture), profile: try fields.decodeIfPresent(FieldPicture.self, forKey: .profile),
             emitter: try fields.decodeIfPresent(shading_lamp.self, forKey: .emitter), masks: try fields.decodeIfPresent([LightMask].self, forKey: .masks) ?? [])
@@ -31,7 +26,7 @@ public import ShadingLayout
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         try requirePortable(at: DesignParts.path(for: encoder.codingPath))
-        var fields = encoder.container(keyedBy: CodingKeys.self)
+        var fields = encoder.container(keyedBy: LampKey.self)
         try fields.encode(record, forKey: .record)
         try fields.encodeIfPresent(picture, forKey: .picture)
         try fields.encodeIfPresent(profile, forKey: .profile)
@@ -45,10 +40,12 @@ public import ShadingLayout
         try requirePortable(at: "")
         var reaching: [any MTLResource] = []
         func handle(_ picture: FieldPicture?, at place: String) throws(RenderingError) -> UInt64 {
-            let texture = try picture.map { picture throws(RenderingError) in try Result { () throws(RenderingError) in try open(picture, device) }.mapError { error in error.under(place) }.get() }
-            try texture?.requireSampling(on: device, at: place)
-            reaching += texture.map { texture in [texture] } ?? []
-            return texture?.gpuResourceID.handle ?? 0
+            try picture.map { picture throws(RenderingError) in
+                let texture = try Result { () throws(RenderingError) in try open(picture, device) }.mapError { error in error.under(place) }.get()
+                try texture.requireSampling(on: device, at: place)
+                reaching.append(texture)
+                return texture.gpuResourceID.handle
+            } ?? 0
         }
         var light = record
         light.picture.handle = try handle(picture, at: "picture")
@@ -75,33 +72,24 @@ public import ShadingLayout
         func placed(_ center: packed_float3) -> packed_float3 { packed_float3(SIMD3<Float>(SIMD3<Double>(SIMD3<Float>(center)) + shift)) }
         var lamp = self
         lamp.record.center = record.shape == .distant ? record.center : placed(record.center)
-        lamp.masks = masks.map { mask in
-            var moved = mask
-            moved.record.center = placed(mask.record.center)
-            return moved
-        }
+        lamp.masks = masks.map { mask in LightMask(mask.record.with { $0.center = placed(mask.record.center) }, picture: mask.picture) }
         return lamp
     }
 }
 
 @MemberwiseInit(.public) public struct LightMask: Codable, Equatable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case record
-        case picture
-    }
-
     @Init(label: "_") public var record: shading_light_mask
     public var picture: FieldPicture? = nil
 
     public init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let fields = try decoder.container(keyedBy: LampKey.self)
         self.init(try fields.decode(forKey: .record), picture: try fields.decodeIfPresent(FieldPicture.self, forKey: .picture))
         try requirePortable(at: DesignParts.path(for: decoder.codingPath))
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         try requirePortable(at: DesignParts.path(for: encoder.codingPath))
-        var fields = encoder.container(keyedBy: CodingKeys.self)
+        var fields = encoder.container(keyedBy: LampKey.self)
         try fields.encode(record, forKey: .record)
         try fields.encodeIfPresent(picture, forKey: .picture)
     }

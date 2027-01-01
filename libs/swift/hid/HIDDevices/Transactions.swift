@@ -1,3 +1,4 @@
+private import Algorithms
 private import AsyncAlgorithms
 internal import Concurrency
 public import CoreHID
@@ -96,7 +97,7 @@ extension HIDConnection {
         }
 
         private struct State: Sendable {
-            var waits: [UUID: Wait] = [:]
+            var waits: [ObjectIdentifier: Wait] = [:]
             var owner: (id: UUID, drained: Deferred<Void, Never>, stalled: Bool)?
             var order = Deque<UUID>()
             var queued: [UUID: Deferred<Void, DeviceError>] = [:]
@@ -113,7 +114,7 @@ extension HIDConnection {
             _ completion: Deferred<Value, DeviceError>, for target: Target? = nil, restoring: Bool = false, until limit: ContinuousClock.Instant,
             expiring expiry: Result<Value, DeviceError> = .failure(.deadline), checking check: () throws(DeviceError) -> Void = {}
         ) async throws(DeviceError) -> Value {
-            let id = UUID()
+            let id = ObjectIdentifier(completion)
             let timer = Task { [watch] in
                 do { try await watch.sleep(limit) } catch { return }
                 completion.resolve(with: expiry)
@@ -124,10 +125,7 @@ extension HIDConnection {
                 state.withLock { $0.waits[id] = nil }
             }
             return try await withTaskCancellationHandler { () async throws(DeviceError) in
-                switch DeviceError.failure(of: check) {
-                case let failure?: completion.resolve(with: .failure(failure))
-                case nil: ()
-                }
+                do throws(DeviceError) { try check() } catch { completion.resolve(with: .failure(error)) }
                 return try await completion.wait().get()
             } onCancel: {
                 completion.resolve(with: .failure(.cancelled))
@@ -246,7 +244,7 @@ extension HIDConnection {
             func nextAttempt() throws(DeviceError) -> (Transport, Deferred<Void, DeviceError>?)? {
                 try with(on: subject) { state in
                     state.transport.map { transport in
-                        state.capture.waiting = state.capture.arrivals.isEmpty ? nil : Deferred<Void, DeviceError>()
+                        state.capture.waiting = state.capture.arrivals.isIdle ? nil : Deferred<Void, DeviceError>()
                         return (transport, state.capture.waiting)
                     }
                 }
@@ -265,7 +263,7 @@ extension HIDConnection {
                         return try with(on: subject) { state throws(DeviceError) in
                             try log.withLock { log throws(DeviceError) in
                                 try DeviceError.require(!result.isResolved, .cancelled)
-                                log.handoff = state.capture.arrivals.isEmpty && accepts?(registry.replies) != false ? .pending : .held
+                                log.handoff = state.capture.arrivals.isIdle && accepts?(registry.replies) != false ? .pending : .held
                                 try DeviceError.require(log.handoff != .held, .busy)
                                 let remaining = connection.watch.now().duration(to: deadline)
                                 try DeviceError.require(remaining > .zero, .deadline)
@@ -352,11 +350,15 @@ extension HIDConnection {
                 request: request, target: subject, fields: purpose.fields, storage: purpose.storage, submission: sent.mapError { $0.isUnresolved ? .unanswered : $0 },
                 acknowledgment: answer?.map(\.report))
             connection.state.withLock { $0.lastWrite = write }
-            log.withLock { $0.writes += purpose.operation == .edit ? [write] : [] }
+            switch purpose.operation {
+            case .edit: log.withLock { $0.writes.append(write) }
+            default: break
+            }
             registry.state.withLock { $0.replies.finish(records, refused: sent.failure?.isUnresolved == false) }
             let failure = sent.failure ?? answer?.failure
             try failure.map { DeviceError.transaction(write, cause: $0) }?.raise()
-            return try (sent.get(), answer?.get().report, answer?.get().event)
+            let received = try answer?.get()
+            return try (sent.get(), received?.report, received?.event)
         }
 
         private func answer(to exchange: Exchange, expecting expected: [Expectation], after sent: Result<Submission, DeviceError>) async -> Result<(report: HIDReport, event: Event?), DeviceError>? {
@@ -366,7 +368,7 @@ extension HIDConnection {
                 case (true, .success): await Result { () async throws(DeviceError) in try await wait(exchange.answer, on: exchange.target) }
                 case (true, .failure): exchange.answer.result ?? .failure(.unanswered)
                 }
-            return switch (sent, input, expected.compactMap(\.delay).first) {
+            return switch (sent, input, expected.lazy.compactMap(\.delay).first) {
             case (.success(let submission), nil, let delay?), (.success(let submission), .success?, let delay?):
                 await Result { () async throws(DeviceError) in try await control(submission.report, after: delay, for: exchange) }
             default: input
@@ -432,7 +434,7 @@ extension HIDConnection {
 
     public func exchange(_ report: HIDReport, to target: Target? = nil, matching replies: [HIDReport.Reply], until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Event {
         try await turn(to: target ?? self.target, until: deadline) { turn async throws(DeviceError) in
-            let (refusals, answers) = (replies.filter(\.isRefusal), replies.filter { !$0.isRefusal })
+            let (answers, refusals) = replies.partitioned(by: \.isRefusal)
             try DeviceError.require(replies.allSatisfy(\.isFramed), .unsupportedReport)
             try DeviceError.require(!answers.isEmpty && !refusals.contains { answers.contains(where: $0.intersects) }, .ambiguousReply)
             let known = try await turn.replies(to: report, isExplicit: target != nil)
@@ -465,16 +467,15 @@ extension HIDConnection {
 
     fileprivate func refusal(of step: Update) -> DeviceError? {
         let index = state.withLock(\.elementsByID)
-        let (ids, bytes): ([Element.ID], [Element.ID: Data]) =
-            switch step {
-            case .read(let ids, _): (ids, [:])
-            case .write(let bytes): (Array(bytes.keys), bytes)
-            }
-        let written = bytes.keys.compactMap { index[$0] }
-        let (type, reportID) = (written.first?.type, written.first?.reportID)
-        let isGrouped = type != .input && written.allSatisfy { $0.type == type && $0.reportID == reportID }
-        let isValid = isGrouped && written.allSatisfy { bytes[$0.id]?.count == (Int($0.reportSize) + 7) / 8 }
-        return attachment.key.isCollection ? .unsupportedRoute : !ids.allSatisfy { index[$0] != nil } ? .staleTarget : ids.isEmpty || !isValid ? .unsupportedReport : nil
+        switch step {
+        case _ where attachment.key.isCollection: return .unsupportedRoute
+        case .read(let ids, _): return ids.isEmpty ? .unsupportedReport : ids.allSatisfy { index[$0] != nil } ? nil : .staleTarget
+        case .write(let bytes):
+            let written = bytes.keys.compactMap { index[$0] }
+            let first = written.first
+            let valid = first != nil && first?.type != .input && written.allSatisfy { $0.type == first?.type && $0.reportID == first?.reportID && bytes[$0.id]?.count == (Int($0.reportSize) + 7) / 8 }
+            return written.count != bytes.count ? .staleTarget : valid ? nil : .unsupportedReport
+        }
     }
 
     func edit<Value: Observation, Request: Sendable>(

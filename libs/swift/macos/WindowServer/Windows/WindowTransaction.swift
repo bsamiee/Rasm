@@ -65,7 +65,15 @@ final class WindowTransaction: Sendable {
         let commit = try WindowServerError.require(SLSTransactionCommit, or: .init(CGError.notImplemented))
         let transaction = try WindowServerError.require(unsafe SLSTransactionCreate?(connection)?.takeRetainedValue(), or: .init(CGError.notImplemented))
         try operations.forEach { operation throws(WindowServerError) in try WindowServerError.require(operation.stage(in: transaction), or: .init(CGError.notImplemented)) }
-        let faded = operations.fadedWindows.filter { window in WindowRecord.owner(of: window, on: connection) == connection && isOpaque(window, on: connection) }
+        let alphas = operations.reversed().lazy.compactMap { operation -> (window: CGWindowID, alpha: Float)? in
+            switch operation {
+            case .alpha(let window, let alpha): (window, alpha)
+            case .transform, .order, .move, .shape, .cornerRadius, .level: nil
+            }
+        }
+        let faded: [CGWindowID] = alphas.uniqued(on: \.window).compactMap { window, alpha in
+            alpha < 1 && WindowRecord.owner(of: window, on: connection) == connection && isOpaque(window, on: connection) ? window : nil
+        }
         try faded.enumerated().forEach { count, window throws(WindowServerError) in
             let status = SLSSetWindowOpacity?(connection, window, false) ?? .notImplemented
             try WindowServerError.require(status == .success, .submission(status, after: count))
@@ -86,17 +94,6 @@ extension ServerConnection {
     public func setAlpha(_ alpha: Float, for window: WindowRecord, synchronous: Bool = false) throws(WindowServerError) {
         try WindowServerError.require((0...1).contains(alpha), .invalidValue(.number(Double(alpha))))
         try performTransaction([.alpha(currentWindow(matching: window).id, alpha)], synchronous: synchronous)
-    }
-}
-
-extension [WindowTransactionOperation] {
-    fileprivate var fadedWindows: some Sequence<CGWindowID> {
-        reversed().lazy.compactMap { operation -> (window: CGWindowID, alpha: Float)? in
-            switch operation {
-            case .alpha(let window, let alpha): (window, alpha)
-            case .transform, .order, .move, .shape, .cornerRadius, .level: nil
-            }
-        }.uniqued(on: \.window).filter { $0.alpha < 1 }.map(\.window)
     }
 }
 

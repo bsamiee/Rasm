@@ -31,6 +31,7 @@ private struct ShortcutResults: View {
     let listings: [ShortcutListing]
 
     @Environment(\.locale) private var locale
+    @Environment(\.searchMatching) private var matching
     @Environment(\.theme) private var theme
     @Environment(\.commandPaletteConfiguration) private var configuration
     @Environment(\.overlayPresentation) private var overlay
@@ -38,7 +39,7 @@ private struct ShortcutResults: View {
     @FocusState private var isSearching: Bool
 
     var body: some View {
-        let matcher = SearchMatcher(query, locale: locale)
+        let matcher = SearchMatcher(query, locale: locale, matching: matching)
         let listed: [(listing: ShortcutListing, match: SearchMatcher.Match?)] =
             matcher.isEmpty ? listings.map { (listing: $0, match: nil) } : matcher.withMatching { _, match in listings.compactMap { listing in match(listing.candidate).map { (listing, $0) } } }
         let sections = OrderedDictionary(grouping: listed) { $0.listing.sectionOffset }
@@ -70,11 +71,7 @@ private struct ShortcutResults: View {
     private func row(_ listing: ShortcutListing, match: SearchMatcher.Match?) -> some View {
         let (title, subtitle) = listing.candidate.emphasized(match)
         return VStack(alignment: .leading, spacing: 0) {
-            CollectionRow(title, subtitle: subtitle) {
-                listing.command.systemImage.map { symbol in SystemSymbol(symbol).resolved.image.foregroundStyle(theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true) }
-            } trailing: {
-                ForEach(listing.shortcuts, id: \.offset) { shortcut in ShortcutBadge(printed: shortcut.printed) }
-            }
+            CollectionRow(title, subtitle: subtitle, icon: listing.command.icon, trailing: { ForEach(listing.shortcuts, id: \.offset) { shortcut in ShortcutBadge(printed: shortcut.printed) } })
             ForEach(listing.taken, id: \.offset) { taken in
                 Text("\(taken.printed) runs “\(Text(taken.owner))”", bundle: .module).textRole(.caption).foregroundStyle(theme.colors.warning).padding(.horizontal, theme.spacing.sm)
             }
@@ -111,12 +108,12 @@ extension CommandCenter {
             let ahead = reachable.prefix { $0 !== entry.center }
             return entry.group.ids.lazy.filter { id in entry.center.uncovers(id, dismissing: presentation) && !ahead.contains { $0.routes[id] != nil } }.compactMap { inventory[$0] }.compactMap {
                 command -> ShortcutListing? in
-                let claims = command.shortcuts.enumerated().map { offset, shortcut in
+                let (available, blocked) = command.shortcuts.enumerated().compactMap { offset, shortcut in
                     let owner = ahead.firstNonNil { $0.inventory.command(runBy: shortcut) } ?? inventory.command(runBy: shortcut)
-                    return (offset: offset, printed: ShortcutDisplayFormatter.format(shortcut, on: layout), owner: owner?.title, taken: owner?.id != command.id)
-                }
-                let shortcuts = claims.filter { !$0.taken }.map { (offset: $0.offset, printed: $0.printed) }
-                let taken = claims.filter(\.taken).compactMap { claim in claim.owner.map { (offset: claim.offset, printed: claim.printed, owner: $0) } }
+                    return owner.map { (offset: offset, printed: ShortcutDisplayFormatter.format(shortcut, on: layout), owner: $0.id == command.id ? nil : $0.title) }
+                }.partitioned { $0.owner != nil }
+                let shortcuts = available.map { (offset: $0.offset, printed: $0.printed) }
+                let taken = blocked.compactMap { claim in claim.owner.map { (offset: claim.offset, printed: claim.printed, owner: $0) } }
                 let printed = shortcuts.map(\.printed) + taken.map(\.printed)
                 return printed.isEmpty
                     ? nil

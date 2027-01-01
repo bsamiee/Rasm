@@ -1,6 +1,5 @@
 public import CoreFoundation
 public import DarwinExportsABI
-internal import Encoding
 internal import Foundation
 internal import notify
 public import os
@@ -42,10 +41,12 @@ private final class PowerObservation {
 @c(darwin_cf_number_create_uint64) @implementation public func createNumber(_ value: UInt64) -> CFNumber { NSNumber(value: value) }
 
 @c(darwin_cf_number_read_integer) @implementation public func readInteger(_ number: CFNumber, bits: UnsafeMutablePointer<UInt64>) -> IntegerRepresentation {
-    switch JSONValue(number as NSNumber) {
-    case .integer(let value):
-        unsafe bits.initialize(to: UInt64(truncatingIfNeeded: value))
-        return value > Int64.max ? .unsigned : .signed
+    switch CFGetTypeID(number) {
+    case CFNumberGetTypeID() where !CFNumberIsFloatType(number):
+        let value = number as NSNumber
+        let signed = Int64(exactly: value)
+        unsafe bits.initialize(to: signed.map(UInt64.init(bitPattern:)) ?? value.uint64Value)
+        return signed == nil ? .unsigned : .signed
     default: return .invalid
     }
 }

@@ -6,6 +6,14 @@ utils:
         all:
             - has: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: target, pattern: $SOURCE } } }
             - has: { kind: statements, has: { stopBy: end, kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: target, pattern: $SOURCE } } } }
+    interrupted-call:
+        all:
+            - has:
+                  kind: statements
+                  has: { kind: assignment, pattern: '($VALUE, $CODE) = ($CALL, errno)', has: { field: result, has: { kind: call_expression } } }
+                  not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
+            - has: { stopBy: { kind: statements }, kind: equality_expression, pattern: '$CODE == EINTR' }
+    lock-read: { kind: call_expression, has: { nthChild: 1, regex: '\.withLock$' } }
     opaque-view:
         kind: opaque_type
         has: { kind: user_type, regex: '^((SwiftUI|Charts)(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent|ChartContent)$' }
@@ -50,7 +58,11 @@ rule:
                   - regex: '^if\s+#_hasSymbol\('
                   - all: [{ has: { regex: '^else$' } }, { matches: value-expression }]
                   - matches: view-composition
-        - kind: guard_statement, repeat_while_statement
+        - kind: guard_statement
+          not:
+              has: { field: condition, matches: lock-read }
+              precedes: { kind: call_expression, has: { nthChild: 1, kind: simple_identifier, regex: '^defer$' } }
+        - { kind: repeat_while_statement, not: { matches: interrupted-call } }
         - kind: for_statement
           not:
               any:
@@ -71,7 +83,7 @@ rule:
                   - has: { kind: value_binding_pattern }
                     any: [{ has: { kind: try_expression } }, { matches: fed-back }]
                   - has: { kind: 'try_expression, infix_expression, equality_expression', has: { kind: await_expression } }
-                  - has: { stopBy: { kind: statements }, kind: call_expression, has: { nthChild: 1, regex: '\.withLock$' } }
+                  - has: { stopBy: { kind: statements }, matches: lock-read }
                   - inside: { stopBy: { matches: swift-function-scope }, kind: function_declaration, has: { kind: modifiers, has: { regex: '^mutating$' } } }
         - { kind: switch_statement, has: { matches: boolean-arm }, not: { has: { matches: unknown-arm } } }
         - { kind: ternary_expression, has: { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' } }

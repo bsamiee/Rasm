@@ -78,6 +78,11 @@ public import Rendering
             return unsafe Match(records[position], answering: words.count, in: search)
         }
 
+        public func firstIndex(of origin: Origin) -> Int? {
+            defer { extendLifetime(self) }
+            return unsafe records.firstIndex { record in unsafe Origin(record) == origin }
+        }
+
         fileprivate func ranked(by likeness: material_likeness, keeping share: Float) throws(RenderingError) -> Matches {
             let (arena, runtime) = (RecordArena(), search.library.runtime)
             defer { extendLifetime((self, arena)) }

@@ -168,9 +168,7 @@ extension Edit where Value: Equatable {
 
     private var undisturbed: Value? { latest.flatMap { accepted -> Value? in Self.matches(source.wrappedValue, commit == .atEnd ? origin : accepted) ? .some(accepted) : nil } }
 
-    mutating func write(_ next: Value) { self = applying({ _ in next }, transaction: source.transaction) }
-
-    fileprivate func applying(_ change: (Value) -> Value, transaction: Transaction, while isCurrent: () -> Bool = { true }) -> Self {
+    func applying(_ change: (Value) -> Value, transaction: Transaction, while isCurrent: () -> Bool = { true }) -> Self {
         let accepted = undisturbed
         let proposed = isCurrent() ? accepted.map(change) : nil
         var next = self

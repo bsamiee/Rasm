@@ -47,6 +47,8 @@ enum ShortcutHintPhase: Equatable, Sendable {
     @ObservationIgnored private var phase = ShortcutHintPhase.idle
     @ObservationIgnored private var reveal: Task<Void, any Error>?
 
+    isolated deinit { reveal?.cancel() }
+
     func follow(_ held: EventModifiers, isUsed: Bool, under policy: ShortcutHintPolicy, clock: any Clock<Duration>) {
         let previous = phase
         self.held = held

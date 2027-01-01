@@ -35,16 +35,14 @@ public import WidgetKit
         func highest(at date: Date) -> Meter? { needsSignIn ? nil : meters.lazy.filter { $0.state(at: date) == .current }.max { first, second in first.fraction < second.fraction } }
     }
 
-    static let sample = Self(
-        date: .now,
-        accounts: [
-            Account(
-                id: UUID(), service: "Claude", plan: "Max", needsSignIn: false, balance: nil,
-                meters: [Meter(id: "weekly", name: "Weekly", fraction: 0.42, resetsAt: .now.addingTimeInterval(2 * 86_400), isCurrent: true)]),
-            Account(
-                id: UUID(), service: "OpenAI", plan: "Pro", needsSignIn: false, balance: nil,
-                meters: [Meter(id: "weekly", name: "Weekly", fraction: 0.17, resetsAt: .now.addingTimeInterval(4 * 86_400), isCurrent: true)])
-        ])
+    static let sample: Self = {
+        let date = Date.now
+        let accounts = [("Claude", "Max", 0.42, 2.0), ("OpenAI", "Pro", 0.17, 4.0)].map { service, plan, fraction, days in
+            let weekly = Meter(id: "weekly", name: "Weekly", fraction: fraction, resetsAt: date.addingTimeInterval(days * 86_400), isCurrent: true)
+            return Account(id: UUID(), service: service, plan: plan, needsSignIn: false, balance: nil, meters: [weekly])
+        }
+        return Self(date: date, accounts: accounts)
+    }()
 
     public let date: Date
     public let accounts: [Account]

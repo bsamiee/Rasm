@@ -8,8 +8,8 @@ public import CoreGraphics
 internal import Desktop
 public import Encoding
 internal import Foundation
-internal import IdentifiedCollections
 public import Keyboard
+internal import MemberwiseInit
 internal import OrderedCollections
 public import Pointer
 internal import Synchronization
@@ -25,32 +25,32 @@ enum TapCondition: CaseIterable, Hashable, Sendable {
     case onConsole
 }
 
-public struct EventTapPolicy: Codable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct EventTapPolicy: Codable, Equatable, Sendable {
     public static let `default` = Self()
 
-    var location = CGEventTapLocation.cgSessionEventTap.rawValue
+    @Init(.ignore) var location = CGEventTapLocation.cgSessionEventTap.rawValue
     public var triggerModifier: Modifier? = .function
     public var triggerButton: MouseButton? = .center
-    @Seconds public var doubleTapInterval = Duration.milliseconds(250)
-    @Seconds public var triggerDelay: Duration = .zero
-    @Seconds public var triggerKeyTimeout: Duration? = nil
+    @Init @Seconds public var doubleTapInterval: Duration = .milliseconds(250)
+    @Init @Seconds public var triggerDelay: Duration = .zero
+    @Init @Seconds public var triggerKeyTimeout: Duration? = nil
     public var bypassTriggerKey = true
-    public var dragThreshold = Double(DragMonitorPolicy.default.dragThreshold)
+    public var dragThreshold: Double = .init(DragMonitorPolicy.default.dragThreshold)
     public var interceptKeyChordsWhileTriggered = true
     public var escapeCancelsTrigger = true
     public var trackPointerMovement = true
-    @Seconds public var minimumHold = Duration.milliseconds(5)
+    @Init @Seconds public var minimumHold: Duration = .milliseconds(5)
     public var disablePenaltyFraction = 0.4
-    @Seconds public var holdLimit = Duration.seconds(1)
-    @Seconds public var holdWindow = Duration.seconds(10)
-    @Seconds public var recoveryDelay = Duration.seconds(5)
-    @Seconds public var maximumRecoveryDelay = Duration.seconds(300)
-    @Seconds public var systemGestureHoldDuration = Duration.milliseconds(40)
-    @Seconds public var securedReleaseInterval = Duration.milliseconds(50)
+    @Init @Seconds public var holdLimit: Duration = .seconds(1)
+    @Init @Seconds public var holdWindow: Duration = .seconds(10)
+    @Init @Seconds public var recoveryDelay: Duration = .seconds(5)
+    @Init @Seconds public var maximumRecoveryDelay: Duration = .seconds(300)
+    @Init @Seconds public var systemGestureHoldDuration: Duration = .milliseconds(40)
+    @Init @Seconds public var securedReleaseInterval: Duration = .milliseconds(50)
     public var drag: DragMonitorPolicy? = .default
     public var clickThrough: Set<MouseButton> = []
     public var scrollToRaise = false
-    public var wheelRouting = WheelRoutingPolicy()
+    public var wheelRouting: WheelRoutingPolicy = .init()
 
     public var tapLocation: CGEventTapLocation {
         get { CGEventTapLocation(rawValue: location) ?? .cgSessionEventTap }
@@ -78,8 +78,8 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
         let configured: [MouseButton?] = [triggerButton, drag?.spanButton, usesLeft ? .left : nil]
         let buttons = capturedButtons.union(clickThrough).union(configured.compactMap(\.self))
         let kinds: [CGEventType?] = [.keyDown, .keyUp, .flagsChanged, systemGestureHoldDuration > .zero ? DockSwipe.eventType : nil, scrollToRaise ? .scrollWheel : nil]
-        let masks: [CGEventMask] = kinds.compactMap(\.self).map { kind in CGEventMask(1) << kind.rawValue } + buttons.map(\.eventMask)
-        return masks.reduce(0) { mask, next in mask | next }
+        let mask = kinds.lazy.compactMap(\.self).reduce(CGEventMask.zero) { mask, kind in mask | 1 << kind.rawValue }
+        return buttons.reduce(mask) { mask, button in mask | button.eventMask }
     }
 }
 
@@ -141,10 +141,6 @@ struct TapContext: Editable, Equatable, Sendable {
     var dragTargets: DragEnvironmentSnapshot { DragEnvironmentSnapshot(desktop: desktop, windows: missionControlActive ? [] : windows) }
 
     mutating func replace(_ id: CGWindowID, with record: WindowRecord?) { windows = windows.compactMap { window in window.id == id ? record : window } }
-
-    func commands(holding hold: SwitcherHold) -> [SystemShortcut: SystemWindowCommand] {
-        Dictionary(switcherShortcuts.map { shortcut, command in (SystemShortcut(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers.union(hold.modifiers)), command) }) { first, _ in first }
-    }
 }
 
 extension TapContext.Desktop {
@@ -342,9 +338,8 @@ final class EventTapRouter: Sendable {
 
     func setCondition(_ condition: TapCondition, isMet: Bool) {
         mutate { current in
-            let isChanged = current.unmet.contains(condition) == isMet
+            let isChanged = isMet ? current.unmet.remove(condition) != nil : current.unmet.insert(condition).inserted
             current.revision &+= isChanged ? 1 : 0
-            current.unmet = isMet ? current.unmet.subtracting([condition]) : current.unmet.union([condition])
             return ((), isMet || !isChanged ? [] : current.replace(nil, pointer: nil))
         }
     }
@@ -368,11 +363,17 @@ final class EventTapRouter: Sendable {
     func update(_ edit: @Sendable (inout TapContext) -> Void) { mutate(updatingGestures: true) { current in ((), current.machine.adopt(current.machine.context.with(edit))) } }
 
     func project(_ state: DesktopState, shortcuts: OrderedDictionary<SystemShortcut, SystemWindowCommand>) {
-        let (prior, keys) = self.state.withLock { current in (current.machine.context.desktop, current.machine.context.switcherShortcuts) }
+        let (prior, keys, followed) = self.state.withLock { current in (current.machine.context.desktop, current.machine.context.switcherShortcuts, current.readsPointer) }
         let desktop = TapContext.Desktop(state, reusing: prior)
-        switch (desktop, shortcuts) {
-        case (prior, keys): ()
-        default: update { context in (context.desktop, context.switcherShortcuts) = (desktop, shortcuts) }
+        let readsPointer = state.readsPointer
+        switch (desktop, shortcuts, readsPointer) {
+        case (prior, keys, followed): ()
+        case (prior, keys, _): followPointer(readsPointer)
+        default:
+            mutate(updatingGestures: desktop.projection != prior.projection) { current in
+                current.readsPointer = readsPointer
+                return ((), current.machine.adopt(current.machine.context.with { context in (context.desktop, context.switcherShortcuts) = (desktop, shortcuts) }))
+            }
         }
     }
 

@@ -2,6 +2,9 @@ public import Color
 public import CoreGraphics
 public import Desktop
 public import Effects
+public import Foundation
+public import Imaging
+public import Interface
 internal import MemberwiseInit
 public import Rendering
 public import SwiftUI
@@ -13,10 +16,11 @@ public import SwiftUI
         public static let standard = Self()
 
         public var scaleRange: ClosedRange<CGFloat> = 0.5...5
-        public var stepFactor: CGFloat = 1.25
         public var nearestSamplingMinimumZoom: CGFloat = 2
         public var pixelGrid: CanvasGridPolicy? = CanvasGridPolicy.pixelGrid
         public var maximumPreviewPixelDimension: Int = 2_560
+        public var previewQuality: CGFloat = 1
+        public var tileDimension: Int = 2 * RasterSnapshot.tileDimension
         public var rubberBand: RubberBand? = .standard
         public var zoomTapCount: Int = 2
         public var zoomInputKinds: GestureInputKinds = [.pointer, .directTouch]
@@ -34,16 +38,24 @@ public import SwiftUI
     public var deceleration: DecelerationCurve = DecelerationCurve()
     public var coastStopThreshold: Double = 0.5
     public var touchReleaseWindow: Duration = VelocityEstimator.Method.window().span
-    public var panDragMinimumDistance: CGFloat = 10
-    public var handleDragMinimumDistance: CGFloat = 0
+    public var overscan: CGFloat = 0.5
+    public var panDrag: Drag.Configuration? = nil
+    public var handleDrag: Drag.Configuration = .init(minimumDistance: 0)
+    public var selectionInputKinds: GestureInputKinds = [.pointer, .directTouch]
+    public var transformInputKinds: GestureInputKinds = .all
+    public var minimumScaleDelta: CGFloat = MagnifyGesture().minimumScaleDelta
+    public var minimumAngleDelta: Angle = RotateGesture().minimumAngleDelta
     public var keyboardNudgeStep: CGFloat = 1
     public var shiftNudgeMultiplier: CGFloat = 10
     public var shiftPanMultiplier: CGFloat = 5
     public var zoomPresets: [CGFloat] = [0.5, 1, 2]
-    public var zoomStepFactor: CGFloat = Image.standard.stepFactor
+    public var zoomFormat: FloatingPointFormatStyle<Double>.Percent = .percent.precision(.fractionLength(0...1))
+    public var zoomStepFactor: CGFloat = 1.25
     public var smartZoomFactor: CGFloat = 2
     public var smartZoomTolerance: CGFloat = 1.05
     public var image: Image = Image.standard
+
+    @MainActor var resolvedPanDrag: Drag.Configuration { panDrag ?? Drag.Configuration(minimumDistance: DragGesture().minimumDistance) }
 }
 
 @MemberwiseInit(.public) public struct CanvasGridPolicy: Equatable, Sendable {
@@ -75,6 +87,8 @@ public import SwiftUI
 extension EnvironmentValues {
     @Entry public var canvasStyle: CanvasStyle = .standard
     @Entry public var canvasNavigation: CanvasNavigation = .standard
+    @Entry public var canvasZoomShortcuts: CanvasZoomShortcuts = .init()
+    @Entry public var canvasTitle: LocalizedStringResource = .init("Canvas", bundle: .module)
 }
 
 extension View { public func canvasStyle(_ style: CanvasStyle) -> some View { environment(\.canvasStyle, style) } }

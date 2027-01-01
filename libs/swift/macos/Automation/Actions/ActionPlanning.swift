@@ -9,7 +9,6 @@ internal import Containers
 internal import CoreGraphics
 internal import Encoding
 internal import Foundation
-internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections
 internal import Pointer
@@ -35,7 +34,7 @@ extension ActionStep {
         case proven(StepOutcome.Proof, route: InputRoute? = .accessibility)
         case answered(ReadBack)
         case uncertain(ReadBack)
-        case pressing(element: Element, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation)
+        case pressing(ElementSnapshot<Element>, readBack: ReadBack? = nil)
         case posting(window: CGWindowID, inputs: [Input<Sample>], readBack: ReadBack)
         case opening(action: NSAccessibility.Action, remaining: Int)
     }
@@ -141,9 +140,7 @@ extension ActionStep {
         private func revealedSample() async throws(AutomationError) -> Sample? {
             try await AutomationError.catching {
                 try await element.access(priority: .high, call: .action) { target throws(AccessibilityError) -> Sample? in
-                    let isOffered = try target.actions().contains(.scrollToVisibleAction)
-                    try AccessibilityError.checkCancellation()
-                    let answer = try isOffered ? target.performAction(.scrollToVisibleAction) : .actionUnsupported
+                    let answer = try target.performIfOffered(.scrollToVisibleAction) ?? .actionUnsupported
                     try (answer.isAbsent ? .success : answer).check(call: .action)
                     let values = try answer.isAbsent ? [:] : target.attributes([.activationPoint, .position, .size]).answered().values
                     return Sample.aimed(within: values.frame, at: values[.activationPoint]?.point)
@@ -187,7 +184,7 @@ extension ActionStep {
                 _ = try read.metadata.actions.required(or: .missing).observedValue
                 return try read.role == .row ? [] : Result { () throws(AccessibilityError) in try read.value(\.children) }.observedValue ?? []
             }
-            let answers = await element.client.snapshots(children.map { ($0, ElementSnapshotRequest(attributes: [], details: .actions)) })
+            let answers = await element.client.snapshots(children.map { ($0, ElementSnapshotRequest(attributes: [], details: [.actions])) })
             return try AutomationError.catching {
                 try answers.compactMap { answer in
                     let child = try answer.get()
@@ -260,35 +257,25 @@ extension ActionStep {
         }
 
         func perform(_ action: NSAccessibility.Action) async throws(AutomationError) -> PlannedStep {
-            let expectation = PressExpectation(
-                beforeMark: content?.observations.first { $0.name == .menuItemMarkChar && read.role == .menuItem }?.observation, beforeValue: content?.values[.value]?.scalar)
             switch action {
-            case .press where read.actions.contains(.press) && (read.role == .menuItem || read.subrole.map(windowChromeSubroles.contains) == true):
-                return planned(.pressing(element: element, action: action, readBack: nil, expectation: expectation))
+            case .press where read.actions.contains(.press) && (read.role == .menuItem || read.subrole.map(windowChromeSubroles.contains) == true): return planned(.pressing(read))
             default:
                 do throws(AutomationError) { try await session.press(element, action: action) } catch where error[case: \.accessibility]?.code == .actionUnsupported && action == .press {
                     return try await pressAncestor(after: error)
                 } catch where error[case: \.accessibility]?.code == .actionUnsupported { return try await namedAction(action, after: error) } catch where error == .unansweredMayHaveRun {
                     return planned(.uncertain(.change))
                 }
-                do throws(AccessibilityError) { return planned(.proven(try await expectation.changed(by: action, on: element) ? .value : .accepted)) } catch {
-                    return planned(.proven(.accepted), observationFailure: AutomationError(error))
-                }
+                do throws(AccessibilityError) {
+                    let changed = try await action == .press ? read.changedAfterPress() : false
+                    return planned(.proven(changed ? .value : .accepted))
+                } catch { return planned(.proven(.accepted), observationFailure: AutomationError(error)) }
             }
         }
 
         private func pressAncestor(after refusal: AutomationError) async throws(AutomationError) -> PlannedStep {
-            let ancestor = try await AutomationError.catching {
-                try await element.firstAncestor(reading: .init(attributes: [.role]), budget: session.policy.limits.lineage) { parent async throws(AccessibilityError) -> Element?? in
-                    switch try parent.value(\.role) {
-                    case .window, .application, .webAreaRole: .some(nil)
-                    case _ where try await parent.id.supports(.press): .some(parent.id)
-                    default: nil
-                    }
-                }.flatMap(\.self)
-            }
+            let ancestor = try await element.pressTarget(includingRoot: false, stoppingAt: [.window, .application, .webAreaRole], selectingRows: false, budget: session.policy.limits.lineage)
             let tried: [StepOutcome.Attempt] = [.accessibility(refusal)]
-            switch ancestor {
+            switch ancestor?.element {
             case let target?: return try await acknowledged(.press, on: target, after: tried)
             case nil: return try await click(after: tried)
             }
@@ -390,7 +377,7 @@ extension ActionStep {
                 let plan: ExecutionPlan =
                     switch pressed.plan {
                     case .posting(let window, let inputs, _): .posting(window: window, inputs: inputs, readBack: expected)
-                    case .pressing(let target, let action, _, let expectation): .pressing(element: target, action: action, readBack: expected, expectation: expectation)
+                    case .pressing(let read, _): .pressing(read, readBack: expected)
                     case .uncertain: .uncertain(expected)
                     case .proven(.unanswered, _): pressed.plan
                     case .proven, .answered: .answered(expected)
@@ -590,8 +577,20 @@ extension AXUIElement {
 }
 
 extension Element {
-    func supports(_ action: NSAccessibility.Action) async throws(AccessibilityError) -> Bool {
-        try await snapshot(.init(attributes: [], details: .actions)).metadata.actions.required(or: .missing).get().contains(action)
+    func pressTarget(
+        includingRoot: Bool, stoppingAt boundaries: Set<NSAccessibility.Role>, selectingRows: Bool, budget: Int
+    ) async throws(AutomationError) -> (element: Element, effect: ActionStep.StepOutcome.Resolved.Effect)? {
+        try await AutomationError.catching {
+            try await firstAncestor(reading: .init(attributes: [.role], details: [.actions]), includingRoot: includingRoot, budget: budget) {
+                ancestor async throws(AccessibilityError) -> (element: Element, effect: ActionStep.StepOutcome.Resolved.Effect)?? in
+                switch try ancestor.value(\.role) {
+                case let role where boundaries.contains(role): .some(nil)
+                case _ where try ancestor.metadata.actions.required(or: .missing).get().contains(.press): .some((ancestor.id, .pressed))
+                case .row where selectingRows: .some((ancestor.id, .selected))
+                default: nil
+                }
+            }.flatMap(\.self)
+        }
     }
 
     fileprivate func childPage(limit: Int) async throws(AccessibilityError) -> (children: [Element], truncated: Bool) {

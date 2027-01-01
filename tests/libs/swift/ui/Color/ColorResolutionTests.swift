@@ -23,7 +23,7 @@ private func environment(scheme: ColorScheme = .light, contrast: ColorSchemeCont
     return values
 }
 
-private func light(_ red: Double, _ green: Double, _ blue: Double, alpha: Double = 1, headroom: Double? = nil) -> PerceptualColor {
+func light(_ red: Double, _ green: Double, _ blue: Double, alpha: Double = 1, headroom: Double? = nil) -> PerceptualColor {
     PerceptualColor(gamut: .sRGB, linear: SIMD3(red, green, blue), alpha: alpha, headroom: headroom)
 }
 

@@ -90,13 +90,16 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         let valid = sample.isValid
         let info = type == .screen && valid ? ScreenFrameInfo(sample, clock: clock) : nil
         let active = valid && (type != .screen || info.map { $0.status != .stopped } == true)
-        let isRunning = state.withLock { held in
+        let running = state.withLock { held in
             held.observedStart = held.observedStart || active
             return held.signal != nil
         }
-        switch (isRunning ? type : nil, info) {
-        case (.screen?, let info?): receive(sample, info: info)
-        case (.screen?, nil): state.withLock { $0.isMoving = false }
+        switch (running ? type : nil, info) {
+        case (.screen?, let info?) where (info.status == .complete || info.status == .started) && sample.dataReadiness == .ready:
+            do throws(WindowServerError) { offer(try StreamedWindowFrame(sample, info: info, scope: scope, copier: copier)) } catch { finish(error) }
+        case (.screen?, let info?) where info.status == .idle && sample.dataReadiness == .ready: offer(nil)
+        case (.screen?, let info?) where info.status == .stopped: finish()
+        case (.screen?, _): state.withLock { $0.isMoving = false }
         case (.audio?, _) where valid, (.microphone?, _) where valid: sound?(sample, type)
         default: ()
         }
@@ -109,19 +112,6 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         }
         signal?.yield(())
         signal?.finish(throwing: failure)
-    }
-
-    private func receive(_ sample: CMSampleBuffer, info: ScreenFrameInfo) {
-        switch (info.status, sample.dataReadiness) {
-        case (.complete, .ready), (.started, .ready):
-            do throws(WindowServerError) {
-                let frame = try StreamedWindowFrame(sample, info: info, scope: scope, copier: copier)
-                offer(frame)
-            } catch { finish(error) }
-        case (.idle, .ready): offer(nil)
-        case (.stopped, _): finish()
-        default: state.withLock { $0.isMoving = false }
-        }
     }
 
     private func offer(_ frame: StreamedWindowFrame?) {
@@ -157,12 +147,10 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         finish()
         extendLifetime(state.withLock { $0.pending.take() })
         let stopped = stream.isCapturing ? await stop(stream) : nil
-        let detached = types.compactMap { type in WindowServerError.failure { () throws(WindowServerError) in try WindowServerError.catching { try stream.removeStreamOutput(self, type: type) } } }
+        let detached = types.compactMap { type in Result { try stream.removeStreamOutput(self, type: type) }.failure.map { WindowServerError($0) } }
         await withCheckedContinuation { (drained: CheckedContinuation<Void, Never>) in receiving.async { drained.resume() } }
         let remove = (stopped != nil && stream.isCapturing) || !state.withLock(\.observedStart)
-        let removed = WindowServerError.failure { () throws(WindowServerError) in
-            try WindowServerError.catching { try (remove ? movie : nil).map { movie in try stream.removeRecordingOutput(movie.output) } }
-        }
+        let removed = (remove ? movie : nil).flatMap { movie in Result { try stream.removeRecordingOutput(movie.output) }.failure.map { WindowServerError($0) } }
         let written: Result<Void, WindowServerError> =
             switch (movie, recorded.result) {
             case (.some, let completed?): completed
@@ -248,10 +236,9 @@ extension CaptureService {
         try WindowServerError.checkCancellation()
         switch source {
         case .filter(let filter, let required):
-            let (included, applications, region) = try filter.captureSelection
-            let windows = included + required
+            let (windows, applications, region) = try filter.captureSelection(requiring: required)
             let pids = try windows.map { window throws(WindowServerError) in try WindowServerError.require(window.owningApplication?.processID, or: .absent) }
-            return (filter, windows, try (pids + applications).uniqued().map(ServerTransport.live.processInstance), region)
+            return (filter, windows, try chain(pids, applications).uniqued().map(ServerTransport.live.processInstance), region)
         case .window(let id, let ownerPID):
             let listed = try WindowServerError.require(ownerPID == nil ? ServerTransport.publicWindows(.ids([id])) : [], or: .unanswered)
             let pid = try WindowServerError.require(ownerPID ?? listed.first { $0.id == id }?.ownerPID, or: .absent)
@@ -265,10 +252,9 @@ extension CaptureService {
 
     private static func requireCurrent(_ windows: [SCWindow], owners: [ProcessInstance]) throws(WindowServerError) {
         try owners.forEach { owner throws(WindowServerError) in try owner.requireLiving() }
-        let ids = Array(windows.map(\.windowID).uniqued())
+        let ids = windows.captureIDs
         let current = try WindowServerError.require(ids.isEmpty ? [] : ServerTransport.publicWindows(.ids(ids)), or: .unanswered).keyed(by: \.id) { _, first, _ in first }
-        try WindowServerError.require(windows.allSatisfy { current[$0.windowID]?.matches($0) == true }, .absent)
-        try WindowServerError.checkCancellation()
+        try windows.requireCurrent { current[$0] }
     }
 
 }

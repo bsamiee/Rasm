@@ -1,12 +1,13 @@
 internal import Concurrency
 internal import Effects
 internal import Encoding
-internal import Foundation
+public import Foundation
 internal import Imaging
 public import ImagingLayout
 internal import Interface
 public import Materials
 public import MaterialsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import Observation
 internal import Rendering
@@ -16,12 +17,8 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension EnvironmentValues {
-    @Entry public var materialCameraSteps: (turn: Angle, zoom: Double) = (.degrees(15), 1.25)
-    @Entry public var materialTileThickness: Float = 0.06
-    @Entry public var materialPreviewAngles: [(name: LocalizedStringResource, view: material_view)] = [
-        (LocalizedStringResource("Face", bundle: .module), .face), (LocalizedStringResource("Grazing", bundle: .module), .grazing), (LocalizedStringResource("Close-up", bundle: .module), .close),
-        (LocalizedStringResource("Corner", bundle: .module), .corner)
-    ]
+    @Entry public var materialPreviewStyle = MaterialPreview.Style()
+    @Entry public var materialPreviewAngles: [(name: LocalizedStringResource, view: material_view)] = [(.face, .face), (.grazing, .grazing), (.closeUp, .close), (.corner, .corner)]
 }
 
 public struct MaterialPreview: View {
@@ -39,10 +36,19 @@ public struct MaterialPreview: View {
         }
     }
 
-    fileprivate struct Stage: Equatable, Sendable {
-        let form: Form
-        let meters: Float?
-        let views: [material_view]
+    @MemberwiseInit(.public) public struct Stage: Equatable, Sendable {
+        public var form: Form = .tile
+        public var meters: Float? = nil
+        public var views: [material_view] = [.face]
+    }
+
+    @MemberwiseInit(.public) public struct Style: Sendable {
+        public var focus: imaging_lens_focus = imaging_lens_focus()
+        public var quality: MaterialViewport.Quality = MaterialViewport.Quality()
+        public var tileThickness: Float = 0.06
+        public var turn: Angle = .degrees(15)
+        public var zoom: Double = 1.25
+        public var orbit: Angle = .degrees(180)
     }
 
     fileprivate struct Request: Equatable, Sendable {
@@ -80,22 +86,23 @@ public struct MaterialPreview: View {
 
     private struct Move {
         let anchor: CameraPose
-        let height: Double
+        let radiansPerPoint: Double
         var travel: CGSize = .zero
         var zoom: Double = 1
         var isDragging = false
         var isZooming = false
 
         var pose: CameraPose? {
-            let angles = SIMD2(Double(travel.width), Double(travel.height)) * (.pi / height)
+            let angles = SIMD2(Double(travel.width), Double(travel.height)) * radiansPerPoint
             return angles.x.isFinite && angles.y.isFinite && zoom.isFinite && zoom > 0 && (1 / zoom).isFinite ? anchor.orbited(by: angles, vertical: anchor.up).dollied(by: 1 / zoom) : nil
         }
     }
 
     @Environment(MaterialEditing.Session.self) private var session: MaterialEditing.Session?
+    @Environment(Studio.self) private var studio: Studio?
     @Environment(\.displayScale) private var scale
-    @Environment(\.materialCameraSteps) private var steps
-    @Environment(\.materialTileThickness) private var thickness
+    @Environment(\.materialPreviewStyle) private var style
+    @Environment(\.isEnabled) private var isEnabled
 
     @State private var viewport = MaterialViewport()
     @State private var held: CameraPose?
@@ -109,27 +116,14 @@ public struct MaterialPreview: View {
 
     private let subject: MaterialSubject
     private let stage: Stage
-    private let focus: imaging_lens_focus
-    private let studio: Studio?
-    private let quality: MaterialViewport.Quality
 
-    public init(
-        _ program: MaterialProgram, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], through focus: imaging_lens_focus = imaging_lens_focus(),
-        by studio: Studio? = nil, quality: MaterialViewport.Quality = MaterialViewport.Quality()
-    ) { self.init(.program(program), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) }
+    public init(_ program: MaterialProgram, stage: Stage = Stage()) { self.init(.program(program), stage: stage) }
+    public init(_ design: MaterialDesign, stage: Stage = Stage()) { self.init(.design(design, nil), stage: stage) }
 
-    public init(
-        _ design: MaterialDesign, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], through focus: imaging_lens_focus = imaging_lens_focus(),
-        by studio: Studio? = nil, quality: MaterialViewport.Quality = MaterialViewport.Quality()
-    ) { self.init(.design(design, nil), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) }
-
-    init(
-        _ subject: MaterialSubject, as form: Form, spanning meters: Float?, seen views: [material_view], through focus: imaging_lens_focus = imaging_lens_focus(), by studio: Studio?,
-        quality: MaterialViewport.Quality = MaterialViewport.Quality()
-    ) { (self.subject, stage, self.focus, self.studio, self.quality) = (subject, Stage(form: form, meters: meters, views: views), focus, studio, quality) }
+    init(_ subject: MaterialSubject, stage: Stage) { (self.subject, self.stage) = (subject, stage) }
 
     public var body: some View {
-        let single = stage.views.count == 1
+        let single = isEnabled && stage.views.count == 1
         let preview = GeometryReader { geometry in
             let height = geometry.size.height
             let request = request(filling: geometry.size)
@@ -154,8 +148,8 @@ public struct MaterialPreview: View {
             switch press.characters {
             case _ where !single || !press.modifiers.subtracting([.shift, .numericPad]).isEmpty: return .ignored
             case "0": reset()
-            case "-": magnify(by: 1 / steps.zoom)
-            default: magnify(by: steps.zoom)
+            case "-": magnify(by: 1 / style.zoom)
+            default: magnify(by: style.zoom)
             }
             return .handled
         }.onKeyPress(.escape) {
@@ -173,11 +167,11 @@ public struct MaterialPreview: View {
                     Button(LocalizedStringResource("Turn right", bundle: .module)) { turn(.right) }
                     Button(LocalizedStringResource("Turn up", bundle: .module)) { turn(.up) }
                     Button(LocalizedStringResource("Turn down", bundle: .module)) { turn(.down) }
-                    Button(LocalizedStringResource("Zoom in", bundle: .module)) { magnify(by: steps.zoom) }
-                    Button(LocalizedStringResource("Zoom out", bundle: .module)) { magnify(by: 1 / steps.zoom) }
+                    Button(LocalizedStringResource("Zoom in", bundle: .module)) { magnify(by: style.zoom) }
+                    Button(LocalizedStringResource("Zoom out", bundle: .module)) { magnify(by: 1 / style.zoom) }
                     Button(LocalizedStringResource("Reset view", bundle: .module), action: reset)
                 } : nil
-        }.onChange(of: stage) { reset() }.onChange(of: subject) { reset() }.onDisappear {
+        }.onChange(of: stage) { reset() }.onChange(of: subject) { reset() }.onChange(of: isEnabled) { cancel() }.onDisappear {
             cancel()
             drawing = nil
         }
@@ -200,9 +194,9 @@ public struct MaterialPreview: View {
     // --- [CAMERA]
 
     private func change(_ token: UUID, over height: CGFloat, travel: CGSize? = nil, share: CGFloat? = nil, ended: Bool = false) {
-        let initial = drawing?.presented?.pose.map { pose in Move(anchor: pose, height: Double(height)) }
+        let initial = drawing?.presented?.pose.map { pose in Move(anchor: pose, radiansPerPoint: style.orbit.radians / Double(height)) }
         switch move ?? initial {
-        case var next? where interaction == token && next.height.isFinite && next.height > 0 && (!ended || move != nil):
+        case var next? where interaction == token && isEnabled && height.isFinite && height > 0 && next.radiansPerPoint.isFinite && (!ended || move != nil):
             (next.travel, next.zoom) = (travel ?? next.travel, share.map(Double.init) ?? next.zoom)
             (next.isDragging, next.isZooming) = (travel == nil ? next.isDragging : !ended, share == nil ? next.isZooming : !ended)
             switch next.pose {
@@ -240,15 +234,15 @@ public struct MaterialPreview: View {
             case .down: SIMD2(0, 1)
             @unknown default: .zero
             }
-        held = move == nil && steps.turn.radians.isFinite ? (held ?? drawing?.presented?.pose).map { pose in pose.orbited(by: step * steps.turn.radians, vertical: pose.up) } : held
+        held = move == nil && style.turn.radians.isFinite ? (held ?? drawing?.presented?.pose).map { pose in pose.orbited(by: step * style.turn.radians, vertical: pose.up) } : held
     }
 
     private func request(filling size: CGSize) -> Request {
         let pixels = CGSize(width: size.width * scale, height: size.height * scale)
         return Request(
-            subject: subject, stage: stage, pose: stage.views.count == 1 ? move?.pose ?? held : nil, focus: focus, quality: quality, studio: studio.map(ObjectIdentifier.init),
+            subject: subject, stage: stage, pose: stage.views.count == 1 ? move?.pose ?? held : nil, focus: style.focus, quality: style.quality, studio: studio.map(ObjectIdentifier.init),
             lighting: studio?.revision, size: subject.library.device.flatMap { device in Self.fitted(pixels, of: stage.views.count, within: device.maximumTexture2DExtent) }, attempt: attempt,
-            thickness: thickness.isFinite ? thickness : -1)
+            thickness: style.tileThickness.isFinite ? style.tileThickness : -1)
     }
 
     static func fitted(_ pixels: CGSize, of count: Int, within limit: Int) -> SIMD2<Int>? {

@@ -3,6 +3,7 @@ public import Desktop
 public import Encoding
 internal import Foundation
 public import Keyboard
+internal import MemberwiseInit
 public import Pointer
 internal import Tagged
 internal import WindowServer
@@ -28,21 +29,21 @@ enum DragInput: Sendable {
     }
 }
 
-public struct DragMonitorPolicy: Codable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct DragMonitorPolicy: Codable, Equatable, Sendable {
     public static let `default` = Self()
 
-    public var snapMode = EdgeSnap.Mode.edgeAndCorner
-    public var snapPolicy = EdgeSnap.Policy()
+    public var snapMode: EdgeSnap.Mode = .edgeAndCorner
+    public var snapPolicy: EdgeSnap.Policy = .init()
     public var enableZoneSnap = true
     public var enableMultiZoneSpanning = false
     public var stackAtCenter = false
-    public var centerHalfFraction = DropZone.centerHalfFraction
+    public var centerHalfFraction: CGFloat = DropZone.centerHalfFraction
     public var titlebarHeight: CGFloat = 50
     public var resizeEdgeTolerance: CGFloat = 6
     public var dragThreshold: CGFloat = 6
     public var speedMinimumFraction = 0.4
-    @Seconds public var speedWindow = Duration.milliseconds(50)
-    @Seconds public var confirmationInterval = Duration.milliseconds(33)
+    @Init @Seconds public var speedWindow: Duration = .milliseconds(50)
+    @Init @Seconds public var confirmationInterval: Duration = .milliseconds(33)
     public var moveModifiers: Set<Modifier> = [.option]
     public var resizeModifiers: Set<Modifier> = [.command]
     public var spanModifiers: Set<Modifier> = [.shift, .control]
@@ -67,10 +68,16 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
             let vertical: Direction = cursor.y <= frame.midY ? .up : .down
             let isNear = (x: abs(abs(cursor.x - frame.midX) - frame.width / 2) <= reach, y: abs(abs(cursor.y - frame.midY) - frame.height / 2) <= reach)
             let edges = Set([isNear.x ? horizontal : nil, isNear.y ? vertical : nil].compactMap(\.self))
-            let modified: DragKind? = chord.isEmpty ? nil : chord == resizeModifiers ? .resize(edges: [horizontal, vertical]) : chord == moveModifiers ? .move : nil
-            let native: DragKind? = !edges.isEmpty ? .resize(edges: edges) : cursor.y - frame.minY <= titlebarHeight ? .move : nil
-            let press = modified.flatMap { _ in tap.data ?? copying() }
-            return (modified == nil || press != nil ? modified ?? native : nil).map { kind in
+            let (kind, modified): (DragKind?, Bool) =
+                switch chord {
+                case resizeModifiers where !chord.isEmpty: (.resize(edges: [horizontal, vertical]), true)
+                case moveModifiers where !chord.isEmpty: (.move, true)
+                case _ where !edges.isEmpty: (.resize(edges: edges), false)
+                case _ where cursor.y - frame.minY <= titlebarHeight: (.move, false)
+                default: (nil, false)
+                }
+            let press = modified ? tap.data ?? copying() : nil
+            return (modified && press == nil ? nil : kind).map { kind in
                 (DragGrip(window: window, origin: cursor, beganAt: tap.timestamp, kind: kind, isModifierDrag: press != nil, creationRank: target.creationRank, target: target), press)
             }
         }
@@ -87,9 +94,7 @@ struct DragEnvironmentSnapshot: Equatable, Sendable {
     let windows: [WindowRecord]
 
     fileprivate func target(for window: WindowRecord) -> WindowSnapshot? {
-        desktop.projection.windows[.init(rawValue: window.id)].flatMap { row in
-            row.hasIdentity && row.isVisible && row.nativeMembershipConfirmed && !row.isFullscreen && row.matches(window) ? row : nil
-        }
+        desktop.projection.windows[.init(rawValue: window.id)].flatMap { row in row.isPointerTarget && row.matches(window) ? row : nil }
     }
 
     fileprivate func retains(_ target: WindowSnapshot?) -> Bool {
@@ -137,7 +142,6 @@ struct DragMonitor: Sendable {
         var display: Display?
         var snap: EdgeSnap.Candidate?
         var anchor: ZonePreview.Selection?
-        var drop: DragDropTarget?
 
         mutating func advance(
             to sample: (cursor: CGPoint, timestamp: Duration, flags: CGEventFlags, spans: Bool), phase: GesturePhase, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot
@@ -166,7 +170,7 @@ struct DragMonitor: Sendable {
             let displays = desktop.projection.displays
             let selected = displays.display(at: cursor, leaving: display?.id, moving: event.velocity)
             let precedence = selected.flatMap { display in desktop.dropZones[display.id] }
-            drop = precedence.flatMap { _ in
+            let drop = precedence.flatMap { _ in
                 environment.windows.first { $0.id != grip.window.id && $0.bounds.isFiniteNonEmpty && $0.bounds.contains(cursor) }.flatMap { window in
                     environment.target(for: window).map { target in DragDropTarget(window, at: cursor, using: policy, creationRank: target.creationRank, target: target) }
                 }
@@ -214,7 +218,6 @@ struct DragMonitor: Sendable {
     }
 
     mutating func advance(_ input: DragInput, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot, copying: () -> Data?) -> (events: [DragHoverEvent], swallow: Bool, returned: Data?) {
-        let isStale = drag.map { drag in !desktop.retains(drag.grip.target) } == true
         switch input {
         case .cancel(let tap): return finish(at: tap, over: desktop)
         case .tap(let tap) where tap.buttonChange == .button(.left, .down):
@@ -224,7 +227,7 @@ struct DragMonitor: Sendable {
             }
             return (cancelled.events, pendingClick, cancelled.returned)
         case .tap(let tap) where tap.buttonChange == .cancelled: return finish(at: tap, over: desktop)
-        case .refresh where isStale: return finish(at: nil, over: desktop)
+        case .refresh where drag.map({ drag in !desktop.retains(drag.grip.target) }) == true: return finish(at: nil, over: desktop)
         case .refresh(let time):
             let sample = drag.flatMap { drag in drag.isStarted ? (drag.latest.cursor, time ?? drag.latest.timestamp, drag.latest.flags, drag.latest.spans) : nil }
             return (sample.flatMap { sample in drag?.advance(to: sample, phase: .changed, policy: policy, over: desktop) } ?? [], false, nil)
@@ -249,10 +252,10 @@ struct DragMonitor: Sendable {
     {
         spanButtonHeld = false
         let active = drag.take()
-        let cancelled = active.flatMap { drag in drag.isStarted ? [DragHoverEvent(grip: drag.grip, cursor: drag.latest.cursor, phase: .cancelled, velocity: drag.estimator.velocity)] : nil }
+        let events = terminal ?? active.flatMap { drag in drag.isStarted ? [DragHoverEvent(grip: drag.grip, cursor: drag.latest.cursor, phase: .cancelled, velocity: drag.estimator.velocity)] : nil }
         return (
-            terminal ?? cancelled ?? [], tap?.buttonChange == .button(.left, .up) && active?.grip.isModifierDrag == true,
-            active.flatMap { drag in desktop.retains(drag.grip.target) ? drag.press : nil }
+            events ?? [], tap?.buttonChange == .button(.left, .up) && active?.grip.isModifierDrag == true,
+            active.flatMap { drag in drag.press != nil && desktop.retains(drag.grip.target) ? drag.press : nil }
         )
     }
 }

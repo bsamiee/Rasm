@@ -140,12 +140,14 @@ namespace {
 auto drawable(const effect_population_layer& layer, float pixel, const Population_controls& controls) -> std::expected<void, scheduling_refusal> {
     const auto& sprite = layer.sprite;
     const auto crowd = sprite.crowding > 0.0F && sprite.style.inverted == 0U ? 2.0F * sprite.crowding / (pixel * pixel) : std::numeric_limits<float>::infinity();
-    const auto ends = graphics::shading::largest_elements(layer.population.elements);
     const auto reach = [&](const graphics::shading::Element_seen& element) {
         return graphics::shading::Element_reach{.radius = effect_population_sprite_reach(sprite, element.size, element.scale, pixel), .swept = 0.0F};
     };
     return within("sprite.radius", sprite.radius, sprite.program.count != 0U ? scheduling::least_normal : 0.0, scheduling::greatest_finite).and_then([&] {
-        return within_visits(layer.population, float{effect_population_most_painted}, controls, [&](const effect_population_scatter& asked) { return visited(asked, ends, reach, crowd); });
+        return within_visits(
+            layer.population, float{effect_population_most_painted}, controls, [&, ends = graphics::shading::largest_elements(layer.population.elements)](const effect_population_scatter& asked) {
+                return visited(asked, ends, reach, crowd);
+            });
     });
 }
 
@@ -176,7 +178,7 @@ auto planned(const effect_population_layer_scene& scene, const scheduling_reques
             {.role = effect_population_layer_role_cluster_stream, .offset = offsetof(effect_population_layer, population.clusters.stream)}});
     asked.sprite.crowding = canvas.follows(offsetof(effect_population_layer, population.elements.density)) ? 0.0F : sprite.crowding;
     return canvas.fits(sprite.colors + 1UZ)
-        .and_then([&] { return drawable(asked, effect_pixel_share(canvas.extent(), {1.0F, 1.0F}), controls); })
+        .and_then([&] { return drawable(asked, effect_pixel_share(canvas.extent(), packed_float2{1.0F, 1.0F}), controls); })
         .and_then([&] { return outlined(scene); })
         .transform([&](std::span<const std::byte> outline) {
             return canvas.drawn(effect_backing_clear,

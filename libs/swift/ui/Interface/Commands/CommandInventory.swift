@@ -3,7 +3,7 @@ internal import AppKit
 internal import ConcurrencyExtras
 private import Containers
 public import Foundation
-internal import IdentifiedCollections
+public import IdentifiedCollections
 public import Keyboard
 internal import MemberwiseInit
 internal import Observation
@@ -21,7 +21,7 @@ public enum CommandShortcut: Hashable, Sendable {
 
     var chord: Self {
         switch self {
-        case .keyboard(let shortcut): .key(shortcut.key, modifiers: shortcut.modifiers)
+        case .keyboard(let shortcut): .key(shortcut.commandKey, modifiers: shortcut.modifiers)
         case .physical: self
         }
     }
@@ -33,7 +33,7 @@ public enum CommandShortcut: Hashable, Sendable {
     public struct Presentation: Equatable, Sendable {
         public var title: LocalizedStringResource
         public var subtitle: LocalizedStringResource?
-        public var systemImage: String?
+        public var icon: SymbolSource?
         public var keywords: [String]
         public var role: ButtonRole?
         public var shortcuts: [CommandShortcut]
@@ -55,13 +55,13 @@ public enum CommandShortcut: Hashable, Sendable {
     private(set) var target: ConcurrencyExtras.AnyHashableSendable?
 
     public init(
-        _ id: Command.ID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, keywords: [String] = [], role: ButtonRole? = nil,
+        _ id: Command.ID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, icon: SymbolSource? = nil, keywords: [String] = [], role: ButtonRole? = nil,
         shortcuts: [CommandShortcut] = [], alternate: Alternate? = nil, isEnabled: Bool = true, recordsRecent: Bool = true, action: (@MainActor @Sendable () async throws(any Error) -> Void)? = nil
     ) {
         self.id = id
         self.action = action.map(Self.completing)
         presentation = Presentation(
-            title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcuts: shortcuts, alternate: alternate, isEnabled: isEnabled, recordsRecent: recordsRecent)
+            title: title, subtitle: subtitle, icon: icon, keywords: keywords, role: role, shortcuts: shortcuts, alternate: alternate, isEnabled: isEnabled, recordsRecent: recordsRecent)
     }
 
     public var canPerform: Bool { presentation.isEnabled && action != nil }
@@ -127,10 +127,11 @@ public struct CommandSection: Sendable {
     public var title: LocalizedStringResource
     public var placement: CommandPlacement
     public var scope: CommandScope
-    public var commands: [Command]
+    public var commands: IdentifiedArrayOf<Command>
 
     public init(_ title: LocalizedStringResource, placement: CommandPlacement = .menu, scope: CommandScope = CommandScope(), @CommandBuilder commands: () -> [Command]) {
-        (self.title, self.placement, self.scope, self.commands) = (title, placement, scope, commands())
+        (self.title, self.placement, self.scope) = (title, placement, scope)
+        self.commands = IdentifiedArray(commands(), uniquingIDsWith: { _, latest in latest })
     }
 }
 
@@ -164,15 +165,14 @@ final class CommandInventory: Sendable {
         let isSearchedAlike =
             previous?.commands.elementsEqual(index) { held, command in held.id == command.id && held.title == command.title && held.subtitle == command.subtitle && held.keywords == command.keywords }
             == true
-        let retained = isSearchedAlike ? previous?.searchIndexes.withLock { cache in cache.capacity == max(0, cachedLocales) ? cache : nil } : nil
-        searchIndexes = Mutex(retained ?? BoundedCache(capacity: cachedLocales))
+        var indexes = (isSearchedAlike ? previous?.searchIndexes.withLock(\.self) : nil) ?? .init()
+        indexes.capacity = cachedLocales
+        searchIndexes = Mutex(indexes)
 
-        let stated = index.enumerated().flatMap { (ordinal: Int, command: Command) -> [(shortcut: CommandShortcut, id: Command.ID, rank: (Int, Int))] in
-            command.presentation.shortcuts.enumerated().map { (position: Int, shortcut: CommandShortcut) in (shortcut: shortcut.chord, id: command.id, rank: (min(position, 1), ordinal)) }
-        }
-        let (primary, alternatives) = stated.partitioned { $0.rank.0 != 0 }
+        let primary = index.enumerated().lazy.compactMap { ordinal, command in command.shortcuts.first.map { (shortcut: $0.chord, id: command.id, rank: (0, ordinal)) } }
+        let alternatives = index.enumerated().lazy.flatMap { ordinal, command in command.shortcuts.dropFirst().lazy.map { (shortcut: $0.chord, id: command.id, rank: (1, ordinal)) } }
         let grouped = OrderedDictionary(grouping: chain(primary, alternatives), by: \.shortcut)
-        bindings = Dictionary(uniqueKeysWithValues: grouped.compactMap { shortcut, entries in entries.first.map { first in (shortcut, (id: first.id, rank: first.rank)) } })
+        bindings = Dictionary(uniqueKeysWithValues: grouped.lazy.map { shortcut, entries in (shortcut, (id: entries[0].id, rank: entries[0].rank)) })
         collisions = grouped.flatMap { shortcut, entries in
             let ids = OrderedSet(entries.lazy.map(\.id))
             return ids.dropFirst().map { blocked in ShortcutCollision(shortcut: shortcut, command: ids[0], blocked: blocked) }
@@ -193,20 +193,21 @@ final class CommandInventory: Sendable {
 
     func command(runBy shortcut: CommandShortcut) -> Command? { bindings[shortcut.chord].flatMap { self[$0.id] } }
 
-    func shortcuts(running command: Command) -> [CommandShortcut] { command.presentation.shortcuts.filter { shortcut in bindings[shortcut.chord]?.id == command.id } }
+    func shortcuts(running command: Command) -> some Collection<CommandShortcut> { command.shortcuts.lazy.filter { [bindings, id = command.id] in bindings[$0.chord]?.id == id } }
 
     // --- [DISCOVERY]
 
     func results(
-        for query: String, in sections: [Section], recent: [Command.ID] = [], recentLimit: Int = 0, locale: Locale = .current, including: (Command) -> Bool = { _ in true }
+        for query: String, in sections: [Section], recent: [Command.ID] = [], recentLimit: Int = 0, locale: Locale = .current, matching: SearchMatcher.Matching = .fuzzy,
+        including: (Command) -> Bool = { _ in true }
     ) -> (scope: Character?, matcher: SearchMatcher, terms: String, groups: [(title: LocalizedStringResource, commands: [Command])]) {
         let scope = query.first.flatMap { first in sections.contains { $0.scope.prefix == first } ? first : nil }
         let terms = scope == nil ? query : String(query.dropFirst().drop(while: \.isWhitespace))
         let searched = sections.filter { section in scope == nil || section.scope.prefix == scope }
-        let listed = searched.map { section in section.ids.compactMap { commands[id: $0] }.filter(including) }
+        let listed = searched.map { section in section.ids.compactMap { commands[id: $0].flatMap { including($0) ? $0 : nil } } }
         let owners = Dictionary(listed.enumerated().lazy.flatMap { owner, commands in commands.lazy.map { ($0.id, owner) } }, uniquingKeysWith: { first, _ in first })
         let locale = locale.fixedForSearch
-        let matcher = SearchMatcher(terms, locale: locale)
+        let matcher = SearchMatcher(terms, locale: locale, matching: matching)
         let recents = matcher.isEmpty && scope == nil ? recentIDs(recent.lazy.filter { owners[$0] != nil }, limit: recentLimit) : []
         let found =
             matcher.isEmpty
@@ -263,8 +264,8 @@ final class CommandInventory: Sendable {
 
 @resultBuilder public enum CommandBuilder: Sendable {
     public static func buildBlock(_ commands: [Command]...) -> [Command] { buildArray(commands) }
-    public static func buildExpression(_ command: Command) -> [Command] { [command] }
-    public static func buildExpression(_ commands: [Command]) -> [Command] { commands }
+    public static func buildExpression(_ command: Command?) -> [Command] { command.map { [$0] } ?? [] }
+    public static func buildExpression(_ commands: some Sequence<Command>) -> [Command] { Array(commands) }
     public static func buildOptional(_ commands: [Command]?) -> [Command] { commands ?? [] }
     public static func buildEither(first: [Command]) -> [Command] { first }
     public static func buildEither(second: [Command]) -> [Command] { second }
@@ -274,7 +275,7 @@ final class CommandInventory: Sendable {
 
 extension Array {
     func groupedByFirst(matching isAlike: (Element, Element) -> Bool) -> [[Element]] {
-        OrderedDictionary(grouping: enumerated()) { offset, element in firstIndex { first in isAlike(first, element) } ?? offset }.values.map { group in group.map(\.element) }
+        OrderedDictionary(grouping: indices) { index in self[..<index].firstIndex { isAlike($0, self[index]) } ?? index }.values.map { group in group.map { self[$0] } }
     }
 }
 

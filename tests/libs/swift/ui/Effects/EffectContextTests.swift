@@ -90,7 +90,7 @@ struct EffectContextTests {
         var changed = first
         let shader = ShaderEffect(ShaderFunction(library: .default, name: "tint"), arguments: [.theme(.accent), .theme(.raisedSurface), .theme(.accent)])
         func arguments(_ context: EffectContext) throws -> [Shader.Argument] {
-            let pass = shader.inlinePass(in: EffectFrame(size: CGSize(width: 4, height: 4), context: context))
+            let pass = shader.inlinePass(in: EffectFrame(size: .square(4), context: context))
             return try #require(pass.configuration).shader.arguments
         }
         let bright = first.themeColor(.accent)

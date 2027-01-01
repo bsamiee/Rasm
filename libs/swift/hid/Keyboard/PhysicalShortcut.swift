@@ -1,4 +1,3 @@
-internal import Algorithms
 public import AppKit
 internal import CoreGraphics
 
@@ -7,9 +6,7 @@ internal import CoreGraphics
 public struct PhysicalShortcut: Hashable, Sendable {
     package static let aggregateModifiers = NSEvent.ModifierFlags(CGEventFlags(Set(Modifier.allCases)))
 
-    private static let sideModifiers = Modifier.byCode.values.map { flag in NSEvent.ModifierFlags(flag).subtracting(aggregateModifiers) }.filter { side in !side.isEmpty }
-    private static let sides = NSEvent.ModifierFlags(sideModifiers)
-    private static let trackedModifiers = aggregateModifiers.union(sides).union(.capsLock)
+    private static let trackedModifiers = NSEvent.ModifierFlags(CGEventFlags(Modifier.byCode.values)).union(.capsLock)
 
     public let keyCodes: Set<UInt16>
     public let modifiers: NSEvent.ModifierFlags
@@ -34,11 +31,12 @@ public struct PhysicalShortcut: Hashable, Sendable {
     }
 
     package var matchModifiers: some Sequence<NSEvent.ModifierFlags> {
-        let removable = Self.sideModifiers.filter(modifiers.contains) + (modifiers.contains(.capsLock) ? [.capsLock] : [])
-        return removable.combinations(ofCount: 0...).lazy.map { modifiers.subtracting(NSEvent.ModifierFlags($0)) }
+        let fixed = modifiers.intersection(Self.aggregateModifiers)
+        let optional = modifiers.subtracting(fixed).rawValue
+        return sequence(first: optional) { bits in bits == 0 ? nil : (bits - 1) & optional }.lazy.map { bits in fixed.union(NSEvent.ModifierFlags(rawValue: bits)) }
     }
 
-    package var specificity: Int { modifiers.intersection(Self.sides).rawValue.nonzeroBitCount }
+    package var specificity: Int { modifiers.subtracting(Self.aggregateModifiers.union(.capsLock)).rawValue.nonzeroBitCount }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(keyCodes)

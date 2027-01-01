@@ -5,6 +5,7 @@ internal import Fixtures
 internal import Foundation
 internal import IOKit.ps
 internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 @testable internal import Host
@@ -101,7 +102,7 @@ private func read(
         let reading = try read(accessories: .read(sources: rows, issues: [.absent(.powerSources)]))
         expectNoDifference(reading.accessoryReadings, .read(sources: rows, issues: [.absent(.powerSources)]))
         expectNoDifference(reading.accessories.map(\.identity.sourceID), [8])
-        expectNoDifference(reading.accessories.first?.category?.rawValue, "Glove")
+        expectNoDifference(reading.accessories.first?.category, .unknown("Glove"))
         expectNoDifference(reading.accessories.first?.issues, [.unrecognized(.powerSource("Accessory Category"), "Glove")])
         expectNoDifference(PowerSources.Trigger.accessoryPowerSource.notificationName, kIOPSAccNotifyPowerSource)
     }
@@ -111,8 +112,8 @@ private func read(
         let right = earphone.with(["Power Source ID": 8, "Part Identifier": "Right", "Is Charging": true, "Current Capacity": "low"])
         let combined = earphone.with(["Power Source ID": 6, "Part Identifier": "Combined", "Combined Parts": [empty, right]])
         let readings = PowerSources.accessories([combined, empty])
-        expectNoDifference(readings.map(\.identity.part), [.combined, .left])
-        expectNoDifference(readings.parts.map(\.identity.part), [.left, .right])
+        expectNoDifference(readings.map(\.identity.part), [.known(.combined), .known(.left)])
+        expectNoDifference(readings.parts.map(\.identity.part), [.known(.left), .known(.right)])
         expectNoDifference(readings.parts.map(\.capacity), [0, nil])
         expectNoDifference(readings.parts.map(\.isCharging), [false, true])
     }
@@ -132,11 +133,11 @@ private func read(
             try HostError.require(reads.add(1, ordering: .relaxed).newValue != 2, .absent(.powerSources))
             return desktop
         }.makeAsyncIterator()
-        let opening = try #require(await observations.next(isolation: #isolation))
+        let opening = try await observations.requireNext()
         delivery.yield()
-        let failed = try #require(await observations.next(isolation: #isolation))
+        let failed = try await observations.requireNext()
         delivery.yield()
-        let recovered = try #require(await observations.next(isolation: #isolation))
+        let recovered = try await observations.requireNext()
         expectNoDifference([opening.result, failed.result, recovered.result], [.success(desktop), .failure(.absent(.powerSources)), .success(desktop)])
         expectNoDifference([opening.observedAt, failed.observedAt, recovered.observedAt], [1, 2, 3].map { seconds in Date.testEpoch.addingTimeInterval(seconds) })
     }

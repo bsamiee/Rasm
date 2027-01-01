@@ -103,10 +103,9 @@ extension HIDPP {
         public var analytics: Bool? { value(.analytics) }
         public var rawWheel: Bool? { value(.rawWheel) }
 
-        public var remappedTo: UInt16? {
-            let id = control.supportsRemap && reading.width > 7 ? reading.word(3) : 0
-            return id == 0 ? nil : id
-        }
+        public var remappedTo: UInt16? { destination.flatMap { $0 == 0 ? nil : $0 } }
+
+        fileprivate var destination: UInt16? { control.supportsRemap && reading.width == Frame.long.length ? reading.word(3) : nil }
 
         var reads: [Command] { [Command(feature: reading.feature, function: 2, arguments: control.id.bytesBE)] }
         var setter: Command { Command(feature: reading.feature, function: 3, arguments: control.id.bytesBE) }
@@ -123,21 +122,24 @@ extension HIDPP {
         func write(_ changes: [FieldChange], claim: UUID?) -> HIDConnection.Step { write(changes, remap: nil, claim: claim) }
 
         fileprivate func write(_ changes: [FieldChange], remap: UInt16?, claim: UUID? = nil) -> HIDConnection.Step {
-            let pairs = Setting.allCases.compactMap { setting in
-                changes.first { $0.field == .control(control.id, setting) }.map { change in (layout: setting.layout, bits: UInt8(change.isOn ? 3 : 2)) }
+            let pairs = changes.compactMap { change -> (offset: Int, shift: Int, bits: UInt8)? in
+                if case .control(_, let setting) = change.field { (setting.layout.offset, setting.layout.shift, change.isOn ? 3 : 2) } else { nil }
             }
-            func byte(_ offset: Int, _ mask: UInt8 = 0) -> UInt8 { pairs.filter { $0.layout.offset == offset }.reduce(0) { byte, pair in byte | (pair.bits | mask) << pair.layout.shift } }
-            let remapped = (remap.map { $0 == 0 ? control.id : $0 } ?? 0).bytesBE
-            let arguments = control.id.bytesBE + [byte(2)] + remapped + [byte(5)]
-            let mask: [UInt8] = [0, 0, byte(2, 3)] + Array(repeating: remap == nil ? 0 : 0xFF, count: 2) + [byte(5, 3)]
+            func byte(_ offset: Int) -> UInt8 { pairs.lazy.filter { $0.offset == offset }.reduce(0) { byte, pair in byte | pair.bits << pair.shift } }
+            let remapped = remap.map { $0 == 0 ? control.id : $0 }
+            let arguments = control.id.bytesBE + [byte(2)] + (remapped ?? 0).bytesBE + [byte(5)]
             let fields = changes.map(\.field) + (remap == nil ? [] : [.remap(control.id)])
-            return setter.feature.write(setter.function, arguments.padded(to: 16), fields: fields, storage: claim.map { _ in .temporary }, claim: claim) { reply throws(DeviceError) in
-                let isEchoed = zip(reply.wireBytes.dropFirst(4), zip(arguments, mask)).allSatisfy { echo, sent in (echo ^ sent.0) & sent.1 == 0 }
-                try DeviceError.require(isEchoed, .unexpectedReply(reply))
+            return setter.feature.write(setter.function, arguments.padded(to: Frame.long.capacity), fields: fields, storage: claim.map { _ in .temporary }, claim: claim) { reply throws(DeviceError) in
+                let echoed = pairs.allSatisfy { pair in reply[ifPresent: Frame.headerLength + pair.offset].map { $0 >> pair.shift & 3 } == pair.bits }
+                let mapped = remapped.map { reply.wireBytes.count == Frame.long.length && reply.word(at: Frame.headerLength + 3) == $0 }
+                try DeviceError.require(echoed && mapped != false, .unexpectedReply(reply))
             }
         }
 
-        fileprivate func matches(_ other: Self) -> Bool { control.matches(other.control) && remappedTo == other.remappedTo && Setting.allCases.allSatisfy { value($0) == other.value($0) } }
+        fileprivate func matches(_ other: Self) -> Bool {
+            control.matches(other.control) && (!control.supportsRemap || destination != nil && destination == other.destination)
+                && Setting.allCases.allSatisfy { !control.supports($0) || value($0) != nil && value($0) == other.value($0) }
+        }
     }
 }
 
@@ -158,8 +160,8 @@ extension HIDPP.Device {
         try await connection.edit(change, of: target, expecting: state, until: deadline) { live, _ throws(DeviceError) in
             let changes = try live.changes(change.fields(of: state.control), expecting: state)
             let requested = try change.remap.map { remap throws(DeviceError) in try live.control.destination(remap) }
-            let remap = try live.difference(requested, expecting: state) { $0.remappedTo ?? 0 }
-            try DeviceError.require(change.remap == nil || live.control.supportsRemap, .unsupportedReport)
+            try DeviceError.require(requested == nil || live.destination != nil, .unsupportedReport)
+            let remap = try live.difference(requested, expecting: state) { $0.destination }
             return changes.isEmpty && remap == nil ? [] : [live.write(changes, remap: remap)]
         }
     }
@@ -195,7 +197,7 @@ extension HIDConnection.Turn {
     fileprivate func controls() async throws(DeviceError) -> [Result<HIDPP.Control, DeviceError>] {
         let feature = try await require(0x1B04)
         return try await rows(count: query(feature, 0)[0]) { index async throws(DeviceError) in
-            let control = HIDPP.Control(reading: try await self.query(feature, 1, [index].padded(to: 16), isLong: true), index: index)
+            let control = HIDPP.Control(reading: try await self.query(feature, 1, [index].padded(to: HIDPP.Frame.long.capacity), minimum: .long), index: index)
             try self.directory(self.target) { table throws(DeviceError) in
                 try DeviceError.require(table.controls[control.id]?.matches(control) != false, .conflict)
                 table.controls[control.id] = control

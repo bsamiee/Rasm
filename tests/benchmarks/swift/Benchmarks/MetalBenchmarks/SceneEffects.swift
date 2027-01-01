@@ -23,18 +23,6 @@ private func sky(_ clouds: Clouds? = nil) -> Sky {
     return Sky(bodies: [Sky.Body(sun)], clouds: clouds)
 }
 
-private func cumulus(steps: UInt32, halfLife: Float) -> Clouds {
-    var drawing = unsafe effect_cloud_drawing.live
-    unsafe (drawing.samples, drawing.half_life) = (steps, halfLife)
-    return unsafe Clouds([Clouds.Deck(.humilis)], drawn: drawing)
-}
-
-private func smoke(cells: Int, refinement: Int) -> Fluid {
-    var plume = simulation_fluid_source.plain
-    (plume.matter.smoke, plume.matter.temperature, plume.rates.smoke, plume.rates.temperature) = (0.02, 330, 20, 20)
-    return Fluid(sources: [SimulationRow(in: CGRect(x: 0.4, y: 0.8, width: 0.2, height: 0.1), plume)], space: SimulationSpace(cells: cells, across: .open, down: .open), refinement: refinement)
-}
-
 private func drifting(_ count: Int, lifetime: Float = 3) -> ParticleSystem {
     ParticleSystem.ambient.with { system in system.sources = [.stream(.ellipse, rate: Float(count) / lifetime, of: .init(life: lifetime...lifetime, radius: 0.0012...0.0034, speed: 0...0.02))] }
 }
@@ -48,8 +36,13 @@ private func ribbons(_ flow: Ribbons.Flow) -> Ribbons {
 extension Workload {
     @ListBuilder<Workload> static var air: [Self] {
         Self(sky(), "clear").shows(light: 1e-4...100, detail: 1e-6...100)
-        Self(sky(cumulus(steps: 48, halfLife: 0)), "clouds-48-steps").shows(light: 1e-4...40, detail: 1e-5...20)
-        Self(sky(cumulus(steps: 32, halfLife: 0.05)), "clouds-over-frames").shows(light: 1e-4...40, detail: 1e-5...20)
+        let clouds: KeyValuePairs<String, (steps: UInt32, halfLife: Float)> = ["clouds-48-steps": (48, 0), "clouds-over-frames": (32, 0.05)]
+        clouds.map { name, settings in
+            var drawing = unsafe effect_cloud_drawing.live
+            unsafe (drawing.samples, drawing.half_life) = (settings.steps, settings.halfLife)
+            let deck = unsafe Clouds([Clouds.Deck(.humilis)], drawn: drawing)
+            return Self(sky(deck), name).shows(light: 1e-4...40, detail: 1e-5...20)
+        }
         Self(Starfield(), "stars").shows(light: 0.2...1.5, detail: 0.2...1.5, changed: 0.0005...1)
         Self(Starfield(nebula: .init(stops: -1), dust: .init(depth: 1.5)), "nebula").shows(light: 0.3...8, detail: 0.2...6, changed: 0.3...1)
         Self(Lightning().withoutFlashes, "branched").shows(light: 1.0001...1.6, detail: 0.9...1.4, changed: 0.0005...0.7)
@@ -73,8 +66,8 @@ extension Workload {
     }
 
     @ListBuilder<Workload> static var ground: [Self] {
-        Self("rained", from: rained) { _ in GroundWeather(after: try Storm(.shower)) }.shows(light: 0.3...3, detail: 0.2...2, changed: 0.1...1)
-        Self("snowed", from: rained) { _ in GroundWeather(after: try Storm(.snowfall)) }.shows(light: 0.3...3, detail: 0.2...2, changed: 0.1...1)
+        let storms: KeyValuePairs<String, shading_weather_storm> = ["rained": .shower, "snowed": .snowfall]
+        storms.map { name, storm in Self(name, from: rained) { _ in GroundWeather(after: try Storm(storm)) }.shows(light: 0.3...3, detail: 0.2...2, changed: 0.1...1) }
         Self(GroundCover.self, "400-plants-a-square-meter") { stage in
             let light = effect_ground_light(direction: packed_float3(x: 0.48, y: 0.8, z: 0.36), sun: packed_float3(x: 1, y: 0.96, z: 0.9), sky: packed_float3(x: 0.3, y: 0.34, z: 0.4))
             var field = effect_ground_cover.meadow
@@ -95,13 +88,23 @@ extension Workload {
 
     @ListBuilder<Workload> static var simulation: [Self] {
         Self(Reaction(space: SimulationSpace(cells: Stage.fullHD.y)), "\(Stage.fullHD.y)-cells").shows(moving: [.timed, .counted], light: 0.1...2, detail: 0.1...1.5, changed: 0.3...1)
-        Self(smoke(cells: 128, refinement: 1), "smoke-128-cells").shows(light: 0.3...2, detail: 0.3...1.5, changed: 1e-3...0.9)
-        Self(smoke(cells: 256, refinement: 2), "smoke-refined-twice").shows(light: 0.3...2, detail: 0.3...1.5, changed: 1e-3...0.9)
+        let grids: KeyValuePairs<String, (cells: Int, refinement: Int)> = ["smoke-128-cells": (128, 1), "smoke-refined-twice": (256, 2)]
+        grids.map { name, grid in
+            var plume = simulation_fluid_source.plain
+            (plume.matter.smoke, plume.matter.temperature, plume.rates.smoke, plume.rates.temperature) = (0.02, 330, 20, 20)
+            let source = SimulationRow(in: CGRect(x: 0.4, y: 0.8, width: 0.2, height: 0.1), plume)
+            let smoke = Fluid(sources: [source], space: SimulationSpace(cells: grid.cells, across: .open, down: .open), refinement: grid.refinement)
+            return Self(smoke, name).shows(light: 0.3...2, detail: 0.3...1.5, changed: 1e-3...0.9)
+        }
         let (side, depth) = (4, 10)
         let edge = 1 / Float(side)
         let space = SimulationSpace(depth: Float(depth) * edge, cells: side * Int(simulation_block_side), across: .open, down: .open, inward: .open)
-        [SIMD3(repeating: side / 2), SIMD3(side / 2, side / 2, depth), SIMD3(side, side, depth)].map { blocks in
-            let share = 100 * blocks.x * blocks.y * blocks.z / (side * side * depth)
+        let capacity = side * side * depth
+        let halfSide = side / 2
+        let regions: [SIMD3<Int>] = [.init(repeating: halfSide), .init(halfSide, halfSide, depth), .init(side, side, depth)]
+        regions.map { blocks in
+            let awake = blocks.x * blocks.y * blocks.z
+            let share = 100 * awake / capacity
             let half = (SIMD3<Float>(blocks) - 1.5) * (edge / 2)
             var source = simulation_fluid_source.plain
             source.shape.center = packed_float3(x: half.x, y: half.y, z: half.z)
@@ -112,7 +115,7 @@ extension Workload {
         }
         Self(Waves.self, "1-meter-a-second") { stage in
             let bump = try await stage.picture(.r32) { place in 0.1 * exp(-60 * simd_distance_squared(place, SIMD2(repeating: 0.5))) }
-            let waves = Waves(damping: 0, raised: .picture(.texture(bump), extent: SIMD3(1, 1, 0), unit: parameter_unit_meter, lanes: 0..<1))
+            let waves = Waves(damping: 0, raised: .picture(.texture(bump), extent: SIMD3(1, 1, 0), unit: .meter, lanes: 0..<1))
             let (textures, frame) = (EffectTextures(destination: stage.output, session: ComputeEffectSession(device: stage.device)), EffectFrame(covering: stage.output))
             return { step, graph throws(RenderingError) in
                 let height = try waves.field(.height, of: textures, in: frame.at(Stage.time(at: step)), into: &graph)

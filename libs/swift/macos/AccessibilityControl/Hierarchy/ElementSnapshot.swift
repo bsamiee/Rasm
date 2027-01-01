@@ -16,33 +16,14 @@ package let contentProtectionAttributes: OrderedSet<NSAccessibility.Attribute> =
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct ElementSnapshotRequest: Hashable, Sendable {
-    public struct Details: OptionSet, Hashable, Sendable {
-        public static let actions = Self(rawValue: 1 << 0)
-        public static let settableValue = Self(rawValue: 1 << 1)
-        public static let rowCount = Self(rawValue: 1 << 2)
-        public static let window = Self(rawValue: 1 << 3)
-        public static let actionDescriptions = Self(rawValue: 1 << 4)
-        public static let attributeNames = Self(rawValue: 1 << 5)
-        public static let parameterizedAttributes = Self(rawValue: 1 << 6)
-
-        private static let named: [String: Self] = [
-            "actions": .actions, "settableValue": .settableValue, "rowCount": .rowCount, "window": .window, "actionDescriptions": .actionDescriptions, "attributeNames": .attributeNames,
-            "parameterizedAttributes": .parameterizedAttributes
-        ]
-
-        public let rawValue: UInt8
-
-        public init(rawValue: UInt8) { self.rawValue = rawValue }
-
-        public init(named names: some Sequence<String>) throws(AccessibilityError) { self.init(try names.map { name throws(AccessibilityError) in try Self.named[name].required() }) }
-    }
+    public enum Detail: String, Decodable, Sendable { case actions, settableValue, rowCount, window, actionDescriptions, attributeNames, parameterizedAttributes }
 
     public var attributes: [NSAccessibility.Attribute]?
-    public var details: Details = []
+    public var details: Set<Detail> = []
     public var counting: [NSAccessibility.Attribute] = []
     public var checkingSettable: [NSAccessibility.Attribute] = []
     @Init(.public) private var rolesByAttribute: [NSAccessibility.Attribute: Set<NSAccessibility.Role>] = [:]
-    @Init(.public) private var rolesByDetail: [Details: Set<NSAccessibility.Role>] = [:]
+    @Init(.public) fileprivate var rolesByDetail: [Detail: Set<NSAccessibility.Role>] = [:]
     public var retryingOmissions: Bool = false
     public var excludingProtectedContent: Bool = false
     public var excludingActionDescriptions: Set<NSAccessibility.Action> = []
@@ -63,11 +44,6 @@ package let contentProtectionAttributes: OrderedSet<NSAccessibility.Attribute> =
         return request
     }
 
-    func requiresUnscopedRead(after read: AXUIElement.Attributes) -> Bool { attributes?.contains { applies($0, to: read.snapshotRole) && read[$0] == nil } == true }
-
-    fileprivate func details(for role: NSAccessibility.Role?) -> Details {
-        role.map { current in rolesByDetail.lazy.filter { _, roles in !roles.contains(current) }.reduce(details) { remaining, excluded in remaining.subtracting(excluded.key) } } ?? details
-    }
 }
 
 @MemberwiseInit(.public) public struct ElementMetadata: Equatable, Sendable {
@@ -130,7 +106,7 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
 
     init(id: Reference, observations: [Field], metadata: ElementMetadata, unpositioned: [Int: [AccessibilityError]] = [:], protection: Result<Bool, AccessibilityError>?) {
         (self.id, self.observations, self.metadata, unpositionedReferenceFailures, self.protection) = (id, observations, metadata, unpositioned, protection)
-        values = Dictionary(observations.map { ($0.name, $0.observation) }) { first, _ in first }.compactMapValues(\.projected)
+        values = Dictionary(observations.lazy.map { ($0.name, $0.observation) }) { first, _ in first }.compactMapValues(\.projected)
     }
 
     // --- [METADATA]
@@ -162,7 +138,7 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
         case _ where probes.isEmpty: nil
         case _ where answers.contains(.success(true)): .success(true)
         case let failure?: failure
-        case nil: Set(probes.map(\.name)).count == contentProtectionAttributes.count ? .success(false) : .failure(.missing)
+        case nil: contentProtectionAttributes.isSubset(of: probes.lazy.map(\.name)) ? .success(false) : .failure(.missing)
         }
     }
 
@@ -193,8 +169,11 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
     // --- [REFERENCES]
 
     public var referenceFailures: [Int: [AccessibilityError]] {
-        let failures = observations.indices.map { index in (index, observations[index].orderedReferenceErrors + (unpositionedReferenceFailures[index] ?? [])) }
-        return Dictionary(uniqueKeysWithValues: failures.filter { !$0.1.isEmpty })
+        Dictionary(
+            uniqueKeysWithValues: observations.enumerated().compactMap { index, field in
+                let failures = field.orderedReferenceErrors + (unpositionedReferenceFailures[index] ?? [])
+                return failures.isEmpty ? nil : (index, failures)
+            })
     }
 
     public func map<Other: Hashable & Sendable>(_ transform: (Reference) -> Other) -> ElementSnapshot<Other> {
@@ -202,7 +181,7 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
     }
 
     package func merging(_ patch: [NSAccessibility.Attribute: AttributeValue<Reference>]) -> Self {
-        let known = Set(observations.map(\.name))
+        let known = Set(observations.lazy.map(\.name))
         let changed = observations.map { field in
             patch[field.name].map { value in Field(name: field.name, observation: .value(value), count: field.count, offset: field.offset, countError: field.countError) } ?? field
         }
@@ -231,7 +210,7 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
     }
 
     private static func fields(_ values: [NSAccessibility.Attribute: AttributeValue<Reference>]) -> [Field] {
-        let names = contentProtectionAttributes.elements + Set(values.keys).subtracting(contentProtectionAttributes).sorted { left, right in left.rawValue < right.rawValue }
+        let names = contentProtectionAttributes.elements + values.keys.filter { !contentProtectionAttributes.contains($0) }.sorted { left, right in left.rawValue < right.rawValue }
         return names.compactMap { name in values[name].map { Field(name: name, observation: .value($0)) } }
     }
 }
@@ -245,12 +224,12 @@ extension ElementSnapshot where Reference == Element {
             let matches = observations.indices.lazy.filter { observations[$0].name == attribute.name }
             let index = try (occurrence < 0 ? nil : matches.dropFirst(occurrence).first).required(or: .missing)
             let field = observations[index]
-            try (field.error ?? field.orderedReferenceErrors.first ?? unpositionedReferenceFailures[index]?.first)?.raise()
+            try (field.error ?? field.referenceErrors.min { left, right in left.key < right.key }?.value ?? unpositionedReferenceFailures[index]?.first)?.raise()
             let value = try field.observation.requiredValue()
             try field.requireCompleteness()
             return value
         }
-        return try attribute.decoded(sample.mapError { $0.located(file: file, line: line) }, file: file, line: line).get()
+        return try attribute.decoded(sample, file: file, line: line).get()
     }
 }
 
@@ -307,7 +286,7 @@ extension ElementSnapshot.Field {
 
     // --- [PROJECTIONS]
 
-    func projecting<Other: Hashable & Sendable>(
+    package func projecting<Other: Hashable & Sendable>(
         _ projected: AttributeObservation<Other>, truncated isCut: Bool = false, referenceErrors errors: [Int: AccessibilityError]? = nil
     ) -> ElementSnapshot<Other>.Field {
         .init(name: name, observation: projected, count: count, offset: offset, error: error, countError: countError, truncated: truncated || isCut, referenceErrors: errors ?? referenceErrors)
@@ -370,7 +349,7 @@ extension AXUIElement.Attributes {
     var snapshotRole: NSAccessibility.Role? { self[.role]?.observation.projected?.snapshotRole }
 
     var protectionFields: [ElementSnapshot<AXElementHandle>.Field] {
-        fields.filter { contentProtectionAttributes.contains($0.name) }.map { field in
+        fields.lazy.filter { contentProtectionAttributes.contains($0.name) }.map { field in
             switch (field.name, field.observation) {
             case (.subrole, .value(.text)), (_, .value(.refused)): field
             case (.containsProtectedContent, .value(let value)) where value.flag != nil: field
@@ -382,14 +361,15 @@ extension AXUIElement.Attributes {
 
     fileprivate func snapshot(of element: AXUIElement, requesting request: ElementSnapshotRequest, metadata: ElementMetadata, confirmation: Self?) -> ElementSnapshot<AXElementHandle> {
         let role = snapshotRole
-        let requested = Set(request.attributes ?? fields.map(\.name))
-        let visible = fields.filter { requested.contains($0.name) && request.applies($0.name, to: role) || request.protectionAttributes.contains($0.name) }.map { field in
+        let requested = request.attributes.map { Set($0) }
+        let probes = request.protectionAttributes
+        let visible = fields.lazy.filter { probes.contains($0.name) || requested?.contains($0.name) != false && request.applies($0.name, to: role) }
+        let observations: [ElementSnapshot<AXElementHandle>.Field] = visible.map { field in
             let sampled = confirmation?[field.name] ?? field
             let counted = metadata.counts[field.name]
-            return ElementSnapshot<AXElementHandle>.Field(
-                name: field.name, observation: sampled.observation, count: counted?.success ?? sampled.count, error: sampled.error, countError: counted?.failure, truncated: sampled.truncated)
+            return .init(name: field.name, observation: sampled.observation, count: counted?.success ?? sampled.count, error: sampled.error, countError: counted?.failure, truncated: sampled.truncated)
         }
-        return .init(id: AXElementHandle(element), observations: visible, metadata: metadata, protection: ElementSnapshot.protection(in: (confirmation ?? self).fields))
+        return .init(id: AXElementHandle(element), observations: observations, metadata: metadata, protection: ElementSnapshot.protection(in: (confirmation ?? self).fields))
     }
 }
 
@@ -447,7 +427,7 @@ extension AXUIElement {
         case nil:
             let (content, isExtended) = try extend(batch, scope)
             let closing = isProtecting && (isExtended || batch.isSupplemented) ? protection(decoding: decoding) : nil
-            return try closing.flatMap(withheld).map(Sampling<Content>.withheld) ?? .disclosed(batch, confirmation: closing, content)
+            return try closing.flatMap(withheld).map { .withheld($0) } ?? .disclosed(batch, confirmation: closing, content)
         }
     }
 
@@ -464,22 +444,24 @@ extension AXUIElement {
             protecting: request.excludingProtectedContent,
             reading: { opening throws(AccessibilityError) -> (Attributes, [NSAccessibility.Attribute]?) in
                 let advertised = request.attributes == nil ? try attributeNames() : nil
-                let names = advertised ?? request.attributes?.filter { request.applies($0, to: knownRole) } ?? []
-                let probe = names.allSatisfy(required.contains) && required == request.protectionAttributes ? opening : nil
-                let batch = probe ?? attributes(names + required.subtracting(names), recovery: recovery, required: Set(required), advertised: advertised)
+                let requested = advertised ?? request.attributes?.filter { request.applies($0, to: knownRole) } ?? []
+                let names = requested + required.subtracting(requested)
+                let probe = names == contentProtectionAttributes.elements ? opening : nil
+                let batch = probe ?? attributes(names, recovery: recovery, required: Set(required), advertised: advertised)
                 return (try batch.answered(), advertised)
             },
-            extending: { batch, advertised -> (content: ElementMetadata, isExtended: Bool) in
-                let metadata = request.requiresUnscopedRead(after: batch) ? ElementMetadata() : snapshotMetadata(for: request, from: batch, advertised: advertised).metadata
-                return (metadata, metadata != ElementMetadata())
+            extending: { batch, advertised -> (content: ElementMetadata?, isExtended: Bool) in
+                let needsRead = request.attributes?.contains { batch[$0] == nil && request.applies($0, to: batch.snapshotRole) } == true
+                let metadata = needsRead ? nil : snapshotMetadata(for: request, from: batch, advertised: advertised).metadata
+                return (metadata, !needsRead && metadata != ElementMetadata())
             })
         try AccessibilityError.checkCancellation()
         switch sampling {
         case .withheld(let evidence):
             let fields = try evidence.answered().protectionFields
             return (ElementSnapshot(id: AXElementHandle(self), observations: fields, metadata: .init(), protection: ElementSnapshot.protection(in: fields)), .some(nil))
-        case .disclosed(let batch, _, _) where request.requiresUnscopedRead(after: batch): return try snapshot(requesting: request)
-        case .disclosed(let batch, let confirmation, let metadata):
+        case .disclosed(_, _, nil): return try snapshot(requesting: request)
+        case .disclosed(let batch, let confirmation, let metadata?):
             return (batch.snapshot(of: self, requesting: request, metadata: metadata, confirmation: confirmation), batch[.role] == nil ? nil : .some(batch.snapshotRole))
         }
     }
@@ -488,12 +470,13 @@ extension AXUIElement {
         for request: ElementSnapshotRequest, from batch: Attributes, limit: Int = .max, advertised: [NSAccessibility.Attribute]? = nil, excluding: Set<NSAccessibility.Attribute> = []
     ) -> (metadata: ElementMetadata, truncated: Bool) {
         let role = batch.snapshotRole
-        let details = request.details(for: role)
-        func requested<Value>(_ selection: ElementSnapshotRequest.Details, _ read: () throws(AccessibilityError) -> Value) -> Result<Value, AccessibilityError>? {
-            details.isDisjoint(with: selection) ? nil : Result(catching: read)
-        }
+        func requested(_ detail: ElementSnapshotRequest.Detail) -> Bool { request.details.contains(detail) && (role.map { request.rolesByDetail[detail]?.contains($0) ?? true } ?? true) }
+        func read<Value>(_ include: Bool, _ operation: () throws(AccessibilityError) -> Value) -> Result<Value, AccessibilityError>? { include ? Result(catching: operation) : nil }
         func page<Value>(_ result: Result<[Value], AccessibilityError>?) -> Result<[Value], AccessibilityError>? { result?.map { Array($0.prefix(limit)) } }
-        let attributes = requested(.attributeNames) { () throws(AccessibilityError) in
+        func readings<Key: Hashable, Value>(_ names: some Sequence<Key>, _ read: (Key) throws(AccessibilityError) -> Value) -> [Key: Result<Value, AccessibilityError>] {
+            Dictionary(uniqueKeysWithValues: names.map { name in (name, Result { () throws(AccessibilityError) in try read(name) }) })
+        }
+        let attributes = read(requested(.attributeNames)) { () throws(AccessibilityError) in
             let available =
                 switch advertised {
                 case let names?: names
@@ -501,21 +484,20 @@ extension AXUIElement {
                 }
             return OrderedSet(available).subtracting(excluding).sorted { left, right in left.rawValue < right.rawValue }
         }
-        let parameters = requested(.parameterizedAttributes) { () throws(AccessibilityError) in try parameterizedAttributes().sorted { left, right in left.rawValue < right.rawValue } }
-        let offered = requested([.actions, .actionDescriptions]) { () throws(AccessibilityError) in try OrderedSet(actions()).elements }
+        let parameters = read(requested(.parameterizedAttributes)) { () throws(AccessibilityError) in try parameterizedAttributes().sorted { left, right in left.rawValue < right.rawValue } }
+        let descriptions = requested(.actionDescriptions)
+        let offered = read(descriptions || requested(.actions)) { () throws(AccessibilityError) in try OrderedSet(actions()).elements }
         let names = page(offered)
         let lengths = [attributes?.success?.count, parameters?.success?.count, offered?.success?.count]
-        let described = details.contains(.actionDescriptions) ? names?.success?.filter { !request.excludingActionDescriptions.contains($0) } : nil
-        let counts = Dictionary(uniqueKeysWithValues: OrderedSet(request.counting).map { name in (name, Result { () throws(AccessibilityError) in try attributeCount(name) }) })
-        let writable = OrderedSet(request.checkingSettable).union(details.contains(.settableValue) ? [.value] : [])
+        let described = descriptions ? names?.success?.filter { !request.excludingActionDescriptions.contains($0) } : nil
+        let counts = readings(OrderedSet(request.counting), attributeCount)
+        let writable = OrderedSet(request.checkingSettable).union(requested(.settableValue) ? [.value] : [])
         let collection: NSAccessibility.Attribute = role?.rowAttribute ?? .rows
         let reported = collection == .rows ? batch[.rowCount]?.observation.projected?.index : nil
         let metadata = ElementMetadata(
-            actions: names,
-            descriptions: described.map { actions in Dictionary(uniqueKeysWithValues: actions.map { action in (action, Result { () throws(AccessibilityError) in try description(of: action) }) }) },
-            attributeNames: page(attributes), parameterizedAttributeNames: page(parameters), window: requested(.window) { () throws(AccessibilityError) in try drawingWindow() },
-            writability: Dictionary(uniqueKeysWithValues: writable.map { name in (name, Result { () throws(AccessibilityError) in try isSettable(name) }) }), counts: counts,
-            rowCount: details.contains(.rowCount) ? reported.map(Result.success) ?? counts[collection] ?? Result { () throws(AccessibilityError) in try attributeCount(collection) } : nil)
+            actions: names, descriptions: described.map { readings($0, description(of:)) }, attributeNames: page(attributes), parameterizedAttributeNames: page(parameters),
+            window: read(requested(.window)) { () throws(AccessibilityError) in try drawingWindow() }, writability: readings(writable, isSettable), counts: counts,
+            rowCount: requested(.rowCount) ? reported.map(Result.success) ?? counts[collection] ?? Result { () throws(AccessibilityError) in try attributeCount(collection) } : nil)
         return (metadata, lengths.contains { ($0 ?? 0) > limit })
     }
 

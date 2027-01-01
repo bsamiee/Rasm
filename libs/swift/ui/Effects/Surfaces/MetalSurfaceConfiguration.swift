@@ -81,13 +81,13 @@ public import Rendering
             case .demand where budget.readsPerFrame != EffectBudget.export.readsPerFrame && overrun > 1: 1 / overrun.squareRoot()
             case .demand, .request: 1
             }
-        return contentsGravity == .resize && budget != .export && scale.isFinite ? min(1, max(.ulpOfOne, minimumResolution.isFinite ? minimumResolution : 0, scale)) : 1
+        return contentsGravity == .resize ? min(1, max(.ulpOfOne, minimumResolution.isFinite ? minimumResolution : 0, scale)) : 1
     }
 
-    func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
+    func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget, maximum: Int? = nil) -> CAFrameRateRange {
         let range = preferredFrameRateRange
         let activityLimit = renderActivity.merged(with: budget.activity).effectiveHz.map { Float($0) }
-        let limits = [activityLimit, range.maximum, Float(1 / minimumPresentationInterval)].compactMap(\.self).filter { $0.isFinite && $0 > 0 }
+        let limits = [activityLimit, maximum.map { Float($0) }, range.maximum, Float(1 / minimumPresentationInterval)].lazy.compactMap(\.self).filter { $0.isFinite && $0 > 0 }
         return limits.min().map(range.limited(to:)) ?? range
     }
 }

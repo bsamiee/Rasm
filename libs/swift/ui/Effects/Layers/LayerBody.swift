@@ -19,10 +19,7 @@ internal import ShadingLayout
     public var styles: [LayerStyle] = []
     public var heights: FieldPicture? = nil
 
-    public var drivers: EffectDriver {
-        let parts: [EffectDriver?] = [outline.drivers, heights?.drivers, surface?.drivers, foil?.drivers, flakes?.drivers]
-        return EffectDriver(parts.compactMap(\.self)).union(EffectDriver(styles.map(\.drivers)))
-    }
+    public var drivers: EffectDriver { [outline.drivers, heights?.drivers ?? [], surface?.drivers ?? [], foil?.drivers ?? [], flakes?.drivers ?? [], EffectDriver(styles.lazy.map(\.drivers))] }
 
     public var authoredColors: [EffectColor] {
         let parts: [[EffectColor]] = [
@@ -56,21 +53,21 @@ internal import ShadingLayout
                 record, members: members, payload: RecordRows(bytes: rows), palette: colors, picture: beside.picture, reach: pixel.covering(.square(reach.read)),
                 spread: pixel.covering(.square(reach.thrown)), refusal: beside.refusal ?? refusal, refusals: refusals)
         }
-        var draw =
+        let draw =
             switch unsafe (finish(over: body, in: frame), surface) {
             case (let finish?, _): unsafe drawn(finish, flakes?.scatter.members(at: \effect_layer_finish.flakes) ?? [], refusal: frame.refusal(of: finish, by: effect_layer_finish_fits))
             case (nil, nil): unsafe drawn(effect_layer_styles(body: body))
             case (nil, .some): unsafe drawn(body)
             }
-        draw.edges = edges
-        return draw
+        return draw.with { $0.edges = edges }
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        switch unsafe (beside.refusal, flakes?.scatter.members(at: \effect_layer_finish.flakes).first) {
-        case (let refusal?, _): throw refusal
-        case (nil, .some): try draw(in: frame).encode(textures, in: frame, into: &graph)
-        case (nil, nil): try graph.encode(try plan(from: textures.source, beside: graph.texture(of: beside.picture, over: textures, in: frame), into: textures.destination, in: frame))
+        let beside = beside
+        try beside.refusal?.raise()
+        switch unsafe flakes?.scatter.members(at: \effect_layer_finish.flakes).first {
+        case .some: try draw(in: frame).encode(textures, in: frame, into: &graph)
+        case nil: try graph.encode(try plan(from: textures.source, beside: graph.texture(of: beside.picture, over: textures, in: frame), into: textures.destination, in: frame))
         }
     }
 
@@ -109,7 +106,7 @@ internal import ShadingLayout
     private func plan(from source: (any MTLTexture)?, beside picture: (any MTLTexture)?, into target: any MTLTexture, in frame: EffectFrame) throws(RenderingError) -> Pass.Plan {
         nonisolated(unsafe) let arena = RecordArena()
         let encoding = frame.context.destination.stored(in: target.pixelFormat).displayEncoding
-        let finish = unsafe finish(over: effect_layer_body(), in: frame).map { finish in unsafe [finish.held] } ?? []
+        let finish = unsafe finish(over: effect_layer_body(), in: frame)?.held
         let (layer, _, refusals) = unsafe lowered(in: frame, storing: target.pixelFormat, by: arena)
         try RenderingError.require(none: refusals.filter { refusal in refusal.reason == .invalid })
         nonisolated(unsafe) let drawing = unsafe effect_layer_drawing(

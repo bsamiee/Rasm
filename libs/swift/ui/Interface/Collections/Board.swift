@@ -27,11 +27,12 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     private var locations: TreeDictionary<Card.ID, Location>
 
     public init?(_ columns: [BoardColumn<ID, Card>]) {
-        let entries = columns.enumerated().flatMap { column, entry in Self.locations(of: entry.cards, in: column) }
+        let entries = columns.enumerated().lazy.flatMap { column, entry in Self.locations(of: entry.cards, in: column) }
         self.columns = IdentifiedArray(columns, uniquingIDsWith: { first, _ in first })
         locations = TreeDictionary(entries, uniquingKeysWith: { first, _ in first })
+        let cardCount = columns.lazy.map(\.cards.count).reduce(0, +)
         switch (self.columns.count, locations.count) {
-        case (columns.count, entries.count): return
+        case (columns.count, cardCount): return
         default: return nil
         }
     }
@@ -87,18 +88,21 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     }
 
     public func removing(_ ids: Set<Card.ID>) -> Self {
-        let places = Dictionary(grouping: ids.compactMap { locations[$0] }, by: \.column)
-        var updated = replacing(places.mapKeyedValues { column, _ in columns[column].cards.filter { !ids.contains($0.id) } })
+        var updated = replacing([:], removing: ids)
         ids.forEach { updated.locations[$0] = nil }
         return updated
     }
 
     private func admits(_ arriving: Int, to column: Int) -> Bool { arriving == 0 || columns[column].capacity.map { columns[column].cards.count + arriving <= $0 } ?? true }
 
-    private func replacing(_ rows: [Int: [Card]]) -> Self {
+    private func replacing(_ rows: [Int: [Card]], removing ids: Set<Card.ID> = []) -> Self {
+        let affected = Set(ids.lazy.compactMap { locations[$0]?.column }).union(rows.keys)
         var updated = self
-        rows.forEach { column, cards in updated.columns[column].cards = cards }
-        updated.locations.merge(rows.lazy.flatMap { column, cards in Self.locations(of: cards, in: column) }) { _, current in current }
+        affected.forEach { column in
+            let cards = rows[column] ?? columns[column].cards.filter { !ids.contains($0.id) }
+            updated.columns[column].cards = cards
+            updated.locations.merge(Self.locations(of: cards, in: column)) { _, current in current }
+        }
         return updated
     }
 
@@ -113,7 +117,7 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
         }
         return locations[card].map { origin in
             let cards = columns[origin.column].cards
-            let rows = group.compactMap { locations[$0] }.filter { $0.column == origin.column }.map(\.row).minAndMax() ?? (origin.row, origin.row)
+            let rows = group.lazy.compactMap { locations[$0] }.filter { $0.column == origin.column }.map(\.row).minAndMax() ?? (origin.row, origin.row)
             let below = cards.dropFirst(rows.max + 1)
             let steps: [(Edge, LocalizedStringResource, ReorderDifference<Card.ID, ID>.Destination?)] = [
                 (.top, .moveUp, cards[..<rows.min].last.map { place(before: $0, in: origin.column) }),
@@ -131,11 +135,7 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     public func moving(_ ids: some Sequence<Card.ID>, to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> Self? {
         let requested = Set(ids)
         return admission(of: requested, to: destination, allows: allows).flatMap { target in
-            columns[target].cards.receiving(cards(requested), at: destination.position).map { received in
-                let sources = Set(requested.compactMap { locations[$0]?.column }).subtracting([target])
-                let updated = sources.map { column in (column, columns[column].cards.filter { !requested.contains($0.id) }) }
-                return replacing(Dictionary(uniqueKeysWithValues: updated + [(target, received)]))
-            }
+            columns[target].cards.receiving(cards(requested), at: destination.position).map { replacing([target: $0], removing: requested) }
         }
     }
 

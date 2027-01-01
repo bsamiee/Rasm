@@ -93,33 +93,59 @@ private struct TrackpadIdentity: Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(value.hash) }
 }
 
-@MainActor private final class TrackpadContacts {
+private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
     var onFrame: (@MainActor (TrackpadFrame?) -> Void)?
     var onTermination: (@MainActor (TrackpadTermination) -> Void)?
-    var isEnabled = true { didSet { observe(window) } }
+    var tracksContacts = true { didSet { (oldValue == tracksContacts ? nil : follow)?(unsafe window) } }
 
     private var reducer = TrackpadTouchReducer()
     private weak var lastEvent: NSEvent?
     private var touchIDs: [TrackpadIdentity: Int] = [:]
     private var deviceIDs: [TrackpadIdentity: Int] = [:]
     private var nextIdentifier = 1
-    private weak var window: NSWindow?
     private var observation: WindowObservation?
+
+    required init(rootView: Content) {
+        super.init(rootView: rootView)
+        allowedTouchTypes.insert(.indirect)
+        wantsRestingTouches = true
+    }
+
+    required init?(coder _: NSCoder) { nil }
 
     // --- [WINDOW]
 
-    func observe(_ next: NSWindow?) {
-        let isKept = isEnabled && next != nil && next === window && observation != nil
-        window = next
-        observation = isKept ? observation : (isEnabled ? next : nil).map { WindowObservation(for: $0, onInterruption: { [weak self] _ in self?.cancel() }) }
-        (isKept ? nil : cancel)?()
+    func follow(_ next: NSWindow?) {
+        let target = tracksContacts ? next : nil
+        switch observation {
+        case let current? where target != nil && current.observer.window === target: ()
+        default:
+            observation = target.map { WindowObservation(for: $0, onInterruption: { [weak self] _ in self?.cancel() }) }
+            cancel()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        (newWindow === (unsafe window) ? nil : follow)?(nil)
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        follow(unsafe window)
+    }
+
+    override func viewDidHide() {
+        cancel()
+        super.viewDidHide()
     }
 
     // --- [TOUCHES]
 
-    func receive(_ event: NSEvent, in view: NSView) {
-        let isOwn = event.type == .gesture && event !== lastEvent && event.window === window && (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor
-        let touches = isOwn && observation != nil ? event.touches(matching: .any, in: view).filter { $0.type == .indirect } : nil
+    private func receive(_ event: NSEvent) {
+        let owner = observation?.observer.window
+        let isOwn = event.type == .gesture && event !== lastEvent && owner != nil && event.window === owner && (unsafe window) === owner && !isHiddenOrHasHiddenAncestor
+        let touches = isOwn ? event.touches(matching: .any, in: self).filter { $0.type == .indirect } : nil
         lastEvent = isOwn ? event : lastEvent
         touches.map { touches in
             let previous = reducer.current
@@ -131,7 +157,7 @@ private struct TrackpadIdentity: Hashable {
         }
     }
 
-    func cancel() {
+    private func cancel() {
         let frame = reducer.current
         lastEvent = nil
         touchIDs.removeAll()
@@ -164,52 +190,25 @@ private struct TrackpadIdentity: Hashable {
         termination.map { event in onTermination?(event) }
         onFrame?(frame)
     }
-}
-
-private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
-    let contacts = TrackpadContacts()
-
-    required init(rootView: Content) {
-        super.init(rootView: rootView)
-        allowedTouchTypes.insert(.indirect)
-        wantsRestingTouches = true
-    }
-
-    required init?(coder _: NSCoder) { nil }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        contacts.observe(newWindow === (unsafe window) ? newWindow : nil)
-        super.viewWillMove(toWindow: newWindow)
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        contacts.observe(unsafe window)
-    }
-
-    override func viewDidHide() {
-        contacts.cancel()
-        super.viewDidHide()
-    }
 
     override func touchesBegan(with event: NSEvent) {
         super.touchesBegan(with: event)
-        contacts.receive(event, in: self)
+        receive(event)
     }
 
     override func touchesMoved(with event: NSEvent) {
         super.touchesMoved(with: event)
-        contacts.receive(event, in: self)
+        receive(event)
     }
 
     override func touchesEnded(with event: NSEvent) {
         super.touchesEnded(with: event)
-        contacts.receive(event, in: self)
+        receive(event)
     }
 
     override func touchesCancelled(with event: NSEvent) {
         super.touchesCancelled(with: event)
-        contacts.receive(event, in: self)
+        receive(event)
     }
 }
 
@@ -222,15 +221,15 @@ private struct TrackpadTouchRepresentable<Content: View>: NSViewRepresentable {
 
     func updateNSView(_ view: TrackpadHostingView<HostedContent<Content>>, context: Context) {
         view.update(content, environment: context.environment, transaction: context.transaction)
-        view.contacts.isEnabled = context.environment.isEnabled
-        view.contacts.onFrame = onFrame
-        view.contacts.onTermination = onTermination
+        view.tracksContacts = context.environment.isEnabled
+        view.onFrame = onFrame
+        view.onTermination = onTermination
     }
 
     static func dismantleNSView(_ view: TrackpadHostingView<HostedContent<Content>>, coordinator _: Void) {
-        view.contacts.observe(nil)
-        view.contacts.onFrame = nil
-        view.contacts.onTermination = nil
+        view.follow(nil)
+        view.onFrame = nil
+        view.onTermination = nil
     }
 }
 

@@ -27,12 +27,9 @@ public import System
     init(classifying error: any Error, at path: FilePath?) {
         self =
             switch error {
-            case let failure as Self:
-                switch failure {
-                case .system(let code, at: nil): .system(code, at: path)
-                case .decoding(let cause, at: nil): .decoding(cause, at: path)
-                default: failure
-                }
+            case FileError.system(let code, at: nil): .system(code, at: path)
+            case FileError.decoding(let cause, at: nil): .decoding(cause, at: path)
+            case let failure as Self: failure
             case is CancellationError: .cancelled
             case let code as Errno: .system(code, at: path)
             case let posix as POSIXError: .system(Errno(rawValue: posix.code.rawValue), at: path)

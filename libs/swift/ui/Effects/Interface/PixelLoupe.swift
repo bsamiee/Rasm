@@ -34,8 +34,12 @@ internal import SwiftUI
         let isIncreased = context.contrast == .increased
         let excess = RenderingError.Refusal.count(lenses.count, within: 0...Int(effect_loupe_most_lenses), at: "lenses").map(RenderingError.refused)
         let placed = (excess == nil ? lenses : []).map { lens in lens.placed(in: frame) }
-        let firsts = placed.reductions(0) { first, lens in first + lens.edge.regions.count }
-        let records = zip(placed, firsts).map { lens, first in lens.record(after: first) }
+        let firsts = placed.lazy.reductions(0) { first, lens in first + lens.edge.regions.count }
+        let records = zip(placed, firsts).map { lens, first in
+            var record = lens.record
+            record.first_region = UInt32(first)
+            return record
+        }
         var record = effect_loupe()
         record.grid = (grid ?? .black.opacity(isIncreased ? 1 : 0.5)).sRGB(in: context)
         (record.mark, record.backing) = (mark.sRGB(in: context), backing.sRGB(in: context))
@@ -44,31 +48,14 @@ internal import SwiftUI
         (record.lenses, record.pictured) = (UInt32(records.count), picture == nil ? 0 : 1)
         let (reach, spread) = placed.reduce((CGSize.zero, CGSize.zero)) { held, lens in (held.0.covering(lens.reach), held.1.covering(lens.spread)) }
         let shown = (placed.map(\.edge.picture) + [picture]).shared
-        let edge = placed.map(\.edge).joined(source: .regions)
+        let edge = placed.lazy.map(\.edge).joined(source: .regions)
         return EffectDraw(
             record, payload: edge.rows(after: RecordRows(records)), picture: shown.picture, reach: picture == nil ? reach : .zero, spread: spread, refusal: excess ?? edge.refusal ?? shown.refusal)
     }
 }
 
 extension PixelLoupe.Lens {
-    fileprivate struct Placed {
-        let edge: LayerEdge
-        let center: CGPoint
-        let anchor: CGPoint
-        let zoom: CGFloat
-        let bezel: Double
-        let marked: SIMD2<Int32>
-        let reach: CGSize
-        let spread: CGSize
-
-        func record(after first: Int) -> effect_loupe_lens {
-            effect_loupe_lens(
-                center: SIMD2(Float(center.x), Float(center.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)), marked: SIMD2<Float>(marked), zoom: Float(zoom), bezel: Float(bezel),
-                shape: edge.shape, first_region: UInt32(first))
-        }
-    }
-
-    fileprivate func placed(in frame: EffectFrame) -> Placed {
+    fileprivate func placed(in frame: EffectFrame) -> (record: effect_loupe_lens, edge: LayerEdge, reach: CGSize, spread: CGSize) {
         let size = frame.bounds.size
         let whole = SIMD4(0, 0, Float(size.width), Float(size.height))
         let edge = outline.edge(in: frame)
@@ -80,9 +67,11 @@ extension PixelLoupe.Lens {
         let shown = drawn.offsetBy(dx: moved.width, dy: moved.height)
         let shrunk = (1 - 1 / max(1, zoom)) / 2
         let margin = 2.5 * frame.pixelSize.extent
-        return Placed(
-            edge: edge.placed(movedBy: SIMD2(Float(moved.width), Float(moved.height))), center: looked, anchor: CGPoint(x: shown.midX, y: shown.midY), zoom: zoom, bezel: frame.points(bezel),
-            marked: marked, reach: CGSize(width: abs(looked.x - shown.midX) + shown.width * shrunk + CGFloat(margin.x), height: abs(looked.y - shown.midY) + shown.height * shrunk + CGFloat(margin.y)),
-            spread: CGSize(width: max(0, -shown.minX, shown.maxX - size.width), height: max(0, -shown.minY, shown.maxY - size.height)))
+        let record = effect_loupe_lens(
+            center: SIMD2(Float(looked.x), Float(looked.y)), anchor: SIMD2(Float(shown.midX), Float(shown.midY)), marked: SIMD2<Float>(marked), zoom: Float(zoom), bezel: Float(frame.points(bezel)),
+            shape: edge.shape, first_region: 0)
+        let reach = CGSize(width: abs(looked.x - shown.midX) + shown.width * shrunk + CGFloat(margin.x), height: abs(looked.y - shown.midY) + shown.height * shrunk + CGFloat(margin.y))
+        let spread = CGSize(width: max(0, -shown.minX, shown.maxX - size.width), height: max(0, -shown.minY, shown.maxY - size.height))
+        return (record, edge.placed(movedBy: SIMD2(Float(moved.width), Float(moved.height))), reach, spread)
     }
 }

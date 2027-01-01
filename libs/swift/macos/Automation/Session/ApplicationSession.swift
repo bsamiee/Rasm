@@ -180,11 +180,10 @@ public actor ApplicationSession {
 
         static func retire(_ sessions: [Self]) async -> [AutomationError] {
             sessions.forEach { $0.observer.invalidate() }
-            return await withTaskCancellationShield {
-                await sessions.concurrentMap { session in await session.observer.retirement().compactMap { _, answer in session.refusal(answer, adding: false).map { AutomationError($0) } } }.flatMap(
-                    \.self)
-            }
+            return await sessions.concurrentMap { await $0.retirement() }.flatMap(\.self)
         }
+
+        func retirement() async -> [AutomationError] { await observer.retirement().compactMap { _, answer in refusal(answer, adding: false).map { AutomationError($0) } } }
 
         private func refusal(_ answer: Result<AXError, AccessibilityError>, adding: Bool) -> AccessibilityError? {
             switch answer {
@@ -308,7 +307,6 @@ public actor ApplicationSession {
     public internal(set) var state: InstanceState
     struct Observation {
         var subscriptions: Result<Subscriptions, AutomationError>?
-        var retired: [Subscriptions] = []
         var windows: ServerConnection.Notifications?
         var mode: ObservationMode = .passive
         var registrationReady = false
@@ -366,7 +364,7 @@ public actor ApplicationSession {
 
     private var replay: [Message] {
         let started = stamped(.started(identifier: instance.bundleIdentifier, name: instance.localizedName, url: instance.bundleURL))
-        let replayed: [Message?] = [.state(state), .event(started), observation.subscriptions?.failure.map(Message.failure)]
+        let replayed: [Message?] = [.state(state), .event(started), closed ? nil : observation.subscriptions?.failure.map(Message.failure)]
         let prompting: [Message] = open.values.filter(\.prompting).map { container in
             .event(stamped(InstanceEvent.Change(opened: container, active: instance.isActive, secure: publication.secured[container.ref])))
         }

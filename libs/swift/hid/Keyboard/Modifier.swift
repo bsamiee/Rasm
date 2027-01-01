@@ -54,7 +54,7 @@ extension Set<Modifier> { public var symbols: String { [.control, .option, .shif
 extension HIDUsage { var canonical: Self { Self(page: page, usage: usage) } }
 
 extension CGEventFlags {
-    private static let families = Modifier.allCases.map { modifier in (modifier.flag, modifier.sides) } + [(.maskAlphaShift, [])]
+    private static let families = Modifier.allCases.map { modifier in (flag: modifier.flag, sides: modifier.sides) } + [(flag: .maskAlphaShift, sides: [])]
 
     public init(_ modifiers: Set<Modifier>) { self.init(modifiers.map(\.flag)) }
     public init(_ flags: NSEvent.ModifierFlags) { self.init(rawValue: UInt64(flags.rawValue)) }
@@ -68,30 +68,24 @@ extension CGEventFlags {
 
     var carbon: UInt32 { UInt32(Modifier.allCases.reduce(contains(.maskAlphaShift) ? alphaLock : 0) { bits, modifier in contains(modifier.flag) ? bits | modifier.carbon.written : bits }) }
     var layoutState: UInt32 { carbon >> 8 & 0xFF }
-    var normalizedModifiers: Self { Self.families.reduce(self) { flags, family in flags.isDisjoint(with: family.1) ? flags : flags.union(family.0) } }
+    var normalizedModifiers: Self { Self.families.reduce(self) { flags, family in flags.isDisjoint(with: family.sides) ? flags : flags.union(family.flag) } }
 
     public func isDisjoint(with modifiers: Set<Modifier>) -> Bool { normalizedModifiers.isDisjoint(with: Self(modifiers)) }
 
-    public func match(required: Self, allowing extras: Self?) -> (matched: Self, remaining: Self, requiredCount: Int)? {
-        let empty: (matched: Self, remaining: Self, requiredCount: Int)? = ([], [], 0)
-        return Self.families.reduce(empty) { match, group in
-            match.flatMap { current in
-                let (family, sides) = group
-                let held = intersection(isDisjoint(with: sides) ? family : sides)
-                let asked = required.intersection(required.isDisjoint(with: sides) ? family : sides)
-                let taken = asked == family ? held : asked
-                let left = held.subtracting(taken)
-                let allowed =
-                    extras.map { extras in
-                        let permitted = extras.intersection(sides)
-                        return permitted.isEmpty ? left.isEmpty || extras.contains(family) : left.isSubset(of: permitted)
-                    } ?? true
-                let fits = allowed && taken.isSubset(of: held) && taken.isEmpty == asked.isEmpty
-                let matched = taken.isEmpty ? current.matched : current.matched.union(taken).union(family)
-                let remaining = left.isEmpty ? current.remaining : current.remaining.union(left).union(family)
-                return fits ? (matched, remaining, current.requiredCount + asked.rawValue.nonzeroBitCount) : nil
-            }
+    private var bindings: (physical: Self, permitted: Self) {
+        Self.families.reduce((Self(), Self())) { result, family in
+            let held = intersection(family.sides)
+            let neutral = held.isEmpty && contains(family.flag)
+            return (result.0.union(neutral ? family.flag : held), result.1.union(neutral ? family.flag.union(family.sides) : held))
         }
+    }
+
+    public func match(required: Self, allowing extras: Self?) -> (matched: Self, remaining: Self, requiredCount: Int)? {
+        let (held, asked) = (bindings.physical, required.bindings)
+        let matched = held.intersection(asked.permitted).normalizedModifiers
+        let remaining = held.subtracting(matched)
+        let fits = asked.physical.isSubset(of: matched) && (extras.map { remaining.isSubset(of: $0.bindings.permitted) } ?? true)
+        return fits ? (matched, remaining.normalizedModifiers, asked.physical.rawValue.nonzeroBitCount) : nil
     }
 }
 

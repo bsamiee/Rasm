@@ -10,7 +10,6 @@ internal import Keyboard
 internal import OrderedCollections
 internal import Processes
 internal import System
-internal import WindowServer
 internal import os
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -130,8 +129,9 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         let saved = try journal.pending().symbolicHotKeys.keyed(by: \.id)
         let captured = try desired.union(saved.keys).sorted().map { id throws(WindowControlError) in try SystemOverrides.SymbolicHotKey(id: id, wasEnabled: client.isSymbolicHotKeyEnabled(id)) }
         let provisional = captured.map { current in saved[current.id] ?? current }
-        let edits = zip(captured, provisional).map { current, original in (current: current, enabled: !desired.contains(original.id) && original.wasEnabled) }.filter { current, enabled in
-            enabled != current.wasEnabled
+        let edits = zip(captured, provisional).compactMap { current, original -> (SystemOverrides.SymbolicHotKey, Bool)? in
+            let enabled = !desired.contains(original.id) && original.wasEnabled
+            return enabled != current.wasEnabled ? (current, enabled) : nil
         }
         var attempted: [SystemOverrides.SymbolicHotKey] = []
         do throws(WindowControlError) {
@@ -145,7 +145,8 @@ struct SystemOverrides: Codable, Hashable, Sendable {
             return try install(!attempted.isEmpty)
         } catch {
             let failed = withTaskCancellationShield { attempted.compactMap(revert) }
-            let retained = provisional.filter { entry in saved[entry.id] != nil || failed.contains { refused, _ in refused.id == entry.id } }
+            let retainedIDs = Set(saved.keys).union(failed.lazy.map(\.0.id))
+            let retained = provisional.filter { entry in retainedIDs.contains(entry.id) }
             throw error.adding(failed.map(\.1) + [recording(retained)])
         }
     }
@@ -154,7 +155,8 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         do throws(WindowControlError) {
             let prior = try journal.pending().symbolicHotKeys.sorted(using: KeyPathComparator(\.id))
             let failed = prior.compactMap(revert)
-            let restored = prior.map(\.id).filter { id in !failed.contains { refused, _ in refused.id == id } }
+            let failedIDs = Set(failed.lazy.map(\.0.id))
+            let restored = prior.compactMap { entry in failedIDs.contains(entry.id) ? nil : entry.id }
             return (restored, failed.map(\.1) + [recording(failed.map(\.0))].compactMap(\.self))
         } catch { return ([], [error]) }
     }
@@ -214,13 +216,12 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         }
 
         func change() throws(KeyboardError) -> (HIDUsage, UserKeyMappings.Change)? {
-            let written: (source: UInt64, replacement: [UInt64])? = intent.flatMap { entry in
-                switch entry.stage {
-                case .installing(let destination, _): (entry.source, [destination])
-                case .restoring: (entry.source, entry.previous)
-                case .submitted: nil
+            let written: (UInt64, [UInt64])? =
+                switch (intent, intent?.stage) {
+                case (let entry?, .installing(let destination, _)): (entry.source, [destination])
+                case (let entry?, .restoring): (entry.source, entry.previous)
+                default: nil
                 }
-            }
             return try written.map { source, replacement throws(KeyboardError) -> (HIDUsage, UserKeyMappings.Change) in
                 try (Self.usage(source), UserKeyMappings.Change(expected: live.map(Self.usage), replacement: replacement.map(Self.usage)))
             }
@@ -235,21 +236,6 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         let allowingUnset: Bool
         let hasReadings: Bool
         let standing: [UInt64: Standing]
-
-        var isDisplaced: Bool { sources.contains(where: \.isDisplaced) }
-        var intent: [SystemOverrides.KeyMapping] { sources.compactMap(\.intent) }
-
-        func retained(after refusal: KeyboardError?) -> [SystemOverrides.KeyMapping] {
-            wasSubmitted(despite: refusal) ? intent.compactMap { entry in entry.submitted(isConfirmed: refusal == nil) } : changes.isEmpty ? intent : sources.compactMap(\.owned)
-        }
-
-        func wasSubmitted(despite refusal: KeyboardError?) -> Bool {
-            switch refusal {
-            case nil: !changes.isEmpty
-            case .mappingReadback(let previous, _)?: changes.allSatisfy { source, change in previous[source] == change.expected }
-            case .some: false
-            }
-        }
     }
 
     private let client: HotKeyClient
@@ -279,32 +265,38 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         try interruption()?.raise()
         let claims = try journal.pending().keyMappings
         let edit = try WindowControlError.catching { try self.edit(toward: desired, onConsole: onConsole, compensating: compensating, claims: claims) }
-        try journal.record(\.keyMappings, as: edit.intent, isIntent: !edit.changes.isEmpty)
-        let refusal = KeyboardError.failure { () throws(KeyboardError) in try submit(edit, whileCurrent: isCurrent) }
-        let unrecorded = WindowControlError.failure { () throws(WindowControlError) in try journal.record(\.keyMappings, as: edit.retained(after: refusal)) }
+        let intent = edit.sources.compactMap(\.intent)
+        try journal.record(\.keyMappings, as: intent, isIntent: !edit.changes.isEmpty)
+        let replace = edit.changes.isEmpty ? nil : client.replaceKeyMappings
+        let refusal = KeyboardError.failure { () throws(KeyboardError) in
+            try replace?(edit.changes, edit.allowingUnset) { () throws(KeyboardError) in try KeyboardError.require(!Task.isCancelled && isCurrent(), .mappingUnavailable) }
+        }
+        let submitted =
+            switch refusal {
+            case nil: !edit.changes.isEmpty
+            case .mappingReadback(let previous, _): edit.changes.allSatisfy { source, change in previous[source] == change.expected }
+            default: false
+            }
+        let retained = submitted ? intent.compactMap { entry in entry.submitted(isConfirmed: refusal == nil) } : edit.changes.isEmpty ? intent : edit.sources.compactMap(\.owned)
+        let unrecorded = WindowControlError.failure { () throws(WindowControlError) in try journal.record(\.keyMappings, as: retained) }
         let ending = interruption()
         let cause: WindowControlError? =
             switch (refusal, ending) {
             case (nil, _), (.mappingUnavailable?, _?): nil
             case (let refusal?, _): .keyLayout(refusal)
             }
-        let accepted = refusal == nil && ending == nil || edit.wasSubmitted(despite: refusal)
+        let accepted = refusal == nil && ending == nil || submitted
         (hasReadings, standing) = accepted ? (edit.hasReadings, edit.standing) : (hasReadings, standing)
         switch WindowControlError([cause, ending, unrecorded]) {
         case nil:
             policy = desired
-            return edit.isDisplaced || !edit.changes.isEmpty
-        case let failure? where unwinding && edit.wasSubmitted(despite: refusal):
+            return !edit.changes.isEmpty || edit.sources.contains(where: \.isDisplaced)
+        case let failure? where unwinding && submitted:
             throw failure.adding([
                 withTaskCancellationShield { WindowControlError.failure { () throws(WindowControlError) in _ = try remap(policy, onConsole: onConsole, compensating: true, whileCurrent: isCurrent) } }
             ])
         case let failure?: throw failure
         }
-    }
-
-    private func submit(_ edit: Edit, whileCurrent isCurrent: () -> Bool) throws(KeyboardError) {
-        let replace = edit.changes.isEmpty ? nil : client.replaceKeyMappings
-        try replace?(edit.changes, edit.allowingUnset) { () throws(KeyboardError) in try KeyboardError.require(!Task.isCancelled && isCurrent(), .mappingUnavailable) }
     }
 
     private func edit(toward desired: HyperKeyPolicy?, onConsole: Bool, compensating: Bool, claims: [SystemOverrides.KeyMapping]) throws(KeyboardError) -> Edit {

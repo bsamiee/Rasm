@@ -116,13 +116,18 @@ internal import WindowServer
         }
     }
 
-    public func requiresTargetWindow(shiftHeld: Bool = false) -> Bool {
+    func selecting(shiftHeld: Bool) -> (command: Self, shiftHeld: Bool) {
         switch self {
-        case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).requiresTargetWindow()
+        case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).selecting(shiftHeld: false)
+        default: (self, shiftHeld)
+        }
+    }
+
+    public func requiresTargetWindow(shiftHeld: Bool = false) -> Bool {
+        switch selecting(shiftHeld: shiftHeld).command {
         case .tile(.focus), .tile(.swap), .tile(.move), .tile(.promote), .tile(.toggleFloating): true
-        case .tile(.balance), .tile(.flatten), .tile(.container): false
         case .focus, .place, .display, .moveToSpace, .system, .stash, .cycle, .workspace(.moveWindow): true
-        case .strip, .arrange, .switcher, .zones, .workspace, .space, .unstash: false
+        case .paired, .tile, .strip, .arrange, .switcher, .zones, .workspace, .space, .unstash: false
         }
     }
 }
@@ -295,7 +300,7 @@ public enum SystemWindowCommand: String, Hashable, Codable, Sendable, CaseIterab
 }
 
 extension SystemWindowCommand {
-    fileprivate var traits: (title: LocalizedStringResource, symbol: String) {
+    var traits: (title: LocalizedStringResource, symbol: String) {
         switch self {
         case .close: (LocalizedStringResource("Close Window", bundle: .module), "xmark")
         case .minimize: (LocalizedStringResource("Minimize Window", bundle: .module), "minus")
@@ -339,9 +344,8 @@ extension ZoneCommand {
     case setLayoutMode(on: WorkspaceTarget = .active, mode: LayoutMode)
     case moveWindow(workspace: LogicalWorkspaceKey)
 
-    public static func capture(named name: String, reviewing: Bool = false) -> Self {
-        let id = WorkspaceLayoutSnapshot.ID(UUID())
-        return reviewing ? .editCapture(name: name, id: id) : .capture(name: name, id: id)
+    public static func capture(named name: String, reviewing: Bool = false, id: WorkspaceLayoutSnapshot.ID = .init(rawValue: UUID())) -> Self {
+        reviewing ? .editCapture(name: name, id: id) : .capture(name: name, id: id)
     }
 }
 

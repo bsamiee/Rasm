@@ -27,12 +27,12 @@ private struct GltfSlot {
         .init(place: .metallicRoughness, texture: "metallicRoughness", picture: "orm", lanes: 1...2, factor: .packed(["roughness", "metallic"])),
         .init(place: .material, texture: "occlusion", picture: "orm", lanes: 0...0, factor: nil), .init(place: .material, texture: "normal", picture: "normal", lanes: 0...2, factor: nil),
         .init(place: .material, texture: "emissive", picture: "emissive", lanes: 0...2, factor: nil),
-        .init(place: .extension("specular"), texture: "specularColor", picture: "specular", lanes: 0...2, factor: .color),
+        .init(place: .extension("specular"), texture: "specularColor", picture: "specular", lanes: 0...2, factor: .color, uses: { picture, _ in picture.isColorful || picture.color != .one }),
         .init(place: .extension("clearcoat"), texture: "clearcoat", picture: "clearcoat", lanes: 0...0),
         .init(place: .extension("clearcoat"), texture: "clearcoatRoughness", picture: "clearcoat", lanes: 1...1),
         .init(place: .extension("clearcoat"), texture: "clearcoatNormal", picture: "clearcoat_normal", lanes: 0...2, factor: nil),
         .init(place: .extension("transmission"), texture: "transmission", picture: "transmission", lanes: 0...0),
-        .init(place: .extension("volume"), texture: "thickness", picture: "transmission", lanes: 1...1),
+        .init(place: .extension("volume"), texture: "thickness", picture: "transmission", lanes: 1...1, uses: { _, isSolid in isSolid }),
         .init(place: .extension("sheen"), texture: "sheenColor", picture: "sheen", lanes: 0...2, factor: .color),
         .init(place: .extension("sheen"), texture: "sheenRoughness", picture: "sheen", lanes: 3...3),
         .init(place: .extension("iridescence"), texture: "iridescence", picture: "iridescence", lanes: 0...0),
@@ -48,43 +48,33 @@ private struct GltfSlot {
     let picture: String
     let lanes: ClosedRange<Int>
     var factor: Factor? = .scalar
+    var uses: @Sendable (MeasuredPicture, _ isSolid: Bool) -> Bool = { _, _ in true }
 }
 
 private struct GltfBuffer {
-    enum Content {
-        case bytes(Data)
-        case file(URL, count: Int)
-
-        init(contentsOf url: URL) throws(RenderingError) {
-            let size = try RenderingError.bridging(as: RenderingError.unwritten) { try url.resourceValues(forKeys: [.fileSizeKey]).fileSize }
-            self = .file(url, count: try RenderingError.require(size, or: .unmet(.requiredInput)))
-        }
-
-        var count: Int {
-            switch self {
-            case .bytes(let data): data.count
-            case .file(_, let count): count
-            }
-        }
-
-        func data() throws(any Error) -> Data {
-            switch self {
-            case .bytes(let data): data
-            case .file(let url, _): try Data(contentsOf: url, options: .mappedIfSafe)
-            }
-        }
-    }
-
-    private(set) var parts: [Content] = []
+    private var writes: [(FileDescriptor) throws(any Error) -> Void] = []
     private(set) var views: [JSONValue] = []
     private(set) var count = 0
 
-    mutating func add(_ content: Content, for target: Int? = nil) -> JSONValue {
-        let place: [String: JSONValue] = ["buffer": .integer(0), "byteOffset": .integer(Int128(count)), "byteLength": .integer(Int128(content.count))]
-        let aim: [String: JSONValue] = target.map { target in ["target": .integer(Int128(target))] } ?? [:]
-        views.append(.object(place.merging(aim) { one, _ in one }))
-        parts.append(content)
-        count += RecordArena.aligned(content.count, alignment: 4)
+    mutating func add<Row: BitwiseCopyable>(_ rows: [Row], for target: Int) -> JSONValue {
+        add(bytes: rows.count * MemoryLayout<Row>.stride, for: target) { file in try rows.withUnsafeBytes { bytes in _ = try unsafe file.writeAll(bytes) } }
+    }
+
+    mutating func add(contentsOf url: URL) throws(RenderingError) -> JSONValue {
+        let size = try RenderingError.bridging(as: RenderingError.unwritten) { try url.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+        return add(bytes: try RenderingError.require(size, or: .unmet(.requiredInput))) { file in _ = try file.writeAll(Data(contentsOf: url, options: .mappedIfSafe)) }
+    }
+
+    private mutating func add(bytes: Int, for target: Int? = nil, write: @escaping (FileDescriptor) throws(any Error) -> Void) -> JSONValue {
+        let aligned = RecordArena.aligned(bytes, alignment: 4)
+        var view: [String: JSONValue] = ["buffer": .integer(0), "byteOffset": .integer(Int128(count)), "byteLength": .integer(Int128(bytes))]
+        view["target"] = target.map { target in .integer(Int128(target)) }
+        views.append(.object(view))
+        writes.append { file in
+            try write(file)
+            try file.writeAll(Data(count: aligned - bytes))
+        }
+        count += aligned
         return .integer(Int128(views.count - 1))
     }
 
@@ -92,10 +82,7 @@ private struct GltfBuffer {
         let file = try FileDescriptor.open(url.localPath, .writeOnly, options: [.create, .truncate], permissions: [.ownerReadWrite, .groupReadWrite, .otherReadWrite])
         try file.closeAfter {
             try file.writeAll(header)
-            try parts.forEach { part in
-                try file.writeAll(part.data())
-                try file.writeAll(Data(count: RecordArena.aligned(part.count, alignment: 4) - part.count))
-            }
+            try writes.forEach { write in try write(file) }
         }
     }
 }
@@ -115,9 +102,9 @@ private struct GltfAsset {
     // --- [MATERIAL]
 
     private var fields: [GltfPlace: [String: JSONValue]] {
-        let slots = GltfSlot.all.filter(isUsed).compactMap { slot in pictures[slot.picture].map { picture in [slot.place: fields(of: slot, from: picture)] } }
-        let stated: [[GltfPlace: [String: JSONValue]]] = slots + [special, volume, light]
-        return stated.reduce([:]) { held, next in held.merging(next) { one, other in one.merging(other) { _, latest in latest } } }
+        let slots = GltfSlot.all.compactMap { slot in pictures[slot.picture].flatMap { picture in slot.uses(picture, isSolid) ? (slot.place, fields(of: slot, from: picture)) : nil } }
+        let additions = [special, volume, light].joined().map { place, fields in (place, fields) }
+        return Dictionary(slots + additions) { one, other in one.merging(other) { _, latest in latest } }
     }
 
     private var light: [GltfPlace: [String: JSONValue]] {
@@ -136,18 +123,20 @@ private struct GltfAsset {
             let way = SIMD2(picture.mean.x, picture.mean.y) * 2 - 1
             return ["anisotropyStrength": JSONValue(picture.isMap ? 1 : picture.most.z), "anisotropyRotation": JSONValue(picture.isMap ? 0 : atan2(way.y, way.x))]
         }
-        let held: [(String, [String: JSONValue]?)] = [("iridescence", film), ("anisotropy", grain), ("ior", ["ior": JSONValue(found.range(.specular_ior).upperBound)])]
-        return Dictionary(uniqueKeysWithValues: held.compactMap { name, fields in fields.map { fields in (GltfPlace.extension(name), fields) } })
+        let held: [GltfPlace: [String: JSONValue]?] = [.extension("iridescence"): film, .extension("anisotropy"): grain, .extension("ior"): ["ior": JSONValue(found.range(.specular_ior).upperBound)]]
+        return held.compactMapValues(\.self)
     }
 
     private var volume: [GltfPlace: [String: JSONValue]] {
-        switch (isSolid && pictures["transmission"] != nil, pictures["media"], pictures["attenuation"]) {
-        case (true, let media?, let tint?):
-            let color = simd_clamp(SIMD3(tint.mean.x, tint.mean.y, tint.mean.z), .zero, .one)
-            let deep: [String: JSONValue] = tint.mean.w > 0 ? ["attenuationDistance": JSONValue(tint.mean.w), "attenuationColor": .array([color.x, color.y, color.z].map(JSONValue.init))] : [:]
-            let split: [GltfPlace: [String: JSONValue]] = media.mean.y > 0 ? [GltfPlace.extension("dispersion"): ["dispersion": JSONValue(20 * media.mean.y)]] : [:]
-            return split.merging([.extension("volume"): deep]) { one, _ in one }
-        case (_, _, _): return [:]
+        switch (pictures["transmission"], pictures["media"]?.mean, pictures["attenuation"]?.mean) {
+        case (.some, let media?, let tint?) where isSolid:
+            let color = simd_clamp(SIMD3(tint.x, tint.y, tint.z), .zero, .one)
+            let held: [GltfPlace: [String: JSONValue]?] = [
+                .extension("volume"): tint.w > 0 ? ["attenuationDistance": JSONValue(tint.w), "attenuationColor": .array([color.x, color.y, color.z].map { JSONValue($0) })] : [:],
+                .extension("dispersion"): media.y > 0 ? ["dispersion": JSONValue(20 * media.y)] : nil
+            ]
+            return held.compactMapValues(\.self)
+        default: return [:]
         }
     }
 
@@ -177,30 +166,23 @@ private struct GltfAsset {
         return (.object(own.merging(fields[.material] ?? [:]) { one, _ in one }), extensions.keys.sorted())
     }
 
-    private func isUsed(_ slot: GltfSlot) -> Bool {
-        switch slot.place {
-        case .extension("volume"): isSolid
-        case .extension("specular"): pictures["specular"].map { picture in picture.isColorful || picture.color != .one } ?? false
-        case .extension, .material, .metallicRoughness: true
-        }
-    }
-
     private func fields(of slot: GltfSlot, from picture: MeasuredPicture) -> [String: JSONValue] {
-        let map: [String: JSONValue] =
-            picture.isMap && slot.lanes.contains(where: picture.needsTexture)
-            ? order.firstIndex(of: slot.picture).map { index in ["\(slot.texture)Texture": .object(["index": .integer(Int128(index))])] } ?? [:] : [:]
-        switch slot.factor {
-        case nil: return map
-        case .scalar?: return map.merging(["\(slot.texture)Factor": JSONValue(picture.factor(slot.lanes.lowerBound))]) { one, _ in one }
-        case .packed(let names)?:
-            let factors = zip(names, slot.lanes).map { name, lane in ("\(name)Factor", JSONValue(picture.factor(lane))) }
-            return map.merging(factors) { one, _ in one }
-        case .color?:
+        let index = slot.lanes.contains(where: picture.needsTexture) ? order.firstIndex(of: slot.picture) : nil
+        func color() -> JSONValue {
             let held = picture.isColorful ? SIMD3(picture.scale.x, picture.scale.y, picture.scale.z) : picture.color
             let shown = picture.picture.colors == .peak ? held : simd_min(held, .one)
             let lanes: [Float] = [shown.x, shown.y, shown.z] + (slot.lanes.contains(3) ? [picture.factor(3)] : [])
-            return map.merging(["\(slot.texture)Factor": .array(lanes.map(JSONValue.init))]) { one, _ in one }
+            return .array(lanes.map(JSONValue.init))
         }
+        let factors: [(String, JSONValue)] =
+            switch slot.factor {
+            case nil: []
+            case .scalar?: [("\(slot.texture)Factor", JSONValue(picture.factor(slot.lanes.lowerBound)))]
+            case .packed(let names)?: zip(names, slot.lanes).map { name, lane in ("\(name)Factor", JSONValue(picture.factor(lane))) }
+            case .color?: [("\(slot.texture)Factor", color())]
+            }
+        let texture: [(String, JSONValue)] = index.map { index in [("\(slot.texture)Texture", .object(["index": .integer(Int128(index))]))] } ?? []
+        return Dictionary(uniqueKeysWithValues: factors + texture)
     }
 
     // --- [GEOMETRY]
@@ -209,28 +191,27 @@ private struct GltfAsset {
         switch vertices {
         case nil: return [:]
         case let vertices?:
-            func packed<Row: BitwiseCopyable>(_ rows: [Row]) -> Data { rows.withUnsafeBytes { bytes in unsafe Data(bytes) } }
             func accessor(_ view: JSONValue, _ type: String, _ code: Int128, _ count: Int, _ bounds: [String: JSONValue] = [:]) -> JSONValue {
                 let own: [String: JSONValue] = ["bufferView": view, "componentType": .integer(code), "count": .integer(Int128(count)), "type": .string(type)]
                 return .object(own.merging(bounds) { one, _ in one })
             }
+            func attribute<Row: BitwiseCopyable>(_ rows: [Row], bounds: [String: JSONValue] = [:]) -> JSONValue {
+                let lanes = MemoryLayout<Row>.stride / MemoryLayout<Float>.stride
+                return accessor(buffer.add(rows, for: 34962), "VEC\(lanes)", 5126, rows.count, bounds)
+            }
             let (least, most) = vertices.bounds
             let bounds = ["min": least, "max": most].mapValues { side in JSONValue.array([side.x, side.y, side.z].map(JSONValue.init)) }
-            let count = vertices.positions.count
-            let turned = vertices.coordinates.map { place in SIMD2<Float>(place.x, 1 - place.y) }
-            let stated: [(String, Data, String, [String: JSONValue])] = [
-                ("POSITION", packed(vertices.positions.map(packed_float3.init)), "VEC3", bounds), ("NORMAL", packed(vertices.normals.map(packed_float3.init)), "VEC3", [:]),
-                ("TEXCOORD_0", packed(turned), "VEC2", [:])
-            ]
-            let tangents: [(String, Data, String, [String: JSONValue])] = isTurned ? [("TANGENT", packed(vertices.tangents), "VEC4", [:])] : []
-            let rows = stated + tangents
-            let attributes = rows.map { row in accessor(buffer.add(.bytes(row.1), for: 34962), row.2, 5126, count, row.3) }
+            let rows: [(String, JSONValue)] =
+                [
+                    ("POSITION", attribute(vertices.positions.map(packed_float3.init), bounds: bounds)), ("NORMAL", attribute(vertices.normals.map(packed_float3.init))),
+                    ("TEXCOORD_0", attribute(vertices.coordinates.map { place in SIMD2<Float>(place.x, 1 - place.y) }))
+                ] + (isTurned ? [("TANGENT", attribute(vertices.tangents))] : [])
             let triangles = try vertices.triangles.map { index throws(RenderingError) in try UInt32(whole: index, at: "indices") }
-            let indices = accessor(buffer.add(.bytes(packed(triangles)), for: 34963), "SCALAR", 5125, vertices.triangles.count)
+            let indices = accessor(buffer.add(triangles, for: 34963), "SCALAR", 5125, triangles.count)
             let places = Dictionary(uniqueKeysWithValues: rows.enumerated().map { index, row in (row.0, JSONValue.integer(Int128(index))) })
             let primitive: [String: JSONValue] = ["attributes": .object(places), "indices": .integer(Int128(rows.count)), "material": .integer(0)]
             return [
-                "accessors": .array(attributes + [indices]), "meshes": .array([.object(["name": .string(name), "primitives": .array([.object(primitive)])])]),
+                "accessors": .array(rows.map(\.1) + [indices]), "meshes": .array([.object(["name": .string(name), "primitives": .array([.object(primitive)])])]),
                 "nodes": .array([.object(["name": .string(name), "mesh": .integer(0)])]), "scenes": .array([.object(["nodes": .array([.integer(0)])])]), "scene": .integer(0)
             ]
         }
@@ -245,7 +226,7 @@ private struct GltfAsset {
         func link(_ file: String) -> JSONValue { .string(file.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file) }
         let images = order.map { suffix in "\(name)_\(suffix).png" }
         let pictured = try zip(order, images).map { suffix, image throws(RenderingError) in
-            let (key, value) = isPacked ? ("bufferView", try buffer.add(.init(contentsOf: folder.appending(component: image)))) : ("uri", link(image))
+            let (key, value) = isPacked ? ("bufferView", try buffer.add(contentsOf: folder.appending(component: image))) : ("uri", link(image))
             return JSONValue.object(["name": .string(suffix), "mimeType": .string("image/png"), key: value])
         }
         let wraps = [domain.across, domain.down].map { mode in JSONValue.integer(mode.names.gltf) }

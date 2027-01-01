@@ -1,3 +1,5 @@
+internal import Algorithms
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Sequence<UInt8> {
@@ -16,15 +18,12 @@ extension Sequence<UInt8> {
 
 extension RangeReplaceableCollection<UInt8> {
     public init(hexEncoded text: some StringProtocol) throws(CodingError) {
-        var digits = text.utf8.enumerated()[...]
+        let digits = text.utf8.enumerated()
         let count = digits.count
         try CodingError.require(count.isMultiple(of: 2), .oddLength(count))
         self.init()
         reserveCapacity(count / 2)
-        while let high = digits.popFirst() {
-            let low = digits.removeFirst()
-            append(try nibble(high.element, at: high.offset) << 4 | nibble(low.element, at: low.offset))
-        }
+        try digits.adjacentPairs().striding(by: 2).forEach { high, low throws(CodingError) in append(try nibble(high.element, at: high.offset) << 4 | nibble(low.element, at: low.offset)) }
     }
 }
 

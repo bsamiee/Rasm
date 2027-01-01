@@ -9,7 +9,6 @@ internal import SwiftUI
 
 // --- [INPUTS]
 
-private let cell: CGFloat = 48
 private let rowHeight: CGFloat = 20
 private let locale = Locale(identifier: "en_US_POSIX")
 private let tags = (0..<1_000).map { (index: Int) -> (id: Int, width: CGFloat) in (index, CGFloat(24 + index * 37 % 71)) }
@@ -20,8 +19,16 @@ private struct Lookup: Sendable {
     let points: [CGPoint]
 
     init(rectangles count: Int) {
-        let extent = cell * CGFloat(count).squareRoot()
-        items = scattered(count)
+        let cell: CGFloat = 48
+        let side = CGFloat(count).squareRoot()
+        let extent = cell * side
+        let columns = Int(side.rounded(.up))
+        items = (0..<count).map { index in
+            let (row, column) = index.quotientAndRemainder(dividingBy: columns)
+            let across = CGFloat(column) + CGFloat(index * 37 % 11) / 22
+            let down = CGFloat(row) + CGFloat(index * 53 % 13) / 26
+            return (index, CGRect(x: cell * across, y: cell * down, width: CGFloat(12 + index * 29 % 17), height: CGFloat(10 + index * 31 % 19)))
+        }
         index = SpatialIndex(items)
         points = (1...64).map { (step: Int) -> CGPoint in
             let turn = CGFloat(step) * 0.618_033_988_75
@@ -57,16 +64,6 @@ private struct Roles: Sendable {
     }
 }
 
-private func scattered(_ count: Int) -> [(id: Int, bounds: CGRect)] {
-    let columns = Int(Double(count).squareRoot().rounded(.up))
-    return (0..<count).map { (index: Int) -> (id: Int, bounds: CGRect) in
-        let (row, column) = index.quotientAndRemainder(dividingBy: columns)
-        let across = CGFloat(column) + CGFloat(index * 37 % 11) / 22
-        let down = CGFloat(row) + CGFloat(index * 53 % 13) / 26
-        return (index, CGRect(x: cell * across, y: cell * down, width: CGFloat(12 + index * 29 % 17), height: CGFloat(10 + index * 31 % 19)))
-    }
-}
-
 private func filledHeight(_ width: CGFloat) -> CGFloat {
     let filled = tags.reduce((lines: 1, used: CGFloat.zero)) { row, tag in
         let used: CGFloat = row.used + tag.width
@@ -91,22 +88,22 @@ private func chain(_ count: Int) -> GraphModel<Int, Int, Int, Int> {
 
 // --- [VIEWS]
 
-@MainActor private final class Observed {
-    var height: CGFloat = 0
-    var lit: Set<Int> = []
-    var origin: CGPoint?
+@MainActor private final class Observed<Value> {
+    var value: Value
+
+    init(_ value: Value) { self.value = value }
 }
 
 private struct Tags: View {
-    let observed: Observed
+    let height = Observed(CGFloat.zero)
     var width: CGFloat = 900
 
     var body: some View {
         FlowLayout(spacing: 0, lineSpacing: 0) { ForEach(tags, id: \.id) { tag in Color.clear.frame(width: tag.width, height: rowHeight) } }.frame(width: width).onGeometryChange(for: CGFloat.self) {
             geometry in
             geometry.size.height
-        } action: { height in
-            observed.height = height
+        } action: { measured in
+            height.value = measured
         }
     }
 }
@@ -114,7 +111,7 @@ private struct Tags: View {
 private struct Commands: View {
     struct Command: Identifiable { let id: Int }
 
-    let observed: Observed
+    let lit = Observed(Set<Int>())
     let outline: Outline<Command>
     var highlighted: Int?
 
@@ -125,13 +122,16 @@ private struct Commands: View {
             let shown = geometry.bounds(of: .scrollView)?.intersection(CGRect(origin: .zero, size: geometry.size)) ?? .null
             return isHighlighted && shown.width * shown.height > 0 ? command.id : nil
         } action: { id in
-            observed.lit = id.map { id in observed.lit.union([id]) } ?? observed.lit
+            switch id {
+            case let id?: lit.value.insert(id)
+            case nil: return
+            }
         }
     }
 }
 
 private struct Graph: View {
-    let observed: Observed
+    let origin = Observed<CGPoint?>(nil)
     let model: GraphModel<Int, Int, Int, Int>
     let resting: CanvasViewport
     var panned: CGSize = .zero
@@ -147,8 +147,8 @@ private struct Graph: View {
         case 0:
             Color.clear.onGeometryChange(for: CGPoint.self) { geometry in
                 geometry.frame(in: .global).origin
-            } action: { origin in
-                observed.origin = origin
+            } action: { point in
+                origin.value = point
             }
         default: Color.clear
         }
@@ -223,15 +223,11 @@ private struct Graph: View {
         document = EditorDocument(source)
         document.undoManager.levelsOfUndo = 2
         window = Window(CodeEditor("Source", session: EditorSession(document: document)))
-        do throws(CocoaError) {
-            view =
-                switch window.textView {
-                case let view?: view
-                case nil: throw CocoaError(.featureUnsupported)
-                }
-        } catch {
+        switch window.textView {
+        case let editor?: view = editor
+        case nil:
             window.close()
-            throw error
+            throw CocoaError(.featureUnsupported)
         }
     }
 
@@ -239,10 +235,11 @@ private struct Graph: View {
         let before = document.revision
         view.insertText("x", replacementRange: NSRange(location: middle, length: 0))
         let revision = document.revision
-        let length = view.textStorage?.length
-        let unit = view.textStorage?.mutableString.character(at: middle)
+        let storage = unsafe view.textStorage
+        let (length, unit) = (storage?.length, storage?.mutableString.character(at: middle))
         view.insertText("", replacementRange: NSRange(location: middle, length: 1))
-        return (revision - before, document.revision - revision, length, view.textStorage?.length, unit)
+        let restored = unsafe view.textStorage?.length
+        return (revision - before, document.revision - revision, length, restored, unit)
     }
 
     var isRestored: Bool { document.text.utf8.elementsEqual(source.utf8) }
@@ -260,12 +257,13 @@ private final class ShownPanel: NSPanel {
     private let window: Window<WindowRoot<Color>>
 
     init() async throws(CancellationError) {
+        let events = overlays.events()
         window = Window(WindowRoot(overlays: overlays) { Color.clear }) { frame in ShownPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true) }
-        let isAttached = await overlays.isAttached ? true : overlays.events().contains(.attached)
-        let attached: Result<Void, CancellationError> = isAttached && !Task.isCancelled ? .success(()) : .failure(CancellationError())
-        do throws(CancellationError) { try attached.get() } catch {
+        switch (await events.contains(.attached), Task.isCancelled) {
+        case (true, false): return
+        default:
             close()
-            throw error
+            throw CancellationError()
         }
     }
 
@@ -295,11 +293,11 @@ let benchmarks: @Sendable () -> Void = {
 
     let widths: [CGFloat] = [600, 900]
     BenchmarkCase(
-        "flow-tags", "resized", tags.count, "tags", moves: [.instructions, .timed], input: { @MainActor _ in Window(Tags(observed: Observed()), size: CGSize(width: 1_000, height: 4_000)) },
+        "flow-tags", "resized", tags.count, "tags", moves: [.instructions, .timed], input: { @MainActor _ in Window(Tags(), size: CGSize(width: 1_000, height: 4_000)) },
         run: .onMainActor { window in
             widths.map { width in
                 window.content.width = width
-                return window.content.observed.height
+                return window.content.height.value
             }
         }
     ) { _, heights in heights == widths.map(filledHeight) }.register { window in await window.close() }
@@ -307,15 +305,15 @@ let benchmarks: @Sendable () -> Void = {
     let rows = [1, 2]
     BenchmarkCase(
         "step-list", "arrow", 10_000, "rows", moves: [.instructions, .timed],
-        input: { @MainActor count in Window(Commands(observed: Observed(), outline: Outline((0..<count).map(Commands.Command.init))), size: CGSize(width: 320, height: 480)) },
-        run: .onMainActor { window in
+        input: { @MainActor count in Window(Commands(outline: Outline((0..<count).map(Commands.Command.init))), size: CGSize(width: 320, height: 480)) },
+        run: .onMainActor { (window: Window<Commands>) -> [Set<Int>] in
             rows.map { row in
-                window.content.observed.lit = []
+                window.content.lit.value = []
                 window.content.highlighted = row
-                return window.content.observed.lit
+                return window.content.lit.value
             }
         }
-    ) { _, lit in lit == rows.map { row in [row] } }.register { window in await window.close() }
+    ) { _, lit in lit.elementsEqual(rows) { visible, row in visible == [row] } }.register { window in await window.close() }
 
     [4, 256].forEach { count in
         BenchmarkCase("show-notices", "burst", count, "notices", moves: [.instructions, .timed], input: { _ in try await Notices() }, run: .onMainActor { notices in notices.show(count) }) {
@@ -334,13 +332,13 @@ let benchmarks: @Sendable () -> Void = {
                     case let viewport?: viewport
                     case nil: throw CocoaError(.featureUnsupported)
                     }
-                return Window(Graph(observed: Observed(), model: chain(nodes), resting: resting), size: size)
+                return Window(Graph(model: chain(nodes), resting: resting), size: size)
             },
             run: .onMainActor { window in
                 [pan, .zero].map { (panned: CGSize) -> CGPoint? in
-                    window.content.observed.origin = nil
+                    window.content.origin.value = nil
                     window.content.panned = panned
-                    return window.content.observed.origin
+                    return window.content.origin.value
                 }
             }
         ) { _, origins in
@@ -349,27 +347,29 @@ let benchmarks: @Sendable () -> Void = {
         }.register { window in await window.close() }
     }
 
-    ([("accent", [.accent]), ("cycled", SolvedColorScheme.Role.allCases)] as [(String, [SolvedColorScheme.Role])]).forEach { regime, roles in
-        BenchmarkCase("theme-roles", regime, 1_024, "roles", moves: [.instructions, .counted, .timed], input: { count in Roles(cycling: roles, count: count) }, run: .synchronous(\.read)) {
-            fixture, read in
-            read.count == fixture.requested.count && zip(fixture.requested, read).allSatisfy { role, entry in entry.color == fixture.palette[role] && entry.override == fixture.overrides[role] }
+    let requests: KeyValuePairs<String, [SolvedColorScheme.Role]> = ["accent": [.accent], "cycled": SolvedColorScheme.Role.allCases]
+    requests.forEach { regime, roles in
+        BenchmarkCase("theme-roles", regime, 1_024, "roles", input: { count in Roles(cycling: roles, count: count) }, run: .synchronous(\.read)) { fixture, read in
+            fixture.requested.elementsEqual(read) { role, entry in entry.color == fixture.palette[role] && entry.override == fixture.overrides[role] }
         }.register()
     }
 
-    [100_000, 10_000_000].forEach { bytes in
+    [100_000, 10_000_000].forEach { (bytes: Int) in
+        let expected: (Int, Int, Int?, Int?, UInt16?) = (1, 1, bytes + 1, bytes, "x".utf16.first)
         BenchmarkCase(
-            "type-character", "middle", bytes, "bytes", moves: [.counted, .timed], input: { bytes in try await Editing(bytes: bytes) }, run: .onMainActor { editing in editing.typeAndDelete() }
-        ) { editing, edit in await editing.isRestored && edit.first == 1 && edit.second == 1 && edit.inserted == bytes + 1 && edit.deleted == bytes && edit.unit == UInt16(UInt8(ascii: "x")) }.register
-        { editing in await editing.window.close() }
+            "type-character", "middle", bytes, "bytes", moves: [.counted, .timed], input: { bytes in try await Editing(bytes: bytes) },
+            run: .onMainActor { (editing: Editing) in editing.typeAndDelete() }
+        ) { editing, edit in await editing.isRestored && edit == expected }.register { editing in await editing.window.close() }
     }
 
     BenchmarkCase(
         "append-series", "interleaved", 10_000, "samples", moves: [.instructions, .counted],
         input: { count in
             let positions = 0..<(count / 2)
+            let batch = 100
             let first = positions.map { ChartSeries<Double>.Sample(Double($0), 2) }
             let second = positions.map { ChartSeries<Double>.Sample(Double($0), 7) }
-            let batches = stride(from: 0, to: positions.count, by: 100).map { start in start..<(start + 100) }
+            let batches = stride(from: 0, to: positions.count, by: batch).map { start in positions[start...].prefix(batch) }
             return (first: first, second: second, batches: batches)
         },
         run: .synchronous { samples in

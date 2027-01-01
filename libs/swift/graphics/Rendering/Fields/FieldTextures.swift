@@ -26,35 +26,40 @@ final class FieldUploads: Sendable {
         case crop(FieldPicture.Source, CGRect)
     }
 
-    private struct Sample: Hashable, Sendable {
+    private struct SampleKey: Hashable, Sendable {
         let source: FieldPicture.Source
-        let most: Int
+        let size: SIMD2<Int>
     }
+
+    private struct Upload: Sendable { let texture: any MTLTexture }
 
     @TaskLocal static var retained: [FieldPicture: (image: CGImage?, version: Version)] = [:]
 
-    private let images = Mutex(
-        BoundedCache<ImageKey, CGImage>(capacity: 64, costLimit: 256 << 20) { key, image in
-            switch key {
-            case .crop(let parent, _): parent.charge(beside: image.cost)
-            case .page: (image.cost, false)
-            }
-        })
+    private let images: Mutex<BoundedCache<ImageKey, CGImage>>
+    private let samples: Mutex<BoundedCache<SampleKey, FieldPicture.Samples>>
+    private let decoders: Mutex<BoundedCache<ImageKey, OSAllocatedUnfairLock<Void>>>
+    private let uploads: Mutex<BoundedCache<FieldPicture, Upload>>
 
-    private let samples = Mutex(
-        BoundedCache<Sample, (texels: Data, width: Int, height: Int)?>(capacity: 16, costLimit: 64 << 20) { key, sample in key.source.charge(beside: sample?.texels.count ?? 0) })
-    private let decoders = Mutex(BoundedCache<ImageKey, OSAllocatedUnfairLock<Void>>(capacity: 64))
+    init(limits: Renderer.Limits = .init()) {
+        images = Mutex(
+            BoundedCache(capacity: limits.images, costLimit: limits.imageBytes) { key, image in
+                switch key {
+                case .crop(let parent, _): parent.charge(beside: image.byteCount)
+                case .page: (image.byteCount, false)
+                }
+            })
+        samples = Mutex(BoundedCache(capacity: limits.samples, costLimit: limits.sampleBytes) { key, sample in key.source.charge(beside: sample.byteCount) })
+        decoders = Mutex(BoundedCache(capacity: limits.images))
+        uploads = Mutex(BoundedCache(capacity: limits.images, costLimit: limits.imageBytes) { key, upload in key.source.charge(beside: upload.texture.allocatedSize) })
+    }
 
     static var current: FieldUploads { Renderer.active?.fieldUploads ?? FieldUploads() }
 
     func resolved(_ picture: FieldPicture) throws(RenderingError) -> (image: CGImage?, version: Version) {
         switch Self.retained[picture] {
         case let retained?: return retained
-        case nil: return try open(picture)
+        case nil: break
         }
-    }
-
-    private func open(_ picture: FieldPicture) throws(RenderingError) -> (image: CGImage?, version: Version) {
         var operation: Version { .operation(SubmissionWaits.current?.pictureOperation ?? UUID()) }
         let version: Version
         let image: CGImage?
@@ -91,25 +96,26 @@ final class FieldUploads: Sendable {
         }
     }
 
-    func numbers(in image: CGImage, within most: Int) -> (texels: Data, width: Int, height: Int)? { samples.value(forKey: Sample(source: .image(image), most: most)) { image.numbers(within: most) } }
-
-    private struct Key: Hashable, Sendable {
-        let picture: FieldPicture.Source
-        let holds: field_picture_content
+    fileprivate func numbers(in image: CGImage, within most: Int) throws(RenderingError) -> FieldPicture.Samples {
+        let size = image.sampleSize(within: most)
+        return try samples.value(forKey: SampleKey(source: .image(image), size: size)) { () throws(RenderingError) in try image.numbers(at: size) }
     }
 
-    private struct Upload: Sendable { let texture: any MTLTexture }
-
-    private let uploads = Mutex(BoundedCache<Key, Upload>(capacity: 64, costLimit: 256 << 20) { key, upload in key.picture.charge(beside: upload.texture.allocatedSize) })
-
     func texture(_ image: CGImage, on device: any MTLDevice, holding content: field_picture_content) throws(RenderingError) -> any MTLTexture {
-        try uploads.value(forKey: Key(picture: .image(image), holds: content)) { () throws(RenderingError) in Upload(texture: try image.uploaded(to: device, holding: content)) }.texture
+        try uploads.value(forKey: .image(image, holds: content)) { () throws(RenderingError) in Upload(texture: try image.uploaded(to: device, holding: content, using: self)) }.texture
     }
 
     func removeAll() {
-        extendLifetime(uploads.withLock { uploads in uploads.removeAll { _, _ in true } })
-        extendLifetime(images.withLock { images in images.removeAll { _, _ in true } })
-        extendLifetime(samples.withLock { samples in samples.removeAll { _, _ in true } })
+        func clear<Key: Hashable & Sendable, Value: Sendable>(_ cache: borrowing Mutex<BoundedCache<Key, Value>>) {
+            extendLifetime(
+                cache.withLock { entries in
+                    defer { entries.removeAll() }
+                    return entries
+                })
+        }
+        clear(uploads)
+        clear(images)
+        clear(samples)
     }
 }
 
@@ -157,10 +163,10 @@ extension FieldPicture {
 
     package func opened() throws(RenderingError) -> CGImage? { try FieldUploads.current.resolved(self).image }
 
-    package func numbers(within most: Int = .max) throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
+    package func numbers(within most: Int = .max) throws(RenderingError) -> Samples? {
         try RenderingError.require(most > 0, .capacity(1, limit: most))
         let images = FieldUploads.current
-        return try images.resolved(self).image.flatMap { image in images.numbers(in: image, within: most) }
+        return try images.resolved(self).image.map { image throws(RenderingError) in try images.numbers(in: image, within: most) }
     }
 }
 
@@ -168,7 +174,7 @@ extension FieldPicture.Source {
     fileprivate func charge(beside bytes: Int) -> (cost: Int, pinned: Bool) {
         let held =
             switch self {
-            case .image(let image): image.cost
+            case .image(let image): image.byteCount
             case .content, .texture, .file, .made: 0
             }
         return (Int(clamping: Int128(held) + Int128(bytes)), false)
@@ -202,7 +208,7 @@ extension CGImage {
         .useSoftwareRenderer: true
     ])
 
-    fileprivate var cost: Int { Int(clamping: Int128(bytesPerRow) * Int128(height)) }
+    package var byteCount: Int { Int(clamping: Int128(bytesPerRow) * Int128(height)) }
 
     fileprivate func oriented(_ orientation: CGImagePropertyOrientation) -> CGImage? {
         switch orientation {
@@ -218,25 +224,31 @@ extension CGImage {
         return try RenderingError.require(cropping(to: region), or: .unmet(.region))
     }
 
-    fileprivate func numbers(within most: Int) -> (texels: Data, width: Int, height: Int)? {
-        let share = min((Double(most) / Double(width) / Double(height)).squareRoot(), 1)
-        let scaled = SIMD2(max(Int(Double(width) * share), 1), max(Int(Double(height) * share), 1))
-        let across = min(scaled.x, most / min(scaled.y, most))
-        let down = min(scaled.y, most / across)
-        let length = Int128(across) * Int128(down) * Int128(MemoryLayout<SIMD4<Float>>.stride)
-        let scaledImage = CIImage(cgImage: self, options: [.colorSpace: NSNull()]).transformed(by: CGAffineTransform(scaleX: CGFloat(across) / CGFloat(width), y: CGFloat(down) / CGFloat(height)))
-        return Int(exactly: length).flatMap { count in
-            var texels = Data(count: count)
-            let rendered: Void? = unsafe texels.withUnsafeMutableBytes { bytes in
-                unsafe bytes.baseAddress.map { first in
-                    unsafe Self.samples.render(scaledImage, toBitmap: first, rowBytes: count / down, bounds: CGRect(x: 0, y: 0, width: across, height: down), format: .RGBAf, colorSpace: nil)
-                }
-            }
-            return rendered.map { (texels, across, down) }
+    fileprivate func sampleSize(within most: Int) -> SIMD2<Int> {
+        switch width {
+        case ...(most / height): return SIMD2(width, height)
+        default:
+            let share = (Double(most) / Double(width) / Double(height)).squareRoot()
+            let down = min(most, max(Int(Double(height) * share), 1))
+            return SIMD2(min(most / down, max(Int(Double(width) * share), 1)), down)
         }
     }
 
-    fileprivate func uploaded(to device: any MTLDevice, holding content: field_picture_content) throws(RenderingError) -> any MTLTexture {
+    fileprivate func numbers(at size: SIMD2<Int>) throws(RenderingError) -> FieldPicture.Samples {
+        let stride = MemoryLayout<SIMD4<Float>>.stride
+        let count = size.x * size.y
+        try RenderingError.require(count <= Int.max / stride, .capacity(count, limit: Int.max / stride))
+        let bounds = CGRect(x: 0, y: 0, width: size.x, height: size.y)
+        let image = CIImage(cgImage: self, options: [.colorSpace: NSNull()])
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: bounds.width / CGFloat(width), y: bounds.height / CGFloat(height)))
+        var texels = [SIMD4<Float>](repeating: .zero, count: count)
+        texels.withUnsafeMutableBytes { bytes in
+            unsafe Self.samples.render(scaled, toBitmap: bytes.baseAddress.unsafelyUnwrapped, rowBytes: size.x * stride, bounds: bounds, format: .RGBAf, colorSpace: nil)
+        }
+        return FieldPicture.Samples(texels: texels, width: size.x)
+    }
+
+    fileprivate func uploaded(to device: any MTLDevice, holding content: field_picture_content, using cache: FieldUploads) throws(RenderingError) -> any MTLTexture {
         let format: MTLPixelFormat = content == .color ? .rgba16Float : .rgba32Float
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         descriptor.usage = .shaderRead
@@ -256,10 +268,8 @@ extension CGImage {
             let bytes = try unsafe RenderingError.require(context.data, or: failed)
             unsafe texture.replace(region: region, mipmapLevel: 0, withBytes: bytes, bytesPerRow: context.bytesPerRow)
         case .data:
-            let sample = try RenderingError.require(numbers(within: .max), or: failed)
-            _ = unsafe sample.texels.withUnsafeBytes { bytes in
-                unsafe bytes.baseAddress.map { first in unsafe texture.replace(region: region, mipmapLevel: 0, withBytes: first, bytesPerRow: bytes.count / height) }
-            }
+            let sample = try cache.numbers(in: self, within: .max)
+            sample.texels.withUnsafeBytes { bytes in unsafe texture.replace(region: region, mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: bytes.count / height) }
         }
         return texture
     }

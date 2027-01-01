@@ -23,7 +23,7 @@ extension Raster {
     }
 
     private func compare(
-        _ expected: Self, within tolerance: some Comparable, _ comment: Comment, _ sourceLocation: SourceLocation, preview: (Self) -> Raster<SIMD4<UInt8>>, matches: @escaping (Value, Value) -> Bool
+        _ expected: Self, within tolerance: some Comparable, _ comment: Comment, _ sourceLocation: SourceLocation, preview: (Self) -> Raster<SIMD4<UInt8>>, matches: (Value, Value) -> Bool
     ) throws {
         func attach(_ name: String, _ picture: Raster<SIMD4<UInt8>>) {
             do { try Attachment.record(picture.image(), named: "\(comment) \(name)", as: .png, sourceLocation: sourceLocation) } catch {
@@ -41,15 +41,15 @@ extension Raster {
             attachPair()
             throw error
         }
-        let agreement = values.indices.lazy.map { index in matches(values[index], expected.values[index]) }
-        switch agreement.firstIndex(of: false) {
+        func differs(_ index: Int) -> Bool { !matches(values[index], expected.values[index]) }
+        switch values.indices.first(where: differs) {
         case let first?:
             let (y, x) = first.quotientAndRemainder(dividingBy: width)
-            let difference = Raster<SIMD4<UInt8>>(width: width, height: height, values: agreement.map { $0 ? SIMD4(0, 0, 0, 255) : SIMD4(repeating: 255) })
-            let wrong = difference.values.count { $0.x != 0 }
+            let mask: [SIMD4<UInt8>] = values.indices.map { index in index >= first && differs(index) ? SIMD4(repeating: .max) : SIMD4(0, 0, 0, .max) }
+            let wrong = mask.count { $0.x != 0 }
             Issue.record("\(comment): \(wrong) of \(values.count) texels are more than \(tolerance) off, first (\(x), \(y)) with \(self[x, y]) for \(expected[x, y])", sourceLocation: sourceLocation)
             attachPair()
-            attach("difference", difference)
+            attach("difference", .init(width: width, height: height, values: mask))
         case nil: ()
         }
     }

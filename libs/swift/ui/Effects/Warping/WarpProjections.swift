@@ -8,7 +8,6 @@ internal import ParametersLayout
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
-internal import Synchronization
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -161,14 +160,12 @@ extension Warp {
             case correct
         }
 
-        private struct Fit: Hashable {
-            let lens: [CGFloat]
+        struct Fit: Hashable, Sendable {
+            let lens: SIMD8<Float>
             let direction: Direction
             let extent: SIMD2<Float>
             let pixels: SIMD2<Int>
         }
-
-        private static let fits = Mutex(BoundedCache<Fit, (center: SIMD2<Float>, scale: SIMD2<Float>)>(capacity: 64))
 
         public var k1: CGFloat = -0.18
         public var k2: CGFloat = 0.04
@@ -184,8 +181,8 @@ extension Warp {
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let extent = frame.bounds.size.extent
             let lens = shading_camera_folding(shading_camera_distortion(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3), k4: Float(k4), fold: 0))
-            let key = Fit(lens: [k1, k2, p1, p2, k3, k4, zoom, fit], direction: direction, extent: extent, pixels: frame.pixels)
-            let window = Self.fits.value(forKey: key) { window(of: lens, extent: extent, pixels: frame.pixels) }
+            let key = Fit(lens: SIMD8(lens.k1, lens.k2, lens.p1, lens.p2, lens.k3, lens.k4, Float(zoom), Float(fit)), direction: direction, extent: extent, pixels: frame.pixels)
+            let window = frame.budget.caches.windows.value(forKey: key) { window(of: lens, extent: extent, pixels: key.pixels) }
             let radius = simd_length(extent) / 2
             func projection(center: SIMD2<Float>, scale: SIMD2<Float>, isBent: Bool) -> shading_camera_lens {
                 shading_camera_lens(

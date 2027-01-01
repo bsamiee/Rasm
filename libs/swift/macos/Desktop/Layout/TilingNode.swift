@@ -83,8 +83,8 @@ public enum ContainerArrangement: RawRepresentable, Hashable, Codable, Sendable 
 }
 
 public struct TileStack<WindowID: Hashable & Sendable>: Hashable, Sendable {
-    public let members: OrderedSet<WindowID>
-    public let recent: OrderedSet<WindowID>
+    public private(set) var members: OrderedSet<WindowID>
+    public private(set) var recent: OrderedSet<WindowID>
 
     public init(_ members: some Sequence<WindowID>, recent: [WindowID] = []) {
         let members = OrderedSet(members)
@@ -93,7 +93,19 @@ public struct TileStack<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     public var active: WindowID? { recent.first }
 
-    func focusing(_ id: WindowID) -> Self { Self(chain(members, [id]), recent: [id] + recent) }
+    package consuming func focusing(_ id: WindowID) -> Self {
+        members.append(id)
+        let index = recent.insert(id, at: 0).index
+        recent.moveSubrange(index...index, to: 0)
+        return self
+    }
+
+    package func member(offsetBy offset: Int) -> WindowID? {
+        active.flatMap(members.firstIndex(of:)).map { index in
+            let count = members.count
+            return members[(index + offset % count + count) % count]
+        }
+    }
 }
 
 extension TileStack: Codable where WindowID: Codable {
@@ -145,20 +157,15 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
     }
 
     public var backgroundTabs: [WindowID: WindowID] {
-        func tabs(of node: Self) -> [(WindowID, WindowID)] {
+        func tabs(of node: Self, behind active: WindowID?) -> [(WindowID, WindowID)] {
             switch node {
-            case .stack: return []
+            case .stack(let stack): return active.map { foreground in stack.members.map { ($0, foreground) } } ?? []
             case .container(let container):
-                let foreground = container.arrangement.style?.kind == .tabbed ? node.activeWindow : nil
-                return container.children.indexed().flatMap { index, child in
-                    switch foreground {
-                    case let active? where index != container.activeIndex: child.node.windowIDs.map { ($0, active) }
-                    default: tabs(of: child.node)
-                    }
-                }
+                let front = active ?? (container.arrangement.style?.kind == .tabbed ? node.activeWindow : nil)
+                return container.children.indexed().flatMap { index, child in tabs(of: child.node, behind: index == container.activeIndex ? active : front) }
             }
         }
-        return Dictionary(tabs(of: self)) { first, _ in first }
+        return Dictionary(tabs(of: self, behind: nil)) { first, _ in first }
     }
 
     public static func split(axis: LayoutAxis, ratio: Double = 0.5, first: Self, second: Self, activeIndex: Int = 0) -> Self {
@@ -166,7 +173,10 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         return .container(Container(.split(axis), children: [.init(first, weight: share), .init(second, weight: 1 - share)], activeIndex: activeIndex))
     }
 
-    static func splitRatio(_ ratio: Double) -> Double { min(max(ratio, 0.01), 0.99) }
+    static func splitRatio(_ ratio: Double, minimum: Double? = nil) -> Double {
+        let limit = min(max(0, minimum ?? 0.01), 0.5)
+        return min(max(ratio, limit), 1 - limit)
+    }
 
     public func stack(holding id: WindowID) -> TileStack<WindowID>? {
         switch self {
@@ -205,8 +215,8 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
     private func pruned(to limit: Int, where includes: (WindowID) -> Bool) -> Self? {
         switch self {
         case .stack(let stack):
-            let retained = TileStack(stack.members.filter(includes).prefix(max(0, limit)), recent: stack.recent.elements)
-            return retained.members.isEmpty ? nil : .stack(retained)
+            let kept = stack.members.filter(includes).prefix(max(0, limit))
+            return kept.isEmpty ? nil : kept.count == stack.members.count ? self : .stack(TileStack(kept, recent: stack.recent.elements))
         case .container(let container):
             let kept = container.children.indexed().compactMap { index, child in
                 child.node.pruned(to: limit, where: includes).map { node in (distance: abs(index - container.activeIndex), child: Container.Child(node, weight: child.weight)) }
@@ -253,57 +263,84 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     // --- [DIVIDERS]
 
-    func resizing(_ divider: Divider, to ratio: Double) -> Self { reweighed(Dictionary(uniqueKeysWithValues: edits(of: divider, to: ratio).map { edit in (edit.path, edit.edited) })) }
-
-    func restoring(_ divider: Divider, from original: Self) -> Self {
-        let current = edits(of: divider, to: 0.5)
-        let stored = Dictionary(uniqueKeysWithValues: original.edits(of: divider, to: 0.5).map { edit in (edit.path, edit.stored) })
-        return current.isEmpty || current.contains { edit in stored[edit.path] == nil } ? self : reweighed(stored)
-    }
-
-    private func edits(of divider: Divider, to ratio: Double, at path: [Int] = []) -> [(path: [Int], stored: Double, edited: Double)] {
-        switch self {
-        case .stack: return []
-        case .container(let container):
-            let children = container.children
-            switch (container.index(holding: divider.before), container.index(holding: divider.after)) {
-            case (let before?, let after?) where before == after: return children[before].node.edits(of: divider, to: ratio, at: path + [before])
-            case (let before?, let after?) where before < after && container.arrangement.tiledAxis == divider.axis:
-                let unit = (children[before].weight + children[after].weight).isFinite ? 1 : 0.25
-                let (leading, trailing) = (children[before].weight * unit, children[after].weight * unit)
-                let held = leading * children[before].node.share(of: divider.before, among: divider.members)
-                let change = (held + trailing * children[after].node.share(of: divider.after, among: divider.members)) * ratio - held
-                let changes = [before: change, after: -change]
-                let edited = children.indexed().filter { index, _ in unit < 1 || changes[index] != nil }.map { index, child in
-                    (path: path + [index], stored: child.weight, edited: child.weight * unit + (changes[index] ?? 0))
+    func adjusting(_ divider: Divider, from original: Self, to ratio: Double? = nil) -> Self {
+        func sides(in node: Self) -> (Container, Int, Int)? {
+            if case .container(let parent) = node, let before = parent.index(holding: divider.before), let after = parent.index(holding: divider.after),
+                before == after || before < after && parent.arrangement.tiledAxis == divider.axis
+            {
+                (parent, before, after)
+            } else {
+                nil
+            }
+        }
+        switch (sides(in: self), ratio) {
+        case (nil, _): return self
+        case ((let current, let before, let after)?, _) where before == after:
+            let next = current.children[before].node.adjusting(divider, from: original, to: ratio)
+            return current.rebuilt { index, child in index == before ? .init(next, weight: child.weight) : child }
+        case ((let current, let before, let after)?, let ratio?):
+            let (left, right) = (current.children[before], current.children[after])
+            let unit = (left.weight + right.weight).isFinite ? 1.0 : 0.25
+            let (leading, trailing) = (left.weight * unit, right.weight * unit)
+            let start = left.node.portion(of: divider.before, among: divider.members)
+            let end = right.node.portion(of: divider.after, among: divider.members)
+            let delta = trailing * end.share * ratio - leading * start.share * (1 - ratio)
+            return current.rebuilt { index, child in
+                switch index {
+                case before: .init(start.growing(delta / leading), weight: max(.leastNormalMagnitude, leading + delta))
+                case after: .init(end.growing(-delta / trailing), weight: max(.leastNormalMagnitude, trailing - delta))
+                default: unit == 1 ? child : .init(child.node, weight: max(.leastNormalMagnitude, child.weight * unit))
                 }
-                return edited + children[before].node.growing(divider.before, by: change / leading, among: divider.members, at: path + [before])
-                    + children[after].node.growing(divider.after, by: -change / trailing, among: divider.members, at: path + [after])
-            case (_, _): return []
+            }
+        case ((let current, let before, let after)?, nil):
+            switch sides(in: original) {
+            case nil: return self
+            case (let saved, let first, let second)? where first == second: return adjusting(divider, from: saved.children[first].node)
+            case (let saved, let first, let second)?:
+                let (left, right) = (saved.children[first], saved.children[second])
+                let weights = (left.weight + right.weight).isFinite ? nil : saved.weights
+                return current.rebuilt { index, child in
+                    switch index {
+                    case before: child.node.restoring(divider.before, among: divider.members, from: left)
+                    case after: child.node.restoring(divider.after, among: divider.members, from: right)
+                    default: .init(child.node, weight: weights?[Set(child.node.windowIDs)] ?? child.weight)
+                    }
+                }
             }
         }
     }
 
-    private func share(of side: Set<WindowID>, among members: Set<WindowID>) -> Double {
+    private func branch(holding side: Set<WindowID>, among members: Set<WindowID>) -> (Container, Int)? {
         switch self {
-        case .container(let container) where members.intersection(windowIDs) != side:
-            container.index(holding: side).map { held in container.shares(among: members)[held] * container.children[held].node.share(of: side, among: members) } ?? 1
-        case .container, .stack: 1
+        case .container(let parent) where members.intersection(windowIDs) != side: parent.index(holding: side).map { (parent, $0) }
+        default: nil
         }
     }
 
-    private func growing(_ side: Set<WindowID>, by change: Double, among members: Set<WindowID>, at path: [Int]) -> [(path: [Int], stored: Double, edited: Double)] {
-        switch self {
-        case .container(let container) where members.intersection(windowIDs) != side:
-            let shares = container.shares(among: members)
-            return container.index(holding: side).map { held in
+    private func restoring(_ side: Set<WindowID>, among members: Set<WindowID>, from original: Container.Child) -> Container.Child {
+        switch (branch(holding: side, among: members), original.node.branch(holding: side, among: members)) {
+        case ((let current, let held)?, (let saved, let prior)?) where current.arrangement == saved.arrangement:
+            let weights = saved.weights
+            let restored = current.rebuilt { index, child in
+                index == held ? child.node.restoring(side, among: members, from: saved.children[prior]) : .init(child.node, weight: weights[Set(child.node.windowIDs)] ?? child.weight)
+            }
+            return .init(restored, weight: original.weight)
+        default: return .init(self, weight: original.weight)
+        }
+    }
+
+    private func portion(of side: Set<WindowID>, among members: Set<WindowID>) -> (share: Double, growing: (Double) -> Self) {
+        branch(holding: side, among: members).map { container, held -> (Double, (Double) -> Self) in
+            let next = container.children[held].node.portion(of: side, among: members)
+            let active = container.children.map { child in members.isDisjoint(with: child.node.windowIDs) ? 0 : child.weight }
+            let shares = active.distributing(1)
+            func growing(by change: Double) -> Self {
                 let delta = max(-shares[held], change)
-                let gain = delta == 0 ? 0 : delta / shares[held]
-                let active = container.children.indices.lazy.filter { index in index == held || shares[index] > 0 }.map { index in container.children[index].weight }
+                let nested = next.growing(delta == 0 ? 0 : delta / shares[held])
                 let sum = active.reduce(0, +)
                 let unit = sum.isFinite ? 1 : active.max() ?? 1
                 let total = sum.isFinite ? sum : active.reduce(0) { total, weight in total + weight / unit }
-                return container.children.indexed().map { index, child in
+                return container.rebuilt { index, child in
                     let weight = child.weight / unit
                     let edited =
                         switch index {
@@ -312,21 +349,11 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
                         case _ where shares[index] > 0 && delta > -1: weight / (1 + delta)
                         default: weight
                         }
-                    return (path: path + [index], stored: child.weight, edited: edited)
-                } + container.children[held].node.growing(side, by: gain, among: members, at: path + [held])
-            } ?? []
-        case .container, .stack: return []
-        }
-    }
-
-    private func reweighed(_ weights: [[Int]: Double], at path: [Int] = []) -> Self {
-        switch self {
-        case .stack: self
-        case .container(let container):
-            container.rebuilt { index, child in
-                .init(child.node.reweighed(weights, at: path + [index]), weight: weights[path + [index]].map { weight in max(.leastNormalMagnitude, weight) } ?? child.weight)
+                    return .init(index == held ? nested : child.node, weight: max(.leastNormalMagnitude, edited))
+                }
             }
-        }
+            return (shares[held] * next.share, growing)
+        } ?? (1, { _ in self })
     }
 }
 
@@ -362,11 +389,15 @@ extension TilingNode.Container {
     fileprivate func replacing(_ index: Int, with node: TilingNode<WindowID>) -> Self {
         var children = children
         children[index] = Child(node, weight: children[index].weight)
-        return Self(arrangement, children: children, activeIndex: index).joined()
+        let edited = Self(arrangement, children: children, activeIndex: index)
+        return switch node {
+        case .container(let nested) where arrangement.style?.kind == .tiles && nested.arrangement.tiledAxis == arrangement.axis: edited.joined()
+        default: edited
+        }
     }
 
+    fileprivate var weights: [Set<WindowID>: Double] { Dictionary(children.lazy.map { (Set($0.node.windowIDs), $0.weight) }) { first, _ in first } }
     fileprivate func index(holding side: Set<WindowID>) -> Int? { children.firstIndex { child in side.isSubset(of: child.node.windowIDs) } }
-    fileprivate func shares(among members: Set<WindowID>) -> [Double] { children.map { child in members.isDisjoint(with: child.node.windowIDs) ? 0 : child.weight }.distributing(1) }
 
     fileprivate func joined() -> Self {
         var run: [Child] = []

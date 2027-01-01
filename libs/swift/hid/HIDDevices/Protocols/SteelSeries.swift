@@ -70,8 +70,8 @@ public struct SteelSeries: HIDConnection.Peripheral {
 
     public var wireless: Bool { session.isWireless }
 
-    public func battery(layout: Battery.Layout = .steps, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Battery {
-        let deadline = min(deadline, connection.watch.now().advanced(by: .milliseconds(200)))
+    public func battery(layout: Battery.Layout = .steps, timeout: Duration = .milliseconds(200), until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Battery {
+        let deadline = min(deadline, connection.watch.now().advanced(by: timeout))
         return try await turn(until: deadline) { turn async throws(DeviceError) in
             let answer = try await turn.submit(session.request(0x92))
             let report = try DeviceError.require(answer.report, or: .unanswered)

@@ -3,7 +3,6 @@ public import CoreVideo
 internal import Encoding
 public import Foundation
 public import ImageIO
-internal import NaturalLanguage
 public import Vision
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -59,26 +58,25 @@ extension RecognitionSource {
         }
     }
 
-    static func primaryImage(in source: CGImageSource?, orientation: CGImagePropertyOrientation?) throws(RecognitionError) -> (image: CGImage, orientation: CGImagePropertyOrientation) {
+    private static func primaryImage(in source: CGImageSource?, orientation: CGImagePropertyOrientation?) throws(RecognitionError) -> (image: CGImage, orientation: CGImagePropertyOrientation) {
         let source = try RecognitionError.require(source, or: .decodeFailed(nil))
         let count = CGImageSourceGetCount(source)
         try RecognitionError.require(count > 0, .decodeFailed(CGImageSourceGetStatus(source)))
         let index = CGImageSourceGetPrimaryImageIndex(source)
         try RecognitionError.require((0..<count).contains(index), .decodeFailed(CGImageSourceGetStatus(source)))
         let image = try RecognitionError.require(CGImageSourceCreateImageAtIndex(source, index, nil), or: .decodeFailed(CGImageSourceGetStatusAtIndex(source, index)))
-        func embedded() -> UInt32? { (CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyOrientation] as? UInt32 }
-        return (image, orientation ?? embedded().flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up)
+        lazy var embedded = (CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyOrientation] as? UInt32
+        return (image, orientation ?? embedded.flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up)
     }
 }
 
 extension RecognitionSource.Output where Request: TextRecognitionRequest {
-    var space: ImageSpace { ImageSpace(size: imageSize, region: request.regionOfInterest) }
-
     func project<Observation, Value>(candidates: Int, detectsData: Bool = false, _ transform: (Observation, TextProjection) throws(any Error) -> Value) throws(RecognitionError) -> [Value]
     where Request.Result == [Observation] {
         try RecognitionError.catching {
             try Task.checkCancellation()
-            let projection = TextProjection(space: space, candidates: RecognizedTextObservation.candidateCount(candidates), detectsData: detectsData, tokenizer: NLTokenizer(unit: .word))
+            lazy var projection = TextProjection(
+                space: ImageSpace(size: imageSize, region: request.regionOfInterest), candidates: RecognizedTextObservation.candidateCount(candidates), detectsData: detectsData)
             let values = try observations.map { try transform($0, projection) }
             try Task.checkCancellation()
             return values

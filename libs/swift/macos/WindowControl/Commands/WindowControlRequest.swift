@@ -52,19 +52,15 @@ extension WindowControlRequest {
         let path = Array(steps.dropFirst(verb == nil ? 0 : 1))
         try WindowControlError.require(path.count <= (verb == .query ? 1 : 3) && (!path.isEmpty || verb != nil), .invalidURL(url.absoluteString))
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let fields = Dictionary(items.compactMap { item in item.value.map { text in (item.name, text) } }) { _, latest in latest }
+        var fields = Dictionary(items.lazy.compactMap { item in item.value.map { text in (item.name, text) } }) { _, latest in latest }
         switch verb {
         case .query: self = try (path.first ?? fields["kind"]).map { text throws(WindowControlError) in .query(kind: try .decoded(from: .string(text))) } ?? .query()
         case .execute, .command, nil:
-            let command =
-                try path.isEmpty
-                ? WindowCommand.decoded(from: JSONValue(fragment: fields["command"] ?? "")) : WindowCommand(path: path, fields: fields.filter { name, _ in !["target", "modifiers"].contains(name) })
-            self = try .execute(command: command, target: WindowTarget(text: fields["target"]), modifiers: Self.modifiers(fields["modifiers"]))
+            let target = fields.removeValue(forKey: "target")
+            let modifiers = (fields.removeValue(forKey: "modifiers") ?? "").split(separator: ",")
+            let command = try path.isEmpty ? WindowCommand.decoded(from: JSONValue(fragment: fields["command"] ?? "")) : WindowCommand(path: path, fields: fields)
+            self = try .execute(command: command, target: WindowTarget(text: target), modifiers: .decoded(from: .array(modifiers.map { .string($0.lowercased()) })))
         }
-    }
-
-    private static func modifiers(_ text: String?) throws(WindowControlError) -> Set<Modifier> {
-        try .decoded(from: .array((text ?? "").split(separator: ",").map { name in .string(name.lowercased()) }))
     }
 }
 
@@ -132,40 +128,35 @@ extension KeyedDecodingContainer {
 
 extension WindowCommand {
     public init(path: [String], fields: [String: String] = [:]) throws(WindowControlError) {
-        let entry = path.count == 1 ? WindowCommandEntity.catalog.first { entity in entity.id == path.first } : nil
-        self =
-            switch entry {
-            case let entry?: entry.command
-            case nil: try .decoded(path, stating: fields.mapValues(JSONValue.init(fragment:)), spelled: fields)
-            }
-    }
-
-    private static func decoded(_ path: [String], stating stated: [String: JSONValue], spelled fields: [String: String]) throws(WindowControlError) -> Self {
-        let steps = path.map(JSONValue.string)
-        let tags = Dictionary(uniqueKeysWithValues: zip(["_tag", "action"], steps))
-        let object: [String: JSONValue]
-        switch steps.dropFirst(2).first {
-        case let kind?:
-            let action = stated.filter { name, _ in name != "name" }.merging(["_tag": kind]) { _, kind in kind }
-            let frame: [String: JSONValue?] = ["by": .object(action), "name": stated["name"]]
-            object = tags.merging(frame.compactMapValues(\.self)) { tag, _ in tag }
-        case nil: object = tags.merging(stated) { tag, _ in tag }
-        }
-        do throws(WindowControlError) { return try .decoded(from: .object(object)) } catch {
-            let retry: (String, JSONValue)? =
+        let tags = ["_tag", "action"]
+        let frameAction = path.dropFirst(tags.count).first
+        func command(stating values: [String: JSONValue]) throws(WindowControlError) -> Self {
+            let payload =
+                frameAction.map { kind in
+                    var action = values
+                    action["_tag"] = .string(kind)
+                    let name = action.removeValue(forKey: "name")
+                    let frame: [String: JSONValue?] = ["by": .object(action), "name": name]
+                    return frame.compactMapValues(\.self)
+                } ?? values
+            let object = payload.merging(zip(tags, path.lazy.map(JSONValue.string))) { _, tag in tag }
+            do throws(WindowControlError) { return try .decoded(from: .object(object)) } catch {
                 switch error {
                 case .malformedRequest(.typeMismatch(let type, let context)) where type == String.self:
-                    context.codingPath.last.flatMap { key in
-                        let name = key.stringValue
-                        let owner = path.count == 3 && name != "name" ? ["by"] : []
-                        let literal = fields[name].map(JSONValue.string)
-                        return literal != stated[name] && context.codingPath.dropLast().map(\.stringValue) == owner ? literal.map { (name, $0) } : nil
-                    }
-                default: nil
+                    let name = try WindowControlError.require(context.codingPath.last?.stringValue, or: error)
+                    let owner = frameAction != nil && name != "name" ? ["by"] : []
+                    let literal = try WindowControlError.require(fields[name].map(JSONValue.string), or: error)
+                    try WindowControlError.require(literal != values[name] && context.codingPath.dropLast().map(\.stringValue) == owner, error)
+                    return try command(stating: values.merging([name: literal]) { _, replacement in replacement })
+                default: throw error
                 }
-            let (name, literal) = try WindowControlError.require(retry, or: error)
-            return try decoded(path, stating: stated.merging([name: literal]) { _, replacement in replacement }, spelled: fields)
+            }
         }
+        self =
+            switch path.count == 1 ? WindowCommandEntity.catalog.first(where: { $0.id == path.first }) : nil {
+            case let entry?: entry.command
+            case nil: try command(stating: fields.mapValues(JSONValue.init(fragment:)))
+            }
     }
 }
 
@@ -184,6 +175,7 @@ extension Decodable {
 
 extension WindowTarget {
     public init(text: String?) throws(WindowControlError) {
+        func finite(_ text: Substring) -> Double? { Double(text).flatMap { $0.isFinite ? $0 : nil } }
         let text = text ?? ""
         let parts = text.wholeMatch(of: /([^:]*)(?::([^,:]*)(?:,([^,:]*))?)?/)?.output
         let target: Self? =
@@ -198,5 +190,3 @@ extension WindowTarget {
         self = try WindowControlError.require(target, or: .unknownTarget(text))
     }
 }
-
-private func finite(_ text: some StringProtocol) -> Double? { Double(text).flatMap { number in number.isFinite ? number : nil } }

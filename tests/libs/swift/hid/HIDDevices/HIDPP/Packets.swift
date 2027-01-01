@@ -7,8 +7,10 @@ func feature(_ id: String, at index: String, version: String = "00") -> Exchange
 // --- [MICE]
 
 let bluetoothMouse = device(0x046D, 0xB034, usage: (0xFF43, 0x0202), input: [0x11: 20], output: [0x11: 20], serial: "A")
-let directMouse: [Exchange] = ["11 FF 00 1t 00 00 nn > 11 FF 00 1t 02 01 nn", "11 FF 00 0t 1D 4B > 11 FF 00 0t 04"]
-let shortMouse: [Exchange] = ["10 FF 00 1t 00 00 nn > 10 FF 00 1t 02 01 nn", "10 FF 00 0t 1D 4B > 10 FF 00 0t 04"]
+let directMouse = handshake("11 FF")
+let shortMouse = handshake("10 FF")
+
+func handshake(_ route: String, status: String = "04") -> [Exchange] { ["\(route) 00 1t 00 00 nn > \(route) 00 1t 02 01 nn", "\(route) 00 0t 1D 4B > \(route) 00 0t \(status)"] }
 
 func usbMouse(_ productID: UInt32 = 0xC08B) -> HIDConnection.Descriptor { device(0x046D, productID, input: [0x10: 7, 0x11: 20], output: [0x10: 7, 0x11: 20], interface: 2, serial: "A") }
 
@@ -22,8 +24,8 @@ let unifyingSlots = [receiverInformation] + firstPairing + secondPairing
 let confirmSecond: [Exchange] = secondPairing.prefix(2) + unitEvidence(2)
 let (secondGone, secondOffline, secondOnline) = ("10 02 40 02", "10 02 41 04 42 82 40", "10 02 41 04 02 82 40")
 
-func unitEvidence(_ position: Int) -> [Exchange] {
-    ["10 0\(position) 00 0t 00 03 > 10 0\(position) 00 0t 02 00 04", "10 0\(position) 02 0t > 11 0\(position) 02 0t 03 12 34 56 0\(position) 00 0D 12 34 56 78 9A BC 07 01 00"]
+func unitEvidence(_ position: Int, unit: Int? = nil) -> [Exchange] {
+    ["10 0\(position) 00 0t 00 03 > 10 0\(position) 00 0t 02 00 04", "10 0\(position) 02 0t > 11 0\(position) 02 0t 03 12 34 56 0\(unit ?? position) 00 0D 12 34 56 78 9A BC 07 01 00"]
 }
 
-func reach(_ position: Int) -> [Exchange] { ["10 0\(position) 00 1t 00 00 nn > 10 0\(position) 00 1t 02 01 nn", "10 0\(position) 00 0t 1D 4B > 10 0\(position) 00 0t 04"] + unitEvidence(position) }
+func reach(_ position: Int) -> [Exchange] { handshake("10 0\(position)") + unitEvidence(position) }

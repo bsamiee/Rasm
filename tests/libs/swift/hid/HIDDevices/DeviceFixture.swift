@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import CoreHID
 internal import CustomDump
+internal import Encoding
 internal import Foundation
 internal import Synchronization
 internal import TestSupport
@@ -11,6 +12,7 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 let deadline = ContinuousClock().systemEpoch + .seconds(60)
+let singleReport = HIDConnection.Selection(capacity: 1, reportIDs: [HIDReportID.allReports])
 let allReports = HIDConnection.Selection(capacity: 128, reportIDs: [HIDReportID.allReports])
 
 let interruptions: [(error: DeviceError, interrupt: @Sendable (DeviceFixture, Task<Void, any Error>) async -> Void)] = [
@@ -27,25 +29,23 @@ func reportIDs(_ range: ClosedRange<UInt8>) -> ClosedRange<HIDReportID> {
 
 func wire(_ text: String, answering request: Data = Data(), length: Int = 0) -> Data {
     let (tag, nonce) = (max(1, request.dropFirst(3).first.map { byte in byte & 15 } ?? 1), max(1, request.dropFirst(6).first ?? 1))
-    let values = text.split(separator: " ").reduce(into: [UInt8]()) { values, token in
-        let next: [UInt8] =
-            switch (token.first, token.last) {
-            case ("@", _): Array(repeating: 0, count: (Int(token.dropFirst()) ?? 0) - values.count)
-            case ("n", _): [nonce]
-            case (_, "t"): [(UInt8(token.prefix(1), radix: 16) ?? 0) << 4 | tag]
-            default: [UInt8(token, radix: 16) ?? 0]
-            }
-        values += next
+    var bytes = Data(capacity: length)
+    text.split(separator: " ").forEach { token in
+        switch (token.first, token.last) {
+        case ("@", _): bytes.count = Int(token.dropFirst()) ?? bytes.count
+        case ("n", _): bytes.append(nonce)
+        case (_, "t"): bytes.append((UInt8(token.prefix(1), radix: 16) ?? 0) << 4 | tag)
+        default: bytes.append(UInt8(token, radix: 16) ?? 0)
+        }
     }
-    return Data(values) + Data(repeating: 0, count: max(0, length - values.count))
+    bytes.count = max(bytes.count, length)
+    return bytes
 }
 
 func report(_ text: String, _ type: HIDReportType = .input) -> HIDReport {
     let bytes = wire(text)
     return HIDReport(type: type, id: HIDReportID(rawValue: bytes[0]), payload: bytes.dropFirst())
 }
-
-func hex(_ bytes: Data) -> String { bytes.map { byte in unsafe String(format: "%02X", byte) }.joined(separator: " ") }
 
 // --- [DEVICES]
 
@@ -65,7 +65,7 @@ func device(
 
 extension HIDConnection.Client {
     static func supplied(
-        _ descriptor: HIDConnection.Descriptor = .init(bytes: keyboardDescriptor), elements: [HIDConnection.Element] = [], transport: HIDConnection.Transport = .updating { _ in .missing },
+        _ descriptor: HIDConnection.Descriptor = .init(bytes: keyboardDescriptor), elements: [HIDConnection.Element] = [], transport: HIDConnection.Transport = .updating(),
         close: @escaping @Sendable () async throws(DeviceError) -> Void = {}
     ) -> Self {
         Self(
@@ -75,13 +75,10 @@ extension HIDConnection.Client {
 }
 
 extension HIDConnection.Transport {
-    static func updating(_ update: @escaping @Sendable (HIDConnection.Update) async throws(DeviceError) -> HIDConnection.Outcome) -> Self {
+    static func updating(_ update: @escaping @Sendable (HIDConnection.Update, Duration) async throws(DeviceError) -> HIDConnection.Outcome = { _, _ in .missing }) -> Self {
         Self(
             send: { _, _ throws(DeviceError) in throw .unsupportedReport }, report: { _, _, _ throws(DeviceError) in throw .unsupportedReport },
-            update: { step, admit async throws(DeviceError) in
-                _ = try admit()
-                return try await update(step)
-            })
+            update: { step, admit async throws(DeviceError) in try await update(step, admit()) })
     }
 }
 
@@ -98,13 +95,13 @@ struct Hold: Sendable {
 }
 
 struct DeviceFixture: Sendable {
-    let registry: HIDDiscovery.Registry
+    let registry = HIDDiscovery.Registry()
     let clock: HeldClock
     private let sleeps: AsyncStream<Call<Duration, Void>>
 
-    init(registry: HIDDiscovery.Registry = HIDDiscovery.Registry(), elapsing delays: Set<Duration> = [.microseconds(600), .milliseconds(50)]) {
+    init(elapsing delays: Set<Duration> = [.microseconds(600), .milliseconds(50)]) {
         let (sleeps, pause) = Call<Duration, Void>.held()
-        (self.registry, self.sleeps) = (registry, sleeps)
+        self.sleeps = sleeps
         clock = HeldClock { duration in
             let wait = delays.contains(duration) ? nil : pause
             try await wait?(duration)
@@ -116,19 +113,23 @@ struct DeviceFixture: Sendable {
         return try await body()
     }
 
-    func reached(_ delay: Duration, when waiting: @Sendable () -> Bool = { true }) async { _ = await sleeps.first { call in call.input == delay && waiting() } }
+    func delaying(_ exchange: Exchange, by delay: Duration, until limit: ContinuousClock.Instant = deadline) -> (Exchange, Duration) {
+        (exchange.then { _, _ in clock.advance(by: delay) }, clock.now.duration(to: limit) - delay)
+    }
+
+    func reached(_ delay: Duration, when waiting: @Sendable () -> Bool = { true }) async throws { _ = try #require(await sleeps.first { call in call.input == delay && waiting() }) }
 
     func discovery(onCancel: @escaping @Sendable () -> Void = {}) -> HIDDiscovery { HIDDiscovery(registry: registry, clock: clock, cancel: onCancel) }
 
     @discardableResult func open<Value: Sendable>(
         _ descriptor: HIDConnection.Descriptor = .init(bytes: keyboardDescriptor), id: UInt64 = 41, object: UInt64? = 101, elements: [HIDConnection.Element] = [],
-        observing selection: HIDConnection.Selection? = nil, until limit: ContinuousClock.Instant = deadline,
-        transport: @escaping @Sendable (HIDConnection) -> HIDConnection.Transport = { _ in .updating { _ in .missing } }, _ body: @escaping @Sendable (HIDConnection) async throws -> Value
+        observing selection: HIDConnection.Selection? = nil, transport: @escaping @Sendable (HIDConnection) -> HIDConnection.Transport = { _ in .updating() },
+        _ body: @Sendable (HIDConnection) async throws -> Value
     ) async throws -> Value {
         let devices = discovery()
         defer { devices.cancel() }
         let attachment = try devices.attach(id, object: object) { connection in .supplied(descriptor, elements: elements, transport: transport(connection)) }
-        return try await devices.open(attachment, observing: selection, until: limit, body)
+        return try await devices.open(attachment, observing: selection, body)
     }
 }
 
@@ -138,17 +139,16 @@ extension HIDDiscovery {
     ) throws -> Attachment { try #require(watch.match(.reportCollection(.init(vendorID: 0x1234, productID: 0x5678)), deviceID: id, object: object, open: open)) }
 
     @discardableResult func open<Value: Sendable>(
-        _ attachment: Attachment, observing selection: HIDConnection.Selection? = nil, until limit: ContinuousClock.Instant = deadline,
-        _ body: @escaping @Sendable (HIDConnection) async throws -> Value
+        _ attachment: Attachment, observing selection: HIDConnection.Selection? = nil, until limit: ContinuousClock.Instant = deadline, _ body: @Sendable (HIDConnection) async throws -> Value
     ) async throws -> Value {
-        let classified: @Sendable (HIDConnection) async throws(DeviceError) -> Value = { connection async throws(DeviceError) in
-            do { return try await body(connection) } catch { throw DeviceError(classifying: error) }
-        }
-        let access = selection.map { selection in HIDConnection.Access<Void>.observing { _, _ in (selection, ()) } }
+        @Sendable func classified(_ connection: HIDConnection) async throws(DeviceError) -> Value { do { return try await body(connection) } catch { throw DeviceError(classifying: error) } }
         do throws(DeviceError) {
-            switch access {
+            switch selection {
             case nil: return try await withConnection(to: attachment, until: limit, classified)
-            case let access?: return try await withConnection(to: attachment, access: access, until: limit) { connection, _ async throws(DeviceError) in try await classified(connection) }
+            case let selection?:
+                return try await withConnection(to: attachment, access: .observing { _, _ in (selection, ()) }, until: limit) { connection, _ async throws(DeviceError) in
+                    try await classified(connection)
+                }
             }
         } catch .underlying(let failure) { throw failure }
     }
@@ -157,26 +157,41 @@ extension HIDDiscovery {
 // --- [CONVERSATIONS]
 
 struct Exchange: ExpressibleByStringInterpolation, Sendable {
-    fileprivate let direction: String
-    fileprivate let request: String
+    fileprivate enum Request: Equatable, Sendable {
+        case send(HIDReportType, Data)
+        case get(HIDReportType, HIDReportID?)
+    }
+
+    fileprivate let request: @Sendable (Data, Int) -> Request
     fileprivate let replies: [String]
+    fileprivate var padded = true
     fileprivate var perform: @Sendable (HIDConnection, Data) async throws(DeviceError) -> Void = { _, _ in }
 
     init(stringLiteral text: String) {
         let sides = text.components(separatedBy: " > ")
-        direction = ["set", "get"].first { verb in text.hasPrefix(verb) } ?? "send"
-        request = String(sides[0].dropFirst(direction == "send" ? 0 : 4))
-        replies = sides.dropFirst().flatMap { replies in replies.components(separatedBy: " | ") }
+        let bytes = sides[0]
+        request = { sent, length in .send(.output, wire(bytes, answering: sent, length: length)) }
+        replies = sides.dropFirst().flatMap { $0.components(separatedBy: " | ") }
     }
 
-    func performing(_ perform: @escaping @Sendable (HIDConnection, _ request: Data) async throws(DeviceError) -> Void) -> Self {
+    init(setting bytes: String, notices: String? = nil) {
+        request = { sent, length in .send(.feature, wire(bytes, answering: sent, length: length)) }
+        replies = notices?.components(separatedBy: " | ") ?? []
+    }
+
+    init(reading id: UInt8? = nil, reply: String, padded: Bool = true) {
+        request = { _, _ in .get(.feature, id.flatMap(HIDReportID.init(rawValue:))) }
+        replies = [reply]
+        self.padded = padded
+    }
+
+    func then(_ perform: @escaping @Sendable (HIDConnection, _ request: Data) async throws(DeviceError) -> Void) -> Self {
         var exchange = self
         exchange.perform = perform
         return exchange
     }
 
-    func then(_ perform: @escaping @Sendable (HIDConnection) async throws(DeviceError) -> Void) -> Self { performing { connection, _ async throws(DeviceError) in try await perform(connection) } }
-    func failing(with error: DeviceError) -> Self { then { _ throws(DeviceError) in throw error } }
+    func failing(with error: DeviceError) -> Self { then { _, _ throws(DeviceError) in throw error } }
 }
 
 final class Conversation: Sendable {
@@ -184,28 +199,28 @@ final class Conversation: Sendable {
     private let descriptor: HIDConnection.Descriptor
     private let script: [Exchange]
     private let admitting: @Sendable (HIDConnection, HIDReport) async -> Void
-    private let log = Mutex<(sent: [String], expected: [String], budgets: [Duration])>(([], [], []))
+    private let log = Mutex<[(sent: Exchange.Request, expected: Exchange.Request?, budget: Duration)]>([])
 
     init(
         with descriptor: HIDConnection.Descriptor, _ script: [Exchange]..., on fixture: DeviceFixture = DeviceFixture(),
         admitting: @escaping @Sendable (HIDConnection, HIDReport) async -> Void = { _, _ in }
     ) { (self.descriptor, self.script, self.fixture, self.admitting) = (descriptor, Array(script.joined()), fixture, admitting) }
 
-    var budgets: [Duration] { log.withLock(\.budgets) }
-    var count: Int { log.withLock(\.sent.count) }
+    var budgets: [Duration] { log.withLock(\.self).map(\.budget) }
+    var count: Int { log.withLock(\.count) }
 
     @discardableResult func open<Value: Sendable>(
-        observing selection: HIDConnection.Selection? = nil, id: UInt64 = 41, object: UInt64? = 101, until limit: ContinuousClock.Instant = deadline,
-        _ body: @escaping @Sendable (HIDConnection) async throws -> Value
+        observing selection: HIDConnection.Selection? = nil, id: UInt64 = 41, object: UInt64? = 101, _ body: @Sendable (HIDConnection) async throws -> Value
     ) async throws -> Value {
         defer {
-            let (sent, expected) = log.withLock { log in (log.sent, log.expected) }
-            expectNoDifference(sent, expected + script.dropFirst(expected.count).map { exchange in "\(exchange.direction) \(exchange.request)" })
+            let transfers = log.withLock(\.self)
+            let pending = script.dropFirst(transfers.count).map { $0.request(Data(), 0) }
+            expectNoDifference(transfers.map(\.sent), transfers.compactMap(\.expected) + pending)
         }
-        return try await fixture.open(descriptor, id: id, object: object, observing: selection, until: limit, transport: transport, body)
+        return try await fixture.open(descriptor, id: id, object: object, observing: selection, transport: transport, body)
     }
 
-    @discardableResult func mouse<Value: Sendable>(observing selection: HIDConnection.Selection? = nil, _ body: @escaping @Sendable (HIDPP.Device) async throws -> Value) async throws -> Value {
+    @discardableResult func mouse<Value: Sendable>(observing selection: HIDConnection.Selection? = nil, _ body: @Sendable (HIDPP.Device) async throws -> Value) async throws -> Value {
         try await open(observing: selection) { connection in
             switch try await connection.hidpp(until: deadline) {
             case .direct(let mouse): try await body(mouse)
@@ -214,7 +229,7 @@ final class Conversation: Sendable {
         }
     }
 
-    @discardableResult func receiver<Value: Sendable>(observing selection: HIDConnection.Selection? = nil, _ body: @escaping @Sendable (HIDPP.Receiver) async throws -> Value) async throws -> Value {
+    @discardableResult func receiver<Value: Sendable>(observing selection: HIDConnection.Selection? = nil, _ body: @Sendable (HIDPP.Receiver) async throws -> Value) async throws -> Value {
         try await open(observing: selection) { connection in
             switch try await connection.hidpp(until: deadline) {
             case .receiver(let receiver): try await body(receiver)
@@ -223,52 +238,58 @@ final class Conversation: Sendable {
         }
     }
 
-    private func take(_ direction: String, _ bytes: Data, length: Int, within budget: Duration) throws(DeviceError) -> Exchange {
-        let line = "\(direction) \(hex(bytes))"
+    private func take(_ sent: Exchange.Request, length: Int = 0, within budget: Duration) throws(DeviceError) -> Exchange {
+        let bytes = if case .send(_, let request) = sent { request } else { Data() }
         let exchange = log.withLock { log -> Exchange? in
-            let next = script.dropFirst(log.sent.count).first
-            let expected = next.map { exchange in "\(exchange.direction) \(hex(wire(exchange.request, answering: bytes, length: length)))" } ?? "nothing"
-            log.sent.append(line)
-            log.expected.append(expected)
-            log.budgets.append(budget)
-            return expected == line ? next : nil
+            let next = script.dropFirst(log.count).first
+            let expected = next?.request(bytes, length)
+            log.append((sent, expected, budget))
+            return sent == expected ? next : nil
         }
-        switch exchange {
-        case let exchange?: return exchange
-        case nil: throw .unsupportedReport
-        }
+        return try DeviceError.require(exchange, or: .unsupportedReport)
     }
 
     @Sendable private func transport(_ connection: HIDConnection) -> HIDConnection.Transport {
         HIDConnection.Transport(
             send: { [self] report, admit async throws(DeviceError) in
                 await admitting(connection, report)
-                let (budget, request, length) = (try admit(), Data(report.wireBytes), descriptor.wireLength(report.type, id: report.id) ?? 0)
-                let exchange = try take(report.type == .feature ? "set" : "send", request, length: length, within: budget)
+                let (budget, request, length) = (try admit(), report.wireBytes, descriptor.wireLength(report.type, id: report.id) ?? 0)
+                let exchange = try take(.send(report.type, request), length: length, within: budget)
                 exchange.replies.forEach { reply in connection.deliver(reply, answering: request) }
                 try await exchange.perform(connection, request)
             },
             report: { [self] type, id, admit async throws(DeviceError) in
-                let exchange = try take("get", Data([id?.rawValue].compactMap(\.self)), length: 0, within: admit())
+                let exchange = try take(.get(type, id), within: admit())
                 try await exchange.perform(connection, Data())
-                let answer = exchange.replies.first ?? ""
-                return wire(answer.replacing(" !", with: ""), length: answer.hasSuffix("!") ? 0 : descriptor.wireLength(type, id: id) ?? 0)
+                return wire(exchange.replies.first ?? "", length: exchange.padded ? descriptor.wireLength(type, id: id) ?? 0 : 0)
             }, update: { _, _ in .missing })
     }
 }
 
 extension HIDConnection {
     func deliver(_ text: String, answering request: Data = Data(), ticks: UInt64 = 1_000_000, receipt: Receipt? = nil) {
-        let id = descriptor.wireLength(.input, id: nil) == nil ? wire(text).first.flatMap(HIDReportID.init(rawValue:)) : nil
-        let packet = wire(text, answering: request, length: descriptor.wireLength(.input, id: id) ?? 0)
+        var packet = wire(text, answering: request)
+        let id = descriptor.wireLength(.input, id: nil) == nil ? packet.first.flatMap(HIDReportID.init(rawValue:)) : nil
+        packet.count = max(packet.count, descriptor.wireLength(.input, id: id) ?? 0)
         receive(bytes: packet, id: id, timestamp: .ioKit(ticks), timebase: (125, 3), receipt: receipt)
     }
 }
 
 // --- [RESULTS]
 
+extension AsyncIteratorProtocol where Element: Sendable {
+    mutating func expectEnd(throwing expected: DeviceError, sourceLocation: SourceLocation = #Testing::sourceLocation) async throws {
+        do {
+            _ = try await next(isolation: #isolation)
+            Issue.record("Expected \(expected)", sourceLocation: sourceLocation)
+        } catch let error as DeviceError { #expect(error == expected, sourceLocation: sourceLocation) }
+        let end = try await next(isolation: #isolation)
+        #expect(end == nil, sourceLocation: sourceLocation)
+    }
+}
+
 extension HIDConnection.Event {
-    var packet: Data? { if case .report(let report, _, _) = input { Data(report.wireBytes) } else { nil } }
+    var packet: Data? { if case .report(let report, _, _) = input { report.wireBytes } else { nil } }
     var notification: HIDPP.Event? { if case .report(_, _, let event) = input { event } else { nil } }
 }
 

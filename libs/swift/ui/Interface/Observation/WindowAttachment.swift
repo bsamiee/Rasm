@@ -57,12 +57,6 @@ public import SwiftUI
     }
 }
 
-struct WindowActivity: ViewModifier {
-    let observer: WindowObserver?
-
-    func body(content: Content) -> some View { content.renderActivity(observer?.visibility.isEffectivelyVisible == false ? .paused : .active) }
-}
-
 private struct WindowAttachmentView: NSViewRepresentable {
     final class Host: NSView {
         weak var attachment: WindowAttachment?
@@ -107,7 +101,7 @@ private struct WindowObserverModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let observer = attachment.observation?.observer ?? inherited
-        return content.environment(attachment).environment(\.windowObserver, observer).modifier(WindowActivity(observer: observer)).background {
+        return content.environment(attachment).environment(\.windowObserver, observer).renderActivity(observer?.visibility.isEffectivelyVisible == false ? .paused : .active).background {
             WindowAttachmentView(attachment: attachment, onChange: onChange, onEvent: onEvent).allowsHitTesting(false).accessibilityHidden(true)
         }
     }

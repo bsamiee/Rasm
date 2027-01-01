@@ -43,14 +43,14 @@ internal import Testing
     }
 
     @Test func aFileWithNoReadPermissionIsNeitherMissingNorMalformed() throws {
-        let path = url.path(percentEncoded: false)
+        let path = try url.localPath
         try Data("4".utf8).write(to: url)
-        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
-        defer { #expect(throws: Never.self) { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path) } }
+        try path.setPermissions([])
+        defer { #expect(throws: Never.self) { try path.setPermissions(.ownerReadWrite) } }
         let failure = #expect(throws: FileError.self) { try JSONFile<Int>(url).read() }
         let cause = try #require(failure?[case: \.cocoa])
         expectNoDifference(cause.code, .fileReadNoPermission)
-        expectNoDifference(cause.filePath, path)
+        expectNoDifference(cause.filePath, path.string)
     }
 
     @Test func usesBothSuppliedCoders() throws {

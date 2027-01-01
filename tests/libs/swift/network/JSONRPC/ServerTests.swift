@@ -4,7 +4,6 @@ internal import Concurrency
 internal import CustomDump
 internal import Encoding
 internal import Foundation
-internal import Synchronization
 internal import System
 internal import TestSupport
 internal import Testing
@@ -52,7 +51,7 @@ struct Session: Sendable {
         (self.transport, self.events) = (transport, events)
         serving = Task {
             defer {
-                transport.finishWriting()
+                transport.output.finish()
                 event.finish()
             }
             try await Server(
@@ -226,22 +225,24 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
         let decoder = JSONDecoder()
         decoder.userInfo[try #require(CodingUserInfoKey(rawValue: "marker"))] = "kept"
         let batch = Data(#"[{"jsonrpc":"2.0","id":1,"method":"inspect"},{"jsonrpc":"2.0","id":2,"method":"inspect","params":null},{"jsonrpc":"2.0","id":3,"method":"require"}]"#.utf8)
-        let requests = try decoder.read(batch) { decoder in
-            try Envelope.members(from: decoder, dialect: .effect).members.compactMap { member -> Result<ObservedRequest, any Error>? in
-                switch member {
-                case .call(let envelope, let method): Result { try envelope.request(ObservedRequest.self, method: method) }
-                default: nil
-                }
+        let places = try decoder.read(batch) { decoder in
+            try Envelope.members(from: decoder, dialect: .effect).members.map { member -> (index: Int?, field: String?, marker: String?, missing: String?) in
+                let (envelope, method) =
+                    switch member {
+                    case .call(let envelope, let method): (envelope, method)
+                    default: throw Refusal()
+                    }
+                do {
+                    let request = try envelope.request(ObservedRequest.self, method: method)
+                    let params = try #require(request.inspect)
+                    return (params.member, params.field, params.marker, nil)
+                } catch DecodingError.keyNotFound(let key, let context) { return (context.codingPath.first?.intValue, context.codingPath.last?.stringValue, nil, key.stringValue) }
             }
         }
-        let places = requests.map { request -> [String] in
-            switch request {
-            case .success(let request): [request.inspect?.member.map(String.init) ?? "", request.inspect?.field ?? "", request.inspect?.marker ?? ""]
-            case .failure(DecodingError.keyNotFound(let key, let context)): [context.codingPath.first?.intValue.map(String.init) ?? "", context.codingPath.last?.stringValue ?? "", key.stringValue]
-            case .failure: []
-            }
-        }
-        expectNoDifference(places, [["0", "params", "kept"], ["1", "params", "kept"], ["2", "params", "count"]])
+        expectNoDifference(places.map(\.index), [0, 1, 2])
+        expectNoDifference(places.map(\.field), Array(repeating: "params", count: places.count))
+        expectNoDifference(places.map(\.marker), ["kept", "kept", nil])
+        expectNoDifference(places.map(\.missing), [nil, nil, "count"])
     }
 
     // --- [IDENTITY]
@@ -410,22 +411,22 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
 
     @Test(arguments: [0, -1]) func aFiniteStreamFitsItsAnswerToTheByte(slack: Int) async throws {
         let limit = #"{"jsonrpc":"2.0","id":1,"result":[1,2,3]}"#.utf8.count + slack
-        let pulled = Atomic(0)
-        let ended = try await LineTransport.serving(dialect: .standard, configuration: .init(maxMessageBytes: limit)) { (_: StreamRequest) in
-            let batches: [[any Encodable & Sendable]] = [[1, 2], [], [3], []]
-            return .stream(
-                batches: batches.async.map { @Sendable batch in
-                    pulled.add(1, ordering: .relaxed)
-                    return batch
-                })
-        } _: { wire in
-            wire.push(#"{"jsonrpc":"2.0","id":1,"method":"s"}"#)
+        let batches: [[any Encodable & Sendable]] = [[1, 2], [], [3], []]
+        let ended = try await confirmation(expectedCount: slack == 0 ? batches.count : batches.count - 1) { pulled in
+            try await LineTransport.serving(dialect: .standard, configuration: .init(maxMessageBytes: limit)) { (_: StreamRequest) in
+                .stream(
+                    batches: batches.async.map { @Sendable batch in
+                        pulled()
+                        return batch
+                    })
+            } _: { wire in
+                wire.push(#"{"jsonrpc":"2.0","id":1,"method":"s"}"#)
+            }
         }
         switch slack {
         case 0: expectNoDifference(try ended.get(), [answer(1, .array([.integer(1), .integer(2), .integer(3)]))])
         default: expectNoDifference(ended.failure?[case: \.overflow], limit)
         }
-        expectNoDifference(pulled.load(ordering: .relaxed), slack == 0 ? 4 : 3)
     }
 
     // --- [LIMITS]
@@ -464,22 +465,28 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
         #expect(ended.failure?.is(\.atCapacity) == true)
     }
 
-    @Test func aCombinedReplyPastTheLimitEndsThePeerWithNothingWritten() async throws {
-        let limit = 72
-        let wire = LineTransport()
-        let reads = Atomic(0)
-        let messages = wire.lines.map { @Sendable message in
-            reads.add(1, ordering: .relaxed)
-            return message
+    @Test func aCombinedReplyPastTheLimitEndsThePeerWithNothingWritten() async {
+        let batch = #"[{"jsonrpc":"2.0","id":1,"method":"s"},{"jsonrpc":"2.0","id":2,"method":"s"}]"#
+        func overflow(limit: Int, messages: [String], calls: Int) async {
+            let (reads, writes) = (Recorded<String>(), Recorded<Data>())
+            let input = messages.async.map { @Sendable message in
+                reads.append(message)
+                return Data(message.utf8)
+            }
+            let failure = await confirmation(expectedCount: calls) { handled in
+                await #expect(throws: JSONRPCError.self) {
+                    try await Server(on: .messages(input, write: writes.append), dialect: .standard, configuration: .init(maxMessageBytes: limit)) { (_: StreamRequest) in
+                        handled()
+                        return .value("1234567890")
+                    }.run()
+                }
+            }
+            expectNoDifference(failure?[case: \.overflow], limit)
+            expectNoDifference(reads.elements, [batch])
+            #expect(writes.elements.isEmpty)
         }
-        wire.push(#"[{"jsonrpc":"2.0","id":1,"method":"s"},{"jsonrpc":"2.0","id":2,"method":"s"}]"#)
-        wire.push(#"{"jsonrpc":"2.0","id":3,"method":"s"}"#)
-        let failure = await #expect(throws: JSONRPCError.self) {
-            try await Server(on: .messages(messages, write: wire.write), dialect: .standard, configuration: .init(maxMessageBytes: limit)) { (_: StreamRequest) in .value("1234567890") }.run()
-        }
-        wire.finishWriting()
-        let written = await Array(wire.written)
-        expectNoDifference([failure?[case: \.overflow], written.count, reads.load(ordering: .relaxed)], [limit, 0, 1])
+        await overflow(limit: batch.utf8.count - 1, messages: [batch, #"{"jsonrpc":"2.0","id":3,"method":"s"}"#], calls: 0)
+        await overflow(limit: batch.utf8.count, messages: [batch], calls: 2)
     }
 
     // --- [ENDINGS]
@@ -522,7 +529,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             try await Session.run { session in
                 try session.call(11, "wait", ["id": .integer(11)])
                 let started = await session.event()
-                session.transport.finishWriting()
+                session.transport.output.finish()
                 try session.call(12, "subtract", ["left": .integer(2), "right": .integer(1)])
                 (closes ? session.transport.input : nil)?.finish()
                 let events = await Array(session.events)

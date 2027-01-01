@@ -46,30 +46,19 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
         self = spread.horizontal >= spread.vertical ? .horizontal : .vertical
     }
 
-    public var opposite: Self {
-        switch self {
-        case .horizontal: .vertical
-        case .vertical: .horizontal
-        }
-    }
-
+    public var opposite: Self { traits.opposite }
     package var length: KeyPath<CGSize, CGFloat> { traits.length }
     package var center: KeyPath<CGRect, CGFloat> { traits.center }
     package var edges: (near: Direction, far: Direction) { traits.edges }
 
-    private var traits: (length: KeyPath<CGSize, CGFloat>, center: KeyPath<CGRect, CGFloat>, edges: (near: Direction, far: Direction)) {
+    private var traits: (opposite: Self, length: KeyPath<CGSize, CGFloat>, center: KeyPath<CGRect, CGFloat>, edges: (near: Direction, far: Direction)) {
         switch self {
-        case .horizontal: (\.width, \.midX, (.left, .right))
-        case .vertical: (\.height, \.midY, (.up, .down))
+        case .horizontal: (.vertical, \.width, \.midX, (.left, .right))
+        case .vertical: (.horizontal, \.height, \.midY, (.up, .down))
         }
     }
 
-    func point(_ value: CGFloat) -> CGPoint {
-        switch self {
-        case .horizontal: CGPoint(x: value, y: 0)
-        case .vertical: CGPoint(x: 0, y: value)
-        }
-    }
+    func point(_ value: CGFloat) -> CGPoint { CGPoint(x: value, y: 0).applying(edges.far.outward) }
 }
 
 public enum DisplayOverlap: Equatable, Sendable {
@@ -178,6 +167,8 @@ extension CGRect {
 }
 
 extension CGAffineTransform { public static var quartzToAppKit: Self { Self(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGDisplayBounds(CGMainDisplayID()).height) } }
+
+extension Collection<CGRect> { var gridLines: (x: [CGFloat], y: [CGFloat]) { (Set(lazy.flatMap { [$0.minX, $0.maxX] }).sorted(), Set(lazy.flatMap { [$0.minY, $0.maxY] }).sorted()) } }
 
 extension Collection<Double> {
     func stacked(from origin: Double = 0, gap: Double = 0) -> [(start: Double, length: Double)] {

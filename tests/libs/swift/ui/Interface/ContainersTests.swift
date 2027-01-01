@@ -90,7 +90,7 @@ struct ContainersTests {
         selection: String, expected: String
     ) {
         let steps = [
-            GuidedStep(id: "welcome", title: "Welcome", subtitle: "Get started", systemImage: "sparkles"),
+            GuidedStep(id: "welcome", title: "Welcome", subtitle: "Get started", icon: .system("sparkles")),
             GuidedStep(id: "configure", title: "Configure", subtitle: "Optional setup", isOptional: true), GuidedStep(id: "finish", title: "Finish", canAdvance: true)
         ]
         @Binding(storing: selection) var current: String

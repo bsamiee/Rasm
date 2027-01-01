@@ -72,10 +72,9 @@ private struct OpenPbrGraph {
             case .normal: .vector3
             }
         let file = SurfaceGraph.Value.file("\(graph.name)_\(name).png", colorSpace: map.kind == .color ? "srgb_texture" : nil)
-        let size = SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel
         let isTile = !isEmbedded && domain.positions == nil && domain.across == .periodic && domain.down == .periodic && domain.placement.texel > 0
         return isTile
-            ? graph.add("\(name)_map", "tiledimage", type, ["file": file, "realworldimagesize": .size(size), "realworldtilesize": .size(size)])
+            ? graph.add("\(name)_map", "tiledimage", type, ["file": file, "realworldimagesize": .size(domain.extent), "realworldtilesize": .size(domain.extent)])
             : graph.add("\(name)_map", "image", type, ["file": file, "uaddressmode": .text(domain.across.names.materialX), "vaddressmode": .text(domain.down.names.materialX)])
     }
 
@@ -254,7 +253,8 @@ extension MaterialBake {
     func openPbr(
         named stem: String, from found: MaterialFindings, isEmbedded: Bool = false, reporting report: BakeProgress?
     ) async throws(RenderingError) -> (graph: SurfaceGraph, pictures: [(file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>)], lower: @Sendable (material_texel) -> material_texel) {
-        try RenderingError.require(library.deliveries[MaterialFormat.materialX.delivery] != nil, .missing, at: "deliveries.open_pbr", stating: "The listing states no inputs of an OpenPBR surface")
+        let name = MaterialFormat.materialX.rawValue
+        try RenderingError.require(library.deliveries[name] != nil, .missing, at: "deliveries.\(name)", stating: "The listing states no inputs of an OpenPBR surface")
         let isHazy = found.range(.haze, lane: 3).upperBound > 0 && found.meets(.tinted, .haze)
         let isSplit = found.meets(.mixed, .conductor) || found.range(.conductor, lane: 3).upperBound > 0 && isHazy
         let lower: @Sendable (material_texel) -> material_texel = { [library] texel in material_open_pbr(texel, isSplit, library.daylight(texel.surface)) }

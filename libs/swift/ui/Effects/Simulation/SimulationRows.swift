@@ -8,21 +8,6 @@ internal import SchedulingLayout
 internal import ShadingLayout
 internal import SimulationLayout
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let bases: [String: [Int]] = Dictionary(
-    uniqueKeysWithValues: (1..<field_kind.added.rawValue).compactMap { number in
-        field_kind(rawValue: number).flatMap { kind -> (String, [Int])? in
-            switch unsafe field_kind_type(kind) {
-            case let address?:
-                let type = unsafe address.pointee
-                let members = unsafe UnsafeBufferPointer(start: type.members, count: type.member_count)
-                return unsafe (String(cString: type.name), members.compactMap { member in member.kind == .basis ? Int(member.offset) : nil })
-            case nil: return nil
-            }
-        }
-    })
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [ROWS]
@@ -43,7 +28,7 @@ public struct SimulationRow<Row>: Equatable, Sendable, EffectInput {
     @TaggedCodable(tag: "kind") public enum Outline: Equatable, Sendable {
         case box
         case ellipse
-        case ring
+        case ring(opening: Float? = nil, exponent: Float? = nil, taper: Float? = nil, bend: Float? = nil)
         case following(_ following: Following)
     }
 
@@ -89,7 +74,7 @@ public struct SimulationRow<Row>: Equatable, Sendable, EffectInput {
 
 extension SimulationRow: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
-        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))
+        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.effects(decoder.userInfo))
         let (name, within) = (stated["stage"]?.text ?? "Nothing", stated["within"])
         switch parts.kind(of: stated, by: "stage") as? any RowRecord.Type {
         case let row? where Self.accepts(row):
@@ -115,15 +100,15 @@ extension SimulationRow.Place {
         let half = pointwiseMax(SIMD3(Float(region.width), Float(region.height), 1) * size / 2, SIMD3(thinnest, thinnest, 0))
         let center = corner + SIMD3(Float(region.midX), Float(region.midY), 0.5) * size
         let placed = record.setting(\simulation_shape.center, to: packed_float3(center)).setting(\simulation_shape.extent, to: packed_float3(half)).setting(\simulation_shape.radius, to: Float.zero)
-        func cut(open share: Float) -> AuthoredRecord {
-            let figure = field_instruction(operation: .ellipse, frame: .identity, first: SIMD4(half.x, half.y, 2, share), second: .zero)
+        func cut(open share: Float, exponent: Float? = nil, taper: Float? = nil, bend: Float? = nil) -> AuthoredRecord {
+            let figure = field_instruction(operation: .ellipse, frame: .identity, first: SIMD4(half.x, half.y, exponent ?? 2, share), second: SIMD4(taper ?? 0, bend ?? 0, 0, 0))
             let shape = Field.shape([field_figure(shape: figure, carried: 0)], at: field_placement(basis: .site, origin: packed_float3(center), turn: .init()))
             return placed.setting(\simulation_shape.measure, to: .distance).adding(FieldMember.field(shape, at: \simulation_shape.field))
         }
         return switch outline {
         case .box: placed
         case .ellipse: cut(open: 0)
-        case .ring: cut(open: 0.98)
+        case .ring(let opening, let exponent, let taper, let bend): cut(open: opening ?? 0.98, exponent: exponent, taper: taper, bend: bend)
         case .following(let picture): placed.adding(FieldMember.field(picture.answered, at: \simulation_shape.field))
         }
     }
@@ -178,11 +163,18 @@ extension PassGraph {
     ) throws(RenderingError) -> [Field: Field] {
         let targets = try fields.map { field throws(RenderingError) in FieldTarget(field, into: try texture(.plane(.rgba16Float, over: cells), label: "Effects.Simulation.Laid")) }
         try write(targets, over: FieldBox(size), at: step, showing: content, of: textures, in: frame)
-        return Dictionary(uniqueKeysWithValues: targets.map { target in (target.field, .laid(target.texture, over: size, from: corner)) })
+        return Dictionary(uniqueKeysWithValues: targets.lazy.map { target in (target.field, .laid(target.texture, over: size, from: corner)) })
     }
 }
 
 extension [AuthoredRecord] { func framed(over extent: SIMD2<Float>) -> [Field] { .init(flatMap { record in record.reads.flatMap { field in field.framed(over: extent).fields } }.uniqued()) } }
+
+extension KeyedDecodingContainer {
+    func record(_ key: Key, as type: any ListedRecord.Type) throws(any Error) -> AuthoredRecord {
+        let decoder = try superDecoder(forKey: key)
+        return try DesignParts.effects(decoder.userInfo).record(JSONValue(from: decoder), as: type)
+    }
+}
 
 extension AuthoredRecord { func stated<Record: BitwiseCopyable>(as _: Record.Type = Record.self) -> Record { unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } } }
 
@@ -190,7 +182,7 @@ extension Field {
     fileprivate func framed(over extent: SIMD2<Float>) -> (isShared: Bool, fields: [Field]) {
         let record = record(over: extent)
         let children = record.reads.map { field in field.framed(over: extent) }
-        switch bases[record.name] {
+        switch FieldTypes.basisOffsets(of: record) {
         case let offsets? where children.allSatisfy(\.isShared):
             let isDrawn = record.pictures.contains { picture in
                 switch picture.source {

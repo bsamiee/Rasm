@@ -1,7 +1,5 @@
 internal import Fixtures
 internal import Imaging
-@unsafe @preconcurrency internal import Metal
-internal import Rendering
 internal import TestSupport
 internal import Testing
 
@@ -10,17 +8,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct EffectFlashesTests {
-    enum Flash: String, CaseIterable, Codable { case lightning, glitch, limited, chain }
-
-    @Test(arguments: Flash.allCases) func anEffectWithoutFlashesShowsOnePictureAtAnyTime(_ flash: Flash) async throws {
-        let effect: any ComputeEffect =
-            switch flash {
-            case .lightning: Lightning()
-            case .glitch: BlockGlitch()
-            case .limited: Lightning().limited(mix: 0.5)
-            case .chain: ImageEffectChain([Grade([.exposure(stops: 1)]), Lightning()])
-            }
-        let source = try GPU.current.device.texture(.rgba16, 96, 64) { x, y in SIMD4<Float16>(Float16(x) / 96, Float16(y) / 64, 0.5, 1) }
+    @Test(arguments: [Lightning(), BlockGlitch(), Lightning().limited(mix: 0.5), ImageEffectChain([Grade([.exposure(stops: 1)]), Lightning()])] as [any ComputeEffect])
+    func anEffectWithoutFlashesShowsOnePictureAtAnyTime(_ effect: any ComputeEffect) async throws {
+        let source = try GPU.current.coordinates(96, 64)
         func pictures(of effect: any ComputeEffect) async throws -> [Raster<SIMD4<Float16>>] {
             func shown(at time: Double) async throws -> Raster<SIMD4<Float16>> { try await effect.drawn(over: source, as: .rgba16, context: EffectContext(time: time)) }
             return try await [shown(at: 0), shown(at: 0.1), shown(at: 0.35)]

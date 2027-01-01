@@ -81,14 +81,13 @@ struct PreparedPass: Sendable {
         case (.dispatch(let pipeline, let arguments, let launch)?, false):
             let parts = arguments.gridOrigin.flatMap { index, origin in
                 launch.longestAxis(among: cut).map { axis, count, width in
-                    func part(_ range: Range<Int>) -> Self {
-                        var start = origin
-                        start[axis] += UInt32(range.lowerBound * width)
-                        return Self(label, .dispatch(pipeline, arguments.moved(to: start, at: index), launch.part(range, along: axis)), weight: weight, cut: cut)
-                    }
                     let end = (1..<count).partitioningIndex { length in !fits(.init(work.kind, weight * launch.part(0..<length, along: axis).amount)) }
                     let near = max(end - 1, 1)
-                    return part(0..<near).split(where: fits) + [part(near..<count)]
+                    var next = origin
+                    next[axis] += UInt32(near * width)
+                    let first = ComputeCommand.dispatch(pipeline, arguments, launch.part(0..<near, along: axis))
+                    let rest = ComputeCommand.dispatch(pipeline, arguments.moved(to: next, at: index), launch.part(near..<count, along: axis))
+                    return Self(label, first, weight: weight, cut: cut).split(where: fits) + [Self(label, rest, weight: weight, cut: cut)]
                 }
             }
             return parts ?? [self]

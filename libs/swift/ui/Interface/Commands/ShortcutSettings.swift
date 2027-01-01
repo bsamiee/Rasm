@@ -1,7 +1,7 @@
 internal import AppKit
 internal import Concurrency
 internal import Foundation
-internal import Keyboard
+public import Keyboard
 public import SwiftUI
 public import Tagged
 
@@ -36,17 +36,16 @@ public struct ShortcutSettings: View {
         let stated = shortcuts[command.id] ?? command.shortcuts
         return LabeledContent {
             HStack(spacing: spacing) {
-                ForEach(stated.enumerated(), id: \.offset) { position, shortcut in recorder(of: command, at: position, holding: shortcut, in: inventory) }
-                stated.isEmpty ? recorder(of: command, at: 0, holding: nil, in: inventory) : nil
-                IconButton(LocalizedStringResource.restoreDefault, systemImage: "arrow.uturn.backward") { shortcuts[command.id] = nil }.disabled(shortcuts[command.id] == nil)
+                ForEach(0..<max(1, stated.count), id: \.self) { position in recorder(of: command, at: position, among: stated, in: inventory) }
+                IconButton(Text(.restoreDefault), icon: .system("arrow.uturn.backward")) { shortcuts[command.id] = nil }.disabled(shortcuts[command.id] == nil)
             }
         } label: {
-            CommandLabel(command: command)
+            Text(command.title).labeled(with: command.icon)
         }
     }
 
-    private func recorder(of command: Command, at position: Int, holding held: CommandShortcut?, in inventory: CommandInventory) -> some View {
-        let original = shortcuts[command.id] ?? command.shortcuts
+    private func recorder(of command: Command, at position: Int, among original: [CommandShortcut], in inventory: CommandInventory) -> some View {
+        let held = original.dropFirst(position).first
         func edited(_ next: CommandShortcut?) -> [CommandShortcut]? {
             var current = shortcuts[command.id] ?? command.shortcuts
             let slot = min(position, current.count)..<min(position + 1, current.count)
@@ -65,8 +64,9 @@ public struct ShortcutSettings: View {
     }
 
     private func conflict(over shortcut: CommandShortcut?, of command: Command, in inventory: CommandInventory) -> ShortcutRecorderValidation {
-        let rivals = inventory.collisions.filter { $0.shortcut == shortcut?.chord && [$0.command, $0.blocked].contains(command.id) }.compactMap { collision in
-            inventory[collision.command == command.id ? collision.blocked : collision.command]
+        let rivals = inventory.collisions.compactMap { collision in
+            collision.shortcut == shortcut?.chord && (collision.command == command.id || collision.blocked == command.id)
+                ? inventory[collision.command == command.id ? collision.blocked : collision.command] : nil
         }
         return rivals.isEmpty ? .valid : .conflict(rivals.map { String(localized: $0.title) }.formatted(.list(type: .and)))
     }
@@ -116,7 +116,7 @@ extension CommandShortcut: Codable {
 extension EnvironmentValues { @Entry public var commandShortcuts: [Command.ID: [CommandShortcut]] = [:] }
 
 extension CommandShortcut {
-    @MainActor init?(_ chord: KeyChord, on layout: KeyboardLayout? = .current(from: .asciiCapable)) {
+    @MainActor public init?(_ chord: KeyChord, on layout: KeyboardLayout? = .current(from: .asciiCapable)) {
         let modifiers = EventModifiers(chord.modifiers)
         let key: KeyEquivalent? =
             switch chord.key {

@@ -70,7 +70,10 @@ final class RecordedObserver: NativeObserver {
 }
 
 extension HostCalls {
-    static func synthetic(_ living: ProcessInstance..., exit: Deferred<Void, Errno> = .init()) -> Self {
+    static func synthetic(
+        _ living: ProcessInstance..., exit: Deferred<Void, Errno> = .init(), observer: RecordedObserver = .init(),
+        attributes: @escaping @Sendable (AXUIElement, [NSAccessibility.Attribute]) -> [AnyObject]? = { _, _ in nil }
+    ) -> Self {
         let pid = living.first?.pid
         return Self(
             localPID: -1,
@@ -80,13 +83,11 @@ extension HostCalls {
                 case nil: throw .noSuchProcess
                 }
             }, presence: { process in living.contains(process) && !exit.isResolved ? .living : .gone }, exit: { _ async throws(Errno) in try await (exit.outcome() ?? .failure(.canceled)).get() },
-            processes: { _ in (pid, pid) }, setTimeout: { _, _ in .success }, copyAttributes: { _, _, _ in .noValue }, observers: RecordedObserver().pool)
-    }
-
-    static func answering(_ reply: @escaping @Sendable ([NSAccessibility.Attribute]) -> [AnyObject]) -> @Sendable (AXUIElement, CFArray, inout CFArray?) -> AXError {
-        { _, names, output in
-            output = reply((names as? [String] ?? []).map(NSAccessibility.Attribute.init(rawValue:))) as CFArray
-            return .success
-        }
+            processes: { _ in (pid, pid) }, setTimeout: { _, _ in .success },
+            copyAttributes: { element, names, output in
+                let requested = (names as? [String] ?? []).map(NSAccessibility.Attribute.init(rawValue:))
+                output = attributes(element, requested).map { $0 as CFArray }
+                return output == nil ? .noValue : .success
+            }, observers: observer.pool)
     }
 }

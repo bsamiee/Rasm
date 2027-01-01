@@ -30,8 +30,8 @@ public final class VirtualKeyboard: Sendable {
         }
 
         nonisolated var unsettled: [HIDReport] {
-            inputs.withLock(\.values).reversed().filter { report, isAccepted in !isAccepted || report.payload.contains { byte in byte != 0 } }.map { report, _ in
-                HIDReport(type: report.type, id: report.id, payload: Data(count: report.payload.count))
+            inputs.withLock(\.values).reversed().compactMap { report, isAccepted in
+                isAccepted && report.payload.allSatisfy { $0 == 0 } ? nil : HIDReport(type: report.type, id: report.id, payload: Data(count: report.payload.count))
             }
         }
 
@@ -61,7 +61,7 @@ public final class VirtualKeyboard: Sendable {
 
         func get(_ type: HIDReportType, id: HIDReportID?, maxSize: Int) throws(HIDDeviceError) -> Data {
             let bytes: Data =
-                switch (type, id, inputs.withLock { inputs in inputs[id] }) {
+                switch (type, id, type == .input && !isFinished ? inputs.withLock { $0[id] } : nil) {
                 case _ where isFinished: throw .notReady
                 case (.output, ledID, _): Data([ledID.rawValue, leds ?? 0])
                 case (.input, _, let input?) where input.isAccepted: input.report.wireBytes

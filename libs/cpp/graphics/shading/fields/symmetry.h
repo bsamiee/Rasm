@@ -198,7 +198,7 @@ struct Repeating_pattern {
     // --- [COPIES]
 
     template <typename T, typename Visit>
-    [[gnu::always_inline]] auto copies(const Pattern_figure figure, const float2 point, const float reach, const T start, const Visit visit) const -> T {
+    [[gnu::always_inline]] auto copies(const Pattern_figure figure, const float2 point, const float2 room, const T start, const Visit visit) const -> T {
         struct Row {
             Pattern_move made;
             uint next;
@@ -217,7 +217,6 @@ struct Repeating_pattern {
         const float2 along = shortest[0];
         const float2 up = shortest[1];
         const float area = wedge(along, up);
-        const float2 room = reach * metal::sqrt(lattice.stated[0] * lattice.stated[0] + lattice.stated[1] * lattice.stated[1]);
         const auto whole = [](const float2 span, const bool once) {
             const float2 ends(metal::ceil(span.x), metal::floor(span.y));
             return once ? float2(metal::max(ends.x, 0.0F), metal::min(ends.y, 0.0F)) : ends;

@@ -26,12 +26,14 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
     public let closeDuration: TimeInterval
     public let closedScale: CGFloat
     public let curve: UnitCurve
+    public var anchor: UnitPoint?
 
-    public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = Self.defaultClosedScale, curve: UnitCurve = Motion().decelerateCurve) {
+    public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = Self.defaultClosedScale, curve: UnitCurve = Motion().decelerateCurve, anchor: UnitPoint? = nil) {
         self.openDuration = openDuration.isFinite ? max(0, openDuration) : 0
         self.closeDuration = closeDuration.isFinite ? max(0, closeDuration) : 0
         self.closedScale = closedScale.positiveFinite ?? Self.defaultClosedScale
         self.curve = curve
+        self.anchor = anchor
     }
 
     static func resolved(for policy: Motion.Policy, scale: Motion = Motion(), configuration: Self? = nil) -> Self {
@@ -45,15 +47,8 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
         }
     }
 
-    func duration(for phase: SurfaceTransitionPhase) -> TimeInterval {
-        switch phase {
-        case .opening: openDuration
-        case .closing: closeDuration
-        }
-    }
-}
+    func duration(for phase: SurfaceTransitionPhase) -> TimeInterval { phase == .opening ? openDuration : closeDuration }
 
-extension SurfaceTransitionConfiguration {
     func sample(phase: SurfaceTransitionPhase, progress: Double, from interruption: SurfaceTransitionSample? = nil) -> SurfaceTransitionSample {
         let visible = SurfaceTransitionSample(opacity: 1, scale: 1)
         let hidden = SurfaceTransitionSample(opacity: 0, scale: closedScale)
@@ -72,13 +67,13 @@ extension SurfaceTransitionConfiguration {
         weak var layer: CALayer?
         let transform: CATransform3D
         let pacer: FramePacer
-        let anchorAtTop: Bool
+        let anchor: UnitPoint?
         let final: SurfaceTransitionSample
         let onComplete: (@MainActor () -> Void)?
         var sample: SurfaceTransitionSample
 
         func apply() {
-            layer?.apply(transform, scale: sample.scale, anchorAtTop: anchorAtTop)
+            layer?.apply(transform, scale: sample.scale, anchor: anchor)
             window?.alphaValue = sample.opacity
         }
 
@@ -103,10 +98,7 @@ extension SurfaceTransitionConfiguration {
         staged?.alphaValue = configuration.openDuration > 0 ? 0 : 1
     }
 
-    func animate(
-        window: NSWindow?, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, activity: RenderActivity = .active, anchorAtTop: Bool = false,
-        onComplete: (@MainActor () -> Void)? = nil
-    ) {
+    func animate(window: NSWindow?, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, activity: RenderActivity = .active, onComplete: (@MainActor () -> Void)? = nil) {
         let interruption = active?.window === window ? active?.sample : nil
         cancel()
 
@@ -133,7 +125,7 @@ extension SurfaceTransitionConfiguration {
                 }
             }
             active = Transition(
-                id: id, window: window, layer: layer, transform: layer?.transform ?? CATransform3DIdentity, pacer: pacer, anchorAtTop: anchorAtTop, final: final, onComplete: onComplete,
+                id: id, window: window, layer: layer, transform: layer?.transform ?? CATransform3DIdentity, pacer: pacer, anchor: configuration.anchor, final: final, onComplete: onComplete,
                 sample: initial)
             pacer.attach(to: screen)
             active?.apply()
@@ -156,11 +148,9 @@ extension SurfaceTransitionConfiguration {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CALayer {
-    @MainActor fileprivate func apply(_ base: CATransform3D, scale: CGFloat = 1, anchorAtTop: Bool = false) {
-        let correction = anchorAtTop ? 1 - scale : 0
-        let top: CGFloat = isGeometryFlipped ? 0 : 1
-        let x = (0.5 - anchorPoint.x) * bounds.width * correction
-        let y = (top - anchorPoint.y) * bounds.height * correction
+    @MainActor fileprivate func apply(_ base: CATransform3D, scale: CGFloat = 1, anchor: UnitPoint? = nil) {
+        let x = ((anchor?.x ?? anchorPoint.x) - anchorPoint.x) * bounds.width * (1 - scale)
+        let y = ((anchor.map { isGeometryFlipped ? $0.y : 1 - $0.y } ?? anchorPoint.y) - anchorPoint.y) * bounds.height * (1 - scale)
         CATransaction.withoutActions { transform = CATransform3DScale(CATransform3DTranslate(base, x, y, 0), scale, scale, 1) }
     }
 }

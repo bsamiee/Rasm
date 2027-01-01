@@ -34,7 +34,7 @@ public final class AccessibilityClient: Sendable {
         public var unresponsiveStallThreshold: Duration = .seconds(1)
         public var circuitBreakerFailureThreshold: Int = 3
         public var circuitBreakerCooldown: Duration = .seconds(5)
-        public var maxConcurrentRequests: Int = min(max(4, ProcessInfo.processInfo.activeProcessorCount), 8)
+        public var maxConcurrentRequests: Int = ProcessInfo.processInfo.activeProcessorCount
         public var roleCacheCapacity: Int = 16_384
         public var valueDepth: Int = 128
         public var boundedValueItems: Int = 16_384

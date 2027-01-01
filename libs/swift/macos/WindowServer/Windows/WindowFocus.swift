@@ -17,7 +17,7 @@ public struct FocusVerification: Hashable, Sendable {
     public let timeout: Duration
     public let interval: Duration
 
-    public init(timeout: Duration = .milliseconds(250), interval: Duration = .milliseconds(16)) { (self.timeout, self.interval) = (max(.zero, timeout), max(.milliseconds(1), interval)) }
+    public init(timeout: Duration = .milliseconds(250), interval: Duration = .zero) { (self.timeout, self.interval) = (max(.zero, timeout), interval) }
 
     func confirm(clock: some Clock<Duration>, _ confirmed: @escaping @Sendable (_ remaining: Duration?) async throws(WindowServerError) -> Bool) async throws(WindowServerError) {
         let deadline = clock.now.advanced(by: timeout)
@@ -25,7 +25,10 @@ public struct FocusVerification: Hashable, Sendable {
             try await timeout == .zero
             ? confirmed(nil)
             : clock.poll(until: deadline, every: interval) { () async throws(WindowServerError) in
-                try await confirmed(max(.nanoseconds(1), clock.now.duration(to: deadline))) && clock.now < deadline ? true : nil
+                switch clock.now.duration(to: deadline) {
+                case ...Duration.zero: nil
+                case let remaining: try await confirmed(remaining) && clock.now < deadline ? true : nil
+                }
             } ?? false
         try WindowServerError.checkCancellation()
         try WindowServerError.require(isSettled, .refused)

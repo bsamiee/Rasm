@@ -39,9 +39,8 @@ public import VectorLayout
         let tips: Int
 
         package init(_ strokes: [Stroke], beneath halos: [Stroke], gathers: Bool) {
-            let passes: UInt32 = strokes.lazy.compactMap(\.sketch?.passes).max() ?? 1
-            let layers: Int = min(max(Int(passes), 1), 8) + (halos.isEmpty ? 0 : 1)
-            count = gathers ? 2 * layers : layers
+            let passes = strokes.lazy.compactMap(\.sketch?.passes).max() ?? 0
+            count = Int(vector_ribbon.layerCount(passes: passes, halo: !halos.isEmpty, gathers: gathers))
             tips = chain(strokes, halos).lazy.map { stroke in stroke.style.start.isPointed ? 2 : stroke.style.end.isPointed ? 1 : 0 }.max() ?? 0
         }
 
@@ -194,9 +193,11 @@ extension VectorRibbons {
         let listed = draws.flatMap(\.self)
         _ = try UInt32(rows: listed.count)
         let ranges = try Pass.Argument.array(listed).uploaded(in: &graph)
-        return zip(draws, draws.map(\.count).offsets).map { draw, first in
+        let starts = draws.lazy.reductions(0) { total, draw in total + draw.count }
+        return zip(draws, starts).map { draw, first in
             let dispatch = vector_ribbon_dispatch(x: UInt32(draw.count), y: 1, z: 1, first_range: UInt32(first))
-            return command(.threadgroups(MTLSize(width: draw.count, height: 1, depth: 1)), taking: (ranges: ranges, dispatch: .value(dispatch)), sharing: shared)
+            let groups = MTLSize(width: draw.count, height: 1, depth: 1)
+            return command(.threadgroups(groups), taking: (ranges: ranges, dispatch: .value(dispatch)), sharing: shared)
         }
     }
 

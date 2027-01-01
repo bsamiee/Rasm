@@ -187,13 +187,14 @@ auto inspected(benchmark::State& state, id<MTL4CommandQueue> commands, const gra
     const graphics::scheduling::Operation operation{
         .planner = stated.planner, .record = stated.record, .request = stated.request, .resources = bound, .stream = stated.stream != nullptr ? &stream : nullptr
     };
-    const auto recorded = Queue::open(commands, {.shaders = std::span{&shaders, 1UZ}, .archives = folder}).and_then([&](const std::shared_ptr<Queue>& queue) {
-        return queue->steps(std::span{&operation, 1UZ}).and_then([&](const auto& steps) {
-            auto passes = steps | std::views::transform(passes_of) | std::views::join;
-            const auto kernels = passes | std::views::transform(&Pass::kernel) | std::ranges::to<std::vector>();
-            return queue->prepare(std::span{kernels}).and_then([&] { return record_passes(state, *queue, steps); }).transform([&] { record_pipelines(state, *queue, passes); });
+    const auto recorded =
+        Queue::open(commands, {.shaders = std::span{&shaders, 1UZ}, .archives = folder, .validation = Measurement::pipelines().validation}).and_then([&](const std::shared_ptr<Queue>& queue) {
+            return queue->steps(std::span{&operation, 1UZ}).and_then([&](const auto& steps) {
+                auto passes = steps | std::views::transform(passes_of) | std::views::join;
+                const auto kernels = passes | std::views::transform(&Pass::kernel) | std::ranges::to<std::vector>();
+                return queue->prepare(std::span{kernels}).and_then([&] { return record_passes(state, *queue, steps); }).transform([&] { record_pipelines(state, *queue, passes); });
+            });
         });
-    });
     std::error_code absent{};
     const auto archived = std::ranges::fold_left(std::filesystem::directory_iterator{folder, absent}, std::uintmax_t{}, [](std::uintmax_t held, const std::filesystem::directory_entry& file) static {
         return std::max(held, file.file_size());
@@ -273,7 +274,7 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::fil
         constexpr auto most_repeats = 256.0;
         const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         const id<MTL4CommandQueue> commands = [device newMTL4CommandQueue];
-        const auto& folder = Measurement::capture_directory();
+        const auto& folder = Measurement::pipelines().capture_directory;
         NS_VALID_UNTIL_END_OF_SCOPE NSString* const script = test::metal::pipeline_script(folder ? test::metal::ns_string(folder->native()) : nil);
         const scheduling_opening opening{.script = script.fileSystemRepresentation, .kept = work.renewed ? 1U : 0U};
         std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_destroy>> session{};

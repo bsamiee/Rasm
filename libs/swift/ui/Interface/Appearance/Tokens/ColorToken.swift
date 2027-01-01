@@ -1,10 +1,8 @@
 public import Color
 public import ColorUI
-private import Containers
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
-private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,61 +27,41 @@ private import Synchronization
     public var ground: Source = .role(.canvas)
     public var requirement: Contrast? = .text
 
-    var variesBeyondAppearance: Bool { source.variesBeyondAppearance || ground.variesBeyondAppearance }
-
     public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }
 
 extension ColorToken: ShapeStyle { public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR { environment.resolvedPalette.drawn(self, in: environment).color.resolved } }
 
-extension ColorToken.Source {
-    fileprivate var variesBeyondAppearance: Bool {
-        switch self {
-        case .role, .hue, .ground: false
-        case .token(let token): token.variesBeyondAppearance
-        case .native: true
-        case .fixed(let paint): paint.variesBeyondAppearance
-        case .adjusted(let base, let adjustment): base.variesBeyondAppearance || adjustment.variesBeyondAppearance
-        }
-    }
-}
-
 extension ResolvedPalette {
-    private struct Request: Hashable {
-        let revision: UInt64
-        let token: ColorToken
-    }
-
-    private static let tokens = Mutex(BoundedCache<Request, (color: PerceptualColor, adjustment: Adjustment?, ground: PerceptualColor)>(capacity: 512))
-
     public subscript(token: ColorToken) -> PerceptualColor { drawn(token, in: appearance.environmentValues).color }
 
     public func adjustment(of token: ColorToken) -> Adjustment? { drawn(token, in: appearance.environmentValues).adjustment.flatMap { $0.isVisible ? $0 : nil } }
 
-    func ground(of token: ColorToken) -> PerceptualColor { ground(of: token, in: appearance.environmentValues) }
-    func ground(of token: ColorToken, in environment: EnvironmentValues) -> PerceptualColor { support(of: token.ground, on: .canvas, in: environment).resolved(in: self) ?? visibleCanvas }
+    func ground(of token: ColorToken, in environment: EnvironmentValues? = nil) -> PerceptualColor {
+        let environment = environment ?? appearance.environmentValues
+        return support(of: token.ground, on: environment.surfaceGround, in: environment).resolved(in: self) ?? visibleCanvas
+    }
+
     func requirement(of token: ColorToken) -> Contrast? { token.requirement.map(promoted) }
 
     func drawn(_ token: ColorToken, in environment: EnvironmentValues) -> (color: PerceptualColor, adjustment: Adjustment?, ground: PerceptualColor) {
-        func resolve() -> (color: PerceptualColor, adjustment: Adjustment?, ground: PerceptualColor) {
-            let ground = self.ground(of: token, in: environment)
-            let preferred = tokenOverrides[token.name] ?? color(of: token.source, on: ground, in: environment)
-            let adjustment = requirement(of: token).map { required in
-                let solution = preferred.composited(over: ground).withContrast(required, against: [ground], view: viewing.corresponding)
-                return Adjustment(authored: preferred, solution: solution, requirement: required)
-            }
-            return (adjustment?.solution.color ?? preferred, adjustment, ground)
+        let ground = self.ground(of: token, in: environment)
+        let preferred = tokenOverrides[token.name] ?? color(of: token.source, on: ground, in: environment)
+        let adjustment = requirement(of: token).map { required in
+            Adjustment(authored: preferred, solution: preferred.legible(on: ground, requirement: required, viewing: viewing), requirement: required)
         }
-        return token.variesBeyondAppearance ? resolve() : Self.tokens.value(forKey: Request(revision: revision, token: token), orInsert: resolve)
+        return (adjustment?.solution.color ?? preferred, adjustment, ground)
     }
 
     func support(of source: ColorToken.Source, on ground: SurfaceStyle.Ground, in environment: EnvironmentValues) -> SurfaceStyle.Ground {
         switch source {
-        case .role(.canvas): .visible(visibleCanvas)
-        case .ground: ground
-        case .token(let token) where token.requirement == nil && tokenOverrides[token.name] == nil: support(of: token.source, on: ground, in: environment)
-        case .native(_, let fallback) where !usesNativeColors: support(of: fallback, on: ground, in: environment)
-        default: ground.compositing(color(of: source, on: ground.resolved(in: self) ?? visibleCanvas, in: environment), in: self)
+        case .role(.canvas): return .visible(visibleCanvas)
+        case .ground: return ground
+        case .token(let token) where token.requirement == nil && (ground == .canvas || token.ground == .role(.canvas)):
+            let base = token.ground == .role(.canvas) ? ground : support(of: token.ground, on: ground, in: environment)
+            return tokenOverrides[token.name].map { base.compositing($0, in: self) } ?? support(of: token.source, on: base, in: environment)
+        case .native(_, let fallback) where !usesNativeColors: return support(of: fallback, on: ground, in: environment)
+        default: return ground.compositing(color(of: source, on: ground.resolved(in: self) ?? visibleCanvas, in: environment), in: self)
         }
     }
 
@@ -95,7 +73,8 @@ extension ResolvedPalette {
             PerceptualColor(oklch: .init(lightness: ColorScheme(on: ground) == .dark ? lightness.upperBound : lightness.lowerBound, chroma: chroma, hue: hue)).gamutMapped(to: .displayP3)
         case .ground: ground
         case .adjusted(let base, let adjustment):
-            adjustment.applied(to: color(of: base, on: ground, in: environment), scheme: appearance.colorScheme, contrast: appearance.contrast, view: viewing.corresponding) { operand, use in
+            adjustment.applied(to: color(of: base, on: ground, in: environment), scheme: appearance.colorScheme, contrast: appearance.contrast, view: viewing.corresponding, promoting: promoted) {
+                operand, use in
                 switch use {
                 case .paint: color(of: operand, on: ground, in: environment)
                 case .support: support(of: operand, on: .visible(ground), in: environment).resolved(in: self) ?? ground
@@ -103,20 +82,6 @@ extension ResolvedPalette {
             }
         case .native(let native, let otherwise): usesNativeColors ? PerceptualColor(resolved: native.resolvedHDR(in: environment)) : color(of: otherwise, on: ground, in: environment)
         case .fixed(let fixed): fixed.color(in: environment)
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ColorAdjustment where Source == ColorToken.Source {
-    fileprivate var variesBeyondAppearance: Bool {
-        switch self {
-        case .mix(let other, _, _, _), .tint(let other, _, _): other.variesBeyondAppearance
-        case .contrast(_, let ground, _, _, let backing): ground.variesBeyondAppearance || backing?.variesBeyondAppearance == true
-        case .when(_, _, let adjustment): adjustment.variesBeyondAppearance
-        case .sequence(let adjustments): adjustments.contains(where: \.variesBeyondAppearance)
-        case .oklch: false
         }
     }
 }

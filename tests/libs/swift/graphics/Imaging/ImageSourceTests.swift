@@ -17,10 +17,12 @@ private let quarters = Raster<SIMD4<UInt8>>(width: 64, height: 32) { x, y in
     return SIMD4(level, level, level, 255)
 }
 
-private func file(widths: [Int]) throws -> ImageSource {
+private let frame = (width: 8, height: 4)
+
+private func file(widths: [Int] = [frame.width]) throws -> ImageSource {
     let bytes = NSMutableData()
     let destination = try #require(CGImageDestinationCreateWithData(bytes, UTType.tiff.identifier as CFString, widths.count, nil))
-    try widths.forEach { width in try CGImageDestinationAddImage(destination, CGImage.drawn(width: width, height: 4), nil) }
+    try widths.forEach { width in try CGImageDestinationAddImage(destination, CGImage.drawn(width: width, height: frame.height), nil) }
     try #require(CGImageDestinationFinalize(destination))
     return .data(bytes as Data)
 }
@@ -43,19 +45,20 @@ struct ImageSourceTests {
     // --- [FRAMES]
 
     @Test func eachFrameIsReadByItsIndex() async throws {
-        let source = try file(widths: [8, 6])
-        expectNoDifference(try [0, 1].map { index in try source.properties(at: index).pixelWidth }, [8, 6])
-        let second = try await source.decode(longestSide: 6, at: 1)
-        expectNoDifference([second.width, second.height], [6, 4])
+        let widths = [frame.width, 6]
+        let source = try file(widths: widths)
+        expectNoDifference(try widths.indices.map { index in try source.properties(at: index).pixelWidth }, widths)
+        let second = try await source.decode(longestSide: widths[1], at: 1)
+        expectNoDifference([second.width, second.height], [widths[1], frame.height])
     }
 
     @Test(arguments: [-1, 1]) func aFrameTheFileLacksIsRefused(index: Int) throws {
-        let source = try file(widths: [8])
+        let source = try file()
         #expect(throws: RenderingError.unmet(.parameters)) { try source.properties(at: index) }
     }
 
     @Test func aThumbnailFitsItsLongestSide() async throws {
-        let source = try file(widths: [8])
+        let source = try file()
         let thumbnail = try await source.decode(longestSide: 4)
         expectNoDifference([thumbnail.width, thumbnail.height], [4, 2])
         await #expect(throws: RenderingError.unmet(.parameters)) { _ = try await source.decode(longestSide: 0) }
@@ -70,12 +73,17 @@ struct ImageSourceTests {
 
     // --- [REFUSALS]
 
-    @Test(arguments: [(nil, 128), (.edr(headroom: 2), 256)] as [(DynamicRangeMode?, Int)]) func aPictureIsDecodedOnlyWhereAllOfItFitsItsBudget(range: DynamicRangeMode?, bytes: Int) async throws {
-        let source = try file(widths: [8])
+    @Test(arguments: [(DynamicRangeMode?.none, MemoryLayout<SIMD4<UInt8>>.stride), (.edr(headroom: 2), MemoryLayout<SIMD4<Float16>>.stride)]) func aPictureIsDecodedOnlyWhereAllOfItFitsItsBudget(
+        range: DynamicRangeMode?, bytesPerPixel: Int
+    ) async throws {
+        let source = try file()
+        let pixels = frame.width * frame.height
+        let bytes = pixels * bytesPerPixel
         _ = try await source.decode(longestSide: 2, range: range, within: PixelBudget(bytes: bytes))
-        let refusal = RenderingError.unmet(.capacity(32, limit: 31))
-        await #expect(throws: refusal) { _ = try await source.decode(longestSide: 2, range: range, within: PixelBudget(bytes: bytes - 1)) }
-        await #expect(throws: refusal) { _ = try await source.revision(range: range, within: PixelBudget(bytes: bytes - 1)) }
+        let short = PixelBudget(bytes: bytes - 1)
+        let refusal = RenderingError.unmet(.capacity(pixels, limit: pixels - 1))
+        await #expect(throws: refusal) { _ = try await source.decode(longestSide: 2, range: range, within: short) }
+        await #expect(throws: refusal) { _ = try await source.revision(range: range, within: short) }
     }
 
     @Test func aPhotoCutShortIsKnownBeforeItIsOpened() throws {
@@ -93,10 +101,10 @@ struct ImageSourceTests {
     }
 
     @Test func aCancelledTaskDecodesNothing() async throws {
-        let source = try file(widths: [8])
+        let source = try file()
         let decoding = Task { () async throws -> CGImage in
             Task.cancelCurrent()
-            return try await source.decode(longestSide: 8)
+            return try await source.decode(longestSide: frame.width)
         }
         await #expect(throws: RenderingError.cancelled) { _ = try await decoding.value }
     }
@@ -109,16 +117,16 @@ struct ImageSourceTests {
         let consumer = try #require(CGDataConsumer(data: file))
         let document = try #require(unsafe CGContext(consumer: consumer, mediaBox: &paper, nil))
         document.beginPDFPage(nil)
-        document.fill(CGRect(x: 0, y: 0, width: 50, height: 25))
+        document.fill(CGRect(x: 0, y: 0, width: paper.midX, height: paper.midY))
         document.endPDFPage()
         document.closePDF()
-        let page = try await Raster(ImageSource.data(file as Data).decode(longestSide: 1_000))
-        let middle = try await Raster(ImageSource.data(file as Data).decode(longestSide: 100, in: CGRect(x: 25, y: 0, width: 50, height: 50)))
-        let ink = { (x: Int, y: Int) in x < 0 && y >= 0 ? 0 : 255 }
+        let source = ImageSource.data(file as Data)
+        let page = try await Raster(source.decode(longestSide: 1_000))
+        let middle = try await Raster(source.decode(longestSide: 100, in: paper.insetBy(dx: paper.width / 4, dy: 0)))
         expectNoDifference([page.width, page.height, middle.width, middle.height], [1_000, 500, 100, 100])
         let around = [-1, 0].flatMap { x in [-1, 0].map { y in (x, y) } }
-        expectNoDifference(around.map { x, y in Int(page[500 + x, 250 + y].x) }, around.map(ink))
-        expectNoDifference(around.map { x, y in Int(middle[50 + x, 50 + y].x) }, around.map(ink))
+        let ink = around.map { x, y in x < 0 && y >= 0 ? UInt8.min : .max }
+        [page, middle].forEach { image in expectNoDifference(around.map { x, y in image[image.width / 2 + x, image.height / 2 + y].x }, ink) }
     }
 
     // --- [METADATA]
@@ -140,9 +148,9 @@ struct ImageSourceTests {
         try await original.rewrite(to: turned, .capture(orientation: .right))
         try await original.rewrite(to: bare, removingLocation: true)
         expectNoDifference(try ImageSource.file(turned).properties().orientation, .right)
-        let shown = try await ImageSource.file(turned).decode(longestSide: 64)
+        let shown = try await ImageSource.file(turned).decode(longestSide: quarters.width)
         expectNoDifference(try levels(of: shown), [170, 0, 255, 85])
-        let (before, after) = (try await original.decode(longestSide: 64), try await ImageSource.file(bare).decode(longestSide: 64))
+        let (before, after) = (try await original.decode(longestSide: quarters.width), try await ImageSource.file(bare).decode(longestSide: quarters.width))
         expectNoDifference(try Raster(after), try Raster(before))
         let kept = try tags(of: .file(bare))
         expectNoDifference(kept, [nil, "Bridge"])
@@ -152,7 +160,7 @@ struct ImageSourceTests {
         let revision = try RasterRevision(CIImage(cgImage: quarters.image()), metadata: .ofBridge(at: "52,30N"))
         let url = try TemporaryFolder.current.url.appending(path: "shared.jpg")
         try await revision.export(to: url, as: .init(longestSide: 32, metadata: .preserve(location: false)), context: CIContext(options: [.useSoftwareRenderer: true]))
-        let shared = try await ImageSource.file(url).decode(longestSide: 64)
+        let shared = try await ImageSource.file(url).decode(longestSide: quarters.width)
         expectNoDifference([shared.width, shared.height], [32, 16])
         expectNoDifference(try levels(of: shared), [0, 85, 170, 255])
         let kept = try tags(of: .file(url))

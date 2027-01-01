@@ -26,6 +26,7 @@
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/vectors.hxx"
 
@@ -444,8 +445,16 @@ public:
         const auto resources = kept_ | std::views::transform([this](const Shared_buffer& held) {
             return held.role == vector_picture_role_counts ? Resource::none : held.empty ? made(held) : plan_.get().required(held.role, held.content());
         }) | std::ranges::to<std::vector>();
-        const Shared_buffer areas{vector_picture_role_areas, totals | std::views::transform([](const vector_totals& held) static {
-                                      return std::uint64_t{held.found.crowded} * vector_tile_pixels * vector_area_words * sizeof(std::uint32_t);
+        const auto& header = block_.header();
+        const bool flat = header.inks == 0U && header.levels.count == 0U && std::ranges::any_of(totals, [](const vector_totals& held) static { return held.deep > 0U; })
+                          && std::ranges::all_of(block_.rows<vector_item>(header.items), [](const vector_item& item) static { return item.blend_mode == shading_blend_mode_normal; })
+                          && std::ranges::none_of(block_.rows<vector_paint>(header.paints), [](const vector_paint& paint) static { return paint.kind == vector_paint_kind_image; });
+        const auto masks = [flat](const vector_totals& held) {
+            const auto bytes = std::uint64_t{held.found.crowded} * vector_tile_pixels * vector_area_words * sizeof(std::uint32_t);
+            return flat && held.deep > 0U ? std::max(bytes, std::uint64_t{vector_block_alignment}) : bytes;
+        };
+        const Shared_buffer areas{vector_picture_role_areas, totals | std::views::transform([&](const vector_totals& held) {
+                                      return masks(held) + (flat ? std::uint64_t{held.deep} * vector_tile_pixels * sizeof(packed_float4) : 0U);
                                   })};
         const auto views = borrowed(viewing_.views, viewing_.view_count);
         const auto grows = [&](std::size_t tree) { return tree_kinds[tree % tree_kinds.size()].grows(views[tree / tree_kinds.size()]); };
@@ -467,9 +476,13 @@ public:
         std::ranges::for_each(std::views::indices(filled ? 0UZ : windows_.size()), [&](std::size_t at) { fill(windows_[at], totals[at], kept(resources, at), slice(area_rows, areas, at)); });
         std::ranges::for_each(std::views::indices(grown ? 0UZ : leaves.size()) | std::views::filter(grows),
             [&](std::size_t tree) { grow(tree, static_cast<std::uint32_t>(leaves[tree]), totals, resources, slice(tree_rows, trees, tree)); });
-        const auto draw_window = [&](std::size_t at, const vector_window& record, const std::array<Resource, vector_result_constant_identity + 1U>& targets) {
-            composite(windows_[at], record, totals[at], kept(resources, at), slice(area_rows, areas, at), ramps, targets, request);
+        const auto draw_window = [&](std::size_t at, const vector_window& record, std::span<const Resource> targets) {
+            const auto storage = slice(area_rows, areas, at);
+            const auto layer = flat && totals[at].deep > 0U ? std::optional{Slice{.resource = area_rows, .offset = storage.offset + masks(totals[at])}} : std::nullopt;
+            composite(windows_[at], record, totals[at], kept(resources, at), storage, ramps, targets, request, layer);
         };
+        const auto deep = [&](std::size_t at) { return totals[at].deep > 0U; };
+        std::ranges::for_each(std::span{seen}.first(flat && !filled ? seen.size() : 0UZ) | std::views::filter(deep), [&](std::size_t at) { draw_window(at, windows_[at].record, {}); });
         const auto draws = std::ranges::any_of(results, [](Resource target) static { return target != Resource::none; });
         std::ranges::for_each(std::span{seen}.first(draws ? seen.size() : 0UZ), [&](std::size_t at) { draw_window(at, windows_[at].record, results); });
         auto plates = std::views::indices(films.size()) | std::views::filter([&](std::size_t index) { return films[index] != Resource::none; });
@@ -484,7 +497,7 @@ public:
                 record.first_ink = 3U * row;
                 std::ranges::fill(record.place, 0U);
                 layers[row] = plan_.get().scratch(plane(scheduling_format_rgba32_float, record.drawn[0], record.drawn[1]));
-                draw_window(at, record, {layers[row]});
+                draw_window(at, record, std::array<Resource, vector_result_constant_identity + 1U>{layers[row]});
             });
             std::ranges::for_each(plates, [&](std::size_t index) {
                 auto record = window.record;
@@ -715,7 +728,8 @@ private:
         const Slice& areas,
         const std::array<Slice, 4>& ramps,
         std::span<const Resource> results,
-        const scheduling_request& request) -> void {
+        const scheduling_request& request,
+        std::optional<Slice> layer) -> void {
         const auto& [counted, levels, placed, strips, tiles, arcs, crowded, lists, references, segments, middles, edges] = rows;
         const std::array read{drawing_, levels, placed, strips, tiles, segments, areas, lists, references, ramps[0], ramps[1], ramps[2], ramps[3]};
         const Record stated{record};
@@ -745,13 +759,17 @@ private:
             const auto saved = [&](std::uint64_t bytes) { return scratch(buffer(std::uint64_t{batch} * vector_tile_pixels * bytes)).updated(); };
             auto continued = bound(read);
             continued.append_range(bound(std::array{deep, saved(vector_progress_bytes), saved(std::uint64_t{held} * vector_held_bytes)}, std::array{15U, 16U, 17U}));
-            plan_.get().add(
-                over({.function = "vector_composite"}, window.record.drawn[0], window.record.drawn[1]), textures(bound(read), true), {.records = {stated, batches}, .constants = constants});
+            const bool preparing = results.empty();
+            preparing
+                ? continued.append_range(bound(std::array{layer->updated()}, std::array{19U}))
+                : plan_.get().add(
+                      over({.function = "vector_composite"}, window.record.drawn[0], window.record.drawn[1]), textures(bound(read), true), {.records = {stated, batches}, .constants = constants});
             each_batch([&](vector_deep_request asked, std::uint32_t count) {
                 std::ranges::for_each(std::views::indices(rounds), [&](std::uint32_t round) {
                     asked.round = round;
-                    plan_.get().add(
-                        over({.function = "vector_composite_deep"}, vector_tile_pixels, count), textures(continued, false), {.records = {stated, batches, Record{asked}}, .constants = constants});
+                    plan_.get().add(over({.function = preparing ? "vector_layer" : "vector_composite_deep"}, vector_tile_pixels, count),
+                        textures(continued, false),
+                        {.records = {stated, batches, Record{asked}}, .constants = constants});
                 });
             });
         };
@@ -760,10 +778,13 @@ private:
             const scheduling_draw draw{
                 .vertex = "vector_tile_vertex", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always
             };
-            const auto drawn = [&](const char* fragment, std::uint32_t count, vector_deep_request asked) {
+            const auto drawn = [&](vector_deep_request asked, std::uint32_t count) {
+                const auto prepared = asked.held != 0U ? layer : std::nullopt;
+                const auto* const fragment = prepared ? "vector_layer_fragment" : asked.held != 0U ? "vector_deep_tile_fragment" : "vector_tile_fragment";
                 asked.page = {static_cast<float>(request.width), static_cast<float>(request.height)};
                 auto arguments = bound(read);
                 arguments.append_range(bound(std::array{lists, deep}, std::array{7U, 15U}, scheduling_stage_vertex));
+                arguments.append_range(bound(prepared, std::array{15U}));
                 plan_.get().add({.function = fragment, .draw = &draw, .grid = {4U, count, 1U}},
                     std::move(arguments),
                     {.records = {
@@ -772,10 +793,10 @@ private:
                          Record{asked}.read_by(scheduling_stage_vertex, scheduling_stage_main),
                      }});
             };
-            drawn("vector_tile_fragment", window.tiles, {});
-            each_batch([&](const vector_deep_request& asked, std::uint32_t count) { drawn("vector_deep_tile_fragment", count, asked); });
+            drawn({}, window.tiles);
+            each_batch(drawn);
         };
-        viewing_.blended != 0U ? blended() : written();
+        viewing_.blended != 0U && !results.empty() ? blended() : written();
     }
 };
 

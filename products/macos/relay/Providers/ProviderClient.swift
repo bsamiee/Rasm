@@ -6,6 +6,7 @@ internal import Concurrency
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import IdentifiedCollections
 internal import JSONRPC
 internal import Logging
 internal import Processes
@@ -24,6 +25,13 @@ nonisolated extension ProviderLogin { func belongs(to account: Account) -> Bool 
 nonisolated enum LoginStore: Hashable, Sendable {
     case active
     case saved(UUID)
+
+    func resolve<Value>(active: @autoclosure () -> Value, saved: (UUID) -> Value) -> Value {
+        switch self {
+        case .active: active()
+        case .saved(let id): saved(id)
+        }
+    }
 }
 
 nonisolated struct ActiveLogin: Sendable {
@@ -73,22 +81,26 @@ nonisolated struct ActiveLogin: Sendable {
 }
 
 nonisolated struct ProviderTool: Sendable {
-    let provider: Provider
-    var executable: Executable
+    static let signInLimit: Duration = .seconds(300)
+
+    private let provider: Provider
+    let executable: Executable
     private let environment: [Environment.Key: String]
     private let grace: Duration
 
     init(_ provider: Provider, _ executable: Executable, environment: [Environment.Key: String], withholding prefixes: [String] = [], shutDownWithin grace: Duration = .seconds(2)) {
         (self.provider, self.executable, self.grace) = (provider, executable, grace)
-        self.environment = environment.filter { key, _ in !prefixes.contains(where: key.rawValue.hasPrefix) }
+        self.environment = prefixes.isEmpty ? environment : environment.filter { key, _ in !prefixes.contains(where: key.rawValue.hasPrefix) }
     }
 
     func resolvedExecutable() async throws(AccountError) -> FilePath {
         do throws(SubprocessError) { return try await executable.resolveExecutablePath(in: .custom(environment)) } catch { throw AccountError(provider, child: .subprocess(error)) }
     }
 
+    func resolved(at path: FilePath) -> Self { Self(provider, .path(path), environment: environment, shutDownWithin: grace) }
+
     @discardableResult func run<Output: OutputProtocol>(
-        _ arguments: Arguments, _ variables: [Environment.Key: String?] = [:], in directory: URL? = nil, within limit: Duration, output: Output, input: some InputProtocol = .none
+        _ arguments: Arguments, _ variables: [Environment.Key: String?] = [:], in directory: URL? = nil, within limit: Duration = .seconds(30), output: Output, input: some InputProtocol = .none
     ) async throws(AccountError) -> Output.OutputType {
         do throws(ProcessError) { return try await configuration(arguments, variables, in: directory).output(output, input: input, within: limit) } catch { throw AccountError(provider, child: error) }
     }
@@ -236,7 +248,7 @@ extension ProviderClient {
     func signIn(id: UUID, as expected: AccountIdentity?) async throws(AccountError) -> AccountIdentity {
         try await authenticate(id: id, as: expected)
         try AccountError.checkCancellation()
-        return switch try await read(.saved(id)).identified() {
+        return switch try await read(.saved(id)) {
         case .held(let login) where expected?.isSameAccount(as: login.identity) == false:
             throw AccountError.signedInToOtherAccount(Account(id: id, provider: provider, identity: login.identity).identifyingName)
         case .held(let login): login.identity
@@ -271,6 +283,13 @@ extension ProviderClient {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+nonisolated extension AccountUsage {
+    init(_ provider: Provider, reporting windows: [RateLimitWindow], signInExpiresAt: Date? = nil, blocks: [Restriction: Bool] = [:], unlimitedSpend: UnlimitedSpend? = nil) throws(AccountError) {
+        let first = try AccountError.require(windows.first, or: .usageUnavailable(provider, blocks: blocks, unlimitedSpend: unlimitedSpend))
+        self.init(windows: IdentifiedArray(tightest: windows), observedAt: first.observedAt, signInExpiresAt: signInExpiresAt, blocks: blocks, unlimitedSpend: unlimitedSpend)
+    }
+}
 
 nonisolated extension JSONDecoder { static let snakeCase = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase) }
 

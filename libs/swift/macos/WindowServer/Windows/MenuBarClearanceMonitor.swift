@@ -18,7 +18,7 @@ public final class MenuBarClearanceMonitor: Sendable {
 
     public init(connection: ServerConnection, messagingTimeout: Duration? = nil, maximumStatusItemWidthFraction: Double = 0.5) {
         (self.connection, self.maximumStatusItemWidthFraction) = (connection, maximumStatusItemWidthFraction)
-        self.messagingTimeout = messagingTimeout.map { max(.milliseconds(1), $0) }
+        self.messagingTimeout = messagingTimeout.map { max(ContinuousClock().minimumResolution, $0) }
     }
 
     public func clearances(menusOf owner: pid_t? = nil) async throws(WindowServerError) -> [MenuBarClearance] {
@@ -47,7 +47,7 @@ public final class MenuBarClearanceMonitor: Sendable {
         isCurrent: @escaping @Sendable (Display.Configuration) -> Bool = { _ in true },
         read: @escaping @Sendable () async -> (sources: [Display.Configuration], values: Result<[MenuBarClearance], WindowServerError>)?
     ) -> some AsyncSequence<[MenuBarClearance], WindowServerError> & Sendable {
-        let ticks = AsyncTimerSequence(interval: max(.milliseconds(100), interval), clock: clock).map { _ in () }
+        let ticks = AsyncTimerSequence(interval: clock.pollingInterval(interval), clock: clock).map { _ in () }
         let readings = chain([()].async, merge(changes.debounce(for: delay, clock: clock), ticks)).compactMap { _ in
             let reading = await read()
             return try !Task.isCancelled && reading?.sources.allSatisfy(isCurrent) == true ? reading.map { reading in (sources: reading.sources, values: try reading.values.get()) } : nil

@@ -17,24 +17,24 @@ struct WindowLifecycleTests {
 
     @Test(arguments: [(true, [0.5]), (false, [0.5, 0.5])] as [(Bool, [Float])]) func aOneTimeRuleActsOnTheFirstWindowItMatchesAlone(isOneShot: Bool, opacities: [Float]) {
         var state = ruled(WindowRuleOutcome(opacity: 0.5, isOneShot: isOneShot))
-        let effects = ([10, 11] as [WindowSnapshot.ID]).flatMap { id in state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: id, bundleID: "com.example.Term"))) }
+        let effects = ([10, 11] as [WindowSnapshot.ID]).flatMap { id in state.reduce(.windowObserved(WindowSnapshot(id, bundleID: "com.example.Term"))) }
         expectNoDifference(effects.compactMap { effect in effect[case: \.setWindowAlpha]?.alpha }, opacities)
     }
 
     @Test func aRuleSendsANewWindowOutOfSightToItsWorkspace() throws {
         var state = ruled(WindowRuleOutcome(workspaceSlot: 2))
-        let effects = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 12, bundleID: "com.example.Term")))
+        let effects = state.reduce(.windowObserved(WindowSnapshot(12, bundleID: "com.example.Term")))
         let parked = try #require(effects.compactMap { effect in effect[case: \.parkWindow] }.first)
         expectNoDifference(effects.count, 1)
         expectNoDifference(parked.window.id, 12)
-        expectNoDifference(parked.displayBounds, DesktopFixtures.primaryDisplay.bounds)
+        expectNoDifference(parked.displayBounds, primaryDisplay.bounds)
         expectNoDifference(state.managed[12]?.home?.slot, 2)
     }
 
     @Test func theKeyOfAScratchpadShowsItWithFocusAndThenHidesIt() throws {
         var state = ruled(WindowRuleOutcome(workspaceSlot: 2, scratchpadName: "term"))
         let toggle = WindowCommand.workspace(.toggleScratchpad(name: "term"))
-        let opened = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 12, bundleID: "com.example.Term")))
+        let opened = state.reduce(.windowObserved(WindowSnapshot(12, bundleID: "com.example.Term")))
         let window = try #require(state.windows[12])
         state.managed[12]?.isParked = true
         let shown = state.run(toggle)
@@ -46,7 +46,7 @@ struct WindowLifecycleTests {
     }
 
     private func ruled(_ outcome: WindowRuleOutcome) -> DesktopState {
-        var state = DesktopFixtures.makeState()
+        var state = DesktopState([])
         state.settings.rules = RuleMatcher(rules: [WindowRule(outcome: outcome, appBundlePattern: RulePattern(rawValue: "Term$"))])
         return state
     }
@@ -54,7 +54,7 @@ struct WindowLifecycleTests {
     // --- [VISIBILITY]
 
     @Test func missionControlHidesOverlaysAndRestoresFocusBorderWhenEnded() {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1)])
+        var state = DesktopState([WindowSnapshot(1)])
         state.run(.switcher(.open(slot: 1)))
         #expect(state.interactionMode.is(\.switcher))
 
@@ -66,7 +66,7 @@ struct WindowLifecycleTests {
     }
 
     @Test func switchingTheWorkspaceExchangesItsWindowsAndLeavesStickyOnes() throws {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2, isSticky: true), DesktopFixtures.makeWindow(id: 3)])
+        var state = DesktopState([WindowSnapshot(1), WindowSnapshot(2, isSticky: true), WindowSnapshot(3)])
         let source = try #require(state.workspaceKey(for: 10, slot: 1))
         let destination = try #require(state.workspaceKey(for: 10, slot: 2))
         state.managed = [1: ManagedWindow(home: source), 2: ManagedWindow(home: source), 3: ManagedWindow(home: destination, isParked: true)]

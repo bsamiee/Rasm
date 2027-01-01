@@ -36,6 +36,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
+#include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
@@ -69,7 +70,7 @@ template <std::integral Integer = std::uint32_t>
 auto whole_in(const glz::generic& row, std::string_view key, std::optional<Integer> absent = Integer{}) -> std::expected<Integer, Failure> {
     const auto held = member(row, key);
     const auto exact = [](double number) static -> std::optional<Integer> {
-        constexpr auto largest = (std::uint64_t{1} << std::min(std::numeric_limits<Integer>::digits, std::numeric_limits<double>::digits)) - 1U;
+        constexpr auto largest = (std::uint64_t{1} << std::min<std::uint32_t>(std::numeric_limits<Integer>::digits, std::numeric_limits<double>::digits)) - 1U;
         constexpr auto least = std::max(-static_cast<double>(largest), static_cast<double>(std::numeric_limits<Integer>::lowest()));
         return number >= least && number <= static_cast<double>(largest) && std::is_eq(std::trunc(number) <=> number) ? std::optional{static_cast<Integer>(number)} : std::nullopt;
     };
@@ -203,13 +204,13 @@ auto lanes_of(const glz::generic& value) -> std::array<Number, Count> {
 
 auto channel_of(std::deque<std::string>& texts, const glz::generic& row) -> std::expected<material_channel, Failure> {
     const auto channel = [&](std::uint32_t property, parameter_unit unit) {
-        const auto text = [&](std::string_view key) -> const char* { return texts.emplace_back(text_in(row, key)).c_str(); };
+        const auto text = [&](std::string_view key) -> const std::string& { return texts.emplace_back(text_in(row, key)); };
         const auto unformed = member(row, "unformed").transform(lanes_of<float, 4U>).value_or(std::array<float, 4U>{});
         return material_channel{
-            .name = text("name"),
-            .exchange = text("exchange"),
-            .meaning = text("meaning"),
-            .code = text("code"),
+            .name = text("name").c_str(),
+            .exchange = text("exchange").c_str(),
+            .meaning = text("meaning").c_str(),
+            .code = text("code").c_str(),
             .property = static_cast<material_property>(property),
             .unit = unit,
             .lanes = material_property_lanes(property),
@@ -344,21 +345,26 @@ auto same_record(const Definition& definition, std::span<const std::byte> left, 
         const auto right_part = right.subspan(parameter.offset);
         const auto count = std::max(1UZ, std::size_t{parameter.count});
         const auto nested = [&](auto one, auto other) { return same_record(*part, one, other); };
-        const auto picture = [](const field_picture_slot& slot) static { return std::pair{slot.texture, slot.content}; };
-        const auto guide = [](const material_guide& first, const material_guide& second) static {
-            const auto reading = [](const material_guide& value) static { return std::tuple{value.field, value.lane, std::bit_cast<std::array<float, 2U>>(value.extent)}; };
-            return reading(first) == reading(second) && same_response(first.response, second.response, 1U);
+        const auto same = data::outcomes::Overloaded{
+            [](const field_picture_slot& first, const field_picture_slot& second) static { return first.texture == second.texture && first.content == second.content; },
+            [](const material_guide& first, const material_guide& second) static {
+                const auto reading = [](const material_guide& value) static { return std::tuple{value.field, value.lane, std::bit_cast<std::array<float, 2U>>(value.extent)}; };
+                return reading(first) == reading(second) && same_response(first.response, second.response, 1U);
+            },
+            [&](const field_response& first, const field_response& second) { return same_response(first, second, std::max(1U, parameter.lanes)); },
+            [](std::uint32_t first, std::uint32_t second) static { return first == second; },
         };
         const auto scalar = [&](std::size_t index) {
             const auto offset = index * parameter_scalar_size(parameter.scalar);
             return std::is_eq(number_at(left_part.subspan(offset), parameter.scalar) <=> number_at(right_part.subspan(offset), parameter.scalar));
         };
-        return part != nullptr                                      ? std::ranges::equal(records_in(parameter, *part, left_part), records_in(parameter, *part, right_part), nested)
-               : parameter.kind == material_parameter_kind_picture  ? picture(got<field_picture_slot>(left_part)) == picture(got<field_picture_slot>(right_part))
-               : parameter.kind == material_parameter_kind_guide    ? guide(got<material_guide>(left_part), got<material_guide>(right_part))
-               : parameter.kind == material_parameter_kind_response ? same_response(got<field_response>(left_part), got<field_response>(right_part), std::max(1U, parameter.lanes))
-               : parameter.kind == material_parameter_kind_field    ? got<std::uint32_t>(left_part) == got<std::uint32_t>(right_part)
-                                                                    : std::ranges::all_of(std::views::indices(count * parameter.lanes), scalar);
+        return with_slot(
+            parameter.kind,
+            [&]<typename, typename Stored> { return same(got<Stored>(left_part), got<Stored>(right_part)); },
+            [&] {
+                return part != nullptr ? std::ranges::equal(records_in(parameter, *part, left_part), records_in(parameter, *part, right_part), nested)
+                                       : std::ranges::all_of(std::views::indices(count * parameter.lanes), scalar);
+            });
     });
 }
 
@@ -510,20 +516,18 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
 auto Catalog::describe() -> std::expected<void, Failure> {
     const auto link = [&](Definition& held) {
         return each(held.parameters, [&](const material_parameter& parameter) -> std::expected<void, Failure> {
-            const bool holds = parameter.kind == material_parameter_kind_part || parameter.kind == material_parameter_kind_rows;
+            const bool rows = parameter.kind == material_parameter_kind_rows;
+            const bool holds = parameter.kind == material_parameter_kind_part || rows;
             const auto part = holds ? record(text_of(parameter.part)) : std::nullopt;
-            const auto entry = parameter.kind == material_parameter_kind_rows       ? sizeof(field_knot_rows)
-                               : parameter.kind == material_parameter_kind_picture  ? sizeof(field_picture_slot)
-                               : parameter.kind == material_parameter_kind_guide    ? sizeof(material_guide)
-                               : parameter.kind == material_parameter_kind_response ? sizeof(field_response)
-                               : parameter.kind == material_parameter_kind_field    ? sizeof(std::uint32_t)
-                               : part                                               ? part->size
-                                                                                    : std::size_t{parameter.lanes} * parameter_scalar_size(parameter.scalar);
+            const auto entry = with_slot(
+                parameter.kind, []<typename, typename Stored> static { return sizeof(Stored); }, [&] { return rows   ? sizeof(field_knot_rows)
+                                                                                                              : part ? part->size
+                                                                                                                     : control_size(parameter); });
             held.parts.push_back(part ? &*part : nullptr);
             return holds && !part
                        ? failure(Cause::invalid, std::format("{}.{} is made of {}, which no listing describes", held.name, parameter.name, parameter.part != nullptr ? parameter.part : "nothing"))
                    : parameter.offset > held.size || entry == 0U || entry > (held.size - parameter.offset) / std::max(1U, parameter.count)
-                           || (part && (part->size == 0U || (parameter.kind == material_parameter_kind_rows && part->size > std::numeric_limits<std::size_t>::max() / field_rows_limit)))
+                           || (part && (part->size == 0U || (rows && part->size > std::numeric_limits<std::size_t>::max() / field_rows_limit)))
                        ? failure(Cause::invalid, std::format("{}.{} lies outside its record", held.name, parameter.name))
                        : std::expected<void, Failure>{};
         });

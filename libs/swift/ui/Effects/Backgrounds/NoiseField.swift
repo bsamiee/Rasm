@@ -63,10 +63,7 @@ internal import simd
     public var matter: Matter = .init()
     public var seed: UInt32 = 0
 
-    public var drivers: EffectDriver {
-        let moves = [noise, bend?.noise].lazy.compactMap(\.self).contains(where: \.isMoving)
-        return moves || (vortex?.turnsPerSecond ?? 0) != 0 ? .clock : []
-    }
+    public var drivers: EffectDriver { noise.isMoving || bend?.noise.isMoving == true || (vortex?.turnsPerSecond ?? 0) != 0 ? .clock : [] }
 
     public var authoredColors: [EffectColor] { ramp + glow }
 
@@ -95,8 +92,8 @@ internal import simd
             envelope: .init(SIMD3(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0, 0)), contrast: Float(contrast),
             threshold_offset: Float(threshold - 0.5), bank: matter.bank, time: Float(frame.context.time))
         let record = imaging_density_picture(paint: paint, cover: Float(opacity), matter: density, frame: placed, sun: .init(sun))
-        let (ink, shine) = (ColorTable([palette]), ColorTable([glow.map { color in color.sRGB(in: frame.context) }]))
-        return EffectDraw(record, payload: RecordRows(bytes: ink.bytes + shine.bytes))
+        let tables = [ColorTable([palette]), ColorTable([glow.map { color in color.sRGB(in: frame.context) }])]
+        return EffectDraw(record, payload: RecordRows(bytes: ColorTable.bytes(of: tables)))
     }
 }
 

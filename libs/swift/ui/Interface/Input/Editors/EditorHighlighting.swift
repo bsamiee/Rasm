@@ -22,20 +22,8 @@ internal import Foundation
         let mode: EditorHost.Mode
     }
 
-    private enum Highlight: Sendable {
-        case code([CodeSyntaxSpan])
-        case markdown(MarkdownSourceRendering)
-
-        func following(_ edit: EditorSourceEdit, documentLength: Int) -> Self {
-            switch self {
-            case .code(let spans): .code(spans.following(edit, documentLength: documentLength))
-            case .markdown(let markdown): .markdown(markdown.following(edit, documentLength: documentLength))
-            }
-        }
-    }
-
     private struct Display {
-        let highlight: Highlight
+        let highlight: SourceRendering
         let request: Request
         var isShifted = false
     }
@@ -44,26 +32,13 @@ internal import Foundation
     var onChange: (@MainActor () -> Void)?
     private var shown: Display?
     private var damage = Damage()
-    private var requested: Request?
-    private var awaited: Work.ID?
-    private var cache = BoundedCache<Request, Highlight>(capacity: 16)
-    private var parsed: (provider: CodeHighlighter.ID, blocks: [MarkdownBlock: MarkdownSourceRendering])?
+    private var scheduled: (request: Request, work: Work.ID?)?
+    private var cache = BoundedCache<Request, SourceRendering>()
+    private var parsed: (provider: CodeHighlighter.ID, blocks: [MarkdownBlock: SourceRendering])?
     private var worker: Worker<Work>?
 
-    var spans: [CodeSyntaxSpan] {
-        switch shown?.highlight {
-        case .code(let spans): spans
-        case .markdown(let markdown): markdown.spans
-        case nil: []
-        }
-    }
-
-    var markdownRuns: [MarkdownSourceRendering.Run] {
-        switch shown?.highlight {
-        case .markdown(let markdown): markdown.runs
-        case .code, nil: []
-        }
-    }
+    var spans: [CodeSyntaxSpan] { shown?.highlight.spans ?? [] }
+    var markdownRuns: [SourceRendering.Run] { shown?.highlight.runs ?? [] }
 
     func takeDamage() -> Damage { exchange(&damage, with: Damage()) }
 
@@ -74,22 +49,22 @@ internal import Foundation
 
     // --- [REQUESTS]
 
-    func update(for document: EditorDocument, mode: EditorHost.Mode, isParked: Bool) {
+    func update(for document: EditorDocument, mode: EditorHost.Mode, isParked: Bool, behavior: EditorBehavior = .init()) {
+        cache.capacity = behavior.highlightCacheCapacity
         let next = mode.provider.map { provider in Request(version: document.version, provider: provider) }
         let isKept = next.map { next in shown?.request.provider == next.provider && shown?.request.version.isSameLineage(as: next.version) == true } ?? false
         (isKept ? nil : shown).map { _ in publish(nil) }
-        switch isParked ? nil : next {
-        case requested: ()
-        case let wanted: begin(wanted, source: document.text, mode: mode)
+        parsed = parsed?.provider == mode.provider ? parsed : nil
+        switch (isParked, next) {
+        case (true, _), (_, nil): scheduled = nil
+        case (false, scheduled?.request): ()
+        case (false, let request?):
+            let held = cache[request]
+            let work = held == nil ? Work(request: request, source: document.text, mode: mode) : nil
+            scheduled = (request, work?.id)
+            held.map { highlight in publish(Display(highlight: highlight, request: request)) }
+            work.map(schedule)
         }
-    }
-
-    private func begin(_ request: Request?, source: String, mode: EditorHost.Mode) {
-        let held = request.flatMap { request in cache[request].map { highlight in Display(highlight: highlight, request: request) } }
-        let work = held == nil ? request.map { request in Work(request: request, source: source, mode: mode) } : nil
-        (requested, awaited) = (request, work?.id)
-        held.map { held in publish(held) }
-        work.map(schedule)
     }
 
     private func schedule(_ work: Work) {
@@ -99,11 +74,11 @@ internal import Foundation
     }
 
     private func render(_ work: Work) async {
-        let outcome = awaited == work.id ? await highlight(work) : nil
+        let outcome = scheduled?.work == work.id ? await highlight(work) : nil
         switch outcome {
-        case (let highlight, let blocks)? where awaited == work.id:
-            awaited = nil
-            parsed = blocks.map { blocks in (work.request.provider, blocks) } ?? parsed
+        case (let highlight, let blocks)? where scheduled?.work == work.id:
+            scheduled?.work = nil
+            parsed = blocks.map { blocks in (work.request.provider, blocks) }
             cache[work.request] = highlight
             publish(highlight.map { highlight in Display(highlight: highlight, request: work.request) })
             onChange?()
@@ -111,22 +86,21 @@ internal import Foundation
         }
     }
 
-    private func highlight(_ work: Work) async -> (highlight: Highlight?, blocks: [MarkdownBlock: MarkdownSourceRendering]?) {
+    private func highlight(_ work: Work) async -> (highlight: SourceRendering?, blocks: [MarkdownBlock: SourceRendering]?) {
         switch work.mode {
         case .code(let provider):
             let spans = await provider?.spans(of: work.source)
-            return (spans.map(Highlight.code), nil)
+            return (spans.map { spans in SourceRendering(runs: [], spans: spans) }, nil)
         case .markdown(let configuration):
-            let known = parsed.flatMap { parsed in parsed.provider == configuration.id ? parsed.blocks : nil } ?? [:]
-            let (rendering, blocks) = await MarkdownSourceRendering.render(work.source, configuration: configuration, reusing: known)
-            return (.markdown(rendering), blocks)
+            let (rendering, blocks) = await SourceRendering.render(work.source, configuration: configuration, reusing: parsed?.blocks ?? [:])
+            return (rendering, blocks)
         }
     }
 
     // --- [DISPLAY]
 
     func follow(_ edit: EditorSourceEdit?, documentLength: Int) {
-        (requested, awaited) = (nil, nil)
+        scheduled = nil
         switch edit {
         case let edit?:
             damage = Damage(layout: edit.translate(damage.layout), ink: edit.translate(damage.ink))
@@ -138,7 +112,7 @@ internal import Foundation
     func detach() {
         worker.take()?.cancel()
         cache.removeAll()
-        (requested, awaited, parsed, shown, onChange) = (nil, nil, nil, nil, nil)
+        (scheduled, parsed, shown, onChange) = (nil, nil, nil, nil)
     }
 
     private func publish(_ next: Display?) {

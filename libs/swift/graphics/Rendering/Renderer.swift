@@ -4,6 +4,7 @@ internal import Containers
 internal import DequeModule
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import QuartzCore
 public import SchedulingLayout
@@ -12,6 +13,18 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Renderer: Sendable {
+    @MemberwiseInit(.public) public struct Limits: Equatable, Sendable {
+        public var measurementSide: UInt16 = 1_024
+        public var distributions: Int = 256
+        public var images: Int = 64
+        public var imageBytes: Int = 256 << 20
+        public var samples: Int = 16
+        public var sampleBytes: Int = 64 << 20
+        public var commandCosts: Int = 1_024
+        public var planIntervals: Int = 64
+        public var pipelines: PipelineLibrary.CacheLimits = .init()
+    }
+
     public enum FrameAttempt: Sendable {
         case submitted(GPUSubmission)
         case skipped
@@ -42,23 +55,30 @@ public final class Renderer: Sendable {
     @TaskLocal static var active: Renderer?
 
     public let device: any MTLDevice
-    let fieldDistributions = FieldDistributions()
-    let fieldUploads = FieldUploads()
+    let fieldDistributions: FieldDistributions
+    let fieldUploads: FieldUploads
 
-    private let configuration: FrameRing.Configuration
-    private let access: GPUAccess
+    private let makeRing: @Sendable () throws(RenderingError) -> FrameRing
+    private let pipelineLimits: PipelineLibrary.CacheLimits
     private let ring: Mutex<FrameRing>
-    private let pacer = CommandPacer()
+    private let pacer: CommandPacer
     private let libraries = Mutex<[ShaderBundle: Deferred<Loaded, RenderingError>]>([:])
     private let pipelineArchive: URL?
 
-    public convenience init(device: any MTLDevice, configuration: FrameRing.Configuration = .standard, pipelineArchive: URL? = nil) throws(RenderingError) {
-        try self.init(device: device, configuration: configuration, pipelineArchive: pipelineArchive, access: .process)
+    public convenience init(device: any MTLDevice, configuration: FrameRing.Configuration = .standard, pipelineArchive: URL? = nil, limits: Limits = .init()) throws(RenderingError) {
+        try self.init(device: device, configuration: configuration, pipelineArchive: pipelineArchive, limits: limits, access: .process)
     }
 
-    init(device: any MTLDevice, configuration: FrameRing.Configuration, pipelineArchive: URL? = nil, access: GPUAccess) throws(RenderingError) {
-        (self.device, self.configuration, self.pipelineArchive, self.access) = (device, configuration, pipelineArchive, access)
-        ring = Mutex(try FrameRing(device: device, configuration: configuration, access: access))
+    init(device: any MTLDevice, configuration: FrameRing.Configuration, pipelineArchive: URL? = nil, limits: Limits = .init(), access: GPUAccess) throws(RenderingError) {
+        (self.device, self.pipelineArchive) = (device, pipelineArchive)
+        fieldDistributions = FieldDistributions(limits: limits)
+        fieldUploads = FieldUploads(limits: limits)
+        pacer = CommandPacer(limit: limits.commandCosts)
+        pipelineLimits = limits.pipelines
+        makeRing = { [fieldUploads, planIntervals = limits.planIntervals] () throws(RenderingError) in
+            try FrameRing(device: device, configuration: configuration, access: access, uploads: fieldUploads, planIntervals: planIntervals)
+        }
+        ring = Mutex(try makeRing())
     }
 
     public var offscreen: FrameRing { ring.withLock(\.self) }
@@ -73,11 +93,11 @@ public final class Renderer: Sendable {
 
     static func current(for device: (any MTLDevice)?) throws(RenderingError) -> Renderer { try active.orShared(for: device) }
 
-    static func releaseUploads(on device: any MTLDevice) { renderers.withLock { renderers in renderers.peek(ObjectIdentifier(device)) }?.fieldUploads.removeAll() }
+    static func sharedUploads(on device: any MTLDevice) -> FieldUploads? { renderers.withLock { renderers in renderers.peek(ObjectIdentifier(device)) }?.fieldUploads }
 
     package func offscreenRing() throws(RenderingError) -> FrameRing {
         try ring.withLock { held throws(RenderingError) in
-            held = try held.needsReplacement ? FrameRing(device: device, configuration: configuration, access: access) : held
+            held = try held.needsReplacement ? makeRing() : held
             return held
         }
     }
@@ -101,40 +121,46 @@ public final class Renderer: Sendable {
 
     private func owner(of functions: [String], in source: Pass.Library) throws(RenderingError) -> PipelineLibrary {
         try RenderingError.require(source.injected.map { library in library.device === device } ?? true, .sameDevice)
-        let names = Array(functions.uniqued())
-        let injected = [source.injected].compactMap(\.self).map { library in Result<PipelineLibrary, RenderingError>.success(library) }
-        let bundled = source.bundles.lazy.map { [self] bundle in Result { () throws(RenderingError) -> PipelineLibrary in try open(bundle, for: names.first).library } }
-        var missing: [String]?
-        let found = chain(injected, bundled).first { outcome in
-            switch outcome {
-            case .success(let library):
-                let absent = names.filter { name in !library.holds(name) }
-                missing = missing ?? (absent.first == names.first ? nil : absent)
-                return absent.isEmpty
-            case .failure: return true
+        var partial: PipelineLibrary?
+        func candidate(_ library: PipelineLibrary) -> Result<PipelineLibrary, RenderingError>? {
+            switch functions.first(where: { name in !library.holds(name) }) {
+            case nil: return .success(library)
+            case functions.first: return nil
+            default:
+                partial = partial ?? library
+                return nil
             }
         }
-        return try RenderingError.require(found?.get(), or: .functionNotFound(missing ?? Array(names.prefix(1))))
+        let found =
+            source.injected.flatMap(candidate)
+            ?? source.bundles.firstNonNil { bundle in do throws(RenderingError) { return candidate(try open(bundle, for: functions.first).library) } catch { return .failure(error) } }
+        return try RenderingError.require(found?.get(), or: .functionNotFound(partial.map { library in Array(functions.lazy.filter { !library.holds($0) }.uniqued()) } ?? Array(functions.prefix(1))))
     }
 
     private func open(_ key: ShaderBundle, for entry: String? = nil) throws(RenderingError) -> Loaded {
-        let (known, reserved) = libraries.withLock { libraries in
-            let known = libraries[key]
-            let opening = known ?? Deferred()
-            libraries[key] = opening
-            return (known, opening)
-        }
-        switch (known, known?.result) {
-        case (nil, _):
-            let outcome = Result { () throws(RenderingError) in try load(key) }
-            switch outcome {
-            case .success: ()
-            case .failure: libraries.withLock { libraries in libraries[key] = nil }
+        let (opening, isNew) = libraries.withLock { libraries in
+            switch libraries[key] {
+            case let known?: return (known, false)
+            case nil:
+                let reserved = Deferred<Loaded, RenderingError>()
+                libraries[key] = reserved
+                return (reserved, true)
             }
-            reserved.resolve(with: outcome)
+        }
+        switch (isNew, opening.result) {
+        case (true, _):
+            let outcome = Result { () throws(RenderingError) in
+                let archives = pipelineArchive.map { folder in PipelineArchives(of: key, in: folder, device: device) }
+                let library = try PipelineLibrary(
+                    device: device, bundle: key, capture: archives == nil ? [] : .captureBinaries, lookupArchives: archives?.load { url in try? device.pipelineArchive(at: url) } ?? [],
+                    cacheLimits: pipelineLimits)
+                return Loaded(library: library, archives: archives)
+            }
+            outcome.failure.map { _ in libraries.withLock { libraries in libraries[key] = nil } }
+            opening.resolve(with: outcome)
             return try outcome.get()
-        case (.some, let outcome?): return try outcome.get()
-        case (let opening?, nil):
+        case (_, let outcome?): return try outcome.get()
+        case (_, nil):
             switch SubmissionWaits.current {
             case let waits?:
                 let requirement = RenderingError.Requirement.preparedPipeline(entry ?? key.resources.bundleURL.lastPathComponent)
@@ -142,13 +168,6 @@ public final class Renderer: Sendable {
             case nil: return try opening.wait().get()
             }
         }
-    }
-
-    private func load(_ key: ShaderBundle) throws(RenderingError) -> Loaded {
-        let archives = pipelineArchive.map { folder in PipelineArchives(of: key, in: folder, device: device) }
-        let library = try PipelineLibrary(
-            device: device, bundle: key, capture: archives == nil ? [] : .captureBinaries, lookupArchives: archives?.load { url in try? device.pipelineArchive(at: url) } ?? [])
-        return Loaded(library: library, archives: archives)
     }
 
     public func flushPipelineArchive() async throws(RenderingError) {
@@ -183,26 +202,21 @@ public final class Renderer: Sendable {
         let lease = passes.contains(where: \.isAsynchronous) ? ring.transients.lease() : nil
         let arrived =
             switch lease {
-            case let lease?: try await arrived(passes, on: ring, in: lease)
+            case let lease?: try await arrived(passes, on: ring, in: lease, library: library)
             case nil: passes
             }
         let ready = try await attempting { () throws(RenderingError) in try prepared(arrived, library: library) }
-        let compiled = try await Array(zip(arrived, ready)).concurrentMap { pass, ready async throws(RenderingError) in
-            switch (ready, pass.operation) {
-            case (let ready?, _): Pass(ready)
-            case (nil, .model(let name, let tensors, let dimensions, let source)):
-                Pass(try await self.prepareModel(name, tensors: tensors, dimensions: dimensions, library: self.owner(of: [name], in: source ?? library)))
-            case (nil, _): pass
-            }
-        }
-        return (compiled, lease)
+        return (zip(arrived, ready).map { pass, prepared in prepared.map(Pass.init) ?? pass }, lease)
     }
 
-    private func arrived(_ passes: [Pass], on ring: FrameRing, in lease: TransientLease) async throws(RenderingError) -> [Pass] {
+    private func arrived(_ passes: [Pass], on ring: FrameRing, in lease: TransientLease, library: Pass.Library) async throws(RenderingError) -> [Pass] {
         let expanded = try await attempting { () throws(RenderingError) in try lease.children(of: passes) }
-        return try await expanded.concurrentMap { [self] pass async throws(RenderingError) in
+        return try await expanded.concurrentMap(reusing: { pass in pass.isAsynchronous ? nil : [pass] }) { [self] pass async throws(RenderingError) in
             switch pass.operation {
-            case .awaited(let produce): return try await arrived(produced(produce, on: ring), on: ring, in: lease)
+            case .awaited(let produce): return try await arrived(produced(produce, on: ring), on: ring, in: lease, library: library)
+            case .model(let name, let tensors, let dimensions, let source):
+                let owner = try owner(of: [name], in: source ?? library)
+                return [Pass(try await prepareModel(name, tensors: tensors, dimensions: dimensions, library: owner))]
             default: return [pass]
             }
         }.flatMap(\.self)
@@ -303,15 +317,12 @@ public final class Renderer: Sendable {
         }
         var earlier = prior
         var sent = try await send(nil)
-        func advance() async throws(RenderingError) -> (ticket: GPUSubmission, program: Program)? {
-            switch sent.program.pending.first {
-            case nil: return nil
-            case .some:
-                earlier.append(try await sent.ticket.completion())
-                return try await send(sent.program)
+        do throws(RenderingError) {
+            while let completed = try await (sent.program.pending.isEmpty ? nil : sent.ticket)?.completion() {
+                earlier.append(completed)
+                sent = try await send(sent.program)
             }
-        }
-        do throws(RenderingError) { while let next = try await advance() { sent = next } } catch {
+        } catch {
             sent.program.changes.relinquish(.abandoned)
             request.drawable.map(ring.commandQueue.signalDrawable)
             throw error

@@ -55,19 +55,24 @@ internal import Vector
         let (step, most, girth) = form.shared
         let meters = grid.size.x / Float(frame.bounds.width)
         let fertile = ground?.combined(.greatest, with: .value(0x1p-10)) ?? .value(1)
-        let fields = [fertile.combined(.product, with: walls?.inverted ?? .value(1)), opening ?? .value(0)]
+        let fields = [fertile.combined(.product, with: walls?.inverted ?? .value(1)), opening].compactMap(\.self)
         let isBare = ground == nil && walls == nil && opening == nil
-        let numbers = try await isBare ? [[], []] : numbers(of: fields, on: grid, reaching: grid.size / meters, in: frame, over: picture, using: renderer)
+        let samples = try await isBare ? [] : numbers(of: fields, on: grid, reaching: grid.size / meters, in: frame, over: picture, using: renderer)
         var domain = grid.domain
         domain.size = packed_float3(SIMD3(grid.size.x, grid.size.y, space.depth > 0 ? grid.size.z : 0.5 * step))
-        let tips = starts.map { start in start.with { tip in tip.position = tip.position.scaled(by: meters) } }
-        let places = targets.map { target in packed_float3(target * meters) }
-        let arena = RecordArena()
-        defer { withExtendedLifetime(arena) {} }
-        let scene = unsafe simulation_growth_scene(
-            domain: domain, cells: grid.counts, openness: arena.list(numbers[0]), opening: arena.list(numbers[1]), tips: arena.list(tips), tip_count: tips.count, targets: arena.list(places),
-            target_count: places.count)
-        let stations = try unsafe stations(of: scene, room: Int(most)).map { station in
+        let tips = starts.lazy.map { start in start.with { tip in tip.position = tip.position.scaled(by: meters) } }
+        let places = targets.lazy.map { target in packed_float3(target * meters) }
+        let grown = try (samples.first ?? []).withUnsafeBufferPointer { openness throws(RenderingError) in
+            try (samples.dropFirst().first ?? []).withUnsafeBufferPointer { opening throws(RenderingError) in
+                try RecordArena.with { arena throws(RenderingError) in
+                    let scene = unsafe simulation_growth_scene(
+                        domain: domain, cells: grid.counts, openness: openness.isEmpty ? nil : openness.baseAddress, opening: opening.isEmpty ? nil : opening.baseAddress, tips: arena.buffer(tips),
+                        tip_count: tips.count, targets: arena.buffer(places), target_count: places.count)
+                    return try unsafe stations(of: scene, room: Int(most))
+                }
+            }
+        }
+        let stations = grown.map { station in
             station.with { station in (station.position, station.radius, station.distance) = (station.position.scaled(by: 1 / meters), station.radius / meters, station.distance / meters) }
         }
         return Trees(stations: stations, girth: girth.with { girth in (girth.tip, girth.widest) = (girth.tip / meters, girth.widest / meters) })
@@ -117,4 +122,8 @@ extension simulation_growth_tip {
 
 extension packed_float3 { fileprivate func scaled(by factor: Float) -> Self { Self(SIMD3<Float>(self) * factor) } }
 
-extension Path { public func places(every spacing: CGFloat) -> [SIMD3<Float>] { VectorSegment.places(along: cgPath, every: Float(spacing)).map { place in SIMD3(place, 0) } } }
+extension Path {
+    public func places(every spacing: CGFloat, tolerance: CGFloat = 0.25, maximumSteps: Int = 1 << 16) -> [SIMD3<Float>] {
+        VectorSegment.places(along: cgPath, every: Float(spacing), tolerance: tolerance, maximumSteps: maximumSteps).map { place in SIMD3(place, 0) }
+    }
+}

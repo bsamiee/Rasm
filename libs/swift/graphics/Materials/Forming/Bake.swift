@@ -184,7 +184,7 @@ extension MaterialLanes: Equatable {
             let measure = try await measured(rowMask, reporting: report?.part(0, of: 2))
             let cut = domain.isPartial ? material_property.coverage.rows : 0
             switch (measure.varying | cut) & rowMask {
-            case 0: return MaterialMaps(uniform: measure.least, extent: SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel)
+            case 0: return MaterialMaps(uniform: measure.least, extent: domain.extent)
             case let varying:
                 let rows = try texture(of: 0..<domain.height, rows: varying.nonzeroBitCount, storage: storage)
                 try await written(Window(rows: rows, rowMask: varying), reporting: report?.part(1, of: 2))

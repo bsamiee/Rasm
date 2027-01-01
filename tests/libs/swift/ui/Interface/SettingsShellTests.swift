@@ -36,7 +36,7 @@ private struct Shell: View {
     var body: some View {
         SettingsShell(selection: catalog.lastPane.map(Binding<IndexPath>.constant), isSearchable: false) {
             ForEach(catalog.sections.enumerated(), id: \.offset) { index, panes in
-                Section("\(index)") { ForEach(panes, id: \.self) { pane in Pane(pane: pane, catalog: catalog).settingsPane("\(index).\(pane.item)", systemImage: "gear", id: pane) } }
+                Section("\(index)") { ForEach(panes, id: \.self) { pane in Pane(pane: pane, catalog: catalog).settingsPane("\(index).\(pane.item)", icon: .system("gear"), id: pane) } }
             }
         }.onGeometryChange(for: CGFloat.self) { geometry in
             geometry.size.width

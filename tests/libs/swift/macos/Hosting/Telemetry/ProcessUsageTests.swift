@@ -46,10 +46,10 @@ private func usage(_ spent: UInt64, after elapsed: Duration) -> ResourceUsage {
         let group = ServiceGroup(services: [service], logger: logger)
         tick.yield()
         try await withMetricsFactory(metrics) {
-            let running = Task { try await group.run() }
-            _ = await reads.prefix(2).reduce(0) { count, _ in count + 1 }
+            async let running: Void = group.run()
+            _ = await reads.dropFirst().first { _ in true }
             await group.triggerGracefulShutdown()
-            try await running.value
+            try await running
         }
         expectNoDifference(metrics.counters(label: "process.paging.faults").map(\.values), [[10, 0, 2]])
         expectNoDifference(metrics.recorders(label: "process.cpu.utilization", dimensions: [("cpu.mode", "user"), ("unit", "1")]).map(\.values), [[0.05, 1]])

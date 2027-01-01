@@ -53,13 +53,15 @@ struct PipelineArchives: Sendable {
         return folder.appending(component: UUID().uuidString).appendingPathExtension("metallib")
     }
 
-    func prune(keeping file: URL) {
-        folder.archives.filter { archive in archive.url.lastPathComponent != file.lastPathComponent }.dropFirst(7).forEach { archive in _ = try? archive.url.remove() }
+    func prune(keeping file: URL, limits: PipelineLibrary.CacheLimits = .init()) {
+        let older = folder.archives.lazy.filter { archive in archive.url.lastPathComponent != file.lastPathComponent }
+        older.dropFirst(max(1, limits.archivesPerLibrary) - 1).forEach { archive in _ = try? archive.url.remove() }
         let variants = folder.deletingLastPathComponent().entries.filter { entry in entry.type == .directory && entry.url.lastPathComponent != folder.lastPathComponent }
-        variants.dropFirst(5).map { variant in (folder: variant.url, files: variant.url.entries) }.filter { variant in variant.files.allSatisfy(\.url.isArchive) }.forEach { variant in
-            variant.files.forEach { file in _ = try? file.url.remove() }
-            try? variant.folder.localPath.removeDirectory()
-        }
+        variants.dropFirst(max(1, limits.libraryVersions) - 1).lazy.map { variant in (folder: variant.url, files: variant.url.entries) }.filter { variant in variant.files.allSatisfy(\.url.isArchive) }
+            .forEach { variant in
+                variant.files.forEach { file in _ = try? file.url.remove() }
+                try? variant.folder.localPath.removeDirectory()
+            }
     }
 }
 

@@ -17,17 +17,19 @@ private func open(_ path: FilePath) throws -> OwnedFileDescriptor { OwnedFileDes
 
 private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, Errno> {
     var iterator = chunks.makeAsyncIterator()
-    return await Result { () async throws(Errno) in try await iterator.next() }
+    return await Result { () async throws(Errno) in try await iterator.next(isolation: #isolation) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct FileDescriptorTests {
+    private let path: FilePath
+
+    init() throws { path = try TemporaryFolder.current.path.appending("file") }
 
     // --- [LOCKING]
 
     @Test func aLockIsRefusedWhileAnotherDescriptorHoldsIt() throws {
-        let path = try TemporaryFolder.current.path.appending("lock")
         let holder = try open(path)
         let other = try open(path)
         #expect(try holder.descriptor.tryLock(.exclusive))
@@ -38,7 +40,6 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
     }
 
     @Test(arguments: [false, true]) func aClosedFileImmediatelyReleasesItsLock(contended: Bool) async throws {
-        let path = try TemporaryFolder.current.path.appending("lock")
         let first = try open(path)
         let holder = contended ? first.descriptor : nil
         try await holder?.lock(.exclusive)
@@ -54,7 +55,6 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
     }
 
     @Test func waitersTakeALockOneAtATime() async throws {
-        let path = try TemporaryFolder.current.path.appending("count")
         try Data("0".utf8).write(to: path.url)
         let owner = try open(path)
         try await owner.descriptor.lock(.exclusive)
@@ -82,7 +82,6 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
     }
 
     @Test func anAlreadyCancelledWaiterLeavesAFreeLockFree() async throws {
-        let path = try TemporaryFolder.current.path.appending("cancelled")
         let waiter = try open(path)
         defer { extendLifetime(waiter) }
         let descriptor = waiter.descriptor
@@ -102,7 +101,6 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
         arguments: [(2, 3, .success("cde")), (4, 9, .success("e")), (5, 1, .success("")), (0, 0, .success("")), (0, -1, .failure(.invalidArgument)), (-1, 1, .failure(.invalidArgument))]
             as [(Int64, Int, Result<String, Errno>)]) func readsWhatTheRangeHoldsAndRefusesANegativeOne(offset: Int64, length: Int, text: Result<String, Errno>) throws
     {
-        let path = try TemporaryFolder.current.path.appending("letters")
         try Data("abcde".utf8).write(to: path.url)
         let file = try open(path)
         let read = Result { () throws(Errno) in try file.descriptor.readData(fromAbsoluteOffset: offset, length: length) }
@@ -110,7 +108,6 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
     }
 
     @Test func extendedAttributesReadBackAndEndWithTheirRemoval() throws {
-        let path = try TemporaryFolder.current.path.appending("attributed")
         let file = try open(path)
         let values = ["user.empty": Data(), "user.long": Data(repeating: 7, count: 300)]
         try values.forEach { name, value in try file.descriptor.setExtendedAttribute(name, to: value) }

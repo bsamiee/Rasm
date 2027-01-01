@@ -15,7 +15,7 @@ public enum GuidedFlowOutcome: Sendable {
     public let id: ID
     public let title: LocalizedStringResource
     public var subtitle: LocalizedStringResource? = nil
-    public var systemImage: String? = nil
+    public var icon: SymbolSource? = nil
     public var canAdvance: Bool = true
     public var isOptional: Bool = false
 }
@@ -67,7 +67,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
             active.map { step in
                 VStack(alignment: .leading, spacing: theme.spacing.md) {
                     HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
-                        step.systemImage.map { name in SystemSymbol(name).resolved.image.textRole(heading).foregroundStyle(theme.colors.accent).accessibilityHidden(true) }
+                        step.icon.map { Glyph($0).textRole(heading).foregroundStyle(theme.colors.accent) }
                         VStack(alignment: .leading, spacing: theme.spacing.xxs) {
                             Text(step.title).textRole(heading).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader).accessibilityFocused($isTitleFocused)
                             step.subtitle.map { subtitle in Text(subtitle).textRole(subtitleRole).foregroundStyle(theme.colors.secondary) }

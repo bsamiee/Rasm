@@ -119,13 +119,16 @@ auto reset_footprint() noexcept -> bool { return proc_reset_footprint_interval(g
 auto main(int argc, char** const argv) -> int {
     @autoreleasepool {
         auto* const process = NSProcessInfo.processInfo;
-        NSString* const folder = process.environment[@"METAL_PIPELINE_SCRIPTS"];
+        NSDictionary<NSString*, NSString*>* const environment = process.environment;
+        NSString* const folder = environment[@"METAL_PIPELINE_SCRIPTS"];
         return bench::run(std::views::counted(argv, argc),
             {.describe = [process] { bench::describe_host(process); },
                 .thermal_state = [process] { return bench::thermal_state(process.thermalState); },
                 .recorder = &bench_heap_recorder == nullptr ? std::nullopt : std::optional<const bench::Heap_recorder&>{bench_heap_recorder},
                 .thread_counters = bench::thread_counters,
-                .capture_directory = folder == nil ? std::nullopt : std::optional{std::filesystem::path{folder.fileSystemRepresentation}}},
+                .pipelines =
+                    {.capture_directory = folder == nil ? std::nullopt : std::optional{std::filesystem::path{folder.fileSystemRepresentation}},
+                        .validation = [environment[@"MTL_SHADER_VALIDATION"] isEqualToString:@"1"]}},
             [](std::string_view message) static { std::println(stderr, "{}", message); });
     }
 }

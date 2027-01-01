@@ -203,7 +203,7 @@ template <typename Through>
 
 [[kernel]] void effect_volume_matter(device Volume_matter* output [[buffer(0)]], constant effect_volume* volumes [[buffer(1)]], constant Volume_places* places [[buffer(2)]]) {
     const uint index = grid_index().x;
-    const effect_volume held = volumes[index];
+    const constant effect_volume& held = volumes[index];
     const graphics::shading::Medium<> medium = graphics::shading::medium_of(held.medium);
     const Steam_mixing mixing = Steam_mixing::of(held.vapor, held.air);
     const float3 size(held.size);
@@ -455,8 +455,10 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     const float3 sun(frame.sun);
     const float2 sky(depth(up), depth(-up));
     const auto lit = [&] {
-        const Volume_mixture here = volumes.standing(point);
-        const auto diffusion = graphics::shading::diffusion_of(here.medium, here.phase.asymmetry());
+        constexpr float brief = 1.0e-4F;
+        const Ray ray{point, float3(0.0F, 0.0F, 1.0F)};
+        const auto diffusion = volumes.mixed(
+            volumes.spans(ray, INFINITY), ray, 0.0F, brief, middle, [](const thread Volume_mixture& here) { return graphics::shading::diffusion_of(here.medium, here.phase.asymmetry()); });
         const auto through = [&](const float3 toward, const float distance) __attribute__((always_inline)) {
             const float3 taken = volumes.depth(point, toward, distance, metal::min(frame.view.shadow_samples, fewest), 1.0F, middle);
             return metal::exp(-taken) + diffusion.redirected * graphics::shading::point_glow(diffusion, graphics::shading::Optical_depths<>{taken, float3(metal::min(sky.x, sky.y)), 1.0F, 1.0F});
@@ -525,7 +527,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
             const auto lit = [&](const thread Volume_mixture& here) {
                 return before.through(here.medium, first, place, width, golden_sequence(index, draws.y), [&](const auto, const auto segment) { return source(here, segment); });
             };
-            return width > 0.0F ? lit(volumes.mixed(crossed, sight, first, width, draws.x)) : before;
+            return width > 0.0F ? volumes.mixed(crossed, sight, first, width, draws.x, lit) : before;
         };
         graphics::shading::Traversal<> passed =
             graphics::shading::marched(crossed, Steps<shading_march_most_samples>(march.samples), march.growth, draws.x, held, stepped, graphics::shading::unfinished(march.cutoff));

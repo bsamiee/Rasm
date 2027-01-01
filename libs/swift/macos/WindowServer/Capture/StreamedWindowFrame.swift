@@ -2,7 +2,7 @@ internal import CasePathsCore
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 public import CoreMedia
-internal import CoreVideo
+public import CoreVideo
 internal import Desktop
 internal import Encoding
 internal import Foundation
@@ -28,66 +28,50 @@ public struct StreamedWindowFrame: Sendable {
     }
 
     public final class Copier: Sendable {
-        private struct Tools {
-            let attributes: CVPixelBufferCreationAttributes
-            let pool: CVMutablePixelBuffer.Pool
-            let session: VTPixelTransferSession
+        private let transfer = Mutex(Disconnected<(pool: CVMutablePixelBuffer.Pool, session: VTPixelTransferSession)?>(nil))
+        private let configuration: CVMutablePixelBuffer.Pool.Configuration
+        private let allocation: CVMutablePixelBuffer.Pool.AllocationAttributes
 
-            init(for attributes: CVPixelBufferCreationAttributes, reusing held: Self?) throws(any Error) {
-                switch held {
-                case let held? where held.attributes == attributes: self = held
-                case .some, nil:
-                    self.attributes = attributes
-                    pool = try CVMutablePixelBuffer.Pool(pixelBufferAttributes: attributes)
-                    session = try held?.session ?? Self.makeSession()
-                }
-            }
-
-            func invalidate() { VTPixelTransferSessionInvalidate(session) }
-
-            func copy(_ source: CVReadOnlyPixelBuffer) throws(any Error) -> CVReadOnlyPixelBuffer {
-                let copy = try pool.makeMutablePixelBuffer()
-                let status = source.withUnsafeBuffer { source in
-                    copy.withUnsafeBuffer { target in
-                        CVBufferRemoveAllAttachments(target)
-                        let status = VTPixelTransferSessionTransferImage(session, from: source, to: target)
-                        let local = status == noErr ? CVBufferCopyAttachments(source, .shouldNotPropagate) as? [String: AnyObject] : nil
-                        local?.lazy.filter { !CVBufferHasAttachment(target, $0.key as CFString) }.forEach { key, value in CVBufferSetAttachment(target, key as CFString, value, .shouldNotPropagate) }
-                        return status
-                    }
-                }
-                return switch status {
-                case noErr: CVReadOnlyPixelBuffer(copy)
-                default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
-                }
-            }
-
-            private static func makeSession() throws(any Error) -> VTPixelTransferSession {
-                var session: VTPixelTransferSession?
-                let status = unsafe VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &session)
-                return switch session {
-                case let session? where status == noErr: session
-                default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
-                }
-            }
+        public init(configuration: CVMutablePixelBuffer.Pool.Configuration = .init(), allocation: CVMutablePixelBuffer.Pool.AllocationAttributes = .init()) {
+            (self.configuration, self.allocation) = (configuration, allocation)
         }
 
-        private let tools = Mutex(Disconnected<Tools?>(nil))
-
-        public init() {}
-
-        deinit { tools.withLock { $0.exchange(newValue: nil) }?.invalidate() }
+        deinit {
+            switch transfer.withLock({ $0.exchange(newValue: nil) }) {
+            case let held?: VTPixelTransferSessionInvalidate(held.session)
+            case nil: break
+            }
+        }
 
         fileprivate func copy(_ source: CVReadOnlyPixelBuffer) throws(any Error) -> CVReadOnlyPixelBuffer {
             var attributes = CVPixelBufferCreationAttributes(pixelFormatType: source.pixelFormatType, size: source.size, compatibility: .metalTexture)
             attributes.backing = .ioSurface
-            return try tools.withLock { [attributes] storage in
+            let copy: CVMutablePixelBuffer = try transfer.withLock { [attributes] storage in
                 try storage.withValue { held in
-                    let current = try Tools(for: attributes, reusing: held)
-                    held = current
-                    return try current.copy(source)
+                    let matching = held?.pool.pixelBufferAttributes == attributes ? held?.pool : nil
+                    let pool = try matching ?? CVMutablePixelBuffer.Pool(pixelBufferAttributes: attributes, configuration: configuration)
+                    let session = try held?.session ?? Self.makeSession()
+                    held = (pool, session)
+                    var buffer = try pool.makeMutablePixelBuffer(allocation)
+                    buffer.attachments.removeAll()
+                    let status = source.withUnsafeBuffer { source in buffer.withUnsafeBuffer { VTPixelTransferSessionTransferImage(session, from: source, to: $0) } }
+                    try WindowServerError.require(status == noErr, .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status))))
+                    return buffer
                 }
             }
+            source.withUnsafeBuffer { source in
+                let local = CVBufferCopyAttachments(source, .shouldNotPropagate) as? [String: AnyObject] ?? [:]
+                copy.withUnsafeBuffer { target in
+                    local.lazy.filter { !CVBufferHasAttachment(target, $0.key as CFString) }.forEach { key, value in CVBufferSetAttachment(target, key as CFString, value, .shouldNotPropagate) }
+                }
+            }
+            return CVReadOnlyPixelBuffer(copy)
+        }
+
+        private static func makeSession() throws(WindowServerError) -> VTPixelTransferSession {
+            var session: VTPixelTransferSession?
+            let status = unsafe VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &session)
+            return try WindowServerError.require(status == noErr ? session : nil, or: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status))))
         }
     }
 
@@ -130,7 +114,9 @@ public struct StreamedWindowFrame: Sendable {
         return dirty.isFiniteNonEmpty ? dirty : nil
     }
 
-    public func detached() throws(WindowServerError) -> Self { try Self(scope: scope, info: info, pixels: WindowServerError.catching { try (copier ?? Copier()).copy(pixels) }) }
+    public func detached(using copier: Copier? = nil) throws(WindowServerError) -> Self {
+        try Self(scope: scope, info: info, pixels: WindowServerError.catching { try (copier ?? self.copier ?? Copier()).copy(pixels) })
+    }
 }
 
 public struct ScreenFrameInfo: Sendable {
@@ -146,15 +132,13 @@ public struct ScreenFrameInfo: Sendable {
     public init?(_ sample: CMSampleBuffer, clock: CMClock? = nil) {
         let attachments = sample.sampleAttachments.first
         func value(_ key: SCStreamFrameInfo) -> Any? { attachments?[.init(rawValue: key.rawValue as CFString)] }
-        func number(_ key: SCStreamFrameInfo) -> JSONValue? { (value(key) as? NSNumber).map { JSONValue($0) } }
-        func integer<Value: BinaryInteger>(_ key: SCStreamFrameInfo) -> Value? { number(key)?.integer.flatMap { Value(exactly: $0) } }
         func scale(_ key: SCStreamFrameInfo) -> CGFloat? {
-            let factor = CGFloat(number(key)?.double ?? 0)
+            let factor = CGFloat((value(key) as? NSNumber).flatMap { JSONValue($0).double } ?? 0)
             return factor.isFinite && factor > 0 ? factor : nil
         }
         let content = value(.contentRect)
         let area = Self.rect(content)
-        switch (integer(.status).flatMap(SCFrameStatus.init(rawValue:)), content, area) {
+        switch (ServerTransport.integer(value(.status)).flatMap(SCFrameStatus.init(rawValue:)), content, area) {
         case (nil, _, _), (.complete?, .some, nil), (.started?, .some, nil): return nil
         case (let status?, _, _): self.status = status
         }
@@ -162,8 +146,8 @@ public struct ScreenFrameInfo: Sendable {
         contentRect = area
         scaleFactor = scale(.scaleFactor)
         contentScale = scale(.contentScale)
-        videoOrientation = integer(.videoOrientation).flatMap(CGImagePropertyOrientation.init(rawValue:))
-        let shownAt: UInt64? = integer(.displayTime)
+        videoOrientation = ServerTransport.integer(value(.videoOrientation)).flatMap(CGImagePropertyOrientation.init(rawValue:))
+        let shownAt: UInt64? = ServerTransport.integer(value(.displayTime))
         displayTime =
             switch shownAt {
             case let time? where time > 0: time

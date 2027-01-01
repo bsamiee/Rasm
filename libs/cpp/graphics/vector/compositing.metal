@@ -344,6 +344,23 @@ template <uint Depth>
     return progress;
 }
 
+template <typename Write>
+auto composite_deep(const device uint* const deep, device Pixel_progress* const saved, device Held_level* const held, constant vector_deep_request& request, const float4 page, const Write write)
+    -> void {
+    constant vector_window& window = *drawn_window;
+    const uint2 position = grid_position();
+    const uint tile = deep[request.first + position.y];
+    const uint across = window_grid(window).x;
+    const uint2 pixel = uint2(tile % across, tile / across) * vector_tile_side + uint2(position.x % vector_tile_side, position.x / vector_tile_side);
+    const size_t index = size_t(position.y) * vector_tile_pixels + position.x;
+    const auto drawn = [&] {
+        const Pixel_progress progress = continued(request, saved[index], held + index * request.held, pixel, page);
+        progress.finished ? write(pixel, index, progress) : void();
+    };
+    const bool unfinished = request.round == 0U || !saved[index].finished;
+    window_drawn(window, pixel) && unfinished ? drawn() : void();
+}
+
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -362,18 +379,18 @@ template <uint Depth>
     device Pixel_progress* const saved [[buffer(16)]],
     device Held_level* const held [[buffer(17)]],
     constant vector_deep_request& request [[buffer(18)]]) {
-    constant vector_window& window = *drawn_window;
-    const uint2 position = grid_position();
-    const uint tile = deep[request.first + position.y];
-    const uint across = window_grid(window).x;
-    const uint2 pixel = uint2(tile % across, tile / across) * vector_tile_side + uint2(position.x % vector_tile_side, position.x / vector_tile_side);
-    const size_t index = size_t(position.y) * vector_tile_pixels + position.x;
-    const auto drawn = [&] {
-        const Pixel_progress progress = continued(request, saved[index], held + index * request.held, pixel, float4(window.background));
-        progress.finished ? results.write(window, pixel, progress) : void();
-    };
-    const bool unfinished = request.round == 0U || !saved[index].finished;
-    window_drawn(window, pixel) && unfinished ? drawn() : void();
+    composite_deep(
+        deep, saved, held, request, float4(drawn_window->background), [&](const uint2 pixel, const size_t, const thread Pixel_progress& progress) { results.write(*drawn_window, pixel, progress); });
+}
+
+[[kernel]] void vector_layer(const device uint* const deep [[buffer(15)]],
+    device Pixel_progress* const saved [[buffer(16)]],
+    device Held_level* const held [[buffer(17)]],
+    constant vector_deep_request& request [[buffer(18)]],
+    device packed_float4* const layer [[buffer(19)]]) {
+    composite_deep(deep, saved, held, request, float4(0.0F), [&](const uint2, const size_t index, const thread Pixel_progress& progress) {
+        layer[size_t(request.first) * vector_tile_pixels + index] = progress.color;
+    });
 }
 
 // --- [BLENDING]
@@ -397,4 +414,9 @@ template <uint Depth>
 
 [[fragment]] auto vector_deep_tile_fragment(const Tile_vertex in [[stage_in]], const float4 backdrop [[color(0)]], constant vector_deep_request& request [[buffer(16)]]) -> float4 {
     return float4(composited<vector_nesting_limit>(window_pixel(in.position.xy), backdrop, request.round).color);
+}
+
+[[fragment]] auto vector_layer_fragment(const Tile_vertex in [[stage_in]], const float4 backdrop [[color(0)]], const device packed_float4* const layer [[buffer(15)]]) -> float4 {
+    const uint2 within = window_pixel(in.position.xy) % vector_tile_side;
+    return source_over(backdrop, float4(layer[size_t(lists[in.tile].deep) * vector_tile_pixels + within.y * vector_tile_side + within.x]));
 }

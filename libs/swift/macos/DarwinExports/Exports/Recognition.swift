@@ -11,10 +11,6 @@ internal import System
 internal import Vision
 internal import VisionRecognition
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let recognitionQueue = DispatchSerialQueue(label: String(reflecting: RecognitionJob.self), qos: .userInitiated)
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private struct Bounded<Value: Comparable & Decodable & Numeric & Sendable, let lower: Int, let upper: Int>: Decodable, Sendable {
@@ -34,33 +30,32 @@ private enum TextLevel: String, Decodable, Sendable {
     case fast = "Fast"
 }
 
-private struct RecognitionOptions<Level: Decodable & Sendable, Detection: Decodable & Sendable>: Decodable, Sendable {
-    struct Region: Decodable, Sendable {
-        private struct Bounds: Decodable {
-            let x: Double
-            let y: Double
-            let width: Double
-            let height: Double
-        }
+private struct Region: Decodable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+}
 
-        let rect: NormalizedRect
-
-        init(from decoder: any Decoder) throws(any Error) {
-            let bounds = try Bounds(from: decoder)
+extension KeyedDecodingContainer {
+    fileprivate func decodeIfPresent(_: NormalizedRect.Type, forKey key: Key) throws(any Error) -> NormalizedRect? {
+        try decodeIfPresent(Region.self, forKey: key).map { bounds in
             let frame = CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
             let image = NormalizedRect.fullImage.cgRect
-            rect =
-                if bounds.width > 0, bounds.height > 0, image.contains(frame.origin), image.contains(frame) { NormalizedRect(normalizedRect: frame).verticallyFlipped() } else {
-                    throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Region lies outside the unit square"))
-                }
+            try DecodingError.require(
+                bounds.width > 0 && bounds.height > 0 && image.contains(frame.origin) && image.contains(frame),
+                .dataCorruptedError(forKey: key, in: self, debugDescription: "Region lies outside the unit square"))
+            return NormalizedRect(normalizedRect: frame).verticallyFlipped()
         }
     }
+}
 
+private struct RecognitionOptions<Level: Decodable & Sendable, Detection: Decodable & Sendable>: Decodable, Sendable {
     let languages: [String]
     let words: [String]
     let automaticallyDetectsLanguage: Bool?
     let usesLanguageCorrection: Bool?
-    let regionOfInterest: Region?
+    let regionOfInterest: NormalizedRect?
     let orientation: Bounded<UInt32, 1, 8>?
     let level: Level?
     let minimumTextHeightFraction: Bounded<Float, 0, 1>?
@@ -103,17 +98,16 @@ extension RecognitionOptions {
         _ request: consuming Request, _ recognize: (Request, CGImagePropertyOrientation?) async throws(RecognitionError) -> Outcome
     ) async throws(DarwinExportsError) -> Outcome {
         try DarwinExportsError.checkCancellation()
-        request.regionOfInterest = regionOfInterest?.rect ?? request.regionOfInterest
-        let configured =
-            switch request.preferLanguages(languages.map(Locale.Language.init(identifier:)), detectingLanguage: automaticallyDetectsLanguage) {
-            case []: request
-            case let unsupported: throw DarwinExportsError.unsupported(unsupported.map(\.minimalIdentifier))
-            }
-        do throws(RecognitionError) { return try await recognize(configured, orientation.flatMap { CGImagePropertyOrientation(rawValue: $0.value) }) } catch { throw DarwinExportsError(error) }
+        request.regionOfInterest = regionOfInterest ?? request.regionOfInterest
+        let unsupported = request.preferLanguages(languages.map(Locale.Language.init(identifier:)), detectingLanguage: automaticallyDetectsLanguage)
+        try DarwinExportsError.require(unsupported.isEmpty, .unsupported(unsupported.map(\.minimalIdentifier)))
+        do throws(RecognitionError) { return try await recognize(request, orientation.flatMap { CGImagePropertyOrientation(rawValue: $0.value) }) } catch { throw DarwinExportsError(error) }
     }
 }
 
 private final class RecognitionJob: Sendable {
+    private static let queue = DispatchSerialQueue(label: String(reflecting: RecognitionJob.self), qos: .userInitiated)
+
     private let response = Deferred<String?, Never>()
     private let task: Task<Void, Never>
 
@@ -122,7 +116,7 @@ private final class RecognitionJob: Sendable {
         completion: FileDescriptor? = nil
     ) {
         let json = unsafe count > 0 && options != nil ? Data(buffer: UnsafeBufferPointer(start: options, count: count)) : Data()
-        task = Task.detached(executorPreference: recognitionQueue, priority: Task.currentPriority) { [response] in
+        task = Task.detached(executorPreference: Self.queue, priority: Task.currentPriority) { [response] in
             let outcome = await Result { () async throws(DarwinExportsError) -> Outcome in
                 try DarwinExportsError.checkCancellation()
                 return try await recognize(image, Self.decoded(json))
@@ -133,6 +127,18 @@ private final class RecognitionJob: Sendable {
     }
 
     deinit { task.cancel() }
+
+    static func start(completion: UnsafeMutablePointer<CInt>, _ make: (FileDescriptor) -> RecognitionJob) -> OpaquePointer? {
+        do throws(Errno) {
+            let (reader, writer) = try FileDescriptor.pipe(options: [.closeOnFork, .closeOnExec])
+            unsafe completion.initialize(to: reader.rawValue)
+            return unsafe OpaquePointer(Unmanaged.passRetained(make(writer)).toOpaque())
+        } catch {
+            unsafe completion.initialize(to: -1)
+            errno = error.rawValue
+            return nil
+        }
+    }
 
     func copyResult(to result: UnsafeMutablePointer<CFString?>, waiting: Bool = false) -> RecognitionStatus {
         let answer: Result<String?, Never>? = waiting ? response.wait() : response.result
@@ -177,10 +183,10 @@ private final class RecognitionJob: Sendable {
 
 @c(darwin_vision_document_start) @implementation public func startDocumentRecognition(
     in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, completion: UnsafeMutablePointer<CInt>
-) -> OpaquePointer? { unsafe startRecognition(image, options, count, completion: completion, RecognitionOptions.documents) }
+) -> OpaquePointer? { unsafe RecognitionJob.start(completion: completion) { writer in unsafe RecognitionJob(image, options, count, RecognitionOptions.documents, completion: writer) } }
 
 @c(darwin_vision_text_start) @implementation public func startTextRecognition(in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, completion: UnsafeMutablePointer<CInt>) -> OpaquePointer? {
-    unsafe startRecognition(image, options, count, completion: completion, RecognitionOptions.lines)
+    unsafe RecognitionJob.start(completion: completion) { writer in unsafe RecognitionJob(image, options, count, RecognitionOptions.lines, completion: writer) }
 }
 
 @c(darwin_vision_request_copy_result) @implementation public func copyRecognitionResult(of request: OpaquePointer, to result: UnsafeMutablePointer<CFString?>) -> RecognitionStatus {
@@ -188,18 +194,3 @@ private final class RecognitionJob: Sendable {
 }
 
 @c(darwin_vision_request_close) @implementation public func closeRecognition(_ request: OpaquePointer) { unsafe Unmanaged<RecognitionJob>.fromOpaque(UnsafeRawPointer(request)).release() }
-
-private func startRecognition<Options: Decodable & Sendable, Outcome: Encodable & Sendable>(
-    _ image: CGImage, _ options: UnsafePointer<UInt8>?, _ count: Int, completion: UnsafeMutablePointer<CInt>,
-    _ recognize: @escaping @Sendable (CGImage, Options) async throws(DarwinExportsError) -> Outcome
-) -> OpaquePointer? {
-    do throws(Errno) {
-        let (reader, writer) = try FileDescriptor.pipe(options: [.closeOnFork, .closeOnExec])
-        unsafe completion.initialize(to: reader.rawValue)
-        return unsafe OpaquePointer(Unmanaged.passRetained(RecognitionJob(image, options, count, recognize, completion: writer)).toOpaque())
-    } catch {
-        unsafe completion.initialize(to: -1)
-        errno = error.rawValue
-        return nil
-    }
-}

@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -159,7 +160,7 @@ auto kind_of(const auto& name) -> field_type {
 
 auto farthest(packed_float2 extent) -> float { return extent.x > 0.0F && extent.y > 0.0F ? std::hypot(extent.x, extent.y) : std::numeric_limits<float>::infinity(); }
 
-auto kinds() -> std::span<const field_type> {
+auto layout_of(field_kind selected) -> const field_type& {
     [[clang::no_destroy]] static const auto listed = [] static {
 #define FIELD_LAYOUT(name) kind_of<field_##name>("field_" #name),
         std::array layouts{FIELD_KINDS(FIELD_LAYOUT)};
@@ -230,7 +231,7 @@ auto kinds() -> std::span<const field_type> {
         type(field_kind_ornament).made = field_ornament_made;
         return layouts;
     }();
-    return listed;
+    return listed[std::to_underlying(selected) - 1U];
 }
 
 // --- [ANSWERS]
@@ -528,7 +529,7 @@ auto planned(const field_graph& graph [[clang::lifetimebound]], const std::vecto
                 plan.record.assign_range(bytes_in(value));
                 plan.inputs.clear();
                 plan.type = field_kind_value;
-                plan.layout = *field_kind_type(field_kind_value);
+                plan.layout = layout_of(field_kind_value);
             });
             return plan;
         };
@@ -666,13 +667,12 @@ struct Chain {
 };
 
 struct Lowering {
-    const field_graph& graph;
+    packed_float2 extent;
     Readings readings;
     std::span<const std::uint8_t> places;
 
     auto reach(const Planned& plan) const -> float {
         const field_type& type = plan.layout;
-        const packed_float2 extent = graph.extent;
         const auto moved = [&](const Followed& found) {
             auto record = plan.record;
             return std::ranges::fold_left(found.knots(), 0.0F, [&](float most, const field_knot& knot) {
@@ -720,7 +720,7 @@ struct Lowering {
                 const bool under = always && !supplied;
                 const bool read = always || type.pictured(plan.record.data()) != 0U;
                 chain.content = chain.content || under;
-                chain.reach = std::max(chain.reach, !under ? 0.0F : asked ? reach(plan) : farthest(graph.extent));
+                chain.reach = std::max(chain.reach, !under ? 0.0F : asked ? reach(plan) : farthest(extent));
                 return require(!read || (always ? slot.form <= field_picture_form_volume : supplied && slot.form < field_picture_form_volume), fail(field_refusal_picture))
                     .and_then([&] { return read && supplied ? chain.number(slot, number) : std::expected<std::uint32_t, field_lowered>{under ? slot.slot : 0U}; })
                     .transform([&](std::uint32_t index) { chain.write(base + member.offset, bytes_in(field_picture_slot{.content = slot.content, .form = slot.form, .slot = index})); });
@@ -802,7 +802,7 @@ struct Lowering {
                 const auto picture = stored_at<field_picture>(plan.record);
                 return picture.picture.form == field_picture_form_single && picture.sampling == field_sampling_linear;
             };
-            return plan.type == field_kind_picture && plan.own.empty() && graph.result_count == 0UZ && alone() && std::ranges::all_of(readings.roots, straight);
+            return plan.type == field_kind_picture && plan.own.empty() && plan.result == 0U && alone() && std::ranges::all_of(readings.roots, straight);
         };
         return order.size() == 1UZ && masked() ? field_chain_form_mask : field_chain_form_any;
     }
@@ -858,7 +858,7 @@ auto lowered(const field_graph& graph, std::optional<const field_storage&> state
         const auto room = bytes_of(storage.bytes, storage.capacity);
         const auto slots = borrowed(storage.pictures, storage.picture_capacity);
         const auto laid = [&](std::span<const std::uint8_t> allocated) {
-            return stated && !order.empty() ? Lowering{.graph = graph, .readings = readings, .places = allocated}.chained(order, room.size()) : std::expected<Chain, field_lowered>{};
+            return stated && !order.empty() ? Lowering{.extent = graph.extent, .readings = readings, .places = allocated}.chained(order, room.size()) : std::expected<Chain, field_lowered>{};
         };
         const auto wanted = [&](const Followed& found) { return found.control.rows == 0U ? storage.record != nullptr : storage.lists != nullptr; };
         const auto settled = [&](const Followed& found) {
@@ -922,6 +922,13 @@ auto lowered(const field_graph& graph, std::optional<const field_storage&> state
         .and_then(build);
 }
 
+auto boundary(std::invocable auto lower) noexcept -> field_lowered try {
+    const auto result = std::invoke(lower);
+    return result ? *result : result.error();
+} catch (...) {
+    return {.refusal = field_refusal_memory};
+}
+
 }
 
 // --- [INTERFACE]
@@ -934,13 +941,10 @@ auto field_response_at(field_response response, packed_float4 level) noexcept ->
                                             : per_lane([&](std::size_t lane) { return between(knots, response.blend, level[lane])[lane]; });
 }
 
-auto field_kind_type(const field_kind kind) noexcept -> const field_type* _Nullable { return kind > field_kind_none && kind < field_kind_added ? &kinds()[std::to_underlying(kind) - 1U] : nullptr; }
+auto field_kind_type(const field_kind kind) noexcept -> const field_type* _Nullable { return kind > field_kind_none && kind < field_kind_added ? &layout_of(kind) : nullptr; }
 
-auto field_graph_lower(const field_graph* const graph, const field_storage* _Nullable const storage) noexcept -> field_lowered try {
-    const auto result = lowered(*graph, borrowed(storage));
-    return result ? *result : result.error();
-} catch (...) {
-    return {.refusal = field_refusal_memory};
+auto field_graph_lower(const field_graph* const graph, const field_storage* _Nullable const storage) noexcept -> field_lowered {
+    return boundary([&] { return lowered(*graph, borrowed(storage)); });
 }
 
 auto field_distribution_value(const field_distribution* const distribution, const float share) noexcept -> float { return distribution->count != 0U ? Quantiles{*distribution}(share) : 0.0F; }

@@ -134,7 +134,7 @@ struct EffectLibraryTests {
         let picture = Raster<SIMD4<UInt8>>(width: 5, height: 3) { x, y in SIMD4(UInt8(17 + 36 * x), UInt8(23 + 71 * y), 101, 255) }
         let source = try device.texture(.rgba8, picture)
         let target = try device.output(.rgba8, picture.width, picture.height)
-        let library = try PipelineLibrary(device: device, library: await device.makeLibrary(source: copying, options: nil))
+        let library = try PipelineLibrary(library: await device.makeLibrary(source: copying, options: nil))
         let pipeline = try await library.pipeline(for: ComputeRequest("picture_copy"))
         let input = try #require(pipeline.reflection?.bindings.first { $0.access == .readOnly && $0.type == .texture })
         let key = Pass.Binding.named(input.name)

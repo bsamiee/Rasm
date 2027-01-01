@@ -71,10 +71,12 @@ struct TransientPool: ~Copyable, Sendable {
     private var views: FramePool<ViewKey, any MTLTexture>
     private var heaps: FramePool<Int, any MTLHeap>
     var planStorage = PlanStorage()
-    var planIntervals = BoundedCache<UInt64, PlanIntervals>(capacity: 64)
+    var planIntervals: BoundedCache<UInt64, PlanIntervals>
 
-    init(device: any MTLDevice, idleFrames: Int) {
-        self.device = device
+    init(from pools: TransientLease.Pools) {
+        device = pools.device
+        let idleFrames = pools.idleFrames
+        planIntervals = BoundedCache(capacity: pools.planIntervals)
         buffers = FramePool(idleFrames: idleFrames)
         uploads = FramePool(idleFrames: idleFrames)
         textures = FramePool(idleFrames: idleFrames)
@@ -155,6 +157,7 @@ struct TransientPool: ~Copyable, Sendable {
         views.removeAll()
         heaps.removeAll()
         planStorage = PlanStorage()
+        planIntervals.removeAll()
     }
 }
 
@@ -171,11 +174,12 @@ final class TransientLease: Sendable {
             var idle: [(lent: Lent, since: UInt64)] = []
         }
 
-        private let device: any MTLDevice
-        private let idleFrames: Int
+        let device: any MTLDevice
+        let idleFrames: Int
+        fileprivate let planIntervals: Int
         private let state = Mutex(State())
 
-        init(device: any MTLDevice, idleFrames: Int) { (self.device, self.idleFrames) = (device, idleFrames) }
+        init(device: any MTLDevice, idleFrames: Int, planIntervals: Int) { (self.device, self.idleFrames, self.planIntervals) = (device, idleFrames, planIntervals) }
 
         func lease() -> TransientLease {
             let (entry, retired) = state.withLock { held in
@@ -186,7 +190,7 @@ final class TransientLease: Sendable {
                 return (held.idle.popLast().map { entry in (lent: entry.lent, frames: held.turn - entry.since) }, retired)
             }
             extendLifetime(retired)
-            let lent = entry?.lent ?? Lent(TransientPool(device: device, idleFrames: idleFrames))
+            let lent = entry?.lent ?? Lent(TransientPool(from: self))
             lent.pool.withLock { pool in pool.beginFrame(after: entry?.frames ?? 1) }
             return TransientLease(lent, from: self)
         }

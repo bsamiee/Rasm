@@ -14,35 +14,26 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor @Suite(.temporaryFolder) struct MenuBarExtraContentTests {
-    @Test func metersOfEveryCardShareTheirEdges() throws {
-        let epoch = Date.testEpoch
-        let menuBar = MenuBar(store: AccountStore(state: try TemporaryFolder.current.url, now: { epoch }))
-        let claude = try model(
-            provider: .claude, email: "active@example.com", isActive: true, signIn: nil,
-            windows: [
-                RateLimitWindow(kind: .weekly, percent: 62, resetsAt: epoch.addingTimeInterval(3 * 86_400), observedAt: epoch),
-                RateLimitWindow(kind: RateLimitKind(.model("Sonnet")), percent: 28, resetsAt: epoch.addingTimeInterval(2 * 86_400), observedAt: epoch)
-            ], observedAt: epoch)
-        let codex = try model(
-            provider: .openAI, email: "inactive@example.com", isActive: false, signIn: nil,
-            windows: [
-                RateLimitWindow(kind: .weekly, percent: 45, resetsAt: epoch.addingTimeInterval(4 * 86_400), observedAt: epoch),
-                RateLimitWindow(kind: RateLimitKind(minutes: 20_160), percent: 80, resetsAt: epoch.addingTimeInterval(10 * 86_400), observedAt: epoch)
-            ], observedAt: epoch)
-        let antigravity = try model(
-            provider: .antigravity, email: "signin@example.com", isActive: false, signIn: .missing,
-            windows: [
-                RateLimitWindow(kind: RateLimitKind(.model("Gemini weekly")), percent: 95, resetsAt: epoch.addingTimeInterval(5 * 86_400), observedAt: epoch),
-                RateLimitWindow(kind: RateLimitKind(.model("Gemini 5h")), percent: 15, resetsAt: epoch.addingTimeInterval(7_200), observedAt: epoch),
-                RateLimitWindow(kind: RateLimitKind(.model("Claude and GPT weekly")), percent: 70, resetsAt: epoch.addingTimeInterval(5 * 86_400), observedAt: epoch),
-                RateLimitWindow(kind: RateLimitKind(.model("Claude and GPT 5h")), percent: 5, resetsAt: epoch.addingTimeInterval(3_600), observedAt: epoch)
-            ], observedAt: epoch)
+    private let menuBar: MenuBar
+    private let width: CGFloat = 384
 
-        let cardsView = AccountCards(accounts: [claude, codex, antigravity], menuBar: menuBar, now: epoch).padding(16).frame(width: 384).background(Color.black)
+    init() throws { menuBar = MenuBar(store: AccountStore(state: try TemporaryFolder.current.url, now: { .testEpoch })) }
+
+    @Test func metersOfEveryCardShareTheirEdges() throws {
+        let claude = try model(.claude, email: "active@example.com", isActive: true, windows: [.init(62, resetsIn: 3 * 86_400), .init(28, kind: .init(.model("Sonnet")), resetsIn: 2 * 86_400)])
+        let codex = try model(.openAI, email: "inactive@example.com", windows: [.init(45, resetsIn: 4 * 86_400), .init(80, kind: .init(minutes: 20_160), resetsIn: 10 * 86_400)])
+        let antigravity = try model(
+            .antigravity, email: "signin@example.com", signIn: .missing,
+            windows: [
+                .init(95, kind: .init(.model("Gemini weekly")), resetsIn: 5 * 86_400), .init(15, kind: .init(.model("Gemini 5h")), resetsIn: 7_200),
+                .init(70, kind: .init(.model("Claude and GPT weekly")), resetsIn: 5 * 86_400), .init(5, kind: .init(.model("Claude and GPT 5h")), resetsIn: 3_600)
+            ])
+
+        let cardsView = AccountCards(accounts: [claude, codex, antigravity], menuBar: menuBar, now: .testEpoch).padding(16).frame(width: width).background(Color.black)
 
         let offscreen = Offscreen()
         let host = offscreen.host(cardsView)
-        expectNoDifference(host.bounds.width, 384)
+        expectNoDifference(host.bounds.width, width)
         #expect(host.bounds.height > 200)
 
         let image = try offscreen.raster(of: host)
@@ -54,29 +45,25 @@ internal import Testing
             return runs.max { first, second in first.count < second.count } ?? (0..<0)
         }
         let minimumTrackWidth = Int((200 * offscreen.scale).rounded(.up))
-        let tracks = rows.split { $0.count < minimumTrackWidth }.compactMap { band -> Range<Int>? in
-            switch (band.lazy.map(\.lowerBound).min(), band.lazy.map(\.upperBound).max()) {
-            case (let left?, let right?): left..<right
-            default: nil
-            }
+        let tracks = rows.split { $0.count < minimumTrackWidth }.map { band in
+            band.dropFirst().reduce(band[band.startIndex]) { track, row in min(track.lowerBound, row.lowerBound)..<max(track.upperBound, row.upperBound) }
         }
         let first = try #require(tracks.first)
         expectNoDifference(tracks, Array(repeating: first, count: 7))
     }
 
     @Test func menuWithoutAccountsStaysCompact() throws {
-        let menuBar = MenuBar(store: AccountStore(state: try TemporaryFolder.current.url, now: { .testEpoch }))
         let name = UUID().uuidString
         let settings = try #require(UserDefaults(suiteName: name))
         defer { settings.removePersistentDomain(forName: name) }
         let size = Offscreen().host(MenuBarExtraContent(menuBar: menuBar).defaultAppStorage(settings)).bounds.size
-        expectNoDifference(size.width, 384)
+        expectNoDifference(size.width, width)
         #expect((1..<400).contains(size.height))
     }
 
-    private func model(provider: Provider, email: String, isActive: Bool, signIn: SignInCause?, windows: [RateLimitWindow], observedAt: Date) throws -> AccountModel {
-        let usage = AccountUsage(windows: IdentifiedArray(tightest: windows), observedAt: observedAt)
-        let model = AccountModel(.init(account: try .named(email, with: provider, plan: "pro"), usage: usage, usageIsStale: signIn != nil, signIn: signIn))
+    private func model(_ provider: Provider, email: String, isActive: Bool = false, signIn: SignInCause? = nil, windows: [RateLimitWindow]) throws -> AccountModel {
+        let usage = AccountUsage(windows: IdentifiedArray(tightest: windows), observedAt: .testEpoch)
+        let model = AccountModel(.init(account: try .init(email, provider: provider, plan: "pro"), usage: usage, usageIsStale: signIn != nil, signIn: signIn))
         model.isActive = isActive
         return model
     }

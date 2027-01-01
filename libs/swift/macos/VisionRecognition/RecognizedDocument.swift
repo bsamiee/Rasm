@@ -124,7 +124,7 @@ extension RecognitionSource.Output where Request == RecognizeDocumentsRequest {
 
 extension RecognizedDocument.Table {
     static func anchored<Element>(_ rows: ArraySlice<[Element]>, rowRange: KeyPath<Element, ClosedRange<Int>>, columnRange: KeyPath<Element, ClosedRange<Int>>) -> [[Element]] {
-        rows.indices.map { index in rows[index].filter { $0[keyPath: rowRange].lowerBound == index }.uniqued { $0[keyPath: columnRange] } }
+        rows.indexed().map { index, row in Array(row.lazy.filter { $0[keyPath: rowRange].lowerBound == index }.uniqued { $0[keyPath: columnRange] }) }
     }
 }
 
@@ -188,7 +188,8 @@ extension TextProjection {
         try Task.checkCancellation()
         let matches = detectsData ? observed.detectedData : nil
         return RecognizedDocument.Text(
-            transcript: transcript, bounds: space.bounds(observed), alignment: observed.textAlignment, lines: lines, words: observed.words?.map { RecognizedLine.Word($0, in: space) },
+            transcript: transcript, bounds: space.bounds(observed), alignment: observed.textAlignment, lines: lines,
+            words: observed.words?.map { RecognizedLine.Word(text: $0.transcript, quad: space.quad($0), confidence: $0.confidence.finite) },
             detectedData: matches?.map { found in
                 RecognizedDocument.Text.DetectedData(text: found.match.range.map { String(transcript[$0]) }, details: found.match.details, bounds: space.bounds(found))
             })
@@ -282,97 +283,49 @@ extension TextProjection {
 
 // --- [ENCODING] ------------------------------------------------------------------------
 
-extension RecognizedDocument.Text {
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        enum CodingKeys: CodingKey {
-            case transcript
-            case bounds
-            case alignment
-            case lines
-            case words
-            case detectedData
-        }
-        let name = alignment.map { alignment in
-            switch alignment {
-            case .center: "center"
-            case .leading: "leading"
-            case .trailing: "trailing"
-            @unknown default: String(describing: alignment)
-            }
-        }
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(transcript, forKey: .transcript)
-        try fields.encodeIfPresent(bounds, forKey: .bounds)
-        try fields.encodeIfPresent(name, forKey: .alignment)
-        try fields.encode(lines, forKey: .lines)
-        try fields.encodeIfPresent(words, forKey: .words)
-        try fields.encodeIfPresent(detectedData, forKey: .detectedData)
+extension KeyedEncodingContainer {
+    fileprivate mutating func encodeIfPresent(_ alignment: DocumentObservation.Container.Text.Alignment?, forKey key: Key) throws(any Error) {
+        try encodeIfPresent(
+            alignment.map { value in
+                switch value {
+                case .center: "center"
+                case .leading: "leading"
+                case .trailing: "trailing"
+                @unknown default: String(describing: value)
+                }
+            }, forKey: key)
     }
-}
 
-extension RecognizedDocument.List.Item {
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        enum CodingKeys: CodingKey {
-            case marker
-            case markerType
-            case transcript
-            case content
-        }
-        let name = markerType.map { type in
-            switch type {
-            case .bullet: "bullet"
-            case .hyphen: "hyphen"
-            case .lowercaseLatin: "lowercaseLatin"
-            case .uppercaseLatin: "uppercaseLatin"
-            case .decimal: "decimal"
-            case .decorativeDecimal: "decorativeDecimal"
-            case .compositeDecimal: "compositeDecimal"
-            @unknown default: String(describing: type)
-            }
-        }
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(marker, forKey: .marker)
-        try fields.encodeIfPresent(name, forKey: .markerType)
-        try fields.encode(transcript, forKey: .transcript)
-        try fields.encode(content, forKey: .content)
+    fileprivate mutating func encodeIfPresent(_ marker: DocumentObservation.Container.List.Marker?, forKey key: Key) throws(any Error) {
+        try encodeIfPresent(
+            marker.map { value in
+                switch value {
+                case .bullet: "bullet"
+                case .hyphen: "hyphen"
+                case .lowercaseLatin: "lowercaseLatin"
+                case .uppercaseLatin: "uppercaseLatin"
+                case .decimal: "decimal"
+                case .decorativeDecimal: "decorativeDecimal"
+                case .compositeDecimal: "compositeDecimal"
+                @unknown default: String(describing: value)
+                }
+            }, forKey: key)
     }
-}
 
-extension RecognizedDocument.Barcode {
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        enum CodingKeys: CodingKey {
-            case symbology
-            case payloadText
-            case payloadData
-            case supplementalPayloadText
-            case supplementalPayloadData
-            case supplementalCompositeType
-            case isGS1DataCarrier
-            case isColorInverted
-            case quad
-            case confidence
-        }
-        let composite = supplementalCompositeType.map { type in
-            switch type {
-            case .gs1TypeA: "gs1TypeA"
-            case .gs1TypeB: "gs1TypeB"
-            case .gs1TypeC: "gs1TypeC"
-            case .linked: "linked"
-            @unknown default: String(describing: type)
-            }
-        }
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(symbology.wireName, forKey: .symbology)
-        try fields.encodeIfPresent(payloadText, forKey: .payloadText)
-        try fields.encodeIfPresent(payloadData, forKey: .payloadData)
-        try fields.encodeIfPresent(supplementalPayloadText, forKey: .supplementalPayloadText)
-        try fields.encodeIfPresent(supplementalPayloadData, forKey: .supplementalPayloadData)
-        try fields.encodeIfPresent(composite, forKey: .supplementalCompositeType)
-        try fields.encode(isGS1DataCarrier, forKey: .isGS1DataCarrier)
-        try fields.encode(isColorInverted, forKey: .isColorInverted)
-        try fields.encodeIfPresent(quad, forKey: .quad)
-        try fields.encodeIfPresent(confidence, forKey: .confidence)
+    fileprivate mutating func encodeIfPresent(_ type: BarcodeObservation.CompositeType?, forKey key: Key) throws(any Error) {
+        try encodeIfPresent(
+            type.map { value in
+                switch value {
+                case .gs1TypeA: "gs1TypeA"
+                case .gs1TypeB: "gs1TypeB"
+                case .gs1TypeC: "gs1TypeC"
+                case .linked: "linked"
+                @unknown default: String(describing: value)
+                }
+            }, forKey: key)
     }
+
+    package mutating func encode(_ symbology: BarcodeSymbology, forKey key: Key) throws(any Error) { try encode(symbology.wireName, forKey: key) }
 }
 
 extension BarcodeSymbology {

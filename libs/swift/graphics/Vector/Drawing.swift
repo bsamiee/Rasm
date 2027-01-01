@@ -3,6 +3,7 @@ internal import Containers
 internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+internal import OrderedCollections
 public import ParametersLayout
 public import Rendering
 public import ShadingLayout
@@ -162,18 +163,16 @@ struct VectorRows {
         case mask(group: Int, from: Int)
     }
 
-    private(set) var paths: [VectorPath] = []
+    private(set) var paths: OrderedSet<VectorPath> = []
     private(set) var nodes: [vector_node] = []
-    private(set) var shapes: [vector_shape] = []
-    private(set) var groups: [vector_group] = []
-    private(set) var instances: [vector_instances] = []
-    private(set) var placements: [vector_placement] = []
-    private(set) var strokes: [VectorStroke] = []
-    private(set) var paints: [vector_paint] = []
-    private(set) var tables = VectorPaintTables()
-    private(set) var levels: [Float] = []
-
-    private var known: [VectorPath: UInt32] = [:]
+    fileprivate private(set) var tables = VectorPaintTables()
+    private var shapes: [vector_shape] = []
+    private var groups: [vector_group] = []
+    private var instances: [vector_instances] = []
+    private var placements: [vector_placement] = []
+    private var strokes: [VectorStroke] = []
+    private var paints: [vector_paint] = []
+    private var levels: [Float] = []
 
     private let inks: UInt32
     private let extraRows: Int
@@ -220,7 +219,7 @@ struct VectorRows {
     func written(in encoding: shading_color_encoding, process: vector_process, after previous: [SIMD4<UInt32>]) throws(RenderingError) -> (block: [SIMD4<UInt32>], changed: vector_change) {
         try RecordArena.with { arena throws(RenderingError) in
             let (pens, dashes, stations) = try VectorStroke.columns(of: strokes)
-            let paths = try unsafe VectorPath.lent(paths, by: arena)
+            let paths = try unsafe VectorPath.lent(paths.elements, by: arena)
             let drawing = unsafe arena.value(
                 vector_drawing(
                     paths: paths, nodes: arena.buffer(nodes), node_count: nodes.count, shapes: arena.buffer(shapes), shape_count: shapes.count, groups: arena.buffer(groups), group_count: groups.count,
@@ -291,15 +290,7 @@ struct VectorRows {
         return try Self.push(record, onto: &instances)
     }
 
-    private mutating func append(_ path: VectorPath) throws(RenderingError) -> UInt32 {
-        switch known[path] {
-        case let index?: return index
-        case nil:
-            let index = try Self.push(path, onto: &paths)
-            known[path] = index
-            return index
-        }
-    }
+    private mutating func append(_ path: VectorPath) throws(RenderingError) -> UInt32 { try UInt32(rows: paths.append(path).index, adding: 1) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

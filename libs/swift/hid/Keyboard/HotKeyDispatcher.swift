@@ -186,7 +186,7 @@ internal import Synchronization
 
     // --- [MODES]
 
-    func tracking(_ menu: ObjectIdentifier, active: Bool) { trackingMenus = active ? trackingMenus.union([menu]) : trackingMenus.subtracting([menu]) }
+    func tracking(_ menu: ObjectIdentifier, active: Bool) { _ = active ? trackingMenus.update(with: menu) : trackingMenus.remove(menu) }
 
     func deactivate() {
         menuKeys.cancel()
@@ -281,8 +281,10 @@ internal import Synchronization
             let next = placed(registrations[shortcut] ?? Registration(), for: shortcut)
             registrations[shortcut] = next.listeners.isEmpty && next.unregister == nil ? nil : next
         }
-        menuKeys.isTracking = mode == .menu && menuListeners > 0
-        changed.lazy.compactMap { [self] shortcut in registrations[shortcut] }.forEach { registration in
+        let wasListening = menuKeys.isListening
+        menuKeys.track(mode == .menu && menuListeners > 0)
+        let affected = menuKeys.isListening == wasListening ? changed : Array(registrations.keys)
+        affected.lazy.compactMap { [self] shortcut in registrations[shortcut] }.forEach { registration in
             registration.listeners.forEach { listener in
                 let next = availability(of: listener, in: registration)
                 let former = exchange(&listener.availability, with: next)

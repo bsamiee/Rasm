@@ -26,35 +26,31 @@ enum FrameHistoryPolicy: Sendable {
     }
 }
 
-enum FocusCause: Sendable {
-    case command
-    case pointer(raises: Bool)
-}
-
 struct CommandSelection: Equatable, Sendable {
     let command: WindowCommand
     let progress: CycleProgress<String, WindowCommand, UUID>
     var advances = false
+}
 
+extension CommandSelection {
     init?(
         _ command: WindowCommand, shiftHeld: Bool, ring: Int = 0, cycling transition: CycleTransition = .resumeCurrent, origin: UUID? = nil,
         from progress: CycleProgress<String, WindowCommand, UUID> = .init()
     ) {
+        let (command, shiftHeld) = command.selecting(shiftHeld: shiftHeld)
         switch command {
-        case .paired(let primary, let opposite): self.init(shiftHeld ? opposite : primary, shiftHeld: false, ring: ring, cycling: transition, origin: origin, from: progress)
         case .cycle(let id, let steps, let reverses):
             let turn: CycleTransition = ring > 0 ? .restart : reverses && shiftHeld ? .reverse : transition
             let reached = progress.stepping(id, through: steps, transition: turn, origin: origin, restartIndex: ring)
-            let nested = reached.step.flatMap { step in Self(step, shiftHeld: shiftHeld && !reverses, cycling: transition == .resumeCurrent ? transition : .advance, from: reached.progress) }
-            switch nested {
-            case let choice?: self.init(command: choice.command, progress: choice.progress, advances: true)
+            switch reached.step {
+            case let step?:
+                self.init(step, shiftHeld: shiftHeld && !reverses, cycling: transition == .resumeCurrent ? transition : .advance, from: reached.progress)
+                advances = true
             case nil: return nil
             }
         default: self.init(command: command, progress: progress)
         }
     }
-
-    private init(command: WindowCommand, progress: CycleProgress<String, WindowCommand, UUID>, advances: Bool = false) { (self.command, self.progress, self.advances) = (command, progress, advances) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -70,15 +66,16 @@ extension DesktopState {
     }
 
     mutating func perform(_ choice: CommandSelection, on window: WindowSnapshot?) -> [DesktopEffect] {
-        window.map { window in
-            managed[window.id, default: ManagedWindow()].cycle = choice.progress
-            return perform(choice.command, on: window)
-        } ?? perform(choice.command, on: nil)
+        switch window {
+        case let window?: managed[window.id, default: ManagedWindow()].cycle = choice.progress
+        case nil: break
+        }
+        return perform(choice.command, on: window)
     }
 
     private mutating func perform(_ command: WindowCommand, on window: WindowSnapshot?) -> [DesktopEffect] {
         switch command {
-        case .focus(let raises): focus(window?.id, by: .pointer(raises: raises))
+        case .focus(let raises): focus(window?.id, pointerRaises: raises)
         case .place(.undo):
             window.map { window in
                 let frame = managed[window.id]?.history?.undo()
@@ -202,19 +199,25 @@ extension DesktopState {
             saveFrameHistory(frame, after: origin?.frame, for: original, on: origin?.display)
             windows[id] = positioning(window, at: frame, on: target, in: space, from: original)
             managed[id]?.pendingZones = nil
-            return writes ? FrameWriteRequest(windowID: id.rawValue, pid: window.pid, targetFrame: frame, ownerConnection: window.ownerConnection ?? 0, animates: animates, placement: placement) : nil
+            return writes
+                ? FrameWriteRequest(
+                    windowID: id.rawValue, pid: window.pid, targetFrame: frame, ownerConnection: window.ownerConnection ?? 0, animates: animates, placement: placement, expectedProcess: window.process)
+                : nil
         }
     }
 
     mutating func saveFrameHistory(_ frame: CGRect, after origin: CGRect?, for window: WindowSnapshot, on source: Display? = nil) {
-        let recorded = (origin == frame ? nil : origin).flatMap { origin -> WindowHistory? in
-            let overlapped = origin == window.frame ? nil : displays.display(holding: origin, preferring: window.displayID)
-            var history =
-                managed[window.id]?.history ?? (source ?? overlapped ?? display(for: window)).map { display in WindowHistory(from: origin, in: display.usableBounds, depth: policy.undoDepth) }
-            history?.record(frame, after: origin)
-            return history
+        let id = window.id
+        switch origin {
+        case nil, frame?: return
+        case let origin? where managed[id]?.history == nil:
+            switch source ?? (origin == window.frame ? nil : displays.display(holding: origin, preferring: window.displayID)) ?? display(for: window) {
+            case let screen?: managed[id, default: ManagedWindow()].history = WindowHistory(from: origin, in: screen.usableBounds, depth: policy.undoDepth)
+            case nil: return
+            }
+        case .some: break
         }
-        managed[window.id] = recorded.map { history in managed[window.id, default: ManagedWindow()].with { $0.history = history } } ?? managed[window.id]
+        managed[id]?.history?.record(frame, after: origin)
     }
 
     private func positioning(_ window: WindowSnapshot, at frame: CGRect, on display: Display?, in space: Tagged<Space, UInt64>?, from origin: WindowSnapshot) -> WindowSnapshot {
@@ -240,7 +243,10 @@ extension DesktopState {
         let selected = (writes ?? previous.pendingWorkspacePlacement?.writes)?[request.windowID]
         let placement = selected.flatMap { write in write.request == request ? write : nil }
         let prior = placement?.window ?? previous.windows[id]
-        let live = windows[id].flatMap { current in current.pid == request.pid && current.frame == request.targetFrame && prior.map(current.isSameOccupant(as:)) != false ? current : nil }
+        let live = windows[id].flatMap { current in
+            let owner = current.pid == request.pid && (request.expectedProcess == nil || request.expectedProcess == current.process)
+            return owner && current.frame == request.targetFrame && prior.map(current.isSameOccupant(as:)) != false ? current : nil
+        }
         switch live {
         case _ where pendingWorkspacePlacement?.writes[request.windowID] != placement: return .cancelled
         case nil:
@@ -262,15 +268,14 @@ extension DesktopState {
 
     private mutating func settleHistory(of window: WindowSnapshot, achieving frame: CGRect?, from previous: DesktopState) {
         let settled = previous.managed[window.id]?.history
-        let pending = managed[window.id]?.history.flatMap { history in history != settled && history.appliedFrame == window.frame ? history : nil }
-        let landed = frame.flatMap { frame in
-            pending.map { history in
-                var history = history
-                history.appliedFrame = frame
-                return history
+        switch managed[window.id]?.history {
+        case let pending? where pending != settled && pending.appliedFrame == window.frame:
+            switch frame {
+            case let frame?: managed[window.id]?.history?.appliedFrame = frame
+            case nil: managed[window.id]?.history = settled
             }
+        default: break
         }
-        managed[window.id] = managed[window.id]?.with { held in held.history = pending == nil ? held.history : landed ?? settled }
     }
 
     private func settledPosition(of window: WindowSnapshot, at frame: CGRect?, from prior: WindowSnapshot?) -> WindowSnapshot {
@@ -295,15 +300,14 @@ extension DesktopState {
     }
 
     private mutating func settleManagement(of window: WindowSnapshot, accepted: Bool, from previous: DesktopState) {
-        let joined = managed[window.id]?.pendingZones.flatMap { selection in accepted && accepts(selection) && windows[window.id]?.displayID == selection.display.id ? joining(window, selection) : nil
-        }
-        (zones, zoneTabs) = joined ?? (zones, zoneTabs)
-        stash[id: window.id] = accepted ? stash[id: window.id] : previous.stash[id: window.id]
-        let prior = previous.managed[window.id] ?? ManagedWindow()
-        managed[window.id] = managed[window.id]?.with { next in
-            next.pendingZones = nil
-            (next.cycle, next.releaseFrame, next.pendingEdge, next.awaitsReveal) =
-                accepted ? (next.cycle, next.releaseFrame, next.pendingEdge, next.awaitsReveal) : (prior.cycle, prior.releaseFrame, prior.pendingEdge, false)
+        let id = window.id
+        switch managed[id]?.pendingZones.take() {
+        case _ where !accepted:
+            stash[id: id] = previous.stash[id: id]
+            let prior = previous.managed[id] ?? ManagedWindow()
+            managed[id] = managed[id]?.with { next in (next.cycle, next.releaseFrame, next.pendingEdge, next.awaitsReveal) = (prior.cycle, prior.releaseFrame, prior.pendingEdge, false) }
+        case let selection? where accepts(selection) && windows[id]?.displayID == selection.display.id: join(window, in: selection)
+        default: break
         }
     }
 
@@ -345,22 +349,18 @@ extension DesktopState {
         let isPending = hover.window == window.id
         let isDue = isPending && isReachable && interactionMode == .idle && focusFailure == nil && current(window) != nil && focusedWindow?.asksBeforeOthers != true
         hover.window = isPending ? nil : hover.window
-        return (isDue ? policy.hoverFocus : nil).map { policy in focus(window.id, by: .pointer(raises: policy.raises)) } ?? []
+        return (isDue ? policy.hoverFocus : nil).map { focus(window.id, pointerRaises: $0.raises) } ?? []
     }
 
     func handsOffFocus(to window: WindowSnapshot) -> Bool { focusedWindow?.pid == window.pid && focusedWindowID != window.id }
 
-    mutating func focus(_ id: WindowSnapshot.ID?, by cause: FocusCause = .command, _ patch: (inout WindowSnapshot) -> Void = { _ in }) -> [DesktopEffect] {
+    mutating func focus(_ id: WindowSnapshot.ID?, pointerRaises: Bool? = nil, _ patch: (inout WindowSnapshot) -> Void = { _ in }) -> [DesktopEffect] {
         id.flatMap { id in windows[id] }.map { window -> [DesktopEffect] in
             let handoff = handsOffFocus(to: window)
             windows[window.id] = window.with(patch)
             promote(window.id)
-            let (raises, warps) =
-                switch cause {
-                case .command: (true, policy.cursorFollowFocus)
-                case .pointer(let raises): (raises, false)
-                }
-            return [.focusWindow(window: window, sameAppHandoff: handoff, raises: raises)] + (warps ? [.warpCursor(CGPoint(x: window.frame.midX, y: window.frame.midY))] : [])
+            let warps = pointerRaises == nil && policy.cursorFollowFocus
+            return [.focusWindow(window: window, sameAppHandoff: handoff, raises: pointerRaises ?? true)] + (warps ? [.warpCursor(CGPoint(x: window.frame.midX, y: window.frame.midY))] : [])
         } ?? []
     }
 
@@ -373,6 +373,9 @@ extension DesktopState {
     mutating func promote(_ id: WindowSnapshot.ID?) {
         nextMRURank += id == nil || id == focusedWindowID ? 0 : 1
         focusedWindowID = id
-        windows[id ?? 0]?.mruRank = -nextMRURank
+        switch id {
+        case let id?: windows[id]?.mruRank = -nextMRURank
+        case nil: break
+        }
     }
 }

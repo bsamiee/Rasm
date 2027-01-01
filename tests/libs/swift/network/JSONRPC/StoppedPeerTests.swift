@@ -20,18 +20,19 @@ internal import Testing
 private let (callLimit, timeout) = (Duration.seconds(5), Duration.seconds(60))
 
 private struct StoppedPeer: CustomTestStringConvertible, CustomTestArgumentEncodable {
+    static let messageLimit = 1 << 12
     static let all = [
         Self(testDescription: "answers nothing", transport: { silent { _ in } }, passing: [callLimit], ending: .timedOut(callLimit), closesTheConnection: false),
         Self(testDescription: "reads nothing", transport: { silent { _ in try await Task.waitForCancellation() } }, passing: [callLimit], ending: .timedOut(callLimit), closesTheConnection: false),
         Self(
             testDescription: "reads nothing for the timeout of the connection", transport: { silent { _ in try await Task.waitForCancellation() } }, passing: [timeout],
             requestLimit: timeout + callLimit, ending: .timedOut(timeout)),
-        Self(testDescription: "never ends its message", transport: { .process(.shell("while :; do printf xxxxxxxxxxxxxxxx; done"), exitGrace: .zero) }, ending: .overflow(limit: 1 << 12))
+        Self(testDescription: "never ends its message", transport: { .process(.shell("while :; do printf xxxxxxxxxxxxxxxx; done"), exitGrace: .zero) }, ending: .overflow(limit: messageLimit))
     ]
 
     let testDescription: String
     let transport: @Sendable () -> Transport
-    var passing: [Duration] = []
+    var passing: Set<Duration> = []
     var requestLimit = callLimit
     let ending: JSONRPCError
     var closesTheConnection = true
@@ -97,7 +98,7 @@ private struct Host: Sendable {
     // --- [DEADLINES]
 
     @Test(arguments: StoppedPeer.all) fileprivate func aCallEndsWhateverItsPeerStopsDoing(peer: StoppedPeer) async throws {
-        let connection = Connection(to: peer.transport(), options: .init(timeout: timeout, maxMessageBytes: 1 << 12, clock: HeldClock.passing(peer.passing)))
+        let connection = Connection(to: peer.transport(), options: .init(timeout: timeout, maxMessageBytes: StoppedPeer.messageLimit, clock: HeldClock.passing(peer.passing)))
         let running = Task { await Result(catching: connection.run) }
         let refused = await connection.outcome(of: [1], within: peer.requestLimit)
         running.cancel()
@@ -358,8 +359,9 @@ private struct Host: Sendable {
         let blocked = Deferred<Void, Never>()
         try await Host.serving(clock: HeldClock { _ in _ = await blocked.outcome() }) { host, url in
             try await Client.connected(to: url) { client in
-                try await (1...4).async.forEach { id in try await client.call(id, "text", #"{"size":\#(1 << 22)}"#) }
-                _ = await Array(host.performed.prefix(4))
+                let calls = 1...4
+                try await calls.async.forEach { id in try await client.call(id, "text", #"{"size":\#(1 << 22)}"#) }
+                _ = await Array(host.performed.prefix(calls.count))
                 blocked.resolve()
                 let dropped = await host.dropped.first { _ in true }
                 expectNoDifference(dropped?.reason, JSONRPCError.timedOut(timeout).reason)
@@ -380,8 +382,8 @@ private struct Host: Sendable {
     @Test func notificationsPastTheLimitAreDroppedAndReported() async throws {
         let (drops, drop) = AsyncStream<JSONRPCError>.makeStream()
         let wire = LineTransport()
-        let server = Server(
-            on: wire.transport(), configuration: .init(maxConcurrentCalls: 2), onDrop: { failure in drop.yield(failure) }, { (_: Request) async throws in try await Task.waitForCancellation() })
+        let configuration = Server.Configuration(maxConcurrentCalls: 2)
+        let server = Server(on: wire.transport(), configuration: configuration, onDrop: { failure in drop.yield(failure) }, { (_: Request) async throws in try await Task.waitForCancellation() })
         let serving = Task {
             defer { drop.finish() }
             try await server.run()
@@ -390,7 +392,7 @@ private struct Host: Sendable {
             serving.cancel()
             _ = await serving.result
         }
-        (0..<3).forEach { _ in wire.push(#"{"jsonrpc":"2.0","method":"hold"}"#) }
+        (0...configuration.maxConcurrentCalls).forEach { _ in wire.push(#"{"jsonrpc":"2.0","method":"hold"}"#) }
         let dropped = await drops.first { _ in true }
         expectNoDifference(dropped?.reason, JSONRPCError.atCapacity.reason)
         serving.cancel()

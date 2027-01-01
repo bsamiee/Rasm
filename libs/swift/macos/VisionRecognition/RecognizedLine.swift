@@ -33,11 +33,10 @@ public struct RecognizedLine: Encodable, Sendable {
 }
 
 extension RecognizedLine.Word {
-    init(_ observation: RecognizedTextObservation, in space: ImageSpace) { self.init(text: observation.transcript, quad: space.quad(observation), confidence: observation.confidence.finite) }
-
-    fileprivate init(_ span: Substring, of candidate: RecognizedText, confidence: Float?, in space: ImageSpace) {
+    fileprivate init(_ candidate: RecognizedText, word: Substring? = nil, in space: ImageSpace) {
+        let span = word ?? candidate.string[...]
         let box = span.isEmpty ? nil : candidate.boundingBox(for: span.startIndex..<span.endIndex)
-        self.init(text: String(span), quad: box.flatMap(space.quad), confidence: confidence)
+        self.init(text: String(span), quad: box.flatMap(space.quad), confidence: word == nil ? candidate.confidence.finite : nil)
     }
 }
 
@@ -46,18 +45,19 @@ extension RecognizedLine {
         try Task.checkCancellation()
         let space = projection.space
         let candidates = observation.topCandidates(projection.candidates)
+        let best = candidates.first
         let languages = observation.recognitionLanguages
-        let words = try candidates.first.map { candidate throws(any Error) -> [Word] in
+        let words = try best.map { candidate throws(any Error) -> [Word] in
             let text = candidate.string
             return try text.mapWords(in: projection.tokenizer.wordRanges(in: text, language: languages.first)) { span throws(any Error) in
                 try Task.checkCancellation()
-                return Word(span, of: candidate, confidence: nil, in: space)
+                return Word(candidate, word: span, in: space)
             }
         }
         self.init(
-            text: candidates.first?.string ?? observation.transcript, confidence: (candidates.first?.confidence ?? observation.confidence).finite, quad: space.quad(observation), words: words ?? [],
-            alternatives: candidates.dropFirst().map { candidate in Word(candidate.string[...], of: candidate, confidence: candidate.confidence.finite, in: space) }, languages: languages,
-            direction: observation.textDirection, isTitle: observation.isTitle, shouldWrapToNextLine: observation.shouldWrapToNextLine)
+            text: best?.string ?? observation.transcript, confidence: (best?.confidence ?? observation.confidence).finite, quad: space.quad(observation), words: words ?? [],
+            alternatives: candidates.dropFirst().map { Word($0, in: space) }, languages: languages, direction: observation.textDirection, isTitle: observation.isTitle,
+            shouldWrapToNextLine: observation.shouldWrapToNextLine)
     }
 }
 
@@ -65,7 +65,7 @@ struct TextProjection {
     let space: ImageSpace
     let candidates: Int
     let detectsData: Bool
-    let tokenizer: NLTokenizer
+    let tokenizer = NLTokenizer(unit: .word)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -77,9 +77,7 @@ extension RecognizeTextRequest {
 }
 
 extension RecognitionSource.Output where Request == RecognizeTextRequest {
-    @concurrent public func lines(maximumCandidateCount: Int = 1) async throws(RecognitionError) -> [RecognizedLine] {
-        try project(candidates: maximumCandidateCount) { line, projection in try RecognizedLine(line, by: projection) }
-    }
+    @concurrent public func lines(maximumCandidateCount: Int = 1) async throws(RecognitionError) -> [RecognizedLine] { try project(candidates: maximumCandidateCount, RecognizedLine.init(_:by:)) }
 }
 
 extension NLTokenizer {
@@ -100,36 +98,20 @@ extension String {
 
 extension Float { var finite: Self? { isFinite ? self : nil } }
 
-extension RecognizedLine {
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        enum CodingKeys: CodingKey {
-            case text
-            case confidence
-            case quad
-            case words
-            case alternatives
-            case languages
-            case direction
-            case isTitle
-            case shouldWrapToNextLine
-        }
-        let writing: String? = direction.flatMap { direction in
+// --- [ENCODING] ------------------------------------------------------------------------
+
+extension KeyedEncodingContainer {
+    fileprivate mutating func encode(_ languages: [Locale.Language], forKey key: Key) throws(any Error) { try encode(languages.map(\.minimalIdentifier), forKey: key) }
+
+    fileprivate mutating func encodeIfPresent(_ direction: RecognizedTextObservation.Direction?, forKey key: Key) throws(any Error) {
+        let name: String? =
             switch direction {
             case .leftToRight: "leftToRight"
             case .rightToLeft: "rightToLeft"
             case .topToBottom: "topToBottom"
+            case nil: nil
             @unknown default: nil
             }
-        }
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(text, forKey: .text)
-        try fields.encodeIfPresent(confidence, forKey: .confidence)
-        try fields.encodeIfPresent(quad, forKey: .quad)
-        try fields.encode(words, forKey: .words)
-        try fields.encode(alternatives, forKey: .alternatives)
-        try fields.encode(languages.map(\.minimalIdentifier), forKey: .languages)
-        try fields.encodeIfPresent(writing, forKey: .direction)
-        try fields.encode(isTitle, forKey: .isTitle)
-        try fields.encodeIfPresent(shouldWrapToNextLine, forKey: .shouldWrapToNextLine)
+        try encodeIfPresent(name, forKey: key)
     }
 }

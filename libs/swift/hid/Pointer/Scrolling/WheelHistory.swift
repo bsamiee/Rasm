@@ -25,15 +25,16 @@ public struct WheelHistory: Equatable, Sendable {
         let magnitude: Double
     }
 
-    private static let span = Duration.milliseconds(500)
-
-    private var entries = InlineArray<8, Entry?>(repeating: nil)
+    public let span: Duration
+    private var entries: InlineArray<8, Entry?>
     private var sign = FloatingPointSign.plus
 
-    public init() {}
-    init(steadyGap gap: Duration) { entries = .init(repeating: Entry(gap: gap, magnitude: 1)) }
+    public init(span: Duration = .milliseconds(500), steadyGap gap: Duration? = nil) {
+        self.span = max(.zero, span)
+        entries = .init(repeating: gap.map { gap in Entry(gap: max(.zero, gap), magnitude: 1) })
+    }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.sign == rhs.sign && lhs.entries.indices.allSatisfy { lhs.entries[$0] == rhs.entries[$0] } }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.span == rhs.span && lhs.sign == rhs.sign && lhs.entries == rhs.entries }
 
     public func receiving(
         _ count: Double, elapsed: Duration?, curve: WheelTransfer, momentumRates: (dispatch: Double, systemDefault: Double)? = nil
@@ -45,9 +46,9 @@ public struct WheelHistory: Equatable, Sendable {
         case (0, _): return (self, Output(lines: 0, input: nil, entryCount: 0, isAccelerated: false))
         case (_, nil) where entries[0] != nil: throw .missingInterval
         case (_, let elapsed):
-            let entry = Entry(gap: elapsed ?? Self.span, magnitude: abs(value))
-            let continues = value.sign == sign && entry.gap <= Self.span
-            var history = Self()
+            let entry = Entry(gap: elapsed ?? max(span, WheelTransfer.gapLimit), magnitude: abs(value))
+            let continues = value.sign == sign && entry.gap <= span
+            var history = self
             history.sign = value.sign
             history.entries = .init { index in index == 0 ? entry : continues ? entries[index - 1] : nil }
             return (history, try history.output(of: value, adjustment: adjustment, curve: curve))
@@ -56,7 +57,7 @@ public struct WheelHistory: Equatable, Sendable {
 
     private func output(of value: Double, adjustment: Double, curve: WheelTransfer) throws(PointerError) -> Output {
         func window(_ index: Int, _ span: Duration, _ total: Double) -> (Int, Duration, Double) {
-            let next = index < entries.count && span < Self.span ? entries[index] : nil
+            let next = index < entries.count && (index == 0 || span < self.span) ? entries[index] : nil
             return next.map { entry in
                 let elapsed = span + min(entry.gap, WheelTransfer.gapLimit)
                 let amount = total + entry.magnitude
@@ -66,7 +67,7 @@ public struct WheelHistory: Equatable, Sendable {
         let (visited, span, total) = window(0, .zero, 0)
         let input = curve.input(milliseconds: span / .milliseconds(1) / Double(visited), magnitude: total / Double(visited))
         let multiplier = curve.multiplier(input: input, magnitude: abs(value), entryCount: visited)
-        let lines = try (value * multiplier * WheelTransfer.linesPerUnit / adjustment).finite
+        let lines = try (value * multiplier * curve.linesPerUnit / adjustment).finite
         return Output(lines: lines, input: input, entryCount: visited, isAccelerated: multiplier != 1)
     }
 }

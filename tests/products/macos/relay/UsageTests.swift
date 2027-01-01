@@ -16,17 +16,15 @@ internal import UserNotifications
 
 private struct Reading: CustomTestStringConvertible, Sendable {
     let testDescription: String
-    let reply: String
+    let primary: (percent: Int, minutes: Int)
+    let secondary: (percent: Int, minutes: Int)
     let windows: [RateLimitKind: Double]
     let shown: [RateLimitKind]
 
-    static func codex(_ name: String, _ limits: String, windows: [RateLimitKind: Double], shown: [RateLimitKind]) -> Self {
-        Self(testDescription: name, reply: #"{"accountId":"org-1","ordinaryUsageAllowed":true,"rateLimits":{"limitId":"codex",\#(limits)}}"#, windows: windows, shown: shown)
+    var reply: String {
+        func window(_ limit: (percent: Int, minutes: Int)) -> String { #"{"usedPercent":\#(limit.percent),"windowDurationMins":\#(limit.minutes)}"# }
+        return #"{"accountId":"org-1","ordinaryUsageAllowed":true,"rateLimits":{"limitId":"codex","primary":\#(window(primary)),"secondary":\#(window(secondary))}}"#
     }
-}
-
-private func window(_ percent: Double, resetsIn seconds: TimeInterval?) throws -> RateLimitWindow {
-    try RateLimitWindow(kind: .weekly, percent: percent, resetsAt: seconds.map(Date.testEpoch.addingTimeInterval), observedAt: .testEpoch)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -56,9 +54,9 @@ struct UsageTests {
 
     @Test func laterReadingKeepsWindowsItLeavesOut() throws {
         let before = Date.testEpoch.addingTimeInterval(-600)
-        let sonnet = try RateLimitWindow(kind: RateLimitKind(.model("Sonnet")), percent: 100, resetsAt: nil, observedAt: before)
-        let earlier = AccountUsage(windows: [try window(40, resetsIn: 60), sonnet], observedAt: before, blocks: [.includedUsage: true])
-        let later = AccountUsage(windows: [try window(20, resetsIn: 60)], observedAt: .testEpoch).retainingWindows(from: earlier)
+        let sonnet = try RateLimitWindow(100, kind: .init(.model("Sonnet")), observedAt: before)
+        let earlier = AccountUsage(windows: [try RateLimitWindow(40, resetsIn: 60), sonnet], observedAt: before, blocks: [.includedUsage: true])
+        let later = AccountUsage(windows: [try RateLimitWindow(20, resetsIn: 60)], observedAt: .testEpoch).retainingWindows(from: earlier)
         expectNoDifference(later.windows.map(\.percent), [20, 100])
         expectNoDifference(later.windows.map(later.isCurrent), [true, false])
         expectNoDifference(later.usedFraction(at: .testEpoch), 0.2)
@@ -89,9 +87,9 @@ struct UsageTests {
     // --- [NOTICES]
 
     @MainActor @Test func resetNoticeFollowsItsWindowUntilTheSecondItFires() throws {
-        let account = try Account.named("ada")
+        let account = try Account("ada")
         func notices(_ percent: Double, reset: TimeInterval = 61.25, at offset: TimeInterval) throws -> [AccountNotice] {
-            let usage = AccountUsage(windows: [try window(percent, resetsIn: reset)], observedAt: .testEpoch)
+            let usage = AccountUsage(windows: [try RateLimitWindow(percent, resetsIn: reset)], observedAt: .testEpoch)
             return AccountNotice.resets(of: [AccountModel(.init(account: account, usage: usage))], at: .testEpoch + offset)
         }
         let waiting = try notices(100, at: 0)
@@ -105,11 +103,12 @@ struct UsageTests {
     }
 
     @MainActor @Test func eachExhaustedWindowKeepsItsOwnResetEvenWhenOnlyOneMeterIsShown() throws {
-        let short = try RateLimitWindow(kind: .init(minutes: 300), percent: 100, resetsAt: .testEpoch + 90, observedAt: .testEpoch)
-        let usage = AccountUsage(windows: [try window(100, resetsIn: 600), short], observedAt: .testEpoch)
-        let model = AccountModel(.init(account: try .named("ada"), usage: usage))
+        let short = try RateLimitWindow(100, kind: .init(minutes: 300), resetsIn: 90)
+        let weekly = try RateLimitWindow(100, resetsIn: 600)
+        let usage = AccountUsage(windows: [weekly, short], observedAt: .testEpoch)
+        let model = AccountModel(.init(account: try .init("ada"), usage: usage))
         let notices = AccountNotice.resets(of: [model], at: .testEpoch)
-        expectNoDifference(usage.displayedWindows(at: .testEpoch), [try window(100, resetsIn: 600)])
+        expectNoDifference(usage.displayedWindows(at: .testEpoch), [weekly])
         expectNoDifference(notices.map(\.deliversAt), [.testEpoch + 600, .testEpoch + 90])
         expectNoDifference(notices.map(\.request.content.categoryIdentifier), ["switch", "switch"])
         model.isActive = true
@@ -123,10 +122,10 @@ struct UsageTests {
     // --- [WIDGET]
 
     @MainActor @Test(arguments: [false, true]) func widgetPromisesAResetForCurrentReadingsAlone(stale: Bool) throws {
-        let usage = AccountUsage(windows: [try window(62, resetsIn: 60)], observedAt: .testEpoch)
-        let model = AccountModel(.init(account: try .named("ada"), usage: usage, usageIsStale: stale))
-        let exhausted = AccountUsage(windows: [try window(100, resetsIn: nil)], observedAt: .testEpoch)
-        let signedOut = AccountModel(.init(account: try .named("ada", with: .openAI), usage: exhausted, signIn: .missing))
+        let usage = AccountUsage(windows: [try RateLimitWindow(62, resetsIn: 60)], observedAt: .testEpoch)
+        let model = AccountModel(.init(account: try .init("ada"), usage: usage, usageIsStale: stale))
+        let exhausted = AccountUsage(windows: [try RateLimitWindow(100)], observedAt: .testEpoch)
+        let signedOut = AccountModel(.init(account: try .init("ada", provider: .openAI), usage: exhausted, signIn: .missing))
         (model.isActive, signedOut.isActive) = (true, true)
         let entries = UsageEntry.changes(of: [model, signedOut])
         let resets: [Date] = stale ? [] : [Date.testEpoch.addingTimeInterval(60)]
@@ -141,10 +140,10 @@ struct UsageTests {
     }
 
     @MainActor @Test func retainedMeterShowsItsPreviousValueAfterItsOldReset() throws {
-        let previous = try window(62.9, resetsIn: 60)
+        let previous = try RateLimitWindow(62.9, resetsIn: 60)
         let earlier = AccountUsage(windows: [previous], observedAt: .testEpoch)
         let current = AccountUsage(observedAt: .testEpoch + 30).retainingWindows(from: earlier)
-        let model = AccountModel(.init(account: try .named("ada"), usage: current))
+        let model = AccountModel(.init(account: try .init("ada"), usage: current))
         model.isActive = true
         let entries = UsageEntry.changes(of: [model])
         let meter = try #require(entries.first?.accounts.first?.meters.first)
@@ -186,45 +185,45 @@ struct UsageTests {
     @Test(arguments: [(Double.zero.nextDown, false), (0, true), (100, true), (Double(100).nextUp, false), (.infinity, false), (-.infinity, false), (.nan, false)]) func percentageStaysWithinItsScale(
         percent: Double, isAccepted: Bool
     ) {
-        let result = Result { () throws(AccountError) in try RateLimitWindow(kind: .weekly, percent: percent, resetsAt: nil, observedAt: .testEpoch) }
+        let result = Result { () throws(AccountError) in try RateLimitWindow(percent) }
         expectNoDifference(result[case: \.success]?.percent, isAccepted ? percent : nil)
         expectNoDifference(result[case: \.failure]?[case: \.outOfRange]?.percent.bitPattern, isAccepted ? nil : percent.bitPattern)
     }
 
     @Test func oneKindReportedTwiceKeepsItsTighterWindow() throws {
-        let reported = [try window(32, resetsIn: 500), try window(88, resetsIn: 200), try window(88, resetsIn: 300)]
+        let reported = try [RateLimitWindow(32, resetsIn: 500), .init(88, resetsIn: 200), .init(88, resetsIn: 300)]
         expectNoDifference(IdentifiedArray(tightest: reported).map(\.resetsAt), [Date.testEpoch.addingTimeInterval(300)])
     }
 
     @Test(arguments: [(TimeInterval(59), "<1m"), (60, "1m"), (3_599, "59m"), (3_600, "1h"), (86_399, "23h 59m"), (86_400, "Thu 12:00 AM"), (518_399, "Mon 11:59 PM"), (518_400, "Jan 7")])
     func resetReadsShorterAsItNears(seconds: TimeInterval, text: String) throws {
-        expectNoDifference(try window(50, resetsIn: seconds).resetText(at: .testEpoch, in: .testPOSIX, timeZone: .gmt)?.replacing("\u{202F}", with: " "), text)
+        expectNoDifference(try RateLimitWindow(50, resetsIn: seconds).resetText(at: .testEpoch, in: .testPOSIX, timeZone: .gmt)?.replacing("\u{202F}", with: " "), text)
     }
 
     @Test(arguments: [(0.0, "0%"), (0.4, "<1%"), (62.9, "62%"), (100, "100%")]) func percentageRoundsTowardWhatIsLeft(percent: Double, text: String) throws {
-        let fresh = try window(percent, resetsIn: nil)
+        let fresh = try RateLimitWindow(percent)
         expectNoDifference(fresh.fraction.formattedUse(in: .testPOSIX), text)
         expectNoDifference(fresh.reading(at: .testEpoch, in: .testPOSIX, timeZone: .gmt), text)
-        expectNoDifference(try window(percent, resetsIn: -5).reading(at: .testEpoch, in: .testPOSIX, timeZone: .gmt), "Reset")
+        expectNoDifference(try RateLimitWindow(percent, resetsIn: -5).reading(at: .testEpoch, in: .testPOSIX, timeZone: .gmt), "Reset")
     }
 
     // --- [REPLIES]
 
+    private func codexUsage(_ reply: String, plan: String? = nil) throws -> Result<AccountUsage, AccountError> {
+        let identity = try AccountIdentity(accountID: "user-1", organizationID: "org-1", email: nil, plan: plan)
+        let limits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(reply.utf8))
+        return Result { () throws(AccountError) in try limits.usage(identity: identity, observedAt: .testEpoch) }
+    }
+
     @Test(arguments: [
-        Reading.codex(
-            "two durations", #""primary":{"usedPercent":40,"windowDurationMins":10080},"secondary":{"usedPercent":75,"windowDurationMins":20160}"#,
-            windows: [.weekly: 40, RateLimitKind(minutes: 20_160): 75], shown: [RateLimitKind(minutes: 20_160)]),
-        .codex("one duration twice", #""primary":{"usedPercent":35,"windowDurationMins":10080},"secondary":{"usedPercent":82,"windowDurationMins":10080}"#, windows: [.weekly: 82], shown: [.weekly]),
-        .codex(
-            "short beside weekly", #""primary":{"usedPercent":90,"windowDurationMins":300},"secondary":{"usedPercent":51,"windowDurationMins":10080}"#,
-            windows: [RateLimitKind(minutes: 300): 90, .weekly: 51], shown: [.weekly]),
-        .codex(
-            "exhausted short beside weekly", #""primary":{"usedPercent":100,"windowDurationMins":300},"secondary":{"usedPercent":51,"windowDurationMins":10080}"#,
-            windows: [RateLimitKind(minutes: 300): 100, .weekly: 51], shown: [RateLimitKind(minutes: 300)]),
-        .codex("window out of range", #""primary":{"usedPercent":140,"windowDurationMins":300},"secondary":{"usedPercent":51,"windowDurationMins":10080}"#, windows: [.weekly: 51], shown: [.weekly])
+        Reading(testDescription: "two durations", primary: (40, 10_080), secondary: (75, 20_160), windows: [.weekly: 40, RateLimitKind(minutes: 20_160): 75], shown: [RateLimitKind(minutes: 20_160)]),
+        .init(testDescription: "one duration twice", primary: (35, 10_080), secondary: (82, 10_080), windows: [.weekly: 82], shown: [.weekly]),
+        .init(testDescription: "short beside weekly", primary: (90, 300), secondary: (51, 10_080), windows: [RateLimitKind(minutes: 300): 90, .weekly: 51], shown: [.weekly]),
+        .init(
+            testDescription: "exhausted short beside weekly", primary: (100, 300), secondary: (51, 10_080), windows: [RateLimitKind(minutes: 300): 100, .weekly: 51],
+            shown: [RateLimitKind(minutes: 300)]), .init(testDescription: "window out of range", primary: (140, 300), secondary: (51, 10_080), windows: [.weekly: 51], shown: [.weekly])
     ]) private func codexReplyShowsItsTightestWindow(reading: Reading) throws {
-        let identity = try AccountIdentity(accountID: "user-1", organizationID: "org-1", email: nil, plan: "pro")
-        let usage = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(reading.reply.utf8)).usage(identity: identity, observedAt: .testEpoch)
+        let usage = try codexUsage(reading.reply, plan: "pro").get()
         expectNoDifference(Dictionary(uniqueKeysWithValues: usage.windows.map { window in (window.kind, window.percent) }), reading.windows)
         expectNoDifference(usage.displayedWindows(at: .testEpoch).map(\.kind), reading.shown)
     }
@@ -234,20 +233,16 @@ struct UsageTests {
             {"rateLimitsByLimitId":{"b":{"limitName":"Spark","primary":{"usedPercent":2,"windowDurationMins":60}},"a":{"limitName":"Spark","primary":{"usedPercent":1,"windowDurationMins":60}},
               "codex":{"primary":{"usedPercent":3,"windowDurationMins":60},"individualLimit":{"limit":"50","used":"5","remainingPercent":90,"resetsAt":0}}}}
             """#
-        let identity = try AccountIdentity(accountID: "user-1", organizationID: "org-1", email: nil, plan: nil)
-        let usage = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(reply.utf8)).usage(identity: identity, observedAt: .testEpoch)
+        let usage = try codexUsage(reply).get()
         expectNoDifference(usage.windows.map(\.name), ["1h", "Spend limit", "Spark (a) 1h", "Spark (b) 1h"])
         expectNoDifference(usage.windows.map(\.percent), [3, 10, 1, 2])
     }
 
     @Test func codexReplyOfAnotherWorkspaceOrWithoutLimitsIsRefused() throws {
-        let identity = try AccountIdentity(accountID: "user-1", organizationID: "org-1", email: nil, plan: nil)
-        func refusal(_ reply: String) throws -> AccountError? {
-            let limits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(reply.utf8))
-            return Result { () throws(AccountError) in try limits.usage(identity: identity, observedAt: .testEpoch) }[case: \.failure]
-        }
-        expectNoDifference(try refusal(#"{"accountId":"org-other"}"#)?[case: \.usageWorkspaceMismatch], "org-other")
-        expectNoDifference(try refusal(#"{"accountId":"org-1","ordinaryUsageAllowed":true}"#)?[case: \.usageUnavailable]?.0, .openAI)
+        let mismatch = try codexUsage(#"{"accountId":"org-other"}"#)
+        let missing = try codexUsage(#"{"accountId":"org-1","ordinaryUsageAllowed":true}"#)
+        expectNoDifference(mismatch[case: \.failure]?[case: \.usageWorkspaceMismatch], "org-other")
+        expectNoDifference(missing[case: \.failure]?[case: \.usageUnavailable]?.0, .openAI)
     }
 
     @Test func antigravityReplyShowsOneWindowPerGroup() throws {

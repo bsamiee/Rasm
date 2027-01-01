@@ -68,7 +68,7 @@ private func paused(_ seconds: Int) -> Result<Int, WindowServerError> { .failure
         let (captures, capture) = Call<Int, Int>.held()
         let turns = CaptureTurns(clock: HeldClock(pause: pause)) {}
         async let stuck = take(1, of: turns, capture)
-        let running = try #require(await captures.first { _ in true })
+        let running = try await captures.requireFirst()
         let waiting = Task.immediate { await take(2, of: turns) }
         let limit = try #require(await pauses.first { call in call.input == turns.policy.slowCapture })
         limit.answer()
@@ -85,13 +85,13 @@ private func paused(_ seconds: Int) -> Result<Int, WindowServerError> { .failure
         let turns = CaptureTurns(clock: HeldClock.stopped) {}
         async let first = take(1, of: turns, capture)
         var sent = captures.makeAsyncIterator()
-        let running = try #require(await sent.next())
+        let running = try await sent.requireNext()
         let cancelled = Task.immediate { await take(2, of: turns, capture) }
         let last = Task.immediate { await take(3, of: turns, capture) }
         cancelled.cancel()
         let left = await cancelled.value
         running.answer(1)
-        let following = try #require(await sent.next())
+        let following = try await sent.requireNext()
         following.answer(3)
         let outcomes = await [first, left, last.value]
         expectNoDifference(following.input, 3)

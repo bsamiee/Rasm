@@ -6,10 +6,12 @@ internal import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension KeyboardShortcut { var commandKey: KeyEquivalent { key == .backspace ? .delete : key } }
+
 enum ShortcutDisplayFormatter: Sendable {
     static let equivalents: [KeyEquivalent: Key.Special] = [
-        .return: .return, .tab: .tab, .space: .space, .delete: .delete, .backspace: .delete, .deleteForward: .forwardDelete, .escape: .escape, .clear: .clear, .home: .home, .end: .end,
-        .pageUp: .pageUp, .pageDown: .pageDown, .leftArrow: .left, .rightArrow: .right, .upArrow: .up, .downArrow: .down
+        .return: .return, .tab: .tab, .space: .space, .delete: .delete, .deleteForward: .forwardDelete, .escape: .escape, .clear: .clear, .home: .home, .end: .end, .pageUp: .pageUp,
+        .pageDown: .pageDown, .leftArrow: .left, .rightArrow: .right, .upArrow: .up, .downArrow: .down
     ]
 
     @MainActor static func format(_ shortcut: CommandShortcut, on layout: KeyboardLayout? = .current(from: .asciiCapable)) -> String {
@@ -19,7 +21,7 @@ enum ShortcutDisplayFormatter: Sendable {
         }
     }
 
-    static func format(_ shortcut: KeyboardShortcut) -> String { shortcut.modifiers.modifiers.symbols + (equivalents[shortcut.key]?.label ?? String(shortcut.key.character).uppercased()) }
+    static func format(_ shortcut: KeyboardShortcut) -> String { shortcut.modifiers.modifiers.symbols + (equivalents[shortcut.commandKey]?.label ?? String(shortcut.key.character).uppercased()) }
 
     static func format(_ shortcut: PhysicalShortcut, on layout: KeyboardLayout?) -> String {
         let keys = shortcut.keyCodes.sorted().map { code in keyLabel(for: code, on: layout) }.joined(separator: "+")

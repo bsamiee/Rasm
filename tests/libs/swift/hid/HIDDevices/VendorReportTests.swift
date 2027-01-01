@@ -20,7 +20,7 @@ private func unnumbered(_ text: String) -> HIDReport { HIDReport(type: .feature,
 
 // --- [RAZER]
 
-private let setter: Exchange = "set 00 3F 00 00 00 07 04 05 01 03 20 04 B0 @88 90 00"
+private let setter = Exchange(setting: "00 3F 00 00 00 07 04 05 01 03 20 04 B0 @88 90 00")
 private let earlierAxes = axes("02 3F 00 00 00 07 04 85 00 01 90 03 E8 @88 FC 00")
 private let freshAxes = axes("02 3F 00 00 00 07 04 85 00 01 90 04 B0 @88 A3 00")
 private let changedAxes = axes("02 3F 00 00 00 07 04 85 00 03 20 04 B0 @88 11 00")
@@ -32,7 +32,7 @@ private let malformedAxes = [
 ]
 
 private func deathAdder(interface: UInt8? = 0) -> HIDConnection.Descriptor { device(0x1532, 0x0084, input: [nil: 90], feature: [nil: 90], interface: interface, serial: "DA") }
-private func axes(_ answer: String) -> [Exchange] { ["set 00 3F 00 00 00 07 04 85 @88 86 00", "get > \(answer)"] }
+private func axes(_ answer: String) -> [Exchange] { [Exchange(setting: "00 3F 00 00 00 07 04 85 @88 86 00"), Exchange(reply: answer)] }
 private func setterReply(_ status: Int = 2) -> String { "0\(status) 3F 00 00 00 07 04 05 01 03 20 04 B0 @88 90 00" }
 
 // --- [GLORIOUS]
@@ -43,7 +43,7 @@ private func modelO(_ productID: UInt32 = 0x2011, interface: UInt8? = 2) -> HIDC
 
 // --- [SINOWEALTH]
 
-private func activeProfile(_ slot: String, firmware: String = "32 36 34 32") -> [Exchange] { ["set 05 01", "get 05 > 05 01 \(firmware)", "set 05 02", "get 05 > 05 02 \(slot)"] }
+private func activeProfile(_ slot: String, firmware: String = "32 36 34 32") -> [Exchange] { reading("05 01", "05 01 \(firmware)", notices: nil) + reading("05 02", "05 02 \(slot)", notices: nil) }
 
 // --- [AEROX]
 
@@ -78,7 +78,7 @@ private func highRate(_ productID: UInt32 = 0xD050, input: Int = 64, interface: 
 }
 
 private func reading(_ request: String, _ answer: String, notices: String? = "54 E4 00") -> [Exchange] {
-    ["set \(request)\(notices.map { notices in " > \(notices)" } ?? "")", "get \(request.prefix(2)) > \(answer)"]
+    [.init(setting: request, notices: notices), .init(reading: wire(request).first, reply: answer)]
 }
 
 private func rate(_ selections: String, notices: String? = "54 E4 00") -> [Exchange] { reading("51 07", "51 07 00 \(selections) \(words) 35 00 08", notices: notices) }
@@ -114,7 +114,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
 
     @Test(arguments: 1...5) func anEditOfOneAxisWritesTheFreshOtherAxisOnceAndRereadsBoth(status: Int) async throws {
         let isAccepted = status == 2
-        let conversation = Conversation(with: deathAdder(), earlierAxes, freshAxes, [setter, "get > \(setterReply(status))"], isAccepted ? changedAxes : freshAxes)
+        let conversation = Conversation(with: deathAdder(), earlierAxes, freshAxes, [setter, Exchange(reply: setterReply(status))], isAccepted ? changedAxes : freshAxes)
         try await conversation.open { connection in
             let mouse = try connection.razer()
             let before = try await mouse.dpi(until: deadline)
@@ -147,7 +147,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
     @Test(arguments: resolutionLimits) func bothResolutionLimitsAreWritable(dpi: UInt16, word: String, written: String, read: String) async throws {
         let echo = "3F 00 00 00 07 04 05 01 \(word) 04 B0 @88 \(written) 00"
         let after = axes("02 3F 00 00 00 07 04 85 00 \(word) 04 B0 @88 \(read) 00")
-        try await Conversation(with: deathAdder(), freshAxes, freshAxes, ["set 00 \(echo)", "get > 02 \(echo)"], after).open { connection in
+        try await Conversation(with: deathAdder(), freshAxes, freshAxes, [Exchange(setting: "00 \(echo)"), Exchange(reply: "02 \(echo)")], after).open { connection in
             let mouse = try connection.razer()
             let (_, now) = try await mouse.setDPI(.init(x: dpi), expecting: mouse.dpi(until: deadline), until: deadline).confirmed([Razer.Field.horizontalDPI])
             #expect([now.x, now.y] == [dpi, 1_200])
@@ -164,7 +164,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
 
     @Test func anUnansweredSetterBlocksItsRepeatAcrossReopeningUntilItsOwnControlReply() async throws {
         let fixture = DeviceFixture()
-        try await Conversation(with: deathAdder(), earlierAxes, freshAxes, [setter.then { _ in fixture.clock.advance(by: .microseconds(100)) }], on: fixture).open { connection in
+        try await Conversation(with: deathAdder(), earlierAxes, freshAxes, [setter.then { _, _ in fixture.clock.advance(by: .microseconds(100)) }], on: fixture).open { connection in
             let mouse = try connection.razer()
             let prior = try await mouse.dpi(until: deadline)
             let edit = try await mouse.setDPI(.init(x: 800), expecting: prior, until: fixture.clock.now + .milliseconds(1))
@@ -174,8 +174,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
             #expect(try attempt.writes.first?.submission.get().operation == .edit)
             #expect(attempt.readback.failure == .deadline)
         }
-        let late: Exchange = "get > 02 3F 00 00 00 07 04 85 00 01 90 04 B0 @88 A3 00"
-        let retried = [late] + freshAxes + [setter, "get > \(setterReply())"] + changedAxes
+        let retried = Array(freshAxes.suffix(1)) + freshAxes + [setter, Exchange(reply: setterReply())] + changedAxes
         try await Conversation(with: deathAdder(), earlierAxes, freshAxes, axes(setterReply()), retried, on: fixture).open { connection in
             let mouse = try connection.razer()
             let prior = try await mouse.dpi(until: deadline)
@@ -193,7 +192,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
 
     @Test func collectionsOpenTogetherKeepTheirOwnInterfaceEvidence() async throws {
         let fixture = DeviceFixture()
-        try await Conversation(with: modelO(interface: 1), ["get > A1 00 00 00 00 83 00 46"], on: fixture).open { first in
+        try await Conversation(with: modelO(interface: 1), [Exchange(reply: "A1 00 00 00 00 83 00 46")], on: fixture).open { first in
             try await Conversation(with: modelO(), on: fixture).open(id: 42) { second in
                 let mouse = try second.gloriousWireless()
                 #expect(mouse.target == second.target)
@@ -205,7 +204,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
     }
 
     @Test(arguments: wirelessLevels) func aWirelessChargeNeedsItsReportingStatus(status: String, level: String, percentage: UInt8?) async throws {
-        let conversation = Conversation(with: modelO(), ["set 00 00 02 02 00 83", "get > \(status) 00 00 00 00 83 00 \(level)"])
+        let conversation = Conversation(with: modelO(), [Exchange(setting: "00 00 02 02 00 83"), Exchange(reply: "\(status) 00 00 00 00 83 00 \(level)")])
         try await conversation.open { connection in
             let battery = try await connection.gloriousWireless().battery(until: deadline)
             #expect(battery.percentage == percentage)
@@ -215,7 +214,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
     }
 
     @Test func aWirelessChargeNeedsItsCommandEcho() async throws {
-        try await Conversation(with: modelO(0x2022), ["set 00 00 02 02 00 83", "get > A1 00 00 00 00 82 00 32"]).open { connection in
+        try await Conversation(with: modelO(0x2022), [Exchange(setting: "00 00 02 02 00 83"), Exchange(reply: "A1 00 00 00 00 82 00 32")]).open { connection in
             let error = await #expect(throws: DeviceError.self) { try await connection.gloriousWireless().battery(until: deadline) }
             #expect(error?.stage == .unexpectedReply(unnumbered("A1 00 00 00 00 82 00 32 @64")))
         }
@@ -225,7 +224,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
 
     @Test(arguments: [4, 6] as [UInt8]) func aTwoProfileFirmwareSelectsBySubmissionThenAsks(configuration: UInt8) async throws {
         let mouse = device(0x258A, 0x0051, usage: (1, 6), feature: [configuration: 64, 5: 6])
-        try await Conversation(with: mouse, activeProfile("01"), activeProfile("01"), ["set 05 02 02"], activeProfile("02")).open { connection in
+        try await Conversation(with: mouse, activeProfile("01"), activeProfile("01"), [Exchange(setting: "05 02 02")], activeProfile("02")).open { connection in
             let mouse = try connection.sinowealth()
             let edit = try await mouse.selectProfile(2, expecting: mouse.activeProfile(until: deadline), until: deadline)
             let (prior, now) = try edit.confirmed([Sinowealth.Field.profile])
@@ -237,7 +236,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
 
     @Test(arguments: [1, 2, 0xFF] as [UInt8]) func aOneProfileFirmwareKeepsItsReadingWithoutAuthorizingIt(slot: UInt8) async throws {
         let mouse = device(0x258A, 0x0036, usage: (1, 6), feature: [4: 64, 5: 6])
-        try await Conversation(with: mouse, activeProfile(hex(Data([slot])), firmware: "56 31 30 33")).open { connection in
+        try await Conversation(with: mouse, activeProfile([slot].hexEncodedString(), firmware: "56 31 30 33")).open { connection in
             let mouse = try connection.sinowealth()
             let current = try await mouse.activeProfile(until: deadline)
             #expect([current.slots, current.slot] == [1, slot])
@@ -246,7 +245,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
     }
 
     @Test func aFirmwareReplyCannotSupplyTheActiveProfile() async throws {
-        let script: [Exchange] = activeProfile("01").dropLast() + ["get 05 > 05 01 32 36 34 32"]
+        let script: [Exchange] = activeProfile("01").dropLast() + [Exchange(reading: 0x05, reply: "05 01 32 36 34 32")]
         try await Conversation(with: device(0x258A, 0x0051, usage: (1, 6), feature: [4: 64, 5: 6]), script).open { connection in
             let error = await #expect(throws: DeviceError.self) { try await connection.sinowealth().activeProfile(until: deadline) }
             #expect(error?.stage == .unexpectedReply(report("05 01 32 36 34 32", .feature)))
@@ -314,7 +313,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
     }
 
     @Test func aQueuedRateIsReadBackWithoutAReadyNotice() async throws {
-        let set: Exchange = "set 51 41 01 01 01 7D 00 F4 01 E8 03 > 54 E4 00"
+        let set = Exchange(setting: "51 41 01 01 01 7D 00 F4 01 E8 03", notices: "54 E4 00")
         try await Conversation(with: classic(), rate("24 24 24"), rate("24 24 24"), [set], rate("14 14 14")).open { connection in
             let receiver = try connection.keychron()
             let edit = try await receiver.setPollingRate(.hz500, expecting: receiver.pollingRate(until: deadline), until: deadline)
@@ -351,7 +350,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
     }
 
     @Test func aSensorEditKeepsEveryOtherLiveFlag() async throws {
-        let set: Exchange = "set 51 42 01 01 02 01 00 02 > 54 E4 00"
+        let set = Exchange(setting: "51 42 01 01 02 01 00 02", notices: "54 E4 00")
         try await Conversation(with: classic(), presets(), presets(), [set], presets(preset(flags: "75"))).open { connection in
             let receiver = try connection.keychron()
             let edit = try await receiver.setSensor(.init(reversedScroll: true), expecting: receiver.presets(until: deadline), until: deadline)
@@ -366,8 +365,8 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
     }
 
     @Test(arguments: [0, 20] as [UInt8]) func aWiredDebounceTakesBothLimitsWithoutANotice(milliseconds: UInt8) async throws {
-        let (value, before) = (hex(Data([milliseconds])), reading("52 67", preset(), notices: nil))
-        try await Conversation(with: classic(0xD033), before, before, ["set 51 43 \(value)"], reading("52 67", preset(debounce: value), notices: nil)).open { connection in
+        let (value, before) = ([milliseconds].hexEncodedString(), reading("52 67", preset(), notices: nil))
+        try await Conversation(with: classic(0xD033), before, before, [Exchange(setting: "51 43 \(value)")], reading("52 67", preset(debounce: value), notices: nil)).open { connection in
             let mouse = try connection.keychron()
             let current = try await mouse.presets(until: deadline)
             await #expect(throws: DeviceError.unsupportedReport) { try await mouse.setDebounce(21, expecting: current, until: deadline) }
@@ -380,12 +379,12 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
 
     @Test func aRelayedReadWaitsForReadyBeforeItsOneGET() async throws {
         let fixture = DeviceFixture()
-        let queued = Exchange("set 52 67 > 54 E4 00").then { _ in fixture.clock.advance(by: .milliseconds(7)) }
-        let conversation = Conversation(with: classic(), link(), [queued, "get 52 > \(preset())"], on: fixture)
+        let (queued, remaining) = fixture.delaying(Exchange(setting: "52 67", notices: "54 E4 00"), by: .milliseconds(7))
+        let conversation = Conversation(with: classic(), link(), [queued, Exchange(reading: 0x52, reply: preset())], on: fixture)
         try await conversation.open { connection in
             let receiver = try connection.keychron()
             let work = Task { try await receiver.presets(until: deadline) }
-            await fixture.reached(.milliseconds(59_993))
+            try await fixture.reached(remaining)
             #expect(conversation.count == 5)
             connection.deliver("54 E4 01")
             #expect(try await work.value.stage == 4)
@@ -394,11 +393,11 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
 
     @Test func aReadCancelledBeforeReadyBlocksTheNextRelayAlone() async throws {
         let fixture = DeviceFixture()
-        let queued = Exchange("set 52 67 > 54 E4 00").then { _ in fixture.clock.advance(by: .milliseconds(7)) }
+        let (queued, remaining) = fixture.delaying(Exchange(setting: "52 67", notices: "54 E4 00"), by: .milliseconds(7))
         try await Conversation(with: classic(), link(), [queued], link(), rate("24 24 24"), on: fixture).open { connection in
             let receiver = try connection.keychron()
             let work = Task { try await receiver.presets(until: deadline) }
-            await fixture.reached(.milliseconds(59_993))
+            try await fixture.reached(remaining)
             work.cancel()
             let error = await #expect(throws: DeviceError.self) { try await work.value }
             #expect(error?.stage == .cancelled)
@@ -418,7 +417,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
     // --- [KEYCHRON_PRESETS]
 
     @Test func aStageChangeWritesEveryLiveValueBack() async throws {
-        let set: Exchange = "set 51 40 02 02 02 \(words) 05 > 54 E4 00"
+        let set = Exchange(setting: "51 40 02 02 02 \(words) 05", notices: "54 E4 00")
         try await Conversation(with: classic(), presets(), presets(), [set], presets(preset("42 42 42"))).open { connection in
             let receiver = try connection.keychron()
             let (prior, now) = try await receiver.selectPreset(2, expecting: receiver.presets(until: deadline), until: deadline).confirmed([Keychron.Field.preset])
@@ -462,7 +461,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
     // --- [KEYCHRON_IDENTITY]
 
     @Test(arguments: [0, 100, 101, 255] as [UInt8], [Keychron.Layout.m5Battery, .m6Battery]) func aBatteryLayoutReadsItsPercentageAlone(level: UInt8, layout: Keychron.Layout) async throws {
-        try await Conversation(with: highRate(0xD028, input: 21), ["B3 06 > B4 06 @20 \(hex(Data([level])))"]).open { connection in
+        try await Conversation(with: highRate(0xD028, input: 21), ["B3 06 > B4 06 @20 \([level].hexEncodedString())"]).open { connection in
             let mouse = try connection.keychron(layout: layout)
             let battery = try await mouse.battery(until: deadline)
             #expect([battery.rawPercentage, battery.percentage] == [level, level > 100 ? nil : level])
@@ -495,8 +494,8 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
     // --- [KEYCHRON_BUTTONS]
 
     @Test(arguments: buttons) func aFunctionReplacesAnUnreadableMacroAndIsReadBack(action: Keychron.Button.Action, bytes: String) async throws {
-        let (type, set) = (String(bytes.prefix(2)), Exchange("set 52 52 04 00 \(bytes)"))
-        try await Conversation(with: classic(0xD033), button("04"), button("04"), [set], button(type, type == "00" ? nil : bytes)).open { connection in
+        let set = Exchange(setting: "52 52 04 00 \(bytes)")
+        try await Conversation(with: classic(0xD033), button("04"), button("04"), [set], button(String(bytes.prefix(2)), action == .factory ? nil : bytes)).open { connection in
             let mouse = try connection.keychron()
             let (prior, now) = try await mouse.setButton(action, expecting: mouse.button(at: 4, until: deadline), until: deadline).confirmed([Keychron.Field.button(4)])
             #expect([prior.action, now.action] == [.macro, action])
@@ -515,7 +514,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
 
     @Test func theThousandByteFeatureStaysRawAndTheResetKeepsItsOwnLength() async throws {
         let (raw, reset) = ("53 53 01 @1000 F1", report("51 0B @64", .feature))
-        try await Conversation(with: classic(0xD033), ["get 53 > \(raw)", "set \(raw)"]).open { connection in
+        try await Conversation(with: classic(0xD033), [Exchange(reading: 0x53, reply: raw), Exchange(setting: raw)]).open { connection in
             let read = try await connection.report(.feature, id: HIDReportID(rawValue: 0x53), until: deadline)
             #expect(read == report(raw, .feature))
             #expect(try await connection.send(read, until: deadline).report == read)

@@ -24,27 +24,26 @@ namespace {
 
 auto drawable(const effect_star_field& field, packed_float2 extent, packed_float2 texel, const Population_controls& controls) -> std::expected<void, scheduling_refusal> {
     const auto pixel = effect_pixel_share(extent, texel);
-    const auto farthest = 0.5F * std::hypot(std::max(extent.x, 1.0e-4F), std::max(extent.y, 1.0e-4F)) * effect_pixel_share(extent, {1.0F, 1.0F});
+    const auto farthest = 0.5F * std::hypot(std::max(extent.x, 1.0e-4F), std::max(extent.y, 1.0e-4F)) * effect_pixel_share(extent, packed_float2{1.0F, 1.0F});
     const auto& stars = field.stars;
     const auto& spread = field.spread;
     const auto flown = stars.flying != 0U ? 1.0F : 0.0F;
     const auto approach = flown * std::numbers::ln2_v<float> * field.flight;
     const auto remaining = std::max(1.0F - std::max(approach, 0.0F), std::numeric_limits<float>::epsilon());
     const bool recorded = spread.instrument_radius > 0.0F && spread.instrument.handle != 0U;
-    const auto reach = [&](const graphics::shading::Element_seen& star) {
+    const auto reach = [&, streak = std::hypot(field.streak.x, field.streak.y)](const graphics::shading::Element_seen& star) {
         const auto widest = float{effect_star_most_cells} * star.cell;
         const auto radius = std::min(recorded ? spread.instrument_radius + pixel : effect_star_modeled_reach(spread, star.size, star.gain, pixel), widest);
         const auto nearer = std::exp2((stars.parallax * static_cast<float>(star.level)) + (std::abs(stars.parallax) * flown));
-        const auto moved = (std::hypot(field.streak.x, field.streak.y) * nearer * star.scale) + (farthest * std::abs(approach));
+        const auto moved = (streak * nearer * star.scale) + (farthest * std::abs(approach));
         return graphics::shading::Element_reach{.radius = std::min(radius / remaining, widest), .swept = std::min(moved / remaining, widest)};
     };
-    const auto ends = graphics::shading::largest_elements(stars);
     const auto crowd = field.crowding > 0.0F ? 2.0F * field.crowding / (pixel * pixel) : std::numeric_limits<float>::infinity();
-    return field.colors == 0U
-               ? std::expected<void, scheduling_refusal>{}
-               : within_visits({.elements = stars, .clusters = field.clusters, .cluster = field.cluster}, float{effect_star_most_visits}, controls, [&](const effect_population_scatter& asked) {
-                     return visited(asked, ends, reach, crowd);
-                 });
+    return field.colors == 0U ? std::expected<void, scheduling_refusal>{}
+                              : within_visits({.elements = stars, .clusters = field.clusters, .cluster = field.cluster},
+                                    float{effect_star_most_visits},
+                                    controls,
+                                    [&, ends = graphics::shading::largest_elements(stars)](const effect_population_scatter& asked) { return visited(asked, ends, reach, crowd); });
 }
 
 auto planned(const effect_star_field_scene& scene, const scheduling_request& request) -> std::expected<scheduling::Plan, scheduling_refusal> {

@@ -3,7 +3,8 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import Interface
-internal import Materials
+public import Materials
+internal import MemberwiseInit
 internal import Observation
 internal import OrderedCollections
 internal import Rendering
@@ -12,7 +13,16 @@ internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var materialExportResolution: (minimum: Int, preferred: Int, estimate: Int) = (1024, 2048, 256) }
+extension MaterialEditor {
+    @MemberwiseInit(.public) public struct Export: Sendable {
+        public var format: MaterialFormat = .gltf
+        public var minimum: Int = 1024
+        public var preferred: Int = 2048
+        public var estimate: Int = 256
+    }
+}
+
+extension EnvironmentValues { @Entry public var materialExportOptions = MaterialEditor.Export() }
 
 struct MaterialExporter: View {
     struct Delivery: Equatable, Sendable {
@@ -38,7 +48,7 @@ struct MaterialExporter: View {
         }
 
         func outcomes(of bake: @Sendable @autoclosure () async throws(RenderingError) -> MaterialBake) async throws(RenderingError) -> [MaterialDelivery.Outcome]? {
-            switch subject.library.deliveries[format.delivery] {
+            switch subject.library.deliveries[format.rawValue] {
             case let delivery?: try await bake().outcomes(in: delivery)
             case nil: nil
             }
@@ -56,7 +66,7 @@ struct MaterialExporter: View {
         private(set) var receipt: Receipt?
         private(set) var measured: (delivery: Delivery, outcomes: [MaterialDelivery.Outcome]?)?
 
-        var format = MaterialFormat.gltf { didSet { (oldValue != format ? detach : nil)?() } }
+        var preferredFormat: MaterialFormat? { didSet { (oldValue != preferredFormat ? detach : nil)?() } }
         var preferredEnding: String?
         var preferredSide: Int? { didSet { (oldValue != preferredSide ? detach : nil)?() } }
         var estimated: (delivery: Delivery, outcome: Result<[MaterialDelivery.Outcome]?, RenderingError>)?
@@ -82,17 +92,15 @@ struct MaterialExporter: View {
                     self.panel = nil
                     switch answer {
                     case .cancel: job = nil
-                    case .OK:
-                        let destination = panel.url
+                    default:
+                        let destination = answer == .OK ? panel.url : nil
                         let outcome = await Result { () async throws(RenderingError) in
+                            try RenderingError.require(answer == .OK, .unfit, stating: String(localized: "The save panel closed unexpectedly", bundle: .module))
                             let url = try RenderingError.require(destination, or: .refused(.init(.absent, stating: String(localized: "No destination was selected", bundle: .module))))
                             return try await write(captured, to: url, for: presentation)
                         }
                         (job, progress, receipt) = (nil, nil, Receipt(variant: variant, destination: destination, outcome: outcome))
                         report(outcome)
-                    default:
-                        let error = RenderingError.refused(.init(.unfit, stating: String(localized: "The save panel closed unexpectedly", bundle: .module)))
-                        (job, receipt) = (nil, Receipt(variant: variant, destination: nil, outcome: .failure(error)))
                     }
                 }
             }
@@ -120,7 +128,7 @@ struct MaterialExporter: View {
 
     @Environment(\.theme) private var theme
 
-    @Environment(\.materialExportResolution) private var resolution
+    @Environment(\.materialExportOptions) private var options
 
     let design: MaterialDesign
     let meters: Float?
@@ -129,7 +137,7 @@ struct MaterialExporter: View {
     let report: @MainActor (Result<[URL], RenderingError>) -> Void
 
     var body: some View {
-        let minimum = max(1, resolution.minimum)
+        let minimum = max(1, options.minimum)
         switch design.library.device?.maximumTexture2DExtent {
         case nil: MaterialFailure(error: RenderingError.unavailable(.commandQueue))
         case let limit? where limit < minimum: Text("The device supports up to \(limit) texels", bundle: .module)
@@ -140,24 +148,25 @@ struct MaterialExporter: View {
     }
 
     private func controls(for resolutions: [Int], within limit: Int) -> some View {
-        let preferred = max(1, operation.preferredSide ?? resolution.preferred)
+        let preferred = max(1, operation.preferredSide ?? options.preferred)
         let side = resolutions.min { one, other in abs(one - preferred) < abs(other - preferred) } ?? limit
-        let format = operation.format
+        let format = operation.preferredFormat ?? options.format
         let ending = operation.preferredEnding.flatMap { ending in format.extensions.contains(ending) ? ending : nil } ?? format.extensions[0]
         let subject = session.subject(design)
-        let (whole, sample) = (delivery(of: subject, side: side), delivery(of: subject, side: max(1, min(resolution.estimate, limit))))
+        func delivery(_ side: Int) -> Delivery { Delivery(subject: subject, meters: meters, format: format, side: side) }
+        let (whole, sample) = (delivery(side), delivery(max(1, min(options.estimate, limit))))
         let measured = operation.measured.flatMap { found in found.delivery == whole ? found : nil }
         let estimate = operation.estimated.flatMap { found in found.delivery == sample ? found.outcome : nil }
         let shown: Result<[MaterialDelivery.Outcome]?, RenderingError>? = measured.map { found in .success(found.outcomes) } ?? estimate
         return VStack(alignment: .leading, spacing: theme.spacing.sm) {
-            Picker(LocalizedStringResource("Format", bundle: .module), selection: $operation.format) {
-                ForEach(MaterialFormat.allCases, id: \.self) { format in Text(verbatim: design.library.deliveries[format.delivery]?.title ?? format.extensions[0]).tag(format) }
+            Picker(LocalizedStringResource("Format", bundle: .module), selection: $operation.preferredFormat[dynamicMember: \.[default: options.format]]) {
+                ForEach(MaterialFormat.allCases, id: \.self) { format in Text(verbatim: design.library.deliveries[format.rawValue]?.title ?? format.extensions[0]) }
             }
             Picker(LocalizedStringResource("File type", bundle: .module), selection: Binding(get: { ending }, set: { next in operation.preferredEnding = next })) {
-                ForEach(format.extensions, id: \.self) { ending in Text(verbatim: ending).tag(ending) }
+                ForEach(format.extensions, id: \.self) { ending in Text(verbatim: ending) }
             }.disabled(format.extensions.count == 1)
             Picker(LocalizedStringResource("Resolution", bundle: .module), selection: Binding(get: { side }, set: { next in operation.preferredSide = next })) {
-                ForEach(resolutions, id: \.self) { side in Text(side, format: .number.grouping(.never)).tag(side) }
+                ForEach(resolutions, id: \.self) { side in Text(side, format: .number.grouping(.never)) }
             }
             switch shown {
             case .success(let outcomes?)?: MaterialFindings(outcomes: outcomes, side: measured == nil ? sample.side : side, isEstimate: measured == nil, library: design.library)
@@ -178,8 +187,6 @@ struct MaterialExporter: View {
             }
         }.padding(theme.spacing.md).frame(idealWidth: theme.panels.popoverIdealWidth)
     }
-
-    private func delivery(of subject: MaterialSubject, side: Int) -> Delivery { Delivery(subject: subject, meters: meters, format: operation.format, side: side) }
 }
 
 private struct MaterialFindings: View {

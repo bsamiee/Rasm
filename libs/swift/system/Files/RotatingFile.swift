@@ -41,8 +41,8 @@ public final class RotatingFile: Sendable {
                 let path = try url.localPath
                 try FileError.catching(at: path) {
                     let instant = try now.unixDuration
-                    let appended = try (0...policy.reopenings).contains { _ in
-                        held = try appendIfCurrent(data, to: held.take(), at: instant, path: path)
+                    let appended = try (0...policy.reopenings).contains { attempt in
+                        held = try appendIfCurrent(data, to: held.take(), at: instant, path: path, canReopen: attempt < policy.reopenings)
                         return held != nil
                     }
                     try FileError.require(appended, .system(.resourceBusy, at: path))
@@ -53,15 +53,15 @@ public final class RotatingFile: Sendable {
         }
     }
 
-    private func appendIfCurrent(_ data: Data, to held: consuming Writer?, at now: Duration, path: FilePath) throws(FileError) -> Writer? {
+    private func appendIfCurrent(_ data: Data, to held: consuming Writer?, at now: Duration, path: FilePath, canReopen: Bool) throws(FileError) -> Writer? {
         let count = UInt(data.count)
+        func isFull(_ size: UInt, born: Duration) -> Bool { size > 0 && (size > policy.size || count > policy.size - size || now - born >= policy.age) }
         var writer =
             switch consume held {
             case let writer?: writer
             case nil: try open(path)
             }
-        let isKnown =
-            policy.backups > 0 && writer.checked.map { checked in now >= checked && now - checked < policy.refresh } == true && !isFull(writer.size, born: writer.born, taking: count, at: now)
+        let isKnown = policy.backups > 0 && writer.checked.map { checked in now >= checked && now - checked < policy.refresh } == true && !isFull(writer.size, born: writer.born)
         let descriptor = writer.file.descriptor
         let locked = try FileError.catching(at: path) { try !isKnown && descriptor.tryLock(.exclusive) ? descriptor : nil }
         let appended = try FileError.withCleanup { () throws(FileError) in
@@ -73,7 +73,8 @@ public final class RotatingFile: Sendable {
                 case _ where isKnown: break
                 case _ where try opened.identity != path.status(followingLinks: false)?.identity: return false
                 case _ where locked == nil: writer.checked = nil
-                case _ where isFull(UInt(opened.size), born: opened.birth ?? writer.born, taking: count, at: now):
+                case _ where isFull(UInt(opened.size), born: opened.birth ?? writer.born):
+                    try Errno.require(canReopen, .resourceBusy)
                     try rotate()
                     return false
                 default:
@@ -104,8 +105,6 @@ public final class RotatingFile: Sendable {
 
     // --- [ROTATION]
 
-    private func isFull(_ size: UInt, born: Duration, taking count: UInt, at now: Duration) -> Bool { size > 0 && (size > policy.size || count > policy.size - size || now - born >= policy.age) }
-
     private func rotate() throws(FileError) {
         let files = urls
         try files.forEach { file throws(FileError) in
@@ -118,11 +117,10 @@ public final class RotatingFile: Sendable {
 
     private func removeExpired(_ files: ArraySlice<URL>, at now: Duration) throws(FileError) {
         try files.forEach { file throws(FileError) in
-            let path = try file.localPath
-            let status = try file.status(followingLinks: false)
-            try FileError.require(status?.type != .directory, .system(.isDirectory, at: path))
-            let expired = status.map { status in now - status.modified >= policy.age } == true
-            _ = try expired ? FileError.ifPresent(file) { try path.unlink() } : nil
+            switch try file.status(followingLinks: false) {
+            case let status? where status.type != .directory && now - status.modified >= policy.age: _ = try FileError.ifPresent(file) { try file.localPath.unlink() }
+            default: break
+            }
         }
     }
 }

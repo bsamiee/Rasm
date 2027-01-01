@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 internal import AsyncAlgorithms
 internal import Clocks
@@ -12,9 +13,13 @@ internal import os
 
 @MainActor final class LockScreenPanels {
     private final class Owner: Sendable {
+        let level: Int32
         let space: LockScreenSpace
 
-        init(_ space: consuming LockScreenSpace) { self.space = space }
+        init(level: Int32, timeout: Duration, clock: AnyClock<Duration>) async throws(WindowServerError) {
+            self.level = level
+            space = try await LockScreenSpace(level: level, settlingWithin: timeout, clock: clock)
+        }
     }
 
     private let clock: AnyClock<Duration>
@@ -23,7 +28,7 @@ internal import os
     private let windows = NSHashTable<GlassVariantPanel>.weakObjects()
     private let transitions = AsyncLock()
 
-    private var space: (level: Int32, owner: Owner)?
+    private var owner: Owner?
     private var generation: UInt64 = 0
     private var settling = DesktopPolicy.standard.spaceSwitchTimeout
     private var session: LoginSession?
@@ -36,7 +41,7 @@ internal import os
 
     isolated deinit { retire() }
 
-    var isActive: Bool { space != nil }
+    var isActive: Bool { owner != nil }
     var panels: [GlassVariantPanel] { windows.allObjects }
 
     private func report(_ work: () throws(WindowServerError) -> Void) { do throws(WindowServerError) { try work() } catch { logger.error("\(String(describing: error), privacy: .public)") } }
@@ -49,27 +54,27 @@ internal import os
         try await transitions.withLock { () async throws(WindowServerError) in
             try WindowServerError.require(revision == generation, .cancelled)
             switch requested.flatMap({ level in LockScreenSpace.isAvailable ? level : nil }) {
-            case let level? where level == space?.level: try commit()
+            case let level? where level == owner?.level: try commit()
             case let level?:
-                let candidate = Owner(try await LockScreenSpace(level: level, settlingWithin: timeout, clock: clock))
+                let candidate = try await Owner(level: level, timeout: timeout, clock: clock)
                 defer { extendLifetime(candidate) }
-                let previous = space
+                let previous = owner
                 do throws(WindowServerError) {
                     try await join(candidate, revision: revision, timeout: timeout)
                     try candidate.space.setVisible(!isSaverActive)
                     cancelBindings()
-                    space = (level, candidate)
+                    owner = candidate
                     try commit()
                 } catch {
-                    switch space?.owner {
+                    switch owner {
                     case let active? where active === candidate:
                         cancelBindings()
-                        space = previous
+                        owner = previous
                     default: ()
                     }
                     let rollback: WindowServerError? = await withTaskCancellationShield {
-                        switch space {
-                        case let prior?: return await WindowServerError.failure { () async throws(WindowServerError) in try await join(prior.owner, revision: generation, timeout: settling) }
+                        switch owner {
+                        case let prior?: return await WindowServerError.failure { () async throws(WindowServerError) in try await join(prior, revision: generation, timeout: settling) }
                         case nil: return nil
                         }
                     }
@@ -87,17 +92,13 @@ internal import os
     private func join(_ owner: Owner, revision: UInt64, timeout: Duration, after joined: Set<UUID> = []) async throws(WindowServerError) {
         try WindowServerError.checkCancellation()
         try WindowServerError.require(revision == generation, .cancelled)
-        let arriving = panels.lazy.compactMap { [showings] panel in showings[ObjectIdentifier(panel)].flatMap { showing in panel.isVisible && !joined.contains(showing) ? (panel, showing) : nil } }
-            .first
+        let arriving = panels.firstNonNil { panel in showings[ObjectIdentifier(panel)].flatMap { showing in !joined.contains(showing) && panel.isVisible ? (panel, showing) : nil } }
         switch arriving {
         case nil: ()
         case (let panel, let showing)?:
             let binding = try owner.space.submitBinding(panel)
             let failure = await WindowServerError.failure { () async throws(WindowServerError) in try await binding.settle(within: timeout, clock: clock) }
-            switch showings[ObjectIdentifier(panel)] {
-            case showing where panel.isVisible: try failure?.raise()
-            default: ()
-            }
+            try (showings[ObjectIdentifier(panel)] == showing && panel.isVisible ? failure : nil)?.raise()
             try await join(owner, revision: revision, timeout: timeout, after: joined.union([showing]))
         }
     }
@@ -113,10 +114,10 @@ internal import os
     }
 
     private func follow(saver isActive: Bool) {
-        switch space {
+        switch owner {
         case let current? where !Task.isCancelled:
             isSaverActive = isActive
-            report { () throws(WindowServerError) in try current.owner.space.setVisible(!isActive) }
+            report { () throws(WindowServerError) in try current.space.setVisible(!isActive) }
         default: ()
         }
     }
@@ -142,7 +143,7 @@ internal import os
         generation &+= 1
         observation.take()?.cancel()
         cancelBindings()
-        (space, session, isSaverActive) = (nil, nil, false)
+        (owner, session, isSaverActive) = (nil, nil, false)
     }
 
     private func cancelBindings() { bindings.values.forEach { binding in binding.cancel() } }
@@ -159,8 +160,7 @@ internal import os
         release(window)
         let showing = UUID()
         showings[ObjectIdentifier(window)] = showing
-        report { () throws(WindowServerError) in
-            let owner = space?.owner
+        report { [owner] () throws(WindowServerError) in
             let binding = try owner?.space.submitBinding(window)
             bindings[showing] = binding.map { binding in
                 Task { [weak self, clock, logger, settling] in

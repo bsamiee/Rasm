@@ -16,12 +16,14 @@
 #include <type_traits>
 #include <utility>
 
+#import <Foundation/NSProcessInfo.h>
 #include <ankerl/unordered_dense.h>
 #include <rhinoSdkPlugInDeclare.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
+#include "graphics/scheduling/queue.hxx"
 #include "rhino/document/documents.h"
 #include "rhino/document/documents.hxx"
 #include "rhino/document/history.h"
@@ -386,7 +388,8 @@ extern "C" rhino_status rhino_host_lists_read(rhino_session* session, rhino_obje
 // --- [SHADING]
 
 extern "C" rhino_status rhino_shading_register(rhino_session* session, uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks, rhino_handle* shading) noexcept {
-    return entry<&Session::shading>(session, borrowed(shading), std::bind_back(&shading::Shadings::add, document, flags, callbacks));
+    return entry<&Session::shading>(
+        session, borrowed(shading), [=](shading::Shadings& held) { return held.add(document, flags, callbacks, graphics::scheduling::shader_validation(NSProcessInfo.processInfo)); });
 }
 
 extern "C" rhino_status rhino_shading_edit_apply(rhino_session* session, rhino_handle shading, const rhino_shading_edit* edit) noexcept {

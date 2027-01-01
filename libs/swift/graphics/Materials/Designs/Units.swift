@@ -66,17 +66,13 @@ extension MaterialWall: Equatable {
         let box = (one.face, one.low, one.high) == (other.face, other.low, other.high)
         return rows && ends && box && one.lines.elementsEqual(other.lines, by: identical) && (one.object, one.fewestPieces) == (other.object, other.fewestPieces)
     }
-}
 
-extension MaterialWall {
     @unsafe func record(in arena: RecordArena) throws(RenderingError) -> material_unit_object {
         let zones = try unsafe zones.map { zone throws(RenderingError) in try unsafe zone.record(in: arena) }
         return try unsafe material_unit_object(
-            lines: material_wall_line_rows(first: arena.buffer(lines), count: UInt32(whole: lines.count, at: "lines"), offset: 0), face: face, low: packed_float3(low), high: packed_float3(high),
-            object: object, choices: material_unit_choice_rows(first: arena.buffer(choices), count: UInt32(whole: choices.count, at: "choices"), offset: 0),
-            edges: material_set_corner_rows(first: arena.buffer(outline), count: UInt32(whole: outline.count, at: "outline"), offset: 0),
-            zones: material_zone_rows(first: arena.buffer(zones), count: UInt32(whole: zones.count, at: "zones"), offset: 0), left: left, right: right,
-            shared: UInt32(whole: fewestPieces, at: "fewestPieces"), reserved: 0)
+            lines: arena.rows(lines, at: "lines", as: material_wall_line_rows.init), face: face, low: packed_float3(low), high: packed_float3(high), object: object,
+            choices: arena.rows(choices, at: "choices", as: material_unit_choice_rows.init), edges: arena.rows(outline, at: "outline", as: material_set_corner_rows.init),
+            zones: arena.rows(zones, at: "zones", as: material_zone_rows.init), left: left, right: right, shared: UInt32(whole: fewestPieces, at: "fewestPieces"), reserved: 0)
     }
 }
 
@@ -88,23 +84,13 @@ extension MaterialWall.Zone: Equatable {
         let otherRows = one.lots.elementsEqual(other.lots, by: identical)
         return rows && otherRows && place && form && (one.isClosed, one.isPanel, one.vault, one.aimAlong) == (other.isClosed, other.isPanel, other.vault, other.aimAlong)
     }
-}
 
-extension MaterialWall.Zone {
     @unsafe fileprivate func record(in arena: RecordArena) throws(RenderingError) -> material_zone {
-        var record = unsafe material_zone()
-        unsafe record.name = name?.number ?? 0
-        unsafe record.curve = try material_curve_corner_rows(first: arena.buffer(curve), count: UInt32(whole: curve.count, at: "curve"), offset: 0)
-        unsafe record.rings = try material_ring_rows(first: arena.buffer(rings), count: UInt32(whole: rings.count, at: "rings"), offset: 0)
-        unsafe record.lots = try material_lot_rows(first: arena.buffer(lots), count: UInt32(whole: lots.count, at: "lots"), offset: 0)
-        unsafe (record.vault, record.aim_along) = (vault, aimAlong)
-        unsafe record.limits = try material_zone_limit_rows(first: arena.buffer(limits), count: UInt32(whole: limits.count, at: "limits"), offset: 0)
-        unsafe (record.place, record.step) = (packed_float2(x: place.x, y: place.y), packed_float2(x: step.x, y: step.y))
-        unsafe (record.columns, record.rows) = try (UInt32(whole: columns, at: "columns"), UInt32(whole: rows, at: "rows"))
-        unsafe (record.span, record.turn, record.jamb, record.aim) = (span, turn, jamb, aim)
-        unsafe (record.closed, record.panel) = (isClosed ? 1 : 0, isPanel ? 1 : 0)
-        unsafe (record.haunch, record.far_center) = (haunch, farCenter)
-        return unsafe record
+        try unsafe material_zone(
+            name: name?.number ?? 0, vault: vault, lots: arena.rows(lots, at: "lots", as: material_lot_rows.init), curve: arena.rows(curve, at: "curve", as: material_curve_corner_rows.init),
+            rings: arena.rows(rings, at: "rings", as: material_ring_rows.init), limits: arena.rows(limits, at: "limits", as: material_zone_limit_rows.init), place: .init(x: place.x, y: place.y),
+            step: .init(x: step.x, y: step.y), columns: UInt32(whole: columns, at: "columns"), rows: UInt32(whole: rows, at: "rows"), span: span, turn: turn, jamb: jamb, closed: isClosed ? 1 : 0,
+            panel: isPanel ? 1 : 0, haunch: haunch, far_center: farCenter, aim_along: aimAlong, aim: aim)
     }
 }
 
@@ -204,6 +190,13 @@ extension MaterialUnits.Request {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension RecordArena {
+    @unsafe fileprivate func rows<Row, List>(_ rows: [Row], at place: String, as make: (UnsafePointer<Row>?, UInt32, UInt32) -> List) throws(RenderingError) -> List {
+        let count = try UInt32(whole: rows.count, at: place)
+        return unsafe make(buffer(rows), count, 0)
+    }
+}
+
 extension material_unit_list {
     @unsafe fileprivate var fits: Bool {
         unsafe unit_count <= unit_capacity && corner_count <= corner_capacity && joint_count <= joint_capacity && zone_count <= zone_capacity && tally_count <= tally_capacity
@@ -253,8 +246,8 @@ extension MaterialDesign {
         _ request: MaterialUnits.Request = .init(), as instance: MaterialBake.Instance? = nil, reserving estimate: (units: UInt32, edges: UInt32, groups: UInt32) = (4096, 16384, 64)
     ) async throws(RenderingError) -> MaterialUnits {
         let walls = instance?.walls ?? []
-        let (zones, edges, groups) = (walls.flatMap(\.zones), Int(estimate.edges), Int(estimate.groups))
-        let lots = max(groups, zones.reduce(0) { count, zone in count + zone.lots.count })
+        let (zones, edges, groups) = (walls.lazy.flatMap(\.zones), Int(estimate.edges), Int(estimate.groups))
+        let lots = max(groups, zones.lazy.flatMap(\.lots).count)
         var list = unsafe material_unit_list()
         unsafe (list.unit_count, list.corner_count, list.joint_count) = (Int(estimate.units), edges, edges)
         unsafe (list.zone_count, list.tally_count, list.order_count) = (max(zones.count, groups), lots, lots)

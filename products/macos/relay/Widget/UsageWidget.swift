@@ -43,7 +43,7 @@ struct UsageProvider: TimelineProvider, ControlValueProvider {
         }
     }
 
-    func placeholder(in _: Context) -> UsageEntry { .sample }
+    func placeholder(in _: Context) -> UsageEntry { previewValue }
 
     func getSnapshot(in context: Context, completion: @escaping @Sendable (UsageEntry) -> Void) { completion(context.isPreview ? previewValue : currentValue()) }
 
@@ -121,19 +121,19 @@ private struct UsageView: View {
             case []: Label("Open Relay to show usage", systemImage: "gauge.with.dots.needle.0percent").font(.callout).foregroundStyle(.secondary)
             case let entries:
                 ViewThatFits(in: .vertical) {
-                    VStack(alignment: .leading) { ForEach(entries) { account in AccountView(account: account, date: entry.date, compact: false) } }
-                    grid(entries, compact: false)
-                    grid(entries, compact: true)
+                    grid(entries, columns: 1)
+                    grid(entries, columns: 2)
+                    grid(entries, columns: 2, compact: true)
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).containerBackground(.background, for: .widget)
     }
 
-    private func grid(_ accounts: [UsageEntry.Account], compact: Bool) -> some View {
-        let columns = 2
+    private func grid(_ accounts: [UsageEntry.Account], columns: Int, compact: Bool = false) -> some View {
+        let rows = (accounts.count + columns - 1) / columns
         return Grid(alignment: .topLeading) {
-            ForEach(accounts.indices.filter { $0.isMultiple(of: columns) }, id: \.self) { start in
-                GridRow { ForEach(accounts[start...].prefix(columns)) { account in AccountView(account: account, date: entry.date, compact: compact) } }
+            ForEach(0..<rows, id: \.self) { row in
+                GridRow { ForEach(accounts.dropFirst(row * columns).prefix(columns)) { account in AccountView(account: account, date: entry.date, compact: compact) } }
             }
         }
     }

@@ -42,7 +42,7 @@ extension HIDPP {
         func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.onboard() }
 
         fileprivate func selection(_ index: UInt8) throws(DeviceError) -> Entry {
-            let candidates = try entries.get().filter { $0.index == index }
+            let candidates = try entries.get().lazy.filter { $0.index == index }.prefix(2)
             return try DeviceError.require(candidates.count == 1 ? candidates.first : nil, or: .unsupportedRoute)
         }
     }
@@ -96,7 +96,7 @@ extension HIDPP {
 
         public var isFactory: Bool { onboard.isFactory }
         public var target: HIDConnection.Target { onboard.target }
-        public var validChecksum: Bool { image.count >= 2 && image.suffix(2).elementsEqual(Self.checksum(image.dropLast(2)).bytesBE) }
+        public var validChecksum: Bool { image.count >= 2 && image.bytes.load(fromByteOffset: image.count - 2, as: UInt16.self, .bigEndian) == Self.checksum(image.dropLast(2)) }
 
         fileprivate var isWritable: Bool {
             onboard.memoryModel == 1 && (1...5).contains(onboard.profileFormat) && onboard.macroFormat == 1 && !isFactory && sector != 0 && sector < UInt16(onboard.sectorCount)
@@ -111,7 +111,8 @@ extension HIDPP {
 
         fileprivate func patch(_ changes: [Change]) -> (bytes: Data, issues: [Issue]) {
             let places = changes.map(place)
-            let supported = places.indices.filter { places[$0].isValid && places[$0].isSupported && places[$0].offset + places[$0].bytes.count <= image.count - 2 }
+            let limit = image.count - 2
+            let supported = places.indices.lazy.filter { places[$0].isValid && places[$0].isSupported && places[$0].offset + places[$0].bytes.count <= limit }
             let owners = Dictionary(supported.map { (places[$0].offset, $0) }, uniquingKeysWith: { first, _ in first })
             let verdicts = places.enumerated().compactMap { ordinal, place -> Issue? in
                 switch owners[place.offset] {
@@ -125,10 +126,9 @@ extension HIDPP {
                 let place = places[ordinal]
                 edited.replaceSubrange(place.offset..<(place.offset + place.bytes.count), with: place.bytes)
             }
-            let selectors = [owners[1], owners[2]].compactMap(\.self)
-            let unresolved = selectors.filter { ordinal in
+            let unresolved = [owners[1], owners[2]].compactMap(\.self).filter { ordinal in
                 let offset = 3 + Int(places[ordinal].bytes[0]) * 2
-                return edited.dropFirst(offset).prefix(2).allSatisfy { $0 == 0 }
+                return offset + 2 > limit || edited.bytes.load(fromByteOffset: offset, as: UInt16.self) == 0
             }
             let issues = isWritable ? verdicts + unresolved.map(Issue.invalid) : [.image(slot: index)]
             let payload = edited.dropLast(2)
@@ -208,7 +208,7 @@ extension HIDPP.Device {
             try DeviceError.require(isSame && entries == known && entries.count(where: { $0.sector == live.sector }) == 1, .conflict)
             func write(_ function: UInt8, _ arguments: [UInt8] = []) -> HIDConnection.Step { feature.write(function, arguments, fields: [.profileData], storage: .sector(live.sector)) }
             let start = write(6, live.sector.bytesBE + [0, 0] + live.onboard.sectorSize.bytesBE)
-            let blocks = patch.bytes.chunks(ofCount: 16).map { write(7, $0.padded(to: 16)) }
+            let blocks = patch.bytes.chunks(ofCount: HIDPP.Frame.long.capacity).map { write(7, $0.padded(to: HIDPP.Frame.long.capacity)) }
             return live.image == patch.bytes ? [] : [start] + blocks + [write(8)]
         }
     }
@@ -227,7 +227,7 @@ extension HIDConnection.Edit where Value == HIDPP.Profile, Request == [HIDPP.Pro
 
 extension HIDConnection.Turn {
     fileprivate func onboard() async throws(DeviceError) -> HIDPP.Onboard {
-        let info = try await query(0x8100, isLong: true)
+        let info = try await query(0x8100, minimum: .long)
         let mode = try await query(info.feature, 2)[0]
         let selection = try await query(info.feature, 4).parameters
         let user = await Result { () async throws(DeviceError) in try await entries(in: 0, count: info[3], of: info) }
@@ -250,22 +250,22 @@ extension HIDConnection.Turn {
     }
 
     private func entries(in sector: UInt16, count: UInt8, of info: HIDPP.Reading) async throws(DeviceError) -> [HIDPP.Onboard.Entry] {
-        func ends(_ row: Data) -> Bool { row.starts(with: [0xFF, 0xFF]) }
+        func ends(_ row: Data) -> Bool { row.bytes.load(fromByteOffset: 0, as: UInt16.self) == .max }
         let directory = try await bytes(count: min(Int(count), max(Int(info.word(7)) - 2, 0) / 4) * 4) { read async throws(DeviceError) in
-            read.suffix(16).chunks(ofCount: 4).contains(where: ends) ? Data() : try await block(after: read, of: sector, in: info)
+            read.suffix(HIDPP.Frame.long.capacity).chunks(ofCount: 4).contains(where: ends) ? Data() : try await block(after: read, of: sector, in: info)
         }
         return directory.chunks(ofCount: 4).prefix { !ends($0) }.map { entry in
-            let index = entry.startIndex
-            return HIDPP.Onboard.Entry(sector: UInt16(entry[index]) << 8 | UInt16(entry[index + 1]), status: entry[index + 2], reserved: entry[index + 3])
+            let bytes = entry.bytes
+            return HIDPP.Onboard.Entry(sector: bytes.load(fromByteOffset: 0, as: UInt16.self, .bigEndian), status: bytes[2], reserved: bytes[3])
         }
     }
 
     private func block(after read: Data, of sector: UInt16, in info: HIDPP.Reading) async throws(DeviceError) -> Data {
-        let size = Int(info.word(7))
-        try DeviceError.require(size >= 16, .unsupportedReport)
-        let offset = min(read.count, size - 16)
-        let block = try await query(info.feature, 5, (sector.bytesBE + UInt16(offset).bytesBE).padded(to: 16), isLong: true).bytes(0..<16)
-        try DeviceError.require(read.dropFirst(offset).elementsEqual(block.prefix(read.count - offset)), .conflict)
-        return Data(block.dropFirst(read.count - offset))
+        let (size, capacity) = (Int(info.word(7)), HIDPP.Frame.long.capacity)
+        try DeviceError.require(size >= capacity, .unsupportedReport)
+        let offset = min(read.count, size - capacity)
+        let block = try await query(info.feature, 5, (sector.bytesBE + UInt16(offset).bytesBE).padded(to: capacity), minimum: .long).parameters
+        try DeviceError.require(block.starts(with: read.dropFirst(offset)), .conflict)
+        return block.dropFirst(read.count - offset)
     }
 }

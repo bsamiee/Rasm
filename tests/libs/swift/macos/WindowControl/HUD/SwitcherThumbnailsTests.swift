@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
@@ -16,7 +17,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct SwitcherThumbnailsTests {
-    private static let windows = [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2)]
+    private static let windows = [WindowSnapshot(1), WindowSnapshot(2)]
     private nonisolated static let access: [(reason: PrivacyError, denied: Bool)] = [
         (.unavailable(.screenCapture), false), (.notDetermined(.screenCapture, to: nil), false), (.denied(.screenCapture, to: nil), true), (.restricted(.screenCapture), true)
     ]
@@ -26,11 +27,14 @@ internal import Testing
     private let thumbnails = SwitcherThumbnails(clock: HeldClock())
     private let tiles: [SwitcherThumbnail]
 
-    init() throws { tiles = try Self.windows.map { try Self.request($0, .tile) } }
+    init() throws { tiles = try Self.windows.map { try Self.request($0) } }
 
-    private static func request(_ window: WindowSnapshot, _ quality: SwitcherThumbnail.Quality) throws -> SwitcherThumbnail {
-        let source = SwitcherThumbnail.Source(window, on: DesktopFixtures.primaryDisplay, scale: 2)
-        return try #require(SwitcherThumbnail(source: source, box: CGSize(width: 80, height: 60), at: 2, quality: quality, configuration: SwitcherConfiguration()))
+    private static func request(
+        _ window: WindowSnapshot, _ quality: SwitcherThumbnail.Quality = .tile, box: CGSize = CGSize(width: 80, height: 60), scale: CGFloat = primaryDisplay.configuration.scale,
+        sourceLocation: SourceLocation = #Testing::sourceLocation
+    ) throws -> SwitcherThumbnail {
+        let source = SwitcherThumbnail.Source(window, on: primaryDisplay, scale: scale)
+        return try #require(SwitcherThumbnail(source: source, box: box, at: scale, quality: quality, configuration: SwitcherConfiguration()), sourceLocation: sourceLocation)
     }
 
     private func demand(_ requests: [SwitcherThumbnail], session: UInt64 = 1, bytes: Int = 1_024) -> SwitcherThumbnailDemand {
@@ -56,8 +60,7 @@ internal import Testing
     private func next(
         _ expected: SwitcherThumbnail, sourceLocation: SourceLocation = #Testing::sourceLocation
     ) async throws -> Call<SwitcherThumbnail, Result<SwitcherThumbnails.Outcome, PrivacyError>> {
-        var calls = captures.calls.makeAsyncIterator()
-        let call = try #require(await calls.next(isolation: #isolation), sourceLocation: sourceLocation)
+        let call = try await captures.calls.requireFirst(sourceLocation: sourceLocation)
         #expect(call.input == expected, sourceLocation: sourceLocation)
         return call
     }
@@ -65,13 +68,13 @@ internal import Testing
     private func pin(
         _ image: CGImage, for preview: SwitcherThumbnail, alongside tiles: [SwitcherThumbnail], bytes: Int
     ) async throws -> Call<SwitcherThumbnail, Result<SwitcherThumbnails.Outcome, PrivacyError>> {
-        var calls = captures.calls.makeAsyncIterator()
         show([preview] + tiles, bytes: bytes)
-        let opening = [try #require(await calls.next(isolation: #isolation)), try #require(await calls.next(isolation: #isolation))]
+        let opening = await Array(captures.calls.prefix(2))
+        let tile = try #require(opening.first { $0.input == tiles.first })
         try #require(opening.first { $0.input == preview }).answer(.success(.captured(image)))
         let picture = thumbnails.picture(of: preview.source.target, .preview)
         #expect(await Observations { picture.outcome?[case: \.captured]?.height }.contains(image.height))
-        return try #require(opening.first { $0.input == tiles.first })
+        return tile
     }
 
     // --- [ACCESS]
@@ -191,7 +194,7 @@ internal import Testing
         func select(_ preview: SwitcherThumbnail) async throws -> Call<Duration, Void> {
             let wanted = demand([preview])
             thumbnails.update(wanted, missing: nil, listing: listing)
-            let rest = try #require(await rests.next(isolation: #isolation))
+            let rest = try await rests.requireNext()
             expectNoDifference(rest.input, wanted.limits.previewDelay)
             return rest
         }
@@ -203,8 +206,8 @@ internal import Testing
 
     @Test func aRenewedPictureTakesThePlaceOfTheOldOne() async throws {
         defer { thumbnails.reset(session: 1) }
-        let renamed = try Self.request(DesktopFixtures.makeWindow(id: 1, title: "Renamed"), .tile)
-        let last = try Self.request(DesktopFixtures.makeWindow(id: 3), .tile)
+        let renamed = try Self.request(WindowSnapshot(1, title: "Renamed"))
+        let last = try Self.request(WindowSnapshot(3))
         show(tiles)
         try await next(tiles[0]).answer(try picture(2))
         let second = try await next(tiles[1])
@@ -222,15 +225,14 @@ internal import Testing
         defer { thumbnails.reset(session: 1) }
         let square = CGRect(x: 0, y: 0, width: 256, height: 256)
         let narrow = CGRect(x: 0, y: 0, width: 256, height: 16)
-        let window = DesktopFixtures.makeWindow(id: 1, frame: square)
+        let window = WindowSnapshot(1, frame: square)
         func fitted(_ window: WindowSnapshot, height: Int, quality: SwitcherThumbnail.Quality = .tile) throws -> SwitcherThumbnail {
-            let source = SwitcherThumbnail.Source(window, on: DesktopFixtures.primaryDisplay, scale: 1)
-            return try #require(SwitcherThumbnail(source: source, box: CGSize(width: 256, height: CGFloat(height)), at: 1, quality: quality, configuration: SwitcherConfiguration()))
+            try Self.request(window, quality, box: CGSize(width: window.frame.width, height: CGFloat(height)), scale: 1)
         }
         let preview = try fitted(window, height: 64, quality: .preview)
         let (small, medium, larger) = try (fitted(window, height: 16), fitted(window, height: 32), fitted(window, height: replacement ?? 64))
-        let second = try fitted(DesktopFixtures.makeWindow(id: 2, frame: narrow), height: 16)
-        let third = try fitted(DesktopFixtures.makeWindow(id: 3, frame: narrow), height: 16)
+        let second = try fitted(WindowSnapshot(2, frame: narrow), height: 16)
+        let third = try fitted(WindowSnapshot(3, frame: narrow), height: 16)
         let (pinned, tile) = try (CGImage.drawn(width: 64, height: 64), CGImage.drawn(width: 32, height: 32))
         let bytes = pinned.bytesPerRow * pinned.height + tile.bytesPerRow * tile.height
         let original = thumbnails.picture(of: preview.source.target, .preview)
@@ -270,7 +272,7 @@ internal import Testing
     @Test func aPictureThatDoesNotFitIsAskedForAgainOnlyOnceItWasLetGo() async throws {
         defer { thumbnails.reset(session: 1) }
         let preview = try Self.request(Self.windows[0], .preview)
-        let all = try tiles + [Self.request(DesktopFixtures.makeWindow(id: 3), .tile)]
+        let all = try tiles + [Self.request(WindowSnapshot(3))]
         let (small, large) = try (picture(2), CGImage.drawn(width: 64, height: 64))
         let limit = 2 * large.bytesPerRow * large.height - 1
         try await pin(large, for: preview, alongside: all, bytes: limit).answer(.success(.captured(large)))

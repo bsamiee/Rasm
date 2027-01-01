@@ -6,42 +6,53 @@ internal import NIOCore
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
-    private let framing: Dialect.Framing
-    private let limit: Int
-    private let diagnostics: Bool
-    private var scanned = 0
-    private var announced: Int?
+    private enum Frame: Equatable {
+        case line, diagnostic, header
+        case body(Int)
+    }
 
-    init(_ framing: Dialect.Framing, limit: Int, diagnostics: Bool = false) { (self.framing, self.limit, self.diagnostics) = (framing, limit, diagnostics) }
+    private let limit: Int
+    private var frame: Frame
+    private var scanned = 0
+
+    init(_ framing: Dialect.Framing, limit: Int) { (frame, self.limit) = (framing == .lines ? .line : .header, limit) }
+    init(diagnostics limit: Int) { (frame, self.limit) = (.diagnostic, limit) }
 
     mutating func decode(buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
-        switch (framing, announced) {
-        case (.lines, _): try line(in: &buffer)
-        case (.contentLength, nil): try header(in: &buffer).flatMap { body(of: $0, in: &buffer) }
-        case (.contentLength, let length?): body(of: length, in: &buffer)
+        let length: Int?
+        switch frame {
+        case .line, .diagnostic: return try line(in: &buffer)
+        case .header: length = try header(in: &buffer)
+        case .body(let announced): length = announced
+        }
+        return length.flatMap { count in
+            let body = buffer.readSlice(length: count)
+            frame = body == nil ? .body(count) : .header
+            return body
         }
     }
 
     mutating func decodeLast(buffer: inout ByteBuffer, seenEOF: Bool) throws(JSONRPCError) -> ByteBuffer? {
-        let rest = try decode(buffer: &buffer)
-        switch (framing, rest) {
-        case (.lines, nil) where buffer.readableBytes > 0:
+        switch (try decode(buffer: &buffer), frame) {
+        case (let message?, _): return message
+        case (nil, .line), (nil, .diagnostic):
             try admit(buffer.readableBytes)
-            return buffer.readSlice(length: buffer.readableBytes)
-        case (.contentLength, nil) where seenEOF && (announced != nil || buffer.readableBytes > 0):
+            return buffer.readableBytes > 0 ? buffer.readSlice(length: buffer.readableBytes) : nil
+        case (nil, .header) where buffer.readableBytes == 0: return nil
+        case (nil, _) where seenEOF:
             try JSONRPCError.checkCancellation()
             throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "The input ended within a \(Dialect.Framing.lengthField) frame")))
-        default: return rest
+        default: return nil
         }
     }
 
     private mutating func line(in buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
         let bytes = buffer.readableBytesView
-        let split = diagnostics && bytes.count > limit
+        let split = frame == .diagnostic && bytes.count > limit
         let searchable = split ? bytes.prefix(limit + 1) : bytes
         switch searchable.dropFirst(scanned).firstIndex(of: UInt8(ascii: "\n")) {
         case let end?:
-            let ending = diagnostics ? 0 : bytes[..<end].last == UInt8(ascii: "\r") ? 2 : 1
+            let ending = frame == .diagnostic ? 0 : bytes[..<end].last == UInt8(ascii: "\r") ? 2 : 1
             let length = end + 1 - ending - bytes.startIndex
             try admit(length)
             scanned = 0
@@ -78,13 +89,7 @@ struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
         }
     }
 
-    private mutating func body(of length: Int, in buffer: inout ByteBuffer) -> ByteBuffer? {
-        let body = buffer.readSlice(length: length)
-        announced = body == nil ? length : nil
-        return body
-    }
-
-    private func admit(_ length: Int) throws(JSONRPCError) { try JSONRPCError.require(diagnostics || length == 0 || length <= limit, .overflow(limit: limit)) }
+    private func admit(_ length: Int) throws(JSONRPCError) { try JSONRPCError.require(frame == .diagnostic || length == 0 || length <= limit, .overflow(limit: limit)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

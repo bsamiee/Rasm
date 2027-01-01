@@ -32,7 +32,8 @@ struct Stage: Sendable {
         self.size = size
         renderer = try Renderer(device: Self.defaultDevice)
         photographs = try await [renderer.photograph(of: subject, size, warm: false), renderer.photograph(of: subject, size, warm: true)]
-        output = try await renderer.picture(.rgba16, size) { _ in SIMD4(repeating: .nan) }
+        output = try renderer.device.output(.rgba16, size.x, size.y, storage: .private)
+        try await clear()
     }
 
     var device: any MTLDevice { renderer.device }
@@ -43,6 +44,13 @@ struct Stage: Sendable {
     // --- [PICTURES]
 
     func photograph(at step: Int) -> any MTLTexture { photographs[step % photographs.count] }
+
+    func clear() async throws(any Error) {
+        let blank = try device.texture(.rgba16, size.x, size.y, usage: .shaderRead) { _, _ in SIMD4(repeating: .nan) }
+        _ = try await renderer.run([.copy(from: blank, to: output)])
+    }
+
+    func target<Value>(_ texels: Texels<Value>, storage: MTLStorageMode = .private) throws(AllocationError) -> any MTLTexture { try device.output(texels, size.x, size.y, storage: storage) }
 
     func picture<Value>(_ texels: Texels<Value>, _ size: SIMD2<Int>? = nil, _ value: (_ place: SIMD2<Float>) -> Value) async throws(any Error) -> any MTLTexture {
         try await renderer.picture(texels, size ?? self.size, value)
@@ -73,6 +81,8 @@ struct Stage: Sendable {
     }
 
     func distances() async throws(any Error) -> any MTLTexture { try await picture(.r32) { place in 0.15 + 0.275 * (place.x + place.y) } }
+
+    func normalMap(_ size: SIMD2<Int>? = nil) async throws(any Error) -> any MTLTexture { try await picture(.rgba16, size) { place in SIMD4<Float16>(SIMD4(0.5 * (Self.normal(place) + 1), 1)) } }
 
     func disc(_ value: (_ distance: Float) -> SIMD4<Float16>) async throws(any Error) -> any MTLTexture {
         let extent = SIMD2<Float>(size)
@@ -113,14 +123,14 @@ struct Stage: Sendable {
 
 extension Renderer {
     func reading(_ picture: any MTLTexture) async throws(any Error) -> Raster<SIMD4<Float16>> {
-        let copy = try device.texture(.rgba16Float, picture.width, picture.height)
+        let copy = try device.texture(picture.pixelFormat, picture.width, picture.height)
         _ = try await run([.copy(from: picture, to: copy)])
         return try copy.raster(.rgba16)
     }
 
     fileprivate func picture<Value>(_ texels: Texels<Value>, _ size: SIMD2<Int>, _ value: (_ place: SIMD2<Float>) -> Value) async throws(any Error) -> any MTLTexture {
         let written = try device.texture(texels, size.x, size.y, usage: .shaderRead) { x, y in value((SIMD2(Float(x), Float(y)) + 0.5) / SIMD2<Float>(size)) }
-        let kept = try device.texture(texels.format, size.x, size.y, storage: .private)
+        let kept = try device.output(texels, size.x, size.y, storage: .private)
         _ = try await run([.copy(from: written, to: kept)])
         return kept
     }
@@ -131,12 +141,15 @@ extension Renderer {
         let radius: Float = (isWarm ? 0.36 : 0.42) * extent.y
         return try await picture(.rgba16, size) { place in
             let ramp: SIMD3<Float> = SIMD3(0.4, 0.4, 0.8) + SIMD3(0.6, 0.6, -0.5) * SIMD3(place.x, place.y, place.x)
+            let pixel = place * extent
             func photographed() -> SIMD3<Float> {
-                let square: Float = (place * extent / 16).rounded(.down).sum().truncatingRemainder(dividingBy: 2) == 0 ? 0.65 : 0.25
+                let cell: SIMD2<Float> = (pixel / 16).rounded(.down)
+                let parity = cell.sum().truncatingRemainder(dividingBy: 2)
+                let square: Float = parity == 0 ? 0.65 : 0.25
                 return ramp * SIMD3(square, square, 1) + SIMD3.random(in: 0..<0.2, using: &random)
             }
             let color = subject == .gradient ? (200 * ramp).rounded(.down) / 200 : photographed()
-            let cover: Float = subject == .cutout ? simd_clamp(radius - simd_distance(place * extent, extent / 2) + 0.5, 0, 1) : 1
+            let cover: Float = subject == .cutout ? simd_clamp(radius - simd_distance(pixel, extent / 2) + 0.5, 0, 1) : 1
             return SIMD4<Float16>(cover * SIMD4(isWarm ? SIMD3(color.z, color.y, color.x) : color, 1))
         }
     }
@@ -156,8 +169,10 @@ extension Raster<SIMD4<Float16>> {
             return Double(delta.x + delta.y + delta.z)
         }
         let across = stride(from: 0, to: values.count, by: width).reduce(0.0) { total, row in (row..<(row + width - 1)).reduce(total) { sum, index in sum + difference(index, index + 1) } }
-        let down = (0..<(values.count - width)).reduce(0.0) { sum, index in sum + difference(index, index + width) }
-        return (across + down) / Double(3 * (2 * values.count - width - height))
+        let verticalPairs = values.count - width
+        let down = (0..<verticalPairs).reduce(0.0) { sum, index in sum + difference(index, index + width) }
+        let pairs = values.count - height + verticalPairs
+        return (across + down) / Double(3 * pairs)
     }
 
     func changed(from other: Self) -> Double {

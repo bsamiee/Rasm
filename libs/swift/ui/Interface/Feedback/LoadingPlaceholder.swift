@@ -20,6 +20,7 @@ private struct LoadingPlaceholder: ViewModifier {
     @State private var frame = CGRect.zero
 
     let isActive: Bool
+    let label: Text?
 
     private var sweep: some View {
         let windowWidth = windowObserver?.frame.width ?? frame.maxX
@@ -44,12 +45,11 @@ private struct LoadingPlaceholder: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.redacted(reason: isActive ? .placeholder : []).disabled(isActive).accessibilityHidden(isActive).overlay { isActive && motionPolicy.permitsMotion ? sweep : nil }.background {
-            isActive ? SwiftUI.Color.clear.accessibilityElement(children: .ignore).accessibilityLabel(Text(.loading)).accessibilityAddTraits(.updatesFrequently) : nil
-        }
+        content.redacted(reason: isActive ? .placeholder : []).disabled(isActive).accessibilityHidden(true, isEnabled: isActive).overlay { isActive && motionPolicy.permitsMotion ? sweep : nil }
+            .background { isActive ? SwiftUI.Color.clear.accessibilityElement(children: .ignore).accessibilityLabel(label ?? Text(.loading)).accessibilityAddTraits(.updatesFrequently) : nil }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension View { public func loadingPlaceholder(_ isActive: Bool = true) -> some View { modifier(LoadingPlaceholder(isActive: isActive)) } }
+extension View { public func loadingPlaceholder(_ isActive: Bool = true, label: Text? = nil) -> some View { modifier(LoadingPlaceholder(isActive: isActive, label: label)) } }

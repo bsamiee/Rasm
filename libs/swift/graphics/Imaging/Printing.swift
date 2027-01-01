@@ -131,8 +131,7 @@ public import ShadingLayout
         let conditions = FieldConditions(extent: process.size.min() > 0 ? process.size : sheet.paper.size, time: time, content: content.map { .texture($0, holds: .color) })
         let authored = plates.contains { !$0.members.isEmpty } ? plates.map { AuthoredRecord($0.record, $0.members) } : []
         let lowered = try authored.first.map { first throws(RenderingError) in
-            let records = authored.dropFirst().reduce(first) { held, next in held.followed(by: next, alignment: MemoryLayout<imaging_print_plate>.alignment) }
-            return try records.lowered(under: conditions)
+            try first.followed(by: authored.dropFirst(), alignment: MemoryLayout<imaging_print_plate>.alignment).lowered(under: conditions)
         }
         let named = try imaging_print_role.followed.numbering(lowered?.pictures ?? [], limit: UInt64.bitWidth - Int(imaging_print_role.followed.rawValue))
         let pictures = try named.mapValues { picture throws(RenderingError) in

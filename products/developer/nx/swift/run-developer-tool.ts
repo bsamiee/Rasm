@@ -8,6 +8,7 @@ import { runProcess } from '@rasm/process/run';
 import { Array, Config, Effect, FileSystem, Function, Predicate, Record } from 'effect';
 import { UserDirectories } from 'effect/persistence';
 import type { CommandLine } from 'effect/process';
+import { Xcconfig } from '#/xcconfig';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -28,7 +29,15 @@ const runDeveloperTool = Effect.fnUntraced(function* <E = never, R = never>(
         Record.filter(process.env, (_, name) => name.startsWith('NX_') || CALLER_SETTINGS.has(name)),
         Function.constUndefined,
     );
-    const env = { ...clearedVariables, GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false', ...(scanners.length > 0 && { INTERFACE_DIGEST_SCANNER: hashObject(scanners) }), ...options.env };
+    const env = {
+        ...clearedVariables,
+        GIT_CONFIG_COUNT: `${count + 1}`,
+        [`GIT_CONFIG_KEY_${count}`]: 'status.branch',
+        [`GIT_CONFIG_VALUE_${count}`]: 'false',
+        ...(platform === 'darwin' && program === 'swift' && { SDKROOT: Xcconfig.sdk }),
+        ...(scanners.length > 0 && { INTERFACE_DIGEST_SCANNER: hashObject(scanners) }),
+        ...options.env,
+    };
     const run = (args: readonly CommandLine.Word[]) => runProcess([program, ...args], { ...options, env });
     const xcode = Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

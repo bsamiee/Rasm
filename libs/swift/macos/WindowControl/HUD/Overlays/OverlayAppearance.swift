@@ -1,6 +1,6 @@
 internal import AppKit
 internal import Containers
-internal import CoreGraphics
+public import CoreGraphics
 internal import Desktop
 public import Effects
 internal import Encoding
@@ -15,12 +15,16 @@ internal import Tagged
     public static let standard = Self()
 
     public var theme: Theme? = nil
+    public var menuEntrance: Motion.Timing = .snappy
+    public var overscanPixels: CGFloat = 2
     public var zoneEditor: ZoneEditorMetrics = ZoneEditorMetrics()
     public var captureEditor: DesktopCaptureEditorMetrics = DesktopCaptureEditorMetrics()
     public var zone: @Sendable (ZonePart, ZonePreviewConfiguration) -> [LayerBody] = { part, configuration in configuration.defaultLayers(of: part) }
     public var menu: @Sendable (RadialMenuPart, RadialMenuConfiguration) -> [LayerBody] = { part, configuration in configuration.defaultLayers(of: part) }
     public var border: @Sendable (WindowSnapshot, FocusBorderConfiguration) -> [LayerBody] = { window, configuration in configuration.defaultLayers(of: window) }
     public var proxy: @Sendable (WindowTravel, WindowProxyMode, WindowProxyStyle) -> WindowProxyAppearance = { travel, mode, style in style.defaultLayers(of: travel, as: mode) }
+
+    func overscan(pixelLength: CGFloat) -> CGFloat { overscanPixels.clamped(fallback: Self.standard.overscanPixels) * pixelLength }
 
     @MainActor func environment(scale: CGFloat) -> EnvironmentValues {
         let workspace = NSWorkspace.shared
@@ -35,24 +39,39 @@ internal import Tagged
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct OverlayLighting: Equatable, Sendable {
-    public var angleDegrees: Float = 45
+    public static let glass: LayerSurface = {
+        let depth: EffectLength = 6
+        let height: Float = 0.8
+        let diagonal = ((1 - height * height) / 2).squareRoot()
+        let key = LayerLamp.key.with { $0.placement = .distant(toward: SIMD3(diagonal, diagonal, height)) }
+        return LayerSurface(
+            profile: LayerProfile(rise: depth, width: .share(0.125), cornerShare: 1), material: .glass(roughness: 0.24, dispersion: 0), backing: LayerBacking(thickness: depth),
+            lighting: LayerLighting(lamps: [key]))
+    }()
+
+    public var angleDegrees: Float? = nil
     public var ambient: Float? = nil
     public var surface: LayerSurface? = nil
-}
 
-extension OverlayLighting {
-    var angle: Angle { .degrees(Double(angleDegrees.isFinite ? angleDegrees : Self().angleDegrees)) }
+    private var azimuth: Angle? { angleDegrees.flatMap { $0.isFinite ? .degrees(Double($0)) : nil } }
+    private var lighting: LayerLighting { (surface ?? Self.glass).lighting ?? LayerLighting() }
+    var angle: Angle { azimuth ?? lighting.azimuth ?? Self.glass.lighting?.azimuth ?? .zero }
 
     func shade(or standard: Float) -> Float { (ambient ?? standard).clamped(to: 0...1, fallback: standard) }
 
-    func glass(thickness: Float, strength: Float) -> LayerSurface? {
-        let toward = SIMD3(Float(0.6 * cos(angle.radians)), Float(0.6 * sin(angle.radians)), 0.8)
-        let lamp = LayerLamp(placement: .distant(toward: toward, radius: .radians(0.28)), intensity: LayerLamp.key.intensity * strength)
-        return thickness > 0
-            ? surface
-                ?? LayerSurface(
-                    profile: LayerProfile(rise: .points(Double(thickness)), width: .share(0.125), cornerShare: 1), material: .glass(roughness: 0.24, dispersion: 0),
-                    backing: LayerBacking(thickness: .points(Double(thickness))), lighting: LayerLighting(lamps: [lamp], room: LayerRoom(intensity: LayerRoom().intensity * strength))) : nil
+    func glass(thickness: Float?, strength: Float) -> LayerSurface? {
+        var glass = surface ?? Self.glass
+        switch thickness {
+        case let depth? where depth.isFinite && depth > 0:
+            glass.profile.rise = .points(Double(depth))
+            glass.backing.thickness = glass.profile.rise
+        case .some: return nil
+        case nil: break
+        }
+        var light = lighting
+        light.room.intensity = ambient.finiteLength ?? light.room.intensity
+        glass.lighting = light.adjusted(azimuth: azimuth, intensityScale: strength)
+        return glass
     }
 }
 
@@ -102,12 +121,9 @@ struct OverlayOutline {
         return placed.compactMap { display, placement in
             let panel = panels[display] ?? makePanel()
             panel.applyProfile(profile ?? panel.profile)
-            let view = content(placement.quartz)
-            let screen = screens.first { screen in screen.displayID == display.id }
-            let shown = !display.isRetired && panel.show(at: .frame(placement.appKit), referenceScreen: screen) { view } && panel.isPresented && !display.isRetired
-            panels[display] = shown ? panel : nil
-            (shown ? nil : panel)?.dismiss(animated: false)
-            return panels[display]
+            let shown = panel.place(on: display, at: .frame(placement.appKit), screens: screens) { content(placement.quartz) }
+            panels[display] = shown
+            return shown
         }
     }
 
@@ -115,6 +131,20 @@ struct OverlayOutline {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SurfacePanel {
+    @discardableResult func place(on display: Display?, at placement: PanelPlacement?, size: CGSize? = nil, screens: [NSScreen] = NSScreen.screens, content: () -> Content? = { nil }) -> Self? {
+        switch (display, placement) {
+        case (let display?, let placement?)
+        where display.canPresent && show(at: placement, size: size, referenceScreen: screens.first { $0.displayID == display.id }, content: content) && isPresented && !display.isRetired: return self
+        default:
+            dismiss(animated: false)
+            return nil
+        }
+    }
+}
+
+extension Optional where Wrapped: BinaryFloatingPoint { var finiteLength: Wrapped? { flatMap { $0.isFinite ? max(0, $0) : nil } } }
 
 func clampedHUDMetrics<each Metric: BinaryFloatingPoint>(_ values: repeat each Metric) -> (repeat each Metric) { (repeat (each values).clamped(fallback: 0)) }
 

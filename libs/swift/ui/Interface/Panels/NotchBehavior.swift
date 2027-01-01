@@ -11,41 +11,49 @@ internal import SwiftUI
         let choice: DisplayChoice
         var reference: NSScreen?
         var offscreen: WindowState?
+        var sizing: PanelSizing = .fitted
+        var takesPointer = true
+        var pointerLocation: (@MainActor () -> CGPoint)?
 
         @MainActor var screen: NSScreen? {
             offscreen == nil ? choice.screen(orElse: reference.flatMap { PanelPlacementResolver.matchedScreen(displayID: nil, in: NSScreen.screens, fallback: $0) }) : nil
         }
     }
 
-    fileprivate struct Admission: Equatable {
-        var staysOpen = false
-        var dwell: HoverDwell?
-        var takesPointer = true
-    }
-
     struct Placement {
         fileprivate let attachment: Attachment
-        fileprivate let admission: Admission
+        fileprivate let presentation: NotchPresentation
         fileprivate let scene: NotchScene
     }
 
-    public var hidesStrip = false
+    public var hidesStrip = false {
+        didSet {
+            switch stage {
+            case .closed where hidesStrip != oldValue: onChange?()
+            default: ()
+            }
+        }
+    }
     private(set) var scene = NotchScene()
     private(set) var envelope = CGRect.null
     private(set) var lastDisplayError: DesktopError?
     private var hover = NotchHover()
-    private var admission = Admission()
+    private var panelPresentation = NotchPresentation.onClick
 
-    @ObservationIgnored public var hoverSlop: CGFloat
-    @ObservationIgnored public var pressDelay: Duration
-    @ObservationIgnored public var swipeDistance: CGFloat? {
+    public var presentation: NotchPresentation? {
         didSet {
-            switch swipeDistance {
+            switch presentation {
             case oldValue: ()
-            default: swipe = NotchSwipe()
+            default:
+                resetPointer()
+                change(pointerRegion)
+                onChange?()
             }
         }
     }
+
+    var interaction: NotchPresentation { presentation ?? panelPresentation }
+
     @ObservationIgnored public var collapsedWidth: CGFloat? { didSet { change { [collapsedWidth] in $0.geometry.collapsedWidth = collapsedWidth } } }
     @ObservationIgnored public var expandedSize: CGSize? {
         didSet {
@@ -68,15 +76,13 @@ internal import SwiftUI
     @ObservationIgnored private var pointerMonitors: [EventMonitor] = []
 
     public init(
-        expandedSize: CGSize? = nil, collapsedWidth: CGFloat? = nil, hoverSlop: CGFloat = 12, pressDelay: Duration = .milliseconds(400), swipeDistance: CGFloat? = 30,
-        clock: any Clock<Duration> = ContinuousClock(), uptime: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        expandedSize: CGSize? = nil, collapsedWidth: CGFloat? = nil, presentation: NotchPresentation? = nil, clock: any Clock<Duration> = ContinuousClock(),
+        uptime: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         clearanceProvider: @escaping @MainActor @Sendable (NSScreen) -> MenuBarClearance? = NotchBehavior.defaultMenuBarClearance
     ) {
         self.expandedSize = expandedSize
         self.collapsedWidth = collapsedWidth
-        self.hoverSlop = hoverSlop
-        self.pressDelay = pressDelay
-        self.swipeDistance = swipeDistance
+        self.presentation = presentation
         self.clock = clock
         self.uptime = uptime
         self.clearanceProvider = clearanceProvider
@@ -87,8 +93,9 @@ internal import SwiftUI
     isolated deinit { wait?.cancel() }
 
     public var geometry: NotchGeometry { scene.geometry }
-    public var isExpanded: Bool { admission.staysOpen || hover.isOpen }
+    public var isExpanded: Bool { interaction.staysOpen || hover.isOpen }
     public var stage: NotchStage { isExpanded ? .open : scene.peek == nil ? .closed : .peeking }
+    var isDrawn: Bool { envelope.isFiniteNonEmpty && (!hidesStrip || stage != .closed) }
 
     // --- [PLACEMENT]
 
@@ -100,7 +107,8 @@ internal import SwiftUI
         }
     }
 
-    private var pointerRegion: NotchHover.Event? { displays.map { _ in .regionChanged(under: NSEvent.mouseLocation) } }
+    private var pointer: CGPoint { attachment?.pointerLocation?() ?? NSEvent.mouseLocation }
+    private var pointerRegion: NotchHover.Event? { displays.map { _ in .regionChanged(under: pointer) } }
 
     public func bind(to choice: DisplayChoice = .notched) {
         attachment = Attachment(choice: choice)
@@ -113,24 +121,24 @@ internal import SwiftUI
         hover.resetPointer()
     }
 
-    func placement(
-        on choice: DisplayChoice, reference: NSScreen?, size: CGSize?, bleed: CGFloat, profile: PanelProfile, theme: Theme, direction: LayoutDirection, offscreen: WindowState?
-    ) -> Placement? {
-        let attachment = Attachment(choice: choice, reference: reference, offscreen: offscreen)
+    func placement(on choice: DisplayChoice, reference: NSScreen?, size: CGSize?, bleed: CGFloat, profile: PanelProfile, layout: PanelLayout, host: PanelHost) -> Placement? {
+        let attachment = Attachment(
+            choice: choice, reference: reference, offscreen: host.offscreen, sizing: profile.sizing, takesPointer: !profile.ignoresMouseEvents, pointerLocation: host.pointerLocation)
         var scene = scene
         scene.openSize = size.flatMap { $0.isPositiveFinite ? $0 : nil } ?? expandedSize
-        (scene.bleed, scene.style, scene.spacing, scene.isRightToLeft) = (bleed.isFinite ? bleed : 0, theme.surface.notch, theme.surface.notch.spacing ?? theme.spacing.sm, direction == .rightToLeft)
+        (scene.bleed, scene.style, scene.spacing, scene.isRightToLeft) = (bleed.isFinite ? bleed : 0, layout.notch, layout.spacing, layout.direction == .rightToLeft)
         scene.geometry = geometry(of: attachment, in: scene)
-        let admission = Admission(staysOpen: profile.notchPresentation == .expanded, dwell: profile.notchPresentation.dwell, takesPointer: !profile.ignoresMouseEvents)
-        return scene.envelope.isFiniteNonEmpty ? Placement(attachment: attachment, admission: admission, scene: scene) : nil
+        return scene.envelope.isFiniteNonEmpty ? Placement(attachment: attachment, presentation: profile.notchPresentation, scene: scene) : nil
     }
 
     func accept(_ placement: Placement) {
-        switch placement.admission {
-        case admission where attachment?.choice == placement.attachment.choice && scene.geometry.displayUUID == placement.scene.geometry.displayUUID: ()
+        switch placement.presentation {
+        case panelPresentation
+        where attachment?.choice == placement.attachment.choice && attachment?.takesPointer == placement.attachment.takesPointer && scene.geometry.displayUUID == placement.scene.geometry.displayUUID:
+            ()
         default: resetPointer()
         }
-        (attachment, admission) = (placement.attachment, placement.admission)
+        (attachment, panelPresentation) = (placement.attachment, placement.presentation)
         change(pointerRegion) { scene in scene = placement.scene }
     }
 
@@ -138,7 +146,7 @@ internal import SwiftUI
         let room = geometry.screenFrame.isEmpty ? nil : geometry.screenFrame.size
         switch natural {
         case let size?:
-            fitted[slot, default: FittedSize()].follow(size, within: room, at: .seconds(uptime()))
+            fitted[slot, default: FittedSize()].follow(size, within: room, at: .seconds(uptime()), sizing: attachment?.sizing ?? .fitted)
             change { [fitted] in $0.sizes[slot] = fitted[slot]?.value }
         case nil: ()
         }
@@ -196,7 +204,7 @@ internal import SwiftUI
         switch event {
         case let event?:
             var updated = hover
-            updated.receive(event, in: active ?? regions, dwell: admission.takesPointer ? admission.dwell : nil, at: uptime())
+            updated.receive(event, in: active ?? regions, dwell: attachment?.takesPointer == false ? nil : interaction.dwell, at: uptime())
             switch updated {
             case hover: ()
             default: hover = updated
@@ -217,7 +225,7 @@ internal import SwiftUI
 
     private var regions: [CGRect] {
         let frame = scene.frame(in: isExpanded ? .open : .closed)
-        let region = frame.insetBy(dx: -hoverSlop, dy: 0).intersection(geometry.screenFrame)
+        let region = frame.insetBy(dx: -interaction.hoverSlop, dy: 0).intersection(geometry.screenFrame)
         return [region] + (isExpanded ? scene.companions(in: .open, around: frame) : [])
     }
 
@@ -235,11 +243,11 @@ internal import SwiftUI
         }
         switch pointer {
         case .appKit:
-            admission.dwell = admission.dwell ?? .asymmetric
-            pointerMonitors = pointerMonitors.isEmpty ? EventMonitor.everywhere(matching: .mouseMoved) { [weak self] _ in self?.follow(NSEvent.mouseLocation) } : pointerMonitors
+            panelPresentation.dwell = panelPresentation.dwell ?? .asymmetric
+            pointerMonitors = pointerMonitors.isEmpty ? EventMonitor.everywhere(matching: .mouseMoved) { [weak self] _ in self?.follow(self?.pointer ?? NSEvent.mouseLocation) } : pointerMonitors
         case .owner: pointerMonitors = []
         }
-        follow(NSEvent.mouseLocation)
+        follow(self.pointer)
     }
 
     public func stopMonitoring() {
@@ -252,12 +260,12 @@ internal import SwiftUI
         change(.moved(to: point, isOverOwnWindow: isExpanded && !active.contains { $0.includes(point) } && isOverOwnWindow()), regions: active)
     }
 
-    func acceptsPress(_ event: NSEvent) -> Bool { hover.acceptsPress(at: event.timestamp, after: pressDelay) }
+    func acceptsPress(_ event: NSEvent) -> Bool { hover.acceptsPress(at: event.timestamp, after: interaction.pressDelay) }
 
     func scroll(_ event: WheelEvent, at point: CGPoint) {
-        let bar = scene.frame(in: stage).divided(atDistance: scene.barHeight, from: .maxYEdge).slice.insetBy(dx: -hoverSlop, dy: 0)
+        let bar = scene.frame(in: stage).divided(atDistance: scene.barHeight, from: .maxYEdge).slice.insetBy(dx: -interaction.hoverSlop, dy: 0)
         let lineHeight = event.unit == .lines ? CGEventSource(stateID: .combinedSessionState).map { CGFloat($0.pixelsPerLine) } : nil
-        let step = swipe.next(on: event, isInside: bar.includes(point) && swipeDistance != nil, distance: swipeDistance ?? .infinity, lineHeight: lineHeight ?? 1)
+        let step = swipe.next(on: event, isInside: bar.includes(point), distance: interaction.swipeDistance ?? .infinity, lineHeight: lineHeight ?? 1)
         swipe = step.state
         change(step.opens.map { opens in opens ? .opened : .closed })
     }
@@ -282,7 +290,7 @@ internal import SwiftUI
         return NotchSurfacePin { [weak self] in self?.change(.released(id)) }
     }
 
-    func click() { change(admission.takesPointer ? .clicked : nil) }
+    func click() { change(attachment?.takesPointer == false ? nil : .clicked) }
 }
 
 @MainActor public final class NotchSurfacePin {

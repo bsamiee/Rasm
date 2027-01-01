@@ -15,11 +15,15 @@ internal import simd
 
     init() throws { studio = try Studio(in: .built(for: GPU.current.queue)) }
 
-    private func shown(_ shape: MaterialScene.Shape, _ framing: MaterialViewport.Framing, width: Int = 96, height: Int = 64) async throws -> MaterialViewport.Picture {
+    private func shown(
+        _ views: [material_view], of shape: MaterialScene.Shape = .init(.uniform(material_texel_unformed()), as: .plane), width: Int, height: Int
+    ) async throws -> MaterialViewport.Picture {
         let latest = Recorded<MaterialViewport.Picture>()
         let quality = MaterialViewport.Quality(moving: 16, resting: 16, samples: 2)
-        try await MaterialViewport().draw([shape], framing, by: studio, width: width, height: height, quality: quality) { picture in latest.append(picture) }
-        return try #require(latest.elements.last)
+        try await MaterialViewport().draw([shape], .views(views), by: studio, width: width, height: height, quality: quality) { picture in latest.append(picture) }
+        let picture = try #require(latest.elements.last)
+        #expect([picture.texture.width, picture.texture.height] == [width, height])
+        return picture
     }
 
     // --- [POSES]
@@ -37,9 +41,10 @@ internal import simd
         (shape.center, shape.size) = (SIMD3(2, -1, 3), SIMD2(3, 2))
         let scene = try await MaterialScene([shape], in: studio.library)
         #expect(scene.bounds.center != .zero)
-        let camera = scene.shot(view, aspect: 1.5).view.camera
+        let (width, height) = (96, 64)
+        let picture = try await shown([view], of: shape, width: width, height: height)
+        let camera = scene.shot(view, aspect: Float(width) / Float(height)).view.camera
         let (eye, up) = (SIMD3<Double>(simd_make_float3(camera.view_to_world.rows.3)), SIMD3<Double>(simd_make_float3(camera.view_to_world.rows.1)))
-        let picture = try await shown(shape, .views([view]))
         let pose = try #require(picture.pose)
         #expect(picture.isFinished)
         #expect(pose.target == scene.bounds.center)
@@ -65,16 +70,16 @@ internal import simd
     // --- [SHEETS]
 
     @Test func aSheetOfViewsHasNoPose() async throws {
-        let picture = try await shown(.init(.uniform(material_texel_unformed()), as: .plane), .views([.face, .grazing]), width: 128)
+        let picture = try await shown([.face, .grazing], width: 128, height: 64)
         #expect(picture.pose == nil)
     }
 
     @Test(arguments: [([.face, .grazing, .corner], 1_001, 64), ([], 64, 64), ([.face], 64, 0)] as [([material_view], Int, Int)]) func aSizeItsViewsCannotShareIsRefused(
         views: [material_view], width: Int, height: Int
-    ) async { await #expect(throws: RenderingError.unmet(.parameters)) { try await shown(.init(.uniform(material_texel_unformed()), as: .plane), .views(views), width: width, height: height) } }
+    ) async { await #expect(throws: RenderingError.unmet(.parameters)) { try await shown(views, width: width, height: height) } }
 
     @Test func aPictureNoTextureCanHoldIsRefusedByItsLongestSide() async throws {
         let limit = try GPU.current.device.maximumTexture2DExtent
-        await #expect(throws: RenderingError.unmet(.capacity(.max, limit: limit))) { try await shown(.init(.uniform(material_texel_unformed()), as: .plane), .views([.face]), width: 64, height: .max) }
+        await #expect(throws: RenderingError.unmet(.capacity(.max, limit: limit))) { try await shown([.face], width: 64, height: .max) }
     }
 }

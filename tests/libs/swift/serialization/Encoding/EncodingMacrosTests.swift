@@ -136,7 +136,7 @@ private let expansions = [
             ]
         }, system: "Linux"),
     Expansion(
-        testDescription: "tags differing in case are distinct", attribute: "@TaggedEncodable ", declaration: "enum Event { case open, Open }",
+        testDescription: "tags differing in case are distinct", attribute: "@TaggedEncodable ", declaration: "enum Event {\n    case open, Open\n}",
         extensions: [
             """
             nonisolated extension Event: Swift::Encodable {
@@ -154,7 +154,7 @@ private let expansions = [
         ]),
     Expansion(
         testDescription: "an overload that is no witness leaves the writer to the macro", attribute: "@TaggedEncodable ",
-        declaration: "enum Event { case open; static func encode(to encoder: any Encoder) {} }",
+        declaration: "enum Event {\n    case open\n    static func encode(to encoder: any Encoder) {}\n}",
         extensions: [
             """
             nonisolated extension Event: Swift::Encodable {
@@ -169,7 +169,8 @@ private let expansions = [
             """
         ]),
     Expansion(
-        testDescription: "a fileprivate nested type is reached by its full name", owner: "extension Outer { ", attribute: "@DomainError ", declaration: "fileprivate enum Failure { case ended } }",
+        testDescription: "a fileprivate nested type is reached by its full name", owner: "extension Outer {\n    ", attribute: "@DomainError ",
+        declaration: "fileprivate enum Failure {\n        case ended\n    }\n}",
         extensions: [
             """
             nonisolated extension Outer.Failure: Encoding::DomainError {
@@ -199,7 +200,7 @@ private let expansions = [
                 func encode(to __macro_local_7encoderfMu_: any Swift::Encoder) throws(any Swift::Error) {
                     var __macro_local_6fieldsfMu_ = __macro_local_7encoderfMu_.container(keyedBy: Encoding::StringCodingKey.self)
                     switch self {
-                    case .named(let __macro_local_5valuefMu_):
+                    case .named(value: let __macro_local_5valuefMu_):
                         try __macro_local_6fieldsfMu_.encode("named", forKey: "_tag")
                         try __macro_local_6fieldsfMu_.encode(__macro_local_5valuefMu_, forKey: "value")
                     }
@@ -209,7 +210,7 @@ private let expansions = [
         ], conformances: []),
     Expansion(
         testDescription: "projections, module selections, metatypes and functions impose no value constraint", attribute: "@TaggedEncodable ",
-        declaration: "enum Entry<Value, Identifier> { case register(type: Box<Value>.Type, make: () -> Value, key: Value.ID, id: Other::Identifier) }",
+        declaration: "enum Entry<Value, Identifier> {\n    case register(type: Box<Value>.Type, make: () -> Value, key: Value.ID, id: Other::Identifier)\n}",
         extensions: [
             """
             nonisolated extension Entry: Swift::Encodable {
@@ -229,7 +230,7 @@ private let expansions = [
         ], conformances: ["Swift::Encodable"]),
     Expansion(
         testDescription: "generic arguments in member types survive an unrelated initializer", attribute: "@TaggedCodable ",
-        declaration: "enum Entry<Value, T, U, V, Phantom> { case entry(value: Value, id: Box<T>.ID, item: Outer<U>.Payload<V>); init(from: Int) {} }",
+        declaration: "enum Entry<Value, T, U, V, Phantom> {\n    case entry(value: Value, id: Box<T>.ID, item: Outer<U>.Payload<V>)\n    init(from: Int) {}\n}",
         extensions: [
             """
             nonisolated extension Entry: Swift::Encodable where Value: Swift::Encodable, T: Swift::Encodable, U: Swift::Encodable, V: Swift::Encodable {
@@ -261,7 +262,7 @@ private let expansions = [
             """
         ]),
     Expansion(
-        testDescription: "coding keys stand clear of the constraint their coders need", attribute: "@DefaultedCodable ", declaration: "struct Record<T> { @Seconds var span: T }",
+        testDescription: "coding keys stand clear of the constraint their coders need", attribute: "@DefaultedCodable ", declaration: "struct Record<T> {\n    @Seconds var span: T\n}",
         extensions: [
             """
             nonisolated extension Record {
@@ -285,7 +286,7 @@ private let expansions = [
         ], conformances: []),
     Expansion(
         testDescription: "a static reason and an instance domain are no witnesses", attribute: "@DomainError ",
-        declaration: "enum Failure: AggregateError { static var reason = 1; var errorDomain: String { \"\" }; case ended, aggregate([Self]) }",
+        declaration: "enum Failure: AggregateError {\n    static var reason = 1\n    var errorDomain: String { \"\" }\n    case ended, aggregate([Self])\n}",
         extensions: [
             """
             nonisolated extension Failure {
@@ -312,7 +313,7 @@ private let expansions = [
             """
         ], conformances: []),
     Expansion(
-        testDescription: "a labelled aggregate is ordinary data", attribute: "@DomainError ", declaration: "enum Failure { case aggregate(children: [Self]) }",
+        testDescription: "a labelled aggregate is ordinary data", attribute: "@DomainError ", declaration: "enum Failure {\n    case aggregate(children: [Self])\n}",
         extensions: [
             """
             nonisolated extension Failure: Encoding::DomainError {
@@ -329,7 +330,7 @@ private let expansions = [
             """
         ]),
     Expansion(
-        testDescription: "a description holds each payload in order", attribute: "@CaseDescription ", declaration: "enum Resource { case commandQueue, texture(width: Int, height: Int) }",
+        testDescription: "a description holds each payload in order", attribute: "@CaseDescription ", declaration: "enum Resource {\n    case commandQueue, texture(width: Int, height: Int)\n}",
         extensions: [
             """
             nonisolated extension Resource: Swift::CustomStringConvertible {
@@ -348,6 +349,9 @@ private let expansions = [
 ]
 
 // --- [REFUSALS]
+
+private let openEvent = "enum Event {\n    case open\n}"
+private let privateOwner = "struct Outer { private struct Middle { "
 
 private func conflict(_ name: String, in owner: String? = nil, at location: (line: Int, column: Int), first: (line: Int, column: Int), originatorLine: UInt = #line) -> @Sendable () -> [DiagnosticSpec]
 {
@@ -376,7 +380,7 @@ private let refusals = [
             ]
         }, system: "Linux"),
     Expansion(
-        testDescription: "an unknown qualified tag", attribute: "@Encoding::Other ", declaration: "enum Event { case open }",
+        testDescription: "an unknown qualified tag", attribute: "@Encoding::Other ", declaration: openEvent,
         diagnostics: {
             [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "invalidAttribute"), message: "Unknown tagged coding attribute '@Other'", line: 1, column: 12, highlights: ["Other"])]
         }),
@@ -384,7 +388,7 @@ private let refusals = [
         testDescription: "a case description on a struct", attribute: "@CaseDescription ", declaration: "struct Window {}",
         diagnostics: { [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "invalidDeclaration"), message: "@CaseDescription can only be attached to an enum", line: 1, column: 1)] }),
     Expansion(
-        testDescription: "a private nested description", owner: "struct Outer { ", attribute: "@CaseDescription ", declaration: "private enum Resource { case texture } }",
+        testDescription: "a private nested description", owner: "struct Outer { ", attribute: "@CaseDescription ", declaration: "private enum Resource {\n        case texture\n    }\n}",
         diagnostics: {
             [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "nestedPrivate"), message: "@CaseDescription on a nested type needs at least fileprivate access", line: 1, column: 33)]
         }),
@@ -410,36 +414,41 @@ private let refusals = [
         testDescription: "an error struct", attribute: "@DomainError ", declaration: "struct Window {}",
         diagnostics: { [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "invalidDeclaration"), message: "@DomainError can only be attached to an enum", line: 1, column: 1)] }),
     Expansion(
-        testDescription: "a defaulted enum", attribute: "@DefaultedCodable ", declaration: "enum Event { case open }",
+        testDescription: "a defaulted enum", attribute: "@DefaultedCodable ", declaration: openEvent,
         diagnostics: { [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "invalidDeclaration"), message: "@DefaultedCodable can only be attached to a struct", line: 1, column: 1)] }),
     Expansion(
-        testDescription: "a private nested type", owner: "struct Outer { ", attribute: "@DomainError ", declaration: "private enum Failure { case ended } }",
+        testDescription: "a private nested type", owner: "struct Outer { ", attribute: "@DomainError ", declaration: "private enum Failure {\n        case ended\n    }\n}",
         diagnostics: { [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "nestedPrivate"), message: "@DomainError on a nested type needs at least fileprivate access", line: 1, column: 29)] }
     ),
     Expansion(
-        testDescription: "a type nested in a private one", owner: "struct Outer { private struct Middle { ", attribute: "@DomainError ", declaration: "enum Failure { case ended } } }",
-        diagnostics: { [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "nestedPrivate"), message: "@DomainError on a nested type needs at least fileprivate access", line: 1, column: 16)] }
-    ),
+        testDescription: "a type nested in a private one", owner: privateOwner, attribute: "@DomainError ", declaration: "enum Failure {\n            case ended\n        }\n    }\n}",
+        diagnostics: {
+            [
+                DiagnosticSpec(
+                    id: MessageID(domain: "EncodingMacros", id: "nestedPrivate"), message: "@DomainError on a nested type needs at least fileprivate access", line: 1,
+                    column: privateOwner.utf8.count + 1)
+            ]
+        }),
     Expansion(
-        testDescription: "an overloaded case", attribute: "@TaggedCodable ", declaration: "enum Event { case open(id: Int), open(name: String) }",
+        testDescription: "an overloaded case", attribute: "@TaggedCodable ", declaration: "enum Event { case open(id: Int), open(name: String)\n}",
         diagnostics: conflict("open", at: (1, 49), first: (1, 34))),
     Expansion(
-        testDescription: "a payload under a stated tag key", attribute: #"@TaggedCodable(tag: "kind") "#, declaration: "enum Event { case open(kind: Int) }",
+        testDescription: "a payload under a stated tag key", attribute: #"@TaggedCodable(tag: "kind") "#, declaration: "enum Event { case open(kind: Int)\n}",
         diagnostics: conflict("kind", in: "open", at: (1, 52), first: (1, 21))),
     Expansion(
-        testDescription: "a payload under a tag key written in escapes", attribute: ##"@TaggedCodable(tag: #"\#u{5f}tag"#) "##, declaration: "enum Event { case open(_tag: Int) }",
+        testDescription: "a payload under a tag key written in escapes", attribute: ##"@TaggedCodable(tag: #"\#u{5f}tag"#) "##, declaration: "enum Event { case open(_tag: Int)\n}",
         diagnostics: conflict("_tag", in: "open", at: (1, 60), first: (1, 21))),
     Expansion(
-        testDescription: "a tag key out of a variable", attribute: "@TaggedCodable(tag: key) ", declaration: "enum Event { case open }",
+        testDescription: "a tag key out of a variable", attribute: "@TaggedCodable(tag: key) ", declaration: openEvent,
         diagnostics: { [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "invalidTag"), message: "The tag key must be a string literal", line: 1, column: 21)] }),
     Expansion(
-        testDescription: "a casing out of a variable", attribute: "@TaggedCodable(cases: casing) ", declaration: "enum Event { case open }",
+        testDescription: "a casing out of a variable", attribute: "@TaggedCodable(cases: casing) ", declaration: openEvent,
         diagnostics: { [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "invalidCasing"), message: "The casing must be .declared or .capitalized", line: 1, column: 23)] }),
     Expansion(
-        testDescription: "a default no key can miss", attribute: "@TaggedCodable ", declaration: "enum Event { case retry(Int = 3) }",
+        testDescription: "a default no key can miss", attribute: "@TaggedCodable ", declaration: "enum Event { case retry(Int = 3)\n}",
         diagnostics: { [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "anonymousDefault"), message: "A defaulted payload needs a field name", line: 1, column: 44)] }),
     Expansion(
-        testDescription: "a field bound by a tuple", attribute: "@DefaultedCodable ", declaration: "struct Policy { var (low, high) = (0, 1) }",
+        testDescription: "a field bound by a tuple", attribute: "@DefaultedCodable ", declaration: "struct Policy { var (low, high) = (0, 1)\n}",
         diagnostics: { [DiagnosticSpec(id: MessageID(domain: "EncodingMacros", id: "unsupportedPattern"), message: "Each field needs a name of its own", line: 1, column: 39)] })
 ]
 

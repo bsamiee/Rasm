@@ -1,4 +1,5 @@
 internal import Color
+internal import Containers
 internal import Encoding
 public import Imaging
 public import ImagingLayout
@@ -48,11 +49,7 @@ internal import SwiftUI
     var drivers: EffectDriver { pictures.values.drivers.union(pictures[.motion] == nil ? [] : .clock) }
     var authoredColors: [EffectColor] { pictures.values.authoredColors }
 
-    func course(_ course: imaging_course, at step: SimulationStep) -> imaging_course {
-        var course = course
-        (course.interval, course.motion) = (Float(step.seconds), motion)
-        return course
-    }
+    func course(_ course: imaging_course, at step: SimulationStep) -> imaging_course { course.with { course in (course.interval, course.motion) = (Float(step.seconds), motion) } }
 
     func passes<Own>(
         _ owner: Any.Type, for key: ComputeEffectSession.Identity, of input: any MTLTexture, into output: any MTLTexture, by textures: EffectTextures, in frame: EffectFrame,
@@ -70,11 +67,6 @@ internal import SwiftUI
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct HatchedLines: RenderedEffect, LayerEffect, Simulated {
-    private struct Read {
-        let relief: (any MTLTexture)?
-        let grounds: [(form: (any MTLTexture)?, area: (any MTLTexture)?)]
-    }
-
     @DefaultedCodable @MemberwiseInit(.public) public struct Ground: Equatable, Sendable {
         public var form: FieldPicture? = nil
         public var area: FieldPicture? = nil
@@ -122,24 +114,22 @@ internal import SwiftUI
     private func guided(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (context, working) = (frame.context, frame.context.working(for: try textures.content()))
         let scale = Float(frame.pixels(1))
-        let spaced = layers.map(\.held).map { layer in layer.spaced(max(1, scale * layer.spacing)) }
+        let spaced = layers.map { layer in layer.held.with { layer in layer.spacing = max(1, scale * layer.spacing) } }
         let record = record(scale: scale, ink: context.light(ink, in: working), paper: context.light(paper, in: working), weights: working.gamut.luminanceWeights).held
-        func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> Read {
+        func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> (relief: (any MTLTexture)?, grounds: [(form: (any MTLTexture)?, area: (any MTLTexture)?)]) {
             let relief = try graph.texture(laying: map?.holding(.data), over: textures, in: frame)
             let laid = try grounds.map { ground throws(RenderingError) -> (form: (any MTLTexture)?, area: (any MTLTexture)?) in
                 (form: try graph.texture(laying: ground.form?.holding(.data), over: textures, in: frame), area: try graph.texture(laying: ground.area?.holding(.data), over: textures, in: frame))
             }
-            return Read(relief: relief, grounds: laid)
+            return (relief, laid)
         }
         try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
-            let standing = Read(relief: map.map { _ in input }, grounds: grounds.map { ground in (form: ground.form.map { _ in input }, area: ground.area.map { _ in input }) })
             let key = ComputeEffectSession.Identity(input.pixelFormat, spaced.map(\.spacing))
             return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) {
                 step, led, own, drawing, stream throws(RenderingError) in
-                let own = own ?? standing
+                let own = own ?? (relief: map.map { _ in input }, grounds: grounds.map { ground in (form: ground.form.map { _ in input }, area: ground.area.map { _ in input }) })
                 let given: [imaging_hatching_role: (any MTLTexture)?] = [.picture: input, .relief: own.relief]
-                var guided = record
-                guided.course = guides.course(course, at: step)
+                let guided = record.with { guided in guided.course = guides.course(course, at: step) }
                 return try guided.plan(of: given.compactMapValues(\.self), led: led, in: spaced, over: own.grounds, into: drawing, on: stream, step: stream.map { _ in step.index })
             }
         }
@@ -152,16 +142,7 @@ internal import SwiftUI
 
 extension HatchedLines {
     public static func engraving(spacing: Float, ink: EffectColor = .black, paper: EffectColor = .white) -> Self {
-        Self(layers: [imaging_hatch_layer.engraved, .engraved_crossing].map { layer in layer.spaced(spacing) }, ink: ink, paper: paper, course: .form(following: 0))
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension imaging_hatch_layer {
-    fileprivate func spaced(_ spacing: Float) -> Self {
-        var layer = self
-        layer.spacing = spacing
-        return layer
+        let layers = [imaging_hatch_layer.engraved, .engraved_crossing].map { layer in layer.with { layer in layer.spacing = spacing } }
+        return Self(layers: layers, ink: ink, paper: paper, course: .form(following: 0))
     }
 }

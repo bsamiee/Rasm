@@ -109,21 +109,26 @@ extension MaterialScene.Mesh {
 
     // --- [DOCUMENTS]
 
+    private static let binaryGLTF = Array("glTF".utf8) + [2, 0, 0, 0]
+
     @Test(
         .temporaryFolder,
         arguments: [
-            ("exr", true, [0x76, 0x2F, 0x31, 0x01]), ("glb", true, [0x67, 0x6C, 0x54, 0x46, 2, 0, 0, 0]), ("mtlx", false, Array("<materialx".utf8)), ("usda", false, Array("#usda ".utf8)),
-            ("usdc", false, Array("PXR-USDC".utf8)), ("usdz", true, [0x50, 0x4B, 3, 4])
-        ] as [(String, Bool, [UInt8])]) func aWallLeavesInEveryFormatWithItsDocumentFirst(kind: String, isPackage: Bool, signature: [UInt8]) async throws
+            ("exr", true, [0x76, 0x2F, 0x31, 0x01], .anchored), ("glb", true, binaryGLTF, .anchored), ("mtlx", false, Array("<materialx".utf8), []), ("usda", false, Array("#usda ".utf8), .anchored),
+            ("usdc", false, Array("PXR-USDC".utf8), .anchored), ("usdz", true, [0x50, 0x4B, 3, 4], .anchored)
+        ] as [(String, Bool, [UInt8], Data.SearchOptions)]) func aWallLeavesInEveryFormatWithItsDocumentFirst(
+            kind: String, isPackage: Bool, signature: [UInt8], options: Data.SearchOptions
+        ) async throws
     {
-        let files = try await bake(brick).write(to: TemporaryFolder.current.url.appending(component: "brick.\(kind)"))
+        let destination = try TemporaryFolder.current.url.appending(component: "brick.\(kind)")
+        let files = try await bake(brick).write(to: destination)
         let document = try #require(files.first)
-        #expect(document.lastPathComponent == "brick.\(kind)")
+        #expect(document.lastPathComponent == destination.lastPathComponent)
         #expect((files.count == 1) == isPackage)
         let empty = try files.filter { file in try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == 0 }
         #expect(empty == [])
         let data = try Data(contentsOf: document)
-        #expect(data.range(of: Data(signature), options: kind == "mtlx" ? [] : .anchored) != nil)
+        #expect(data.range(of: Data(signature), options: options) != nil)
     }
 
     @Test(.temporaryFolder) func aGltfWallNamesEachCompanionInDeliveryOrder() async throws {
@@ -137,7 +142,7 @@ extension MaterialScene.Mesh {
         try #require(!images.isEmpty)
         try #require(buffers.count == 1)
         let companions = try (images + buffers).map { entry in try #require(entry["uri"]?.string) }
-        expectNoDifference(files.map(\.lastPathComponent), ["brick.gltf"] + companions)
+        expectNoDifference(files.map(\.lastPathComponent), [destination.lastPathComponent] + companions)
         let sizes = try files.map { file in try #require(file.resourceValues(forKeys: [.fileSizeKey]).fileSize) }
         #expect(sizes.allSatisfy { $0 > 0 })
         #expect(buffers[0]["byteLength"] == sizes.last.map { size in .integer(Int128(size)) })
@@ -181,7 +186,7 @@ extension MaterialScene.Mesh {
         let files = try await bake.write(to: vase, on: .mesh(.vase))
         #expect(files == [vase])
         let data = try Data(contentsOf: vase)
-        #expect(data.starts(with: [0x67, 0x6C, 0x54, 0x46, 2, 0, 0, 0]))
+        #expect(data.starts(with: Self.binaryGLTF))
         #expect(data.contains("\"meshes\"".utf8))
     }
 

@@ -13,29 +13,31 @@ final class StrokePlanes: Sendable {
             let strokes: Range<Int>
         }
 
-        private(set) var settled: [imaging_warp_stroke] = []
+        private(set) var settled = 0
         private(set) var shown: [imaging_warp_stroke] = []
         private(set) var place = 0
 
         func laying(_ strokes: [imaging_warp_stroke]) -> (layout: Self, stages: [Stage]) {
-            let held = held(beneath: strokes)
+            let common = shown.indices.prefix(strokes.count).prefix { index in shown[index] == strokes[index] }.count
+            let held: (plane: Int, count: Int)? =
+                switch common {
+                case 0: nil
+                case shown.count: (place, shown.count)
+                case settled... where settled > 0: (1 - place, settled)
+                default: nil
+                }
             let (count, target) = (held?.count ?? 0, 1 - (held?.plane ?? 1))
             let last = strokes.count - 1
             return switch (strokes.count - count, held?.plane) {
             case (...0, place?): (self, [])
             case (...0, _): (Self(shown: strokes, place: 1 - target), [])
-            case (1, let earlier): (Self(settled: Array(strokes[..<count]), shown: strokes, place: target), [Stage(earlier: earlier, target: target, strokes: count..<strokes.count)])
+            case (1, let earlier): (Self(settled: count, shown: strokes, place: target), [Stage(earlier: earlier, target: target, strokes: count..<strokes.count)])
             case (_, let earlier):
                 (
-                    Self(settled: Array(strokes[..<last]), shown: strokes, place: 1 - target),
+                    Self(settled: last, shown: strokes, place: 1 - target),
                     [Stage(earlier: earlier, target: target, strokes: count..<last), Stage(earlier: target, target: 1 - target, strokes: last..<strokes.count)]
                 )
             }
-        }
-
-        private func held(beneath strokes: [imaging_warp_stroke]) -> (plane: Int, count: Int)? {
-            let laid: [(plane: Int, strokes: [imaging_warp_stroke])] = [(place, shown), (1 - place, settled)]
-            return laid.filter { _, held in !held.isEmpty && strokes.starts(with: held) }.map { plane, held in (plane: plane, count: held.count) }.max { first, next in first.count < next.count }
         }
     }
 

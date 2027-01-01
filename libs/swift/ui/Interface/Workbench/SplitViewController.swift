@@ -141,13 +141,17 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
     }
 
     private func update(_ item: NSSplitViewItem, for node: SplitTree<Pane>.Node) {
-        let size = node.leaf.flatMap { pane in look.sizes[pane] }
-        item.minimumThickness = size?.minimum ?? NSSplitViewItem.unspecifiedDimension
-        item.maximumThickness = size?.maximum ?? NSSplitViewItem.unspecifiedDimension
-        item.holdingPriority = size?.holdingPriority.map(NSLayoutConstraint.Priority.init(rawValue:)) ?? .defaultLow
-        item.canCollapse = size?.isCollapsible ?? false
-        item.canCollapseFromWindowResize = size?.collapsesWithWindow ?? item.canCollapse
-        item.isSpringLoaded = item.canCollapse
+        func thickness(_ value: CGFloat?) -> CGFloat { value.flatMap { $0.isFinite ? max(0, $0) : nil } ?? NSSplitViewItem.unspecifiedDimension }
+        let size = node.leaf.flatMap { look.sizes[$0] } ?? WorkbenchPaneSize()
+        let priority = size.holdingPriority.rawValue
+        item.assign(thickness(size.thickness?.lowerBound), to: \.minimumThickness)
+        item.assign(thickness(size.thickness?.upperBound), to: \.maximumThickness)
+        item.assign(thickness(size.automaticMaximum), to: \.automaticMaximumThickness)
+        let holding: NSLayoutConstraint.Priority = priority.isFinite ? .init(rawValue: priority[within: 1...NSLayoutConstraint.Priority.required.rawValue]) : .defaultLow
+        item.assign(holding, to: \.holdingPriority)
+        item.assign(size.isCollapsible, to: \.canCollapse)
+        item.assign(size.collapsesWithWindow ?? size.isCollapsible, to: \.canCollapseFromWindowResize)
+        item.assign(size.isSpringLoaded ?? size.isCollapsible, to: \.isSpringLoaded)
     }
 
     // --- [HOSTS]
@@ -157,6 +161,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
             ?? {
                 let host = NSHostingController(rootView: HostedContent(contentBuilder(pane), environment: environment))
                 host.sizingOptions = []
+                host.sceneBridgingOptions = []
                 liveHosts[pane] = host
                 return host
             }()
@@ -269,7 +274,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
                 let start = prior?.ratio ?? split.ratio
                 let branches = zip(host.splitViewItems, [(split.first, prior?.first), (split.second, prior?.second)])
                 look.map { appearance in
-                    host.divider.style = appearance.divider
+                    host.divider.assign(appearance.divider, to: \.style)
                     branches.forEach { item, branch in update(item, for: branch.0) }
                 }
                 host.position(at: start + (split.ratio - start) * progress, collapsing: split.collapsedBranch.map { $0 == .first ? 0 : 1 })
@@ -327,19 +332,22 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
     func updateNSViewController(_ controller: WorkbenchSplitViewController<Pane, Content>, context: Context) {
         let environment = context.environment
         let (theme, transaction) = (environment.theme, context.transaction)
-        let requested = environment.workbenchSceneBridging
-        let resting = environment.workbenchDividerColors.resting ?? theme.colors[.border]
-        let active = environment.suppressesPointerHover ? resting : environment.workbenchDividerColors.active ?? theme.colors[.borderAccent]
+        let configuration = environment.workbenchConfiguration
+        let requested = configuration.sceneBridging
+        let resting = configuration.dividerColor ?? theme.colors[.border]
+        let active = environment.suppressesPointerHover ? resting : configuration.activeDividerColor ?? theme.colors[.borderAccent]
         onUpdate()
         controller.onTreeChanged = onTreeChanged
         controller.focus.onChange = onFocusChanged
         controller.contentBuilder = content
         controller.environment = environment
-        controller.environment.workbenchSceneBridging = hostsTabs ? requested : []
+        controller.environment.workbenchConfiguration.sceneBridging = hostsTabs ? requested : []
         controller.updateActivity(environment.renderActivity)
         controller.look = .init(
             sizes: sizes,
-            divider: SplitDividerStyle(metrics: environment.workbenchMetrics.divider, resting: resting.color(in: environment), active: active.color(in: environment), locale: environment.locale))
+            divider: SplitDividerStyle(
+                metrics: environment.workbenchMetrics.divider, dividerStyle: configuration.dividerStyle, feedback: configuration.dividerFeedback, help: configuration.dividerHelp,
+                resting: resting.color(in: environment), active: active.color(in: environment), locale: environment.locale))
         controller.applyTree(tree, animated: transaction.animation != nil && !transaction.disablesAnimations)
         controller.refreshVisibleHosts(bridging: hostsTabs ? [] : requested, of: activePane, transaction: transaction)
         switch activePane {
@@ -438,6 +446,9 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
 
 private struct SplitDividerStyle: Equatable {
     var metrics = WorkbenchMetrics.Divider()
+    var dividerStyle: NSSplitView.DividerStyle = .thin
+    var feedback: NSHapticFeedbackManager.FeedbackPattern?
+    var help: LocalizedStringResource?
     var resting: PerceptualColor?
     var active: PerceptualColor?
     var locale = Locale.current
@@ -453,6 +464,7 @@ private final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
 
     var style = SplitDividerStyle() {
         didSet {
+            assign(style.dividerStyle, to: \.dividerStyle)
             needsDisplay = true
             followPointer()
             describe()
@@ -478,7 +490,6 @@ private final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
             recognizer.delaysPrimaryMouseButtonEvents = false
             addGestureRecognizer(recognizer)
         }
-        describe()
     }
 
     func gestureRecognizer(_: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool { ownsDivider(at: event.locationInWindow) }
@@ -490,7 +501,10 @@ private final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
         switch (pull, branch?.placement) {
         case (let before?, let after?) where before.collapsedIndex != after.collapsedIndex:
             pull?.collapsedIndex = after.collapsedIndex
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            switch style.feedback {
+            case let pattern?: NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+            case nil: ()
+            }
         case (_, _): ()
         }
     }
@@ -567,7 +581,7 @@ private final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
 
     private func describe() {
         let reset = LocalizedStringResource.resetSplit.resolved(in: style.locale)
-        setAccessibilityHelp(LocalizedStringResource("Windowing.SplitDivider.Hint", bundle: .module).resolved(in: style.locale))
+        setAccessibilityHelp((style.help ?? LocalizedStringResource("Windowing.SplitDivider.Hint", bundle: .module)).resolved(in: style.locale))
         setAccessibilityCustomActions([NSAccessibilityCustomAction(name: reset) { [weak self] in MainActor.assumeIsolated { self?.branch?.reset() != nil } }])
     }
 
@@ -584,7 +598,7 @@ private final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
 
 private final class SplitBranchController: NSSplitViewController {
     let divider = SplitDividerView()
-    private let axis: LayoutAxis
+    private var axis: LayoutAxis { divider.isVertical ? .horizontal : .vertical }
     fileprivate let reset: @MainActor () -> Void
     fileprivate let commit: @MainActor (SplitBranchController, SplitDividerView.Placement) -> Void
 
@@ -592,13 +606,11 @@ private final class SplitBranchController: NSSplitViewController {
         axis: LayoutAxis, style: SplitDividerStyle, items: [NSSplitViewItem], reset: @escaping @MainActor () -> Void,
         commit: @escaping @MainActor (SplitBranchController, SplitDividerView.Placement) -> Void
     ) {
-        self.axis = axis
         self.reset = reset
         self.commit = commit
         super.init(nibName: nil, bundle: nil)
         divider.branch = self
         divider.isVertical = axis == .horizontal
-        divider.dividerStyle = .thin
         divider.style = style
         divider.installGestures()
         splitView = divider
@@ -619,11 +631,13 @@ private final class SplitBranchController: NSSplitViewController {
         }
     }
 
-    func prefer(_ ratio: Double) { zip(splitViewItems, [ratio, 1 - ratio]).forEach { item, share in item.preferredThicknessFraction = share } }
+    func prefer(_ ratio: CGFloat) { zip(splitViewItems, [ratio, 1 - ratio]).forEach { item, share in item.assign(share, to: \.preferredThicknessFraction) } }
 
     func position(at ratio: Double, collapsing index: Int?) {
         collapse(index)
-        let extent = splitViewItems.contains(where: \.isCollapsed) ? nil : extent(at: ratio)
+        let available = availableExtent
+        let items = splitViewItems
+        let extent = items.count == 2 && available > 0 && !items.contains(where: \.isCollapsed) ? extent(at: ratio, in: available, items: items) : nil
         switch extent {
         case let extent? where extent != firstExtent: divider.setPosition(extent, ofDividerAt: 0)
         case .some, nil: ()
@@ -650,36 +664,21 @@ private final class SplitBranchController: NSSplitViewController {
     }
 
     private func collapse(_ index: Int?) {
-        let items = splitViewItems.enumerated().map { offset, item in (item: item, isCollapsed: offset == index && item.canCollapse) }
-        items.sorted { lhs, rhs in !lhs.isCollapsed && rhs.isCollapsed }.forEach { item, isCollapsed in item.isCollapsed = isCollapsed }
+        let items = splitViewItems
+        let target = index.flatMap { items.indices.contains($0) && items[$0].canCollapse ? items[$0] : nil }
+        items.filter { $0 !== target && $0.isCollapsed }.forEach { $0.isCollapsed = false }
+        target?.assign(true, to: \.isCollapsed)
     }
 
-    private func extent(at ratio: Double) -> CGFloat? {
-        let available = availableExtent
-        let limits = splitViewItems.map { item in
+    private func extent(at ratio: Double, in available: CGFloat, items: [NSSplitViewItem]) -> CGFloat {
+        let limits = items.map { item in
             let unspecified = NSSplitViewItem.unspecifiedDimension
             return (least: item.minimumThickness == unspecified ? 0 : item.minimumThickness, most: item.maximumThickness == unspecified ? .infinity : item.maximumThickness)
         }
         let native = (lower: divider.minPossiblePositionOfDivider(at: 0), upper: divider.maxPossiblePositionOfDivider(at: 0))
-        return available > 0 && limits.count == 2
-            ? {
-                let lower = max(native.lower, limits[0].least, available - limits[1].most)
-                let upper = min(native.upper, limits[0].most, available - limits[1].least)
-                let (least, most) = lower <= upper ? (lower, upper) : native
-                return min(max(available * ratio, least), most)
-            }() : nil
+        let lower = max(native.lower, limits[0].least, available - limits[1].most)
+        let upper = min(native.upper, limits[0].most, available - limits[1].least)
+        let (least, most) = lower <= upper ? (lower, upper) : native
+        return min(max(available * ratio, least), most)
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues {
-    @Entry fileprivate var workbenchDividerColors: (resting: AdaptiveColor?, active: AdaptiveColor?) = (nil, nil)
-    @Entry var workbenchSceneBridging: NSHostingSceneBridgingOptions = []
-}
-
-extension View {
-    public func workbenchDividers(_ resting: AdaptiveColor? = nil, active: AdaptiveColor? = nil) -> some View { environment(\.workbenchDividerColors, (resting, active)) }
-
-    public func workbenchSceneBridging(_ options: NSHostingSceneBridgingOptions) -> some View { environment(\.workbenchSceneBridging, options) }
 }

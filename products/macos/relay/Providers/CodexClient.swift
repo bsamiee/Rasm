@@ -27,7 +27,6 @@ nonisolated struct CodexProcess: CustomStringConvertible, Equatable, Sendable {
 
 actor CodexClient: ProviderClient {
     nonisolated static let provider: Provider = .openAI
-    private static let signInLimit: Duration = .seconds(300)
     private static let daemonLimit: Duration = .seconds(330)
 
     var remembered: CodexLogin?
@@ -50,12 +49,7 @@ actor CodexClient: ProviderClient {
         activeHome = environment.directory("CODEX_HOME") ?? locations.home.appending(path: ".codex", directoryHint: .isDirectory)
     }
 
-    private nonisolated func home(of store: LoginStore) -> URL {
-        switch store {
-        case .active: activeHome
-        case .saved(let id): locations.codexHome(id)
-        }
-    }
+    private nonisolated func home(of store: LoginStore) -> URL { store.resolve(active: activeHome, saved: locations.codexHome) }
 
     // --- [STORES]
 
@@ -157,7 +151,7 @@ actor CodexClient: ProviderClient {
 
     private func daemon(_ command: String, executable: FilePath, within limit: Duration, overrides: [String] = []) async throws(AccountError) {
         let home = try AccountError.catching { try activeHome.localPath.string }
-        try await tool(at: executable).run(Arguments(overrides + ["app-server", "daemon", command]), ["CODEX_HOME": home], within: limit, output: .discarded)
+        try await tool.resolved(at: executable).run(Arguments(overrides + ["app-server", "daemon", command]), ["CODEX_HOME": home], within: limit, output: .discarded)
     }
 
     // --- [SIGN_IN]
@@ -169,7 +163,7 @@ actor CodexClient: ProviderClient {
         defer { await release(reader, at: home) }
         let login = Deferred<String, Never>()
         do throws(AccountError) {
-            let signedIn: Void? = try await Task.withDeadline(in: Self.signInLimit) { [open] () async throws(AccountError) in
+            let signedIn: Void? = try await Task.withDeadline(in: ProviderTool.signInLimit) { [open] () async throws(AccountError) in
                 let completions = connection.subscribe(to: .accountLoginCompleted)
                 let started = try await connection.request(.accountLoginStart, .init())
                 login.resolve(started.loginId)
@@ -190,7 +184,7 @@ actor CodexClient: ProviderClient {
             }
             switch signedIn {
             case .some: try AccountError.checkCancellation()
-            case nil: throw AccountError.timedOut(.openAI, Self.signInLimit)
+            case nil: throw AccountError.timedOut(.openAI, ProviderTool.signInLimit)
             }
         } catch {
             switch login.result {
@@ -225,16 +219,16 @@ actor CodexClient: ProviderClient {
             defer { await self.release(reader, at: home) }
             try AccountError.checkCancellation()
             async let profile = state(false)
-            let report =
-                switch await Result(catching: { () async throws(AccountError) in try await connection.request(.accountRateLimitsRead, .init(excludeResetCreditDetails: true)) }) {
-                case .success(let report): report
-                case .failure(let error) where error.isInternalRefusal: throw await state(true)?.signIn.map { cause in error.replacingCause(with: .signInRequired(.openAI, cause)) } ?? error
-                case .failure(let error): throw error
-                }
-            let details = await profile
-            try AccountError.checkCancellation()
-            let current = try await self.read(store).login(of: account, in: store).identity
-            return (try details?.enriching(current) ?? current, try report.usage(identity: current, observedAt: Date()))
+            let result = await Result { () async throws(AccountError) in try await connection.request(.accountRateLimitsRead, .init(excludeResetCreditDetails: true)) }
+            switch result {
+            case .failure(let error) where error.isInternalRefusal: throw await state(true)?.signIn.map { cause in error.replacingCause(with: .signInRequired(.openAI, cause)) } ?? error
+            case .failure(let error): throw error
+            case .success(let report):
+                let details = await profile
+                try AccountError.checkCancellation()
+                let current = try await self.read(store).login(of: account, in: store).identity
+                return (try details?.enriching(current) ?? current, try report.usage(identity: current, observedAt: Date()))
+            }
         }
     }
 
@@ -249,12 +243,6 @@ actor CodexClient: ProviderClient {
             default: throw error
             }
         }
-    }
-
-    private func tool(at executable: FilePath) -> ProviderTool {
-        var found = tool
-        found.executable = .path(executable)
-        return found
     }
 
     private func connection(for home: URL, readers: Set<UUID> = []) async throws(AccountError) -> Connection<AccountError> {
@@ -278,7 +266,7 @@ actor CodexClient: ProviderClient {
             return try home.localPath.string
         }
         let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
-        let connection = tool(at: executable).connection(["-c", "model_provider=\"openai\"", "app-server"], ["CODEX_HOME": directory], dialect: .init(version: nil, allowsBatches: false)) {
+        let connection = tool.resolved(at: executable).connection(["-c", "model_provider=\"openai\"", "app-server"], ["CODEX_HOME": directory], dialect: .init(version: nil, allowsBatches: false)) {
             [logger] line in logger.debug("codex app-server wrote standard error", metadata: ["line": "\(line, privacy: .private)"])
         }
         let task = Task(name: "codex app-server \(home.lastPathComponent)") { [logger] in

@@ -19,7 +19,7 @@ internal import os
     static let carbon = Self(
         reservedShortcuts: { () throws(KeyboardError) in try SystemShortcut.reserved }, runLoopMode: { RunLoop.current.currentMode ?? .default },
         symbolicHotKeys: { () throws(WindowControlError) in
-            try WindowControlError.catching { try ServerConnection.symbolicHotKeys.mapValues { assigned in SystemShortcut(keyCode: assigned.keyCode, flags: assigned.flags) } }
+            try WindowControlError.catching { try ServerConnection.symbolicHotKeys().mapValues { assigned in SystemShortcut(keyCode: assigned.keyCode, flags: assigned.flags) } }
         }, isSymbolicHotKeyEnabled: { id throws(WindowControlError) in try WindowControlError.require(ServerConnection.isSymbolicHotKeyEnabled(id), or: .graphics(GraphicsStatus(.notImplemented))) },
         setSymbolicHotKey: { id, enabled throws(WindowControlError) in try WindowControlError.catching { try ServerConnection.setSymbolicHotKey(id, enabled: enabled) } },
         keyMappings: { sources throws(KeyboardError) in try UserKeyMappings.allKeyboards.observedDestinations(of: sources) },
@@ -56,13 +56,6 @@ internal import os
 
         @MainActor var isLive: Bool { availability() != .cancelled }
 
-        @MainActor func retire() {
-            switch availability() {
-            case .cancelled: ()
-            default: cancel()
-            }
-        }
-
         func isSamePress(as other: Self?) -> Bool { other?.generation == generation && other?.link == link }
     }
 
@@ -95,7 +88,7 @@ internal import os
     var registrationAvailability: [SystemShortcut: GlobalHotKey.Availability] {
         let admitsInput = acceptsInput
         return Dictionary(
-            uniqueKeysWithValues: registered.map { shortcut, entry in
+            uniqueKeysWithValues: registered.lazy.map { shortcut, entry in
                 let availability = entry.availability()
                 return (shortcut, !admitsInput && [.registered, .appLocalWhileTracking].contains(availability) ? .suspended : availability)
             })
@@ -108,22 +101,38 @@ internal import os
         whileCurrent isCurrent: @Sendable () -> Bool = { true }
     ) throws(WindowControlError) -> BindingStore<SystemShortcut> {
         let nextLayouts = observed ?? (bindings.bindings.contains { link in link.trigger.key.followsLayout } ? KeyboardLayout.layouts() : [])
-        let resolved = try bindings.bindings.map { link throws(WindowControlError) in try WindowControlError.catching { try link.resolved(on: nextLayouts) } }
-        var triggers: Set<SystemShortcut> = []
-        try resolved.first { link in !triggers.insert(link.trigger).inserted }.map { link in WindowControlError.duplicateBinding(link.trigger) }?.raise()
+        let resolved = try WindowControlError.catching {
+            let links = try bindings.bindings.map { link in try link.resolved(on: nextLayouts) }
+            return try OrderedDictionary(links.lazy.map { link in (link.trigger, link) }, uniquingKeysWith: { _, duplicate in throw WindowControlError.duplicateBinding(duplicate.trigger) })
+        }
         let changesLayout = !layouts.elementsEqual(nextLayouts) { former, next in former.matches(next) }
-        let claimed = Set(resolved.lazy.filter(\.allowsReservedShortcut).map(\.trigger))
-        let taken: Set<UInt32> = claimed.isEmpty ? [] : try Set(client.symbolicHotKeys().filter { _, shortcut in claimed.overlaps(shortcut) }.keys)
+        let claimed = Set(resolved.values.lazy.filter(\.allowsReservedShortcut).map(\.trigger))
+        let taken: Set<UInt32> = claimed.isEmpty ? [] : try Set(client.symbolicHotKeys().lazy.compactMap { id, shortcut in claimed.overlaps(shortcut) ? id : nil })
         let (staged, isRemapped) = try symbolic.claiming(taken) { isRewritten throws(WindowControlError) in
-            reserved = changesLayout || isRewritten ? nil : reserved
-            let staged = try stage(resolved, revalidating: changesLayout || isRewritten, cacheTTL: input.reservedShortcutCacheTTL)
-            do throws(WindowControlError) {
+            let revalidating = changesLayout || isRewritten
+            reserved = revalidating ? nil : reserved
+            let reusable = registered.filter { _, entry in entry.isLive }
+            let checked = resolved.values.lazy.filter { link in !link.allowsReservedShortcut && (revalidating || reusable[link.trigger]?.link != link) }
+            let unavailable = checked.isEmpty ? [] : try reservedShortcuts(cacheTTL: input.reservedShortcutCacheTTL)
+            try checked.map(\.trigger).first(where: unavailable.overlaps).map(WindowControlError.reservedShortcut)?.raise()
+            var acquired: [Registration] = []
+            do {
+                let staged = try resolved.mapValues { link in
+                    try WindowControlError.checkCancellation()
+                    switch reusable[link.trigger] {
+                    case let held?: return Registration(link: link, generation: held.generation, availability: held.availability, cancel: held.cancel)
+                    case nil:
+                        let entry = try register(link)
+                        acquired.append(entry)
+                        return entry
+                    }
+                }
                 try WindowControlError.require(staged.values.allSatisfy(\.isLive), .cancelled)
                 return try (staged, hyperKey.remap(input.hyperKey, onConsole: onConsole, unwinding: !compensating, compensating: compensating, whileCurrent: isCurrent))
             } catch {
                 reserved = nil
-                retire(staged, keeping: registered)
-                throw error
+                acquired.lazy.filter { entry in entry.isLive }.forEach { entry in entry.cancel() }
+                throw WindowControlError(error)
             }
         }
         (self.eventTap, layouts) = (eventTap, nextLayouts)
@@ -132,33 +141,9 @@ internal import os
         return BindingStore(bindings: registered.values.map(\.link))
     }
 
-    private func stage(_ desired: [BindingLink<SystemShortcut>], revalidating: Bool, cacheTTL: Duration) throws(WindowControlError) -> OrderedDictionary<SystemShortcut, Registration> {
-        let reusable = registered.filter { _, entry in entry.isLive }
-        let checked = desired.filter { link in !link.allowsReservedShortcut && (revalidating || reusable[link.trigger]?.link != link) }
-        let taken = checked.isEmpty ? [] : try reservedShortcuts(cacheTTL: cacheTTL)
-        try checked.first { link in taken.overlaps(link.trigger) }.map { link in WindowControlError.reservedShortcut(link.trigger) }?.raise()
-        var acquired: [Registration] = []
-        do throws(WindowControlError) {
-            let entries = try desired.map { link throws(WindowControlError) -> (SystemShortcut, Registration) in
-                try WindowControlError.checkCancellation()
-                switch reusable[link.trigger] {
-                case let held?: return (link.trigger, Registration(link: link, generation: held.generation, availability: held.availability, cancel: held.cancel))
-                case nil:
-                    let entry = try register(link)
-                    acquired.append(entry)
-                    return (link.trigger, entry)
-                }
-            }
-            return OrderedDictionary(uniqueKeysWithValues: entries)
-        } catch {
-            acquired.forEach { entry in entry.retire() }
-            throw error
-        }
-    }
-
     private func register(_ link: BindingLink<SystemShortcut>) throws(WindowControlError) -> Registration {
-        let generation = UUID()
-        let token = try WindowControlError.catching { try client.register(link.trigger) { [weak self] phase in self?.deliver(phase, for: link.trigger, generation: generation) } }
+        let (generation, shortcut) = (UUID(), link.trigger)
+        let token = try WindowControlError.catching { try client.register(shortcut) { [weak self] phase in self?.deliver(phase, for: shortcut, generation: generation) } }
         return Registration(link: link, generation: generation, availability: token.availability, cancel: token.cancel)
     }
 
@@ -173,22 +158,18 @@ internal import os
         }
     }
 
-    private func retire(_ entries: OrderedDictionary<SystemShortcut, Registration>, keeping current: OrderedDictionary<SystemShortcut, Registration>) {
-        entries.values.filter { entry in current[entry.link.trigger]?.generation != entry.generation }.forEach { entry in entry.retire() }
-    }
-
     private func commit(_ staged: OrderedDictionary<SystemShortcut, Registration>, cancellingHolds: Bool = false, replacing availability: [SystemShortcut: GlobalHotKey.Availability]? = nil) {
         let before = availability ?? registrationAvailability
-        let previous = exchange(&registered, with: [:])
+        let previous = registered
         registered = staged.mapValues { entry in
             var next = entry
             let former = previous[entry.link.trigger]
             next.isHeld = !cancellingHolds && former?.isHeld == true && entry.isSamePress(as: former)
             return next
         }
-        let ended = previous.values.filter { entry in entry.isHeld && registered[entry.link.trigger]?.isHeld != true }.map { entry in InputEvent.hotKey(entry.link, phase: .cancelled) }
+        let ended = previous.values.compactMap { entry in entry.isHeld && registered[entry.link.trigger]?.isHeld != true ? InputEvent.hotKey(entry.link, phase: .cancelled) : nil }
         let deliver = broadcast.enqueue(ended + (registrationAvailability == before ? [] : [.hotKeyAvailabilityChanged]))
-        retire(previous, keeping: registered)
+        previous.lazy.filter { [registered] shortcut, entry in registered[shortcut]?.generation != entry.generation && entry.isLive }.forEach { _, entry in entry.cancel() }
         deliver?()
     }
 
@@ -224,11 +205,12 @@ internal import os
     private func deliver(_ phase: GlobalHotKey.Phase, for shortcut: SystemShortcut, generation: UUID) {
         let entry = registered[shortcut]
         let transition = entry.flatMap { entry in entry.generation == generation ? delivery(of: phase, for: entry) : nil }
-        let current = registered[shortcut]
-        let applies = entry?.isSamePress(as: current) == true && entry?.isHeld == current?.isHeld
-        let accepted = applies ? transition : nil
-        registered[shortcut]?.isHeld = accepted?.isHeld ?? current?.isHeld ?? false
-        broadcast.enqueue(accepted?.events ?? [])?()
+        switch (entry, transition, registered[shortcut]) {
+        case (let former?, let next?, let current?) where former.isSamePress(as: current) && former.isHeld == current.isHeld:
+            registered[shortcut]?.isHeld = next.isHeld
+            broadcast.enqueue(next.events)?()
+        default: ()
+        }
     }
 
     private func delivery(of phase: GlobalHotKey.Phase, for entry: Registration) -> (isHeld: Bool, events: [InputEvent])? {
@@ -251,7 +233,6 @@ internal import os
         let isTaken = tap.map { tap in tap.capturedKey(shortcut.keyCode) || tap.pressSecured(shortcut) } == true
         let isEligible =
             !isTaken && client.runLoopMode() != .eventTracking && entry.availability() == .registered && acceptsInput && tap === eventTap && tap?.id == id && tap?.capturedKey(shortcut.keyCode) != true
-            && registered[shortcut].map { current in !current.isHeld && entry.isSamePress(as: current) } == true
         return isEligible ? InputEvent.hotKey(entry.link, phase: .pressed).targeted(at: tap?.desktop.focused) : nil
     }
 

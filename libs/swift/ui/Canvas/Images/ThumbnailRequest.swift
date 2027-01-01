@@ -4,7 +4,7 @@ public import CoreGraphics
 internal import Desktop
 internal import Encoding
 internal import Files
-internal import Foundation
+package import Foundation
 public import Imaging
 internal import Rendering
 internal import SwiftUI
@@ -28,7 +28,7 @@ public struct ThumbnailRequest: Hashable, Sendable {
     }
 
     public init(raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
-        self.init(sourceFamily: ImageSourceFamily(source: .raster(raster), region: region, index: nil, colorSpace: colorSpace, range: range), maximumPixelDimension: maximumPixelDimension)
+        self.init(sourceFamily: ImageSourceFamily(source: .raster(raster), region: region, colorSpace: colorSpace, range: range), maximumPixelDimension: maximumPixelDimension)
     }
 
     package init(sourceFamily: ImageSourceFamily, maximumPixelDimension: Int, allowsEmbedded: Bool = false) {
@@ -69,31 +69,23 @@ public struct ThumbnailRequest: Hashable, Sendable {
     }
 }
 
-package enum ImageFetchQuality: CGFloat, CaseIterable, Equatable, Hashable, Sendable {
-    case preview = 0.5
-    case standard = 1.0
-    case high = 1.5
-    case full = 2.0
-}
-
 package struct ImagePixelBucket: Equatable, Hashable, Sendable {
-    package static let minimumBucketDimension = 64
-
     package let maximumPixelDimension: Int
     package let targetPixelSize: CGSize
 
     package static func resolve(
-        endpointSize: CGSize, displayScale: CGFloat, naturalPixelSize: CGSize? = nil, maximumAllowedDimension: Int? = nil, quality: ImageFetchQuality = .standard, stepMultiplier: CGFloat = sqrt(2.0)
+        endpointSize: CGSize, displayScale: CGFloat, naturalPixelSize: CGSize? = nil, maximumAllowedDimension: Int? = nil, quality: CGFloat = 1, minimumPixelDimension: Int = 64,
+        octaveStep: CGFloat = 0.5
     ) -> Self {
         let scale = displayScale.isFinite && displayScale > 0 ? displayScale : 1
-        let octaves = stepMultiplier.isFinite && stepMultiplier > 1 && stepMultiplier != sqrt(2.0) ? log2(stepMultiplier) : 0.5
+        let octaves = octaveStep.isFinite && octaveStep > 0 ? octaveStep : 0.5
         let natural = naturalPixelSize.flatMap { $0.isPositiveFinite ? $0 : nil }
-        let base = CGFloat(minimumBucketDimension)
+        let base = CGFloat(max(1, minimumPixelDimension))
         let target = endpointSize.isPositiveFinite ? endpointSize : CGSize(width: base, height: base)
         let fitted = natural.map { AVMakeRect(aspectRatio: $0, insideRect: CGRect(origin: .zero, size: target)).size } ?? target
         let limit = maximumAllowedDimension.flatMap { $0 > 0 ? $0 : nil } ?? Int.max
         let cap = min(limit, natural.flatMap { Int(exactly: max($0.width, $0.height).rounded(.up)) } ?? limit)
-        let desired = min(CGFloat(cap), max(base, max(fitted.width, fitted.height) * scale * quality.rawValue))
+        let desired = min(CGFloat(cap), max(base, max(fitted.width, fitted.height) * scale * (quality.isFinite && quality > 0 ? quality : 1)))
         let nearest = max(0, (log2(desired / base) / octaves).rounded())
         let (lower, upper) = (base * exp2(nearest * octaves), base * exp2((nearest + 1) * octaves))
         let dimension = Int(exactly: min(CGFloat(cap), (lower >= desired ? lower : upper).rounded(.up))) ?? cap
@@ -140,13 +132,15 @@ package struct ImageSourceFamily: Hashable, Sendable {
     fileprivate let colorSpace: CGColorSpace?
     fileprivate let range: DynamicRangeMode?
 
-    fileprivate init(source: Source, region: CGRect?, index: Int?, colorSpace: CGColorSpace?, range: DynamicRangeMode?) {
+    fileprivate init(source: Source, region: CGRect? = nil, index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
         self.source = source
         self.region = region.map { region in region.size.isPositiveFinite && region.isFiniteNonEmpty ? region : .zero }
         self.index = index
         self.colorSpace = colorSpace
         self.range = range
     }
+
+    @concurrent package static func sampled(_ url: URL) async -> Self { Self(source: .init(.file(url))) }
 
     package var isReusable: Bool {
         switch source {
@@ -156,7 +150,7 @@ package struct ImageSourceFamily: Hashable, Sendable {
     }
     package var isCurrent: Bool { isReusable && source.matches }
 
-    fileprivate var isImmutable: Bool { source.url == nil }
+    var isImmutable: Bool { source.url == nil }
 }
 
 struct DecodedPicture: Sendable {

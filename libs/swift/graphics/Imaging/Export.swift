@@ -24,24 +24,12 @@ private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as
         case isoHDR
         case isoGainMap(base: CGColorSpace? = nil, subsampling: Int? = nil)
 
-        fileprivate var traits: (request: CFString?, base: CGColorSpace?, subsampling: Int?, isStandard: Bool, requiresFloat: Bool) {
+        var traits: (request: CFString?, base: CGColorSpace?, subsampling: Int?, isStandard: Bool, requiresFloat: Bool) {
             switch self {
             case .preserve: (nil, nil, nil, false, false)
             case .sdr: (kCGImageDestinationEncodeToSDR, nil, nil, true, false)
             case .isoHDR: (kCGImageDestinationEncodeToISOHDR, nil, nil, false, true)
             case .isoGainMap(let base, let subsampling): (kCGImageDestinationEncodeToISOGainmap, base, subsampling, false, true)
-            }
-        }
-
-        fileprivate var options: [CFString: Any] {
-            get throws(RenderingError) {
-                let (base, subsampling) = (traits.base, traits.subsampling)
-                try RenderingError.require(base == nil || base?.name != nil, .unfit, at: "range", stating: "The encoder takes a base color space by name, and this one has none")
-                try RenderingError.require(subsampling ?? 1 > 0, .outside(1...Double(Int32.max)), at: "range", stating: "A gain map holds one texel for 1 or more pixels a side")
-                var options: [CFString: Any] = [:]
-                options[kCGImageDestinationEncodeBaseColorSpace] = base?.name
-                options[kCGImageDestinationEncodeGainMapSubsampleFactor] = subsampling
-                return options
             }
         }
     }
@@ -77,16 +65,18 @@ private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as
     public var keepsAuxiliaryImages: Bool = true
     public var auxiliaryImages: [AuxiliaryImageKind: AuxiliaryImage] = [:]
 
-    fileprivate func rendered(into type: UTType, headroom: Float) throws(RenderingError) -> (range: Range, isPaired: Bool) {
+    func type(of url: URL) -> UTType { type ?? UTType(filenameExtension: url.pathExtension) ?? .png }
+
+    func rendered(into type: UTType, extended: Bool, opaque: Bool) throws(RenderingError) -> (range: Range, standard: BitmapLayout?) {
         try RenderingError.require(quality.isFinite, .parameters)
         let hasGainMap = !AuxiliaryImageKind.gainMaps.isDisjoint(with: auxiliaryImages.keys)
-        let isPaired = type.holdsAuxiliaryImages && headroom > 1
+        let isPaired = type.holdsAuxiliaryImages && extended
         return switch (range, hasGainMap) {
         case (.sdr, true), (.isoHDR, true), (.isoGainMap, true): throw .unmet(.gainRange)
-        case (.preserve, false) where isPaired: (.isoGainMap(base: CGColorSpace(name: CGColorSpace.displayP3)), true)
+        case (.preserve, false) where isPaired: (.isoGainMap(base: CGColorSpace(name: CGColorSpace.displayP3)), BitmapLayout(.byte, isOpaque: opaque))
         case (.isoGainMap, false) where !type.holdsAuxiliaryImages: throw .refused(.init(.unfit, stating: "The format holds no \(AuxiliaryImageKind.isoGainMap.identifier)"))
-        case (.isoGainMap, false): (range, isPaired)
-        case (.preserve, _), (.sdr, false), (.isoHDR, false): (range, false)
+        case (.isoGainMap(let base, _), false) where isPaired: (range, BitmapLayout(.byte, isGray: base?.model == .monochrome, isOpaque: opaque))
+        default: (range, nil)
         }
     }
 }
@@ -106,7 +96,7 @@ private struct Rendition: Sendable {
     func bitmap(by context: CIContext, stagedIn folder: URL, atMost stripBytes: Int, holding held: Reservation) async throws(RenderingError) -> CGImage {
         let (extent, width, height) = try image.extent.finitePixelExtent()
         let most = min(height, max(1, stripBytes / (width * layout.bytesPerPixel)))
-        let rows = try context.rows(upTo: most, of: image, format: layout.ciFormat, configure: configure)
+        let rows = try context.rows(upTo: most, of: image, format: layout.ciFormat, within: held.budget, configure: configure)
         let staged = folder.appending(path: UUID().uuidString)
         defer { _ = Result { try FileManager.default.removeItem(at: staged) } }
         let file = try RenderingError.bridging(as: RenderingError.unwritten) {
@@ -118,7 +108,7 @@ private struct Rendition: Sendable {
             try RenderingError.checkCancellation()
             let count = min(rows, height - top)
             let strip = CGRect(x: extent.minX, y: extent.maxY - CGFloat(top + count), width: extent.width, height: CGFloat(count))
-            let samples = try await context.samples(UInt8.self, perPixel: layout.bytesPerPixel, of: image, in: strip, format: layout.ciFormat, holding: held, configure: configure)
+            let samples = try await context.samples(UInt8.self, perPixel: layout.bytesPerPixel, of: image, in: strip, format: layout.ciFormat, within: held.budget, holding: held, configure: configure)
             try RenderingError.bridging(as: RenderingError.unwritten) { try file.write(contentsOf: samples) }
         }
         let pixels = try RenderingError.bridging(as: RenderingError.unwritten) { try Data(contentsOf: staged, options: .alwaysMapped) }
@@ -143,26 +133,27 @@ extension UTType { var holdsAuxiliaryImages: Bool { [UTType.jpeg, .heic, .heif].
 
 // --- [ENCODING]
 
+extension PixelBudget {
+    func strip(width: Int, height: Int, layout: BitmapLayout, base: BitmapLayout?, maximum: Int?) throws(RenderingError) -> (row: Int, bytes: Int) {
+        let maximum = maximum ?? 4_194_304
+        try RenderingError.require(maximum > 0, .parameters)
+        let row = try admit(width: width, height: 1, bytesPerPixel: max(layout.bytesPerPixel, base?.bytesPerPixel ?? 0))
+        return (row, row * min(height, max(1, min(maximum, bytes) / row)))
+    }
+}
+
 extension RasterRevision {
     @concurrent public func export(
         to url: URL, as encoding: ImageEncoding = ImageEncoding(), region topLeftRegion: CGRect? = nil, layout: BitmapLayout? = nil, colorSpace: CGColorSpace? = nil, context: CIContext? = nil,
-        maximumStripBytes: Int = 4_194_304, within disk: PixelBudget? = nil
-    ) async throws(RenderingError) {
-        try await export(to: url, as: encoding, region: topLeftRegion, layout: layout, colorSpace: colorSpace, context: context, atMost: maximumStripBytes, within: disk, holding: nil)
-    }
-
-    func export(
-        to url: URL, as encoding: ImageEncoding, region: CGRect? = nil, layout: BitmapLayout?, colorSpace: CGColorSpace?, context: CIContext?, atMost stripBytes: Int = 4_194_304,
-        within disk: PixelBudget? = nil, holding held: Reservation?
+        maximumStripBytes: Int? = nil, within disk: PixelBudget? = nil, memory: PixelBudget = .memory
     ) async throws(RenderingError) {
         try RenderingError.checkCancellation()
-        try RenderingError.require(stripBytes > 0, .parameters)
-        let type = encoding.type ?? UTType(filenameExtension: url.pathExtension) ?? .png
+        let type = encoding.type(of: url)
         try requireDestination(url, as: type, count: 1)
-        let extent = try bounds.selecting(region).finitePixelExtent().integral
-        let (needsFloat, isStandard) = (encoding.range.traits.requiresFloat, encoding.range.traits.isStandard)
-        let (layout, space) = try stored(as: layout ?? (needsFloat ? self.layout.covering(.edr(headroom: 1)) : nil), in: colorSpace, over: encoding.background)
-        try RenderingError.require(!needsFloat || layout.isFloating, .parameters)
+        let extent = try bounds.selecting(topLeftRegion).finitePixelExtent().integral
+        let traits = encoding.range.traits
+        let (layout, space) = try stored(as: layout ?? (traits.requiresFloat ? self.layout.covering(.edr(headroom: 1)) : nil), in: colorSpace, over: encoding.background)
+        try RenderingError.require(!traits.requiresFloat || layout.isFloating, .parameters)
         let (fitted, width, height) = try rendered(in: extent).fitted(longestSide: encoding.longestSide ?? .max)
         let folder = FileManager.default.temporaryDirectory
         let budget: PixelBudget =
@@ -175,17 +166,16 @@ extension RasterRevision {
         let renderer = context ?? ImageResources.bitmapContext(for: layout)
         let isUncovered = layout.isOpaque && !self.layout.isOpaque
         let covered = (isUncovered ? encoding.background : nil).map { color in fitted.composited(over: CIImage(color: CIColor(cgColor: color)).cropped(to: fitted.extent)) } ?? fitted
-        let scene = try await measured(covered, compressing: isStandard || !layout.holdsHighlights(in: space), by: renderer)
-        let (range, isPaired) = try encoding.rendered(into: type, headroom: scene.contentHeadroom)
-        let standard = try isPaired ? self.standard(of: scene, headroom: scene.contentHeadroom, isOpaque: layout.isOpaque, in: range.traits.base) : nil
+        let scene = try await measured(covered, compressing: traits.isStandard || !layout.holdsHighlights(in: space), by: renderer)
+        let (range, baseLayout) = try encoding.rendered(into: type, extended: scene.contentHeadroom > 1, opaque: layout.isOpaque)
+        let standard = try baseLayout.map { layout throws(RenderingError) in try self.standard(of: scene, headroom: scene.contentHeadroom, layout: layout, in: range.traits.base) }
         let more = try standard.map { base throws(RenderingError) in try budget.admit(width: width, height: height, bytesPerPixel: base.layout.bytesPerPixel) } ?? 0
         let own = encoding.keepsAuxiliaryImages && type.holdsAuxiliaryImages && extent == bounds ? auxiliaryImages : [:]
-        let row = try PixelBudget.memory.admit(width: width, height: 1, bytesPerPixel: max(layout.bytesPerPixel, standard?.layout.bytesPerPixel ?? 0))
-        let strip = min(max(stripBytes, row), max(bytes, more), PixelBudget.memory.bytes)
-        let shared = budget === PixelBudget.memory && held == nil
+        let strip = try memory.strip(width: width, height: height, layout: layout, base: baseLayout, maximum: maximumStripBytes).bytes
+        let shared = budget === memory
         let staging = try await budget.reserve(Int128(bytes) + Int128(more) + Int128(shared ? strip : 0))
         defer { extendLifetime(staging) }
-        let grant = try await PixelBudget.memory.reserve(strip, unless: held ?? (shared ? staging : nil))
+        let grant = try await memory.reserve(strip, unless: shared ? staging : nil)
         let base: CGImage? =
             switch standard {
             case let standard?: try await standard.bitmap(by: renderer, stagedIn: folder, atMost: strip, holding: grant)
@@ -197,9 +187,8 @@ extension RasterRevision {
         }
     }
 
-    fileprivate func standard(of scene: CIImage, headroom: Float, isOpaque: Bool, in base: CGColorSpace?) throws(RenderingError) -> Rendition {
+    fileprivate func standard(of scene: CIImage, headroom: Float, layout: BitmapLayout, in base: CGColorSpace?) throws(RenderingError) -> Rendition {
         let contract = PixelContract(prefersDisplayP3: colorSpace?.isWideGamutRGB ?? true)
-        let layout = BitmapLayout(.byte, isGray: base?.model == .monochrome, isOpaque: isOpaque)
         let image = try contract.mapHighlights(scene, using: .compress(sourceHeadroom: headroom))
         return Rendition(image: image, layout: layout, space: base ?? contract.drawableColorSpace.cgColorSpace ?? layout.colorSpace)
     }
@@ -211,17 +200,18 @@ extension CGImage {
         let created = supportedImageTypes.contains(type.identifier) ? CGImageDestinationCreateWithData(encoded, type.identifier as CFString, 1, nil) : nil
         let destination = try RenderingError.require(created, or: .unwritten(nil))
         let tags = try encoding.metadata.resolved(from: nil)
-        let (range, isPaired) = try encoding.rendered(into: type, headroom: contentHeadroom)
-        let (image, base, longestSide) = try isPaired ? paired(longestSide: encoding.longestSide, in: range.traits.base) : (self, nil, encoding.longestSide)
+        let (range, baseLayout) = try encoding.rendered(into: type, extended: contentHeadroom > 1, opaque: BitmapLayout(holding: self).isOpaque)
+        let (image, base, longestSide) =
+            try baseLayout.map { layout throws(RenderingError) in try paired(longestSide: encoding.longestSide, layout: layout, in: range.traits.base) } ?? (self, nil, encoding.longestSide)
         try destination.write(image, over: base, as: encoding, range: range, tags: tags, longestSide: longestSide) { CGImageSourceCreateWithData(encoded as Data as CFData, nil) }
         return encoded as Data
     }
 
-    private func paired(longestSide: Int?, in base: CGColorSpace?) throws(RenderingError) -> (image: CGImage, base: CGImage?, longestSide: Int?) {
+    private func paired(longestSide: Int?, layout baseLayout: BitmapLayout, in base: CGColorSpace?) throws(RenderingError) -> (image: CGImage, base: CGImage?, longestSide: Int?) {
         let revision = RasterRevision(self)
         let context = ImageResources.bitmapContext(for: revision.layout)
         let (scene, width, height) = try revision.image().fitted(longestSide: longestSide ?? .max)
-        let standard = try revision.standard(of: scene, headroom: contentHeadroom, isOpaque: revision.layout.isOpaque, in: base).bitmap(by: context)
+        let standard = try revision.standard(of: scene, headroom: contentHeadroom, layout: baseLayout, in: base).bitmap(by: context)
         let (layout, space) = try revision.stored(as: revision.layout.covering(.edr(headroom: 1)), in: nil)
         return (width == self.width && height == self.height ? self : try Rendition(image: scene, layout: layout, space: space).bitmap(by: context), standard, nil)
     }
@@ -312,15 +302,19 @@ extension CGImageDestination {
         let (width, height) = try CGSize(width: image.width, height: image.height).fittedPixels(longestSide: longestSide ?? .max)
         let metadata = tags?.stating(width: width, height: height, orientation: orientation)
         var properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: min(max(encoding.quality, 0), 1), kCGImageDestinationOptimizeColorForSharing: encoding.convertsForOlderDevices]
-        properties[kCGImageDestinationEncodeRequest] = range.traits.request
+        let (request, space, subsampling, _, _) = range.traits
+        try RenderingError.require(space == nil || space?.name != nil, .unfit, at: "range", stating: "The encoder takes a base color space by name, and this one has none")
+        try RenderingError.require(subsampling ?? 1 > 0, .outside(1...Double(Int32.max)), at: "range", stating: "A gain map holds one texel for 1 or more pixels a side")
+        properties[kCGImageDestinationEncodeRequest] = request
         properties[kCGImageDestinationEmbedThumbnail] = encoding.embedsThumbnail ? true : nil
         properties[kCGImageDestinationBackgroundColor] = encoding.background
         properties[kCGImagePropertyOrientation] = orientation?.rawValue
         properties[kCGImageDestinationImageMaxPixelSize] = longestSide
-        var options = try range.options
+        var options: [CFString: Any] = [:]
+        options[kCGImageDestinationEncodeGainMapSubsampleFactor] = subsampling
         options[kCGImageDestinationEncodeGenerateGainMapWithBaseImage] = base == nil ? nil : true
         options[kCGImageDestinationEncodeAlternateColorSpace] = base == nil ? nil : image.colorSpace?.name
-        options[kCGImageDestinationEncodeBaseColorSpace] = (base?.colorSpace ?? range.traits.base)?.name
+        options[kCGImageDestinationEncodeBaseColorSpace] = (base?.colorSpace ?? space)?.name
         let renditions: [(image: CGImage, isBase: Bool?)] = base.map { base in [(base, true), (image, false)] } ?? [(image, nil)]
         renditions.forEach { rendition, isBase in
             options[kCGImageDestinationEncodeIsBaseImage] = isBase

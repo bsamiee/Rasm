@@ -44,7 +44,7 @@ public enum InterfaceQuery: Decodable, Sendable {
 
     public init(
         root: Root = .application, candidates: Candidates? = nil, matching criteria: Criteria = Criteria(), attributes: [NSAccessibility.Attribute] = defaultAttributes,
-        details: ElementSnapshotRequest.Details = [], checkingSettable: [NSAccessibility.Attribute] = [], offset: Int = 0, limit: Int = defaultLimit, maxArrayCount: Int? = nil,
+        details: Set<ElementSnapshotRequest.Detail> = [], checkingSettable: [NSAccessibility.Attribute] = [], offset: Int = 0, limit: Int = defaultLimit, maxArrayCount: Int? = nil,
         arrayOffsets: [NSAccessibility.Attribute: Int] = [:]
     ) {
         let implied: Candidates =
@@ -75,7 +75,7 @@ public enum InterfaceQuery: Decodable, Sendable {
                 try Self(
                     root: root, candidates: fields.decode(forKey: .candidates), matching: fields.decode(forKey: .matching, as: Criteria.self, default: Criteria()),
                     attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? Self.defaultAttributes,
-                    details: ElementSnapshotRequest.Details(named: fields.decode(forKey: .details, as: [String].self, default: [])),
+                    details: fields.decode(forKey: .details, as: Set<ElementSnapshotRequest.Detail>.self, default: []),
                     checkingSettable: fields.decode(forKey: .checkingSettable, as: [String].self, default: []).map(NSAccessibility.Attribute.init(rawValue:)),
                     offset: fields.decode(forKey: .offset, as: Int.self, default: 0), limit: fields.decode(forKey: .limit, as: Int.self, default: Self.defaultLimit),
                     maxArrayCount: fields.decode(forKey: .maxArrayCount),
@@ -94,14 +94,7 @@ extension InterfaceQuery {
         case element(ref: ElementReference)
     }
 
-    public enum Candidates: Decodable, Sendable {
-        @TaggedDecodable fileprivate enum Wire {
-            case root
-            case children
-            case descendants(depth: Int?, order: TraversalOrder = .breadthFirst)
-            case search(keys: [String] = [], visibleOnly: Bool?, direction: SearchPredicate.Direction = .next, start: ElementReference?, text: String?, immediateDescendantsOnly: Bool?)
-        }
-
+    @TaggedDecodable public enum Candidates: Sendable {
         case root
         case children
         case descendants(depth: Int? = nil, order: TraversalOrder = .breadthFirst)
@@ -109,17 +102,6 @@ extension InterfaceQuery {
         case search(
             keys: [NSAccessibilitySearchKey] = [], visibleOnly: Bool? = nil, direction: SearchPredicate.Direction = .next, start: ElementReference? = nil, text: String? = nil,
             immediateDescendantsOnly: Bool? = nil)
-
-        public init(from decoder: any Decoder) throws(any Error) {
-            self =
-                switch try Wire(from: decoder) {
-                case .root: .root
-                case .children: .children
-                case .descendants(let depth, let order): .descendants(depth: depth, order: order)
-                case .search(let keys, let visible, let direction, let start, let text, let immediate):
-                    .search(keys: keys.map(NSAccessibilitySearchKey.init(rawValue:)), visibleOnly: visible, direction: direction, start: start, text: text, immediateDescendantsOnly: immediate)
-                }
-        }
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Criteria: Decodable, Sendable {
@@ -156,13 +138,6 @@ extension InterfaceQuery {
             default: [.anyTypeSearchKey]
             }
         }
-
-        fileprivate var tests: [(attributes: [NSAccessibility.Attribute], accepts: (AttributeValue<AXElementHandle>) -> Bool)] {
-            [
-                role.map { role in ([.role], { value in value.text == role.rawValue }) }, identifier.map { identifier in ([.identifier], { value in value.text == identifier }) },
-                label.map { label in ([.title, .description], { value in value.text == label }) }, value.map { wanted in ([.value], { value in value.scalar == wanted }) }
-            ].compactMap(\.self)
-        }
     }
 
     public struct Selection: Sendable {
@@ -170,7 +145,7 @@ extension InterfaceQuery {
         public let candidates: Candidates
         public let criteria: Criteria
         public let attributes: [NSAccessibility.Attribute]
-        public let details: ElementSnapshotRequest.Details
+        public let details: Set<ElementSnapshotRequest.Detail>
         public let checkingSettable: [NSAccessibility.Attribute]
         public let offset: Int
         public let limit: Int
@@ -290,8 +265,7 @@ extension InterfaceQuery.Results.Observation {
     }
 
     fileprivate func guarded(_ attribute: NSAccessibility.Attribute, by withheld: Self?) -> Self {
-        let isDescriptive = Self.metadata(attribute).map { accepts in value.map(accepts) != false } == true
-        return isDescriptive ? self : withheld ?? self
+        withheld.map { hidden in Self.metadata(attribute).map { accepts in value.map(accepts) != false } == true ? self : hidden } ?? self
     }
 }
 
@@ -299,50 +273,48 @@ extension InterfaceQuery.Results {
     struct Field<Reference: Hashable & Sendable>: Sendable {
         let name: NSAccessibility.Attribute
         let observation: Observation<Reference>
-        let count: Int?
-        let offset: Int?
-        let nextOffset: Int?
-        let error: AccessibilityError?
-        let countError: AccessibilityError?
-        let referenceErrors: [Int: AccessibilityError]
-        let truncated: Bool
+        fileprivate let page: ElementSnapshot<Reference>.Field?
+        fileprivate let nextOffset: Int?
+    }
+}
 
-        init(_ field: ElementSnapshot<Reference>.Field, limit: Int, withheld: Observation<Reference>? = nil) {
-            let visible = withheld == nil ? field : nil
-            name = field.name
-            observation = Observation.read(field.observation).guarded(field.name, by: withheld)
-            offset = visible.flatMap { $0.offset > 0 ? $0.offset : nil }
-            nextOffset = visible?.nextOffset(requesting: limit)
-            (count, error, countError) = (visible?.count, visible?.error, visible?.countError)
-            (referenceErrors, truncated) = (visible?.referenceErrors ?? [:], visible?.truncated ?? false)
-        }
+extension InterfaceQuery.Results.Field {
+    init(_ field: ElementSnapshot<Reference>.Field, limit: Int, withheld: InterfaceQuery.Results.Observation<Reference>? = nil) {
+        let visible = withheld == nil ? field : nil
+        self.init(
+            name: field.name, observation: InterfaceQuery.Results.Observation.read(field.observation).guarded(field.name, by: withheld), page: visible,
+            nextOffset: visible?.nextOffset(requesting: limit))
+    }
 
-        private init<Original: Hashable & Sendable>(_ field: Field<Original>, observation: Observation<Reference>) {
-            (name, self.observation, count, offset, nextOffset, error, countError) = (field.name, observation, field.count, field.offset, field.nextOffset, field.error, field.countError)
-            (referenceErrors, truncated) = (field.referenceErrors, field.truncated)
-        }
+    fileprivate var remaining: Int? { page.flatMap { field in field.count.map { $0 - field.offset } } }
 
-        fileprivate var remaining: Int? { count.map { $0 - (offset ?? 0) } }
+    fileprivate func resolving<Other: Hashable & Sendable>(_ transform: (Reference) -> Other?) -> InterfaceQuery.Results.Field<Other> {
+        let resolved = observation.resolving(transform)
+        let mapped: ElementSnapshot<Other>.Field? =
+            switch resolved {
+            case .read(let value): page?.projecting(value)
+            case .protected: nil
+            }
+        return .init(name: name, observation: resolved, page: mapped, nextOffset: nextOffset)
+    }
 
-        func resolving<Other: Hashable & Sendable>(_ transform: (Reference) -> Other?) -> Field<Other> { Field<Other>(self, observation: observation.resolving(transform)) }
-
-        func bind(_ references: [Reference: ElementReference]) -> Attribute {
-            let encoded = { (error: AccessibilityError) in EncodedError(AutomationError(error)) }
-            return Attribute(
-                name: name.rawValue, observation: observation.resolving { references[$0] }, count: count, offset: offset, nextOffset: nextOffset, error: error.map(encoded),
-                countError: countError.map(encoded), referenceErrors: referenceErrors.isEmpty ? nil : referenceErrors.mapValues(encoded), truncated: truncated ? true : nil)
-        }
+    func bind(_ references: [Reference: ElementReference]) -> InterfaceQuery.Results.Attribute {
+        let encoded = { (error: AccessibilityError) in EncodedError(AutomationError(error)) }
+        return .init(
+            name: name.rawValue, observation: observation.resolving { references[$0] }, count: page?.count, offset: page.flatMap { $0.offset > 0 ? $0.offset : nil }, nextOffset: nextOffset,
+            error: page?.error.map(encoded), countError: page?.countError.map(encoded), referenceErrors: page?.referenceErrors.nonEmpty?.mapValues(encoded),
+            truncated: page?.truncated == true ? true : nil)
     }
 }
 
 extension InterfaceQuery {
-    fileprivate struct Match: Sendable {
+    struct Match: Sendable {
         let target: Element
         let attributes: [Results.Field<Element>]
         let metadata: ElementMetadata?
         let limits: [TraversalLimit]
 
-        var references: [Element] { attributes.compactMap { $0.observation.value }.flatMap(\.references) }
+        var references: some Sequence<Element> { attributes.lazy.flatMap { $0.observation.value?.references ?? [] } }
 
         func bindReferences(_ references: [Element: ElementReference]) -> Results.Match? {
             references[target].map { reference in Results.Match(reference: reference, attributes: attributes.map { $0.bind(references) }, metadata: metadata) }
@@ -359,22 +331,45 @@ extension InterfaceQuery.Selection {
         var cuts: OrderedSet<TraversalLimit> = []
     }
 
-    fileprivate func requireBounds(attributes maximum: Int) throws(AutomationError) {
+    fileprivate struct Projection: Sendable {
+        let tests: [(attributes: [NSAccessibility.Attribute], accepts: @Sendable (AttributeValue<AXElementHandle>) -> Bool)]
+        let tested: OrderedSet<NSAccessibility.Attribute>
+        let ordinary: [NSAccessibility.Attribute]
+        let collections: [NSAccessibility.Attribute]
+        let testsContent: Bool
+        let projectsContent: Bool
+    }
+
+    fileprivate func projection(maximum: Int) throws(AutomationError) -> Projection {
+        let tests: [(attributes: [NSAccessibility.Attribute], accepts: @Sendable (AttributeValue<AXElementHandle>) -> Bool)] = [
+            criteria.role.map { role in ([.role], { @Sendable value in value.text == role.rawValue }) },
+            criteria.identifier.map { identifier in ([.identifier], { @Sendable value in value.text == identifier }) },
+            criteria.label.map { label in ([.title, .description], { @Sendable value in value.text == label }) },
+            criteria.value.map { wanted in ([.value], { @Sendable value in value.scalar == wanted }) }
+        ].compactMap(\.self)
+        let tested = OrderedSet(tests.flatMap(\.attributes))
         let depth =
             switch candidates {
             case .descendants(let depth, _): depth ?? 0
             case .root, .children, .search: 0
             }
-        let required = Set(contentProtectionAttributes).union(criteria.tests.flatMap(\.attributes))
+        let required = contentProtectionAttributes.union(tested)
         let count = attributes.count + required.subtracting(attributes).count
         switch (depth, offset, limit, count, maxArrayCount ?? 0) {
         case (0..., 0..., 1..., ...maximum, 0...) where checkingSettable.count <= maximum && arrayOffsets.values.allSatisfy({ $0 >= 0 }): ()
         default: throw .invalidStep(field: .range, rules: [.invalidQueryBounds(maxProjectedAttributes: maximum)])
         }
+        let requested = OrderedSet(attributes).subtracting(required).elements
+        let isContent = { (name: NSAccessibility.Attribute) in InterfaceQuery.Results.Observation<AXElementHandle>.metadata(name) == nil }
+        let (ordinary, collections) = requested.partitioned { name in
+            AXUIElement.isCollection(name) || (arrayOffsets[name] != nil && isContent(name) && !Element.Names.scalarRelationships.contains(name))
+        }
+        return Projection(
+            tests: tests, tested: tested, ordinary: ordinary, collections: collections, testsContent: tested.contains(where: isContent), projectsContent: requested.contains(where: isContent))
     }
 
     fileprivate func matches(
-        under root: SessionElement, in scope: ProcessInstance, via client: AccessibilityClient, budget: Int, handles: Int, startingAt start: SessionElement?
+        _ projection: Projection, under root: SessionElement, in scope: ProcessInstance, via client: AccessibilityClient, budget: Int, handles: Int, startingAt start: SessionElement?
     ) async throws(AccessibilityError) -> (matches: [InterfaceQuery.Match], visited: Int, limits: [TraversalLimit]) {
         let plan = try await candidates(under: root, in: scope, via: client, budget: budget, startingAt: start)
         let width = max(1, client.policy.maxConcurrentRequests)
@@ -385,7 +380,7 @@ extension InterfaceQuery.Selection {
             try await visits.concurrentMap(maxConcurrent: width) { visit async throws(AccessibilityError) -> Traversal<SessionElement, InterfaceQuery.Match>.Reading? in
                 do throws(AccessibilityError) {
                     return try await visit.node.read(in: scope, via: client) { raw throws(AccessibilityError) in
-                        try read(visit, from: raw, under: root, in: scope, via: client, arrayLimit: arrayLimit, handles: handles)
+                        try read(visit, from: raw, projecting: projection, under: root, in: scope, via: client, arrayLimit: arrayLimit, handles: handles)
                     }
                 } catch {
                     switch error.cause {
@@ -436,8 +431,8 @@ extension InterfaceQuery.Selection {
     }
 
     private func read(
-        _ visit: Traversal<SessionElement, InterfaceQuery.Match>.Visit, from element: AXUIElement, under root: SessionElement, in scope: ProcessInstance, via client: AccessibilityClient,
-        arrayLimit: Int, handles: Int
+        _ visit: Traversal<SessionElement, InterfaceQuery.Match>.Visit, from element: AXUIElement, projecting projection: Projection, under root: SessionElement, in scope: ProcessInstance,
+        via client: AccessibilityClient, arrayLimit: Int, handles: Int
     ) throws(AccessibilityError) -> Traversal<SessionElement, InterfaceQuery.Match>.Reading {
         let required = contentProtectionAttributes.elements
         let decoding = AttributeDecoding(arrayLimit: arrayLimit)
@@ -449,26 +444,20 @@ extension InterfaceQuery.Selection {
         }
         let first = try readProtection()
         let initial = first.withheld
-        let canRead = { (name: NSAccessibility.Attribute) in initial == nil || InterfaceQuery.Results.Observation<AXElementHandle>.metadata(name) != nil }
-        let tests = visit.isCandidate ? criteria.tests : []
-        let testedNames = OrderedSet(tests.flatMap(\.attributes))
-        let tested = element.attributes(testedNames.elements.filter(canRead), decoding: decoding)
+        func readable(_ names: [NSAccessibility.Attribute]) -> [NSAccessibility.Attribute] {
+            initial == nil ? names : names.filter { InterfaceQuery.Results.Observation<AXElementHandle>.metadata($0) != nil }
+        }
+        let tested = element.attributes(visit.isCandidate ? readable(projection.tested.elements) : [], decoding: decoding)
         func observed(_ name: NSAccessibility.Attribute, by withheld: InterfaceQuery.Results.Observation<AXElementHandle>?) -> InterfaceQuery.Results.Observation<AXElementHandle> {
             .read(tested[name]?.observation ?? .missing).guarded(name, by: withheld)
         }
         let accepts = { (withheld: InterfaceQuery.Results.Observation<AXElementHandle>?) in
-            tests.allSatisfy { test in test.attributes.compactMap { observed($0, by: withheld).value }.contains(where: test.accepts) }
+            projection.tests.allSatisfy { test in test.attributes.contains { observed($0, by: withheld).value.map(test.accepts) == true } }
         }
         let selected = visit.isCandidate && accepts(initial)
         let names = selected ? attributes : []
-        let requested = OrderedSet(names).subtracting(testedNames).subtracting(required).elements.filter(canRead)
-        let (ordinary, collections) = requested.partitioned { name -> Bool in
-            switch arrayOffsets[name] {
-            case .some where InterfaceQuery.Results.Observation<AXElementHandle>.metadata(name) == nil && !Element.Names.scalarRelationships.contains(name): true
-            default: AXUIElement.isCollection(name)
-            }
-        }
-        let projected = element.attributes(ordinary, decoding: decoding)
+        let projected = element.attributes(selected ? readable(projection.ordinary) : [], decoding: decoding)
+        let collections = selected ? readable(projection.collections) : []
         func fetch(_ name: NSAccessibility.Attribute, offset: Int, limit: Int, decoding: AttributeDecoding) throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field {
             let reply = element.observedField(name, offset: offset, limit: limit, decoding: decoding)
             return switch (reply.error?.cause, reply.countError?.cause) {
@@ -496,16 +485,16 @@ extension InterfaceQuery.Selection {
         let readsMetadata = selected && initial == nil && (!details.isEmpty || !checkingSettable.isEmpty)
         let sampled = readsMetadata ? element.snapshotMetadata(for: .init(attributes: [], details: details, checkingSettable: checkingSettable), from: projected, limit: arrayLimit) : nil
         let (metadata, omitted) = (sampled?.metadata, sampled?.truncated == true)
-        let readsContent = metadata != nil || visit.childLimit != nil || (testedNames.elements + requested).contains { InterfaceQuery.Results.Observation<AXElementHandle>.metadata($0) == nil }
+        let readsContent = metadata != nil || visit.childLimit != nil || (visit.isCandidate && projection.testsContent) || (selected && projection.projectsContent)
         let (latest, protected) = initial == nil && readsContent ? try readProtection() : first
-        let matches = selected && accepts(protected)
+        let matches = selected && (protected == nil || accepts(protected))
         let visible = protected == nil ? metadata : nil
         try AccessibilityError.checkCancellation()
         let fields: [InterfaceQuery.Results.Field<AXElementHandle>] = names.map { name in
             let batch =
                 switch name {
                 case _ where required.contains(name): latest
-                case _ where testedNames.contains(name): tested
+                case _ where projection.tested.contains(name): tested
                 default: projected
                 }
             let field = pages[name] ?? batch[name] ?? .init(name: name, observation: .missing, error: batch.error(for: name))
@@ -523,22 +512,22 @@ extension InterfaceQuery.Selection {
         let references = fields.lazy.flatMap { $0.observation.value?.references ?? [] }
         let nested = Array(references.map(\.element).filter { $0 != visit.node.element }.uniqued().prefix(handles))
         let projectedHandles = nested.prefix(handles - 1)
-        let identities = OrderedSet(successors).union(projectedHandles)
+        let identities = OrderedSet(chain(successors, projectedHandles))
         let scoped = SessionElement.scoped(identities.elements, in: scope)
         let reachable = successors.compactMap { scoped[$0] }
         let available = complete && scoped.count == identities.count && (protected?.isAnswered ?? true)
         let target = visit.node.bound(to: client)
-        let related = projectedHandles.compactMap { scoped[$0] }.map { ($0.element, $0.bound(to: client)) }
-        let bindings = Dictionary(uniqueKeysWithValues: [(visit.node.element, target)] + related)
-        let more = fields.contains { field in field.truncated || field.nextOffset != nil || (field.remaining ?? 0) > arrayLimit }
+        let related = projectedHandles.lazy.compactMap { scoped[$0] }.map { ($0.element, $0.bound(to: client)) }
+        let bindings = Dictionary(uniqueKeysWithValues: chain(CollectionOfOne((visit.node.element, target)), related))
+        let more = fields.contains { field in field.page?.truncated == true || field.nextOffset != nil || (field.remaining ?? 0) > arrayLimit }
         let clipped = protected == nil && (decoding.truncated || more || omitted)
         let cuts: [(TraversalLimit, Bool)] = [(.array, clipped), (.results, nested.count == handles)]
         let match: InterfaceQuery.Match? =
             matches ? .init(target: target, attributes: fields.map { field in field.resolving { bindings[$0.element] } }, metadata: visible, limits: cuts.filter(\.1).map(\.0)) : nil
-        let failedTest = testedNames.contains { name in tested.error(for: name) != nil || !observed(name, by: protected).isAnswered }
+        let failedTest = visit.isCandidate && projection.tested.contains { name in tested.error(for: name) != nil || !observed(name, by: protected).isAnswered }
         let completeFields = fields.allSatisfy { field in
             switch (field.remaining, field.observation.value?.list) {
-            case _ where field.error != nil || field.countError != nil || !field.referenceErrors.isEmpty: false
+            case _ where field.page?.error != nil || field.page?.countError != nil || field.page?.referenceErrors.isEmpty == false: false
             case (let count?, let page?): page.count == min(arrayLimit, count) && (field.name != .children || page.allSatisfy { $0.element != nil })
             case (let count?, nil) where count > 0: false
             default: field.observation.isAnswered
@@ -549,6 +538,12 @@ extension InterfaceQuery.Selection {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension KeyedDecodingContainer where Key == StringCodingKey {
+    fileprivate func decode(forKey key: Key, as _: [NSAccessibilitySearchKey].Type, default keys: @autoclosure () -> [NSAccessibilitySearchKey]) throws(any Error) -> [NSAccessibilitySearchKey] {
+        contains(key) ? try decode([String].self, forKey: key).map(NSAccessibilitySearchKey.init(rawValue:)) : keys()
+    }
+}
 
 extension AXUIElement { func requiredFlag(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> Bool { try observation(of: attribute).requiredValue().flag.required() } }
 
@@ -603,7 +598,7 @@ extension ApplicationSession {
         case .parameterized(let root, let attribute): return try await parameterized(attribute, under: root)
         case .select(let query): selection = query
         }
-        try selection.requireBounds(attributes: policy.limits.projectedAttributes)
+        let projection = try selection.projection(maximum: policy.limits.projectedAttributes)
         switch (policy.limits.walk, policy.limits.handles) {
         case (...0, _): return .init(matches: [], visited: 0, limits: [.nodes])
         case (_, ...0): return .init(matches: [], visited: 0, limits: [.results])
@@ -614,11 +609,11 @@ extension ApplicationSession {
         let start = try resolveSearchStart(selection.candidates, under: root)
         let asked = accessibility.currentInstant()
         let found = try await AutomationError.catching {
-            try await selection.matches(under: root, in: instance.process, via: accessibility, budget: policy.limits.walk, handles: policy.limits.handles, startingAt: start)
+            try await selection.matches(projection, under: root, in: instance.process, via: accessibility, budget: policy.limits.walk, handles: policy.limits.handles, startingAt: start)
         }
         try requireCurrent(selection.root, target: root, since: asked)
         try AutomationError.require(try resolveSearchStart(selection.candidates, under: root) == start, .unanswered)
-        let identities = OrderedSet(found.matches.map(\.target)).union(found.matches.flatMap(\.references))
+        let identities = OrderedSet(found.matches.lazy.map(\.target)).union(found.matches.lazy.flatMap(\.references))
         let (references, cuts) = bind(identities)
         let matches = found.matches.compactMap { $0.bindReferences(references) }
         return InterfaceQuery.Results(matches: matches, visited: found.visited, limits: OrderedSet(found.limits).union(cuts).elements)
@@ -868,12 +863,13 @@ extension ApplicationSession {
 
     func bind(_ identities: OrderedSet<Element>) -> (references: [Element: ElementReference], limits: [TraversalLimit]) {
         let scope = instance.process
-        let candidates = identities.compactMap { element in SessionElement(element).map { (element: element, target: $0) } }
-        let current = candidates.filter { $0.element.client === accessibility && $0.target.isCurrent(in: scope) }
+        let current: [(element: Element, target: SessionElement)] = identities.compactMap { element in
+            SessionElement(element).flatMap { target in element.client === accessibility && target.isCurrent(in: scope) ? (element: element, target: target) : nil }
+        }
         let selected = current.prefix(policy.limits.handles)
         let held = Set(elementReferences.liveHandleIDs)
         let (existing, new) = selected.partitioned { _, target in elementReferences.identities[target.element].map(held.contains) != true }
-        let references = Dictionary(uniqueKeysWithValues: (existing + new).map { element, target in (element, bind(target)) })
+        let references = Dictionary(uniqueKeysWithValues: chain(existing, new).map { element, target in (element, bind(target)) })
         pruneHandles()
         let limits: [(reason: TraversalLimit, reached: Bool)] = [(.unavailable, current.count < identities.count), (.results, selected.count < current.count)]
         return (references, limits.filter(\.reached).map(\.reason))

@@ -6,7 +6,6 @@ public import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
-internal import Desktop
 internal import Encoding
 internal import Files
 public import Foundation
@@ -462,8 +461,7 @@ extension ApplicationSession {
         reconciliation.notifiedWindows.merge(namedWindows) { _, element in element }
         let opened: [(menu: AXUIElement, opener: Control?)] = noticed([.menuOpened]).map { menu in (menu, nil) }
         _ = try await track(opened)
-        let content: Set<NSAccessibility.Notification> = [.valueChanged, .selectedTextChanged]
-        let changed = marked.filter { _, held in held.includes(anyOf: content) && !held.names.contains(.uiElementDestroyed) }.map(\.key)
+        let changed = marked.filter { _, held in held.changesContent && !held.names.contains(.uiElementDestroyed) }.map(\.key)
         let asked = accessibility.currentInstant()
         let generation = sequence
         let changedReads = await readBatch(changed.map { element in (element, Self.contentRequest) }, startingAt: asked)
@@ -474,7 +472,6 @@ extension ApplicationSession {
     private func reconcile(
         _ marked: [AXUIElement: NotificationSummary], reading changed: [(AXUIElement, Result<ElementSnapshot<ElementID>, AccessibilityError>)], asked: ContinuousClock.Instant
     ) async throws(AutomationError) -> [AXUIElement: NotificationSummary] {
-        let content: Set<NSAccessibility.Notification> = [.valueChanged, .selectedTextChanged]
         let (live, invalid) = changed.partitioned { _, result in result.failure?.cause == .notOpen || result.success?.invalidated == true }
         let retired = invalid.map(\.0)
         retireElements(retired)
@@ -485,14 +482,14 @@ extension ApplicationSession {
         reconciliation.invalidated.formUnion(scrollers.compactMap { bar in bar.shown.values[.topLevelUIElement]?.element })
         let restated = try restate(values.map(\.shown), asked: asked)
         let settled = Set(retired + scrollers.map(\.element) + values.filter { restated.contains($0.shown.id) }.map(\.element))
+        let invalidating = tracking.invalidatingNotifications
         let rewalked: [AXUIElement] = marked.filter { element, held in
-            let creation = held.includes(anyOf: passiveSessionNotifications)
+            let creation = held.createsSurface
             let read: Bool = !creation && elementReferences.identities[element].flatMap { id in reconciliation.walked[id] }.map { walked in walked > held.since } == true
-            let unknownFocus: Bool = reference(of: element).flatMap(holder) == nil && (held.names.contains(.focusedUIElementChanged) || held.includes(anyOf: windowSelectionNotifications))
-            return (!read && (held.includes(anyOf: tracking.invalidatingNotifications) || unknownFocus)) || (held.includes(anyOf: content) && !settled.contains(element))
+            let unknownFocus: Bool = reference(of: element).flatMap(holder) == nil && held.changesFocus
+            return (!read && (held.includes(anyOf: invalidating) || unknownFocus)) || (held.changesContent && !settled.contains(element))
         }.map(\.key)
-        let selecting: Bool = marked.values.contains { held in held.includes(anyOf: windowSelectionNotifications) }
-        let isRereading = reconciliation.windowsChanged || marked.isEmpty || selecting || !rewalked.isEmpty || marked.values.contains { held in held.names.contains(.focusedUIElementChanged) }
+        let isRereading = reconciliation.windowsChanged || marked.isEmpty || !rewalked.isEmpty || marked.values.contains(where: \.changesFocus)
         return try await isRereading ? reread(marked, rewalked: rewalked) : [:]
     }
 
@@ -551,7 +548,7 @@ extension ApplicationSession {
     }
 
     private func reread(_ marked: [AXUIElement: NotificationSummary], rewalked: [AXUIElement]) async throws(AutomationError) -> [AXUIElement: NotificationSummary] {
-        let creations = merge(merge(channels.notices(of: .windowCreated), channels.notices(of: .sheetCreated)), merge(channels.notices(of: .drawerCreated), channels.windowAppeared.stream()))
+        let creations = channels.windowAppeared.stream(bufferingPolicy: .bufferingNewest(1))
         let app = try await application()
         let focus: ElementID? =
             switch app.element.observations.first(where: { $0.name == .focusedUIElement })?.observation {
@@ -566,13 +563,12 @@ extension ApplicationSession {
         let windows = Set(self.windows(of: app.element))
         let known: Set<ElementID> = Set(open.values.filter { container in container.kind != .menu }.compactMap { container in elementReferences.located[container.ref] })
         let vanished = listedWindows(in: app, including: windows).map { listed in !reconciliation.listedWindows.intersection(known).isSubset(of: listed.ids) } == true
-        let (touched, surfacing) = rewalked.partitioned { element in marked[element].map { held in held.includes(anyOf: passiveSessionNotifications) } == true }
+        let (touched, surfacing) = rewalked.partitioned { element in marked[element]?.createsSurface == true }
         let placed: [(element: AXUIElement, scope: ElementID, above: [Int], created: Bool)] = touched.compactMap { element in
             reference(of: element).flatMap(holder).flatMap { ref in elementReferences.located[ref].map { scope in (element, scope, Array(enclosing(ref).dropFirst()), false) } }
         }
         let covered: Bool = windows.isSubset(of: placed.map(\.scope))
-        let focusing = { (element: AXUIElement) -> Bool in marked[element].map { held in held.names.contains(.focusedUIElementChanged) || held.includes(anyOf: windowSelectionNotifications) } == true }
-        let unplaced: [AXUIElement] = surfacing + touched.filter { element in reference(of: element).flatMap(holder) == nil && (!covered || focusing(element)) }
+        let unplaced: [AXUIElement] = surfacing + touched.filter { element in reference(of: element).flatMap(holder) == nil && (!covered || marked[element]?.changesFocus == true) }
         let unplacedReads = await readBatch(unplaced.map { element in (element, Self.unplacedRequest) })
         let (locations, bindings) = (elementReferences.located, elementReferences.bindings)
         let owners = elementReferences.referencesByElement()
@@ -584,7 +580,7 @@ extension ApplicationSession {
             let shown = try result.available(as: AutomationError.init)
             let parentID: ElementID? = shown?.values[.parent]?.element
             let parent = parentID.flatMap { owners[$0] }.flatMap(holder)
-            let creation = marked[element].map { held in held.includes(anyOf: passiveSessionNotifications) } == true
+            let creation = marked[element]?.createsSurface == true
             let isSurface = shown?.isSurface(created: creation) == true
             let top: ElementID? = [NSAccessibility.Attribute.topLevelUIElement, .window].firstNonNil { attribute in shown?.values[attribute]?.element }
             let topIsNew = top.map { id in owners[id].flatMap { open[$0] } == nil } ?? false
@@ -639,7 +635,7 @@ extension ApplicationSession {
         let deferring = !opening.isEmpty && !remaining.isEmpty
         let content = opening.isEmpty && (vanished || !remaining.isEmpty) ? remaining : nil
         let _: InterfaceTree? = try await opening.isEmpty ? nil : merged(snapshot(of: app, full: opening))
-        let surfaced: Bool = channels.hasPendingMark { mark in mark.includes(anyOf: passiveSessionNotifications) }
+        let surfaced: Bool = channels.hasPendingMark(where: \.createsSurface)
         let preempted: Bool =
             switch (content, surfaced) {
             case (nil, _): false

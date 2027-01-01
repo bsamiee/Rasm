@@ -52,7 +52,7 @@ enum EffectRecipe: String, CaseIterable, Codable {
     @MainActor private static func viewed(_ effects: [any InlineSurfaceEffect & ComputeEffect]) throws -> Raster<SIMD4<UInt8>> {
         let colors = [Color(.sRGB, red: 0.9, green: 0.5, blue: 0.1), Color(.sRGB, red: 0.1, green: 0.3, blue: 0.8)]
         let card = LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing).overlay { Rectangle().fill(.white).padding(4) }
-        let passes = EffectChain.buildArray(effects.map { effect in EffectChain.buildExpression(effect) }).inlinePasses(in: EffectFrame(size: size, context: context))
+        let passes = EffectChain(effects).inlinePasses(in: EffectFrame(size: size, context: context))
         let drawn = passes.reduce(AnyView(card)) { view, pass in AnyView(view.visualEffect { content, _ in content.applying(pass, isEnabled: true) }) }
         return try Offscreen(scale: scale).raster(of: drawn, size: size)
     }
@@ -64,7 +64,7 @@ enum EffectRecipe: String, CaseIterable, Codable {
                 context.fill(Path(area), with: .color(Color(.sRGBLinear, red: 1.5, green: 0, blue: 0)))
             })
         let clear = FieldPicture.made(DrawnPicture.drawing(.init(2)) { _, _ in })
-        let packed = try PackedPictures(isPacked ? [bright, clear] : [bright], in: EffectFrame(size: CGSize(width: 4, height: 4)))
+        let packed = try (isPacked ? [bright, clear] : [bright]).packed(in: EffectFrame(size: .square(4)))
         let renderer = ImageRenderer(content: try #require(packed.image))
         renderer.colorMode = .extendedLinear
         renderer.allowedDynamicRange = nil

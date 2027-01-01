@@ -1,5 +1,4 @@
--xc++
--std=c++2d
--fno-cxx-modules
+-xc
+-std=c2y
 -ISources/CoatLayout
 -I../../../../libs/cpp

@@ -17,17 +17,19 @@ internal import SwiftUI
         case logNormal(median: Float = 1, deviation: Float, within: ClosedRange<Float> = 0...8)
         case power(exponent: Float, within: ClosedRange<Float>)
         case gamma(shape: Float, scale: Float, within: ClosedRange<Float> = 0...8)
+        case weibull(shape: Float, scale: Float, within: ClosedRange<Float>)
         case poisson(mean: Float, within: ClosedRange<Float> = 0...16)
         case rain(millimetersPerHour: Float, unitsPerMeter: Float, within: ClosedRange<Float>)
 
-        fileprivate var record: shading_random_distribution {
+        var record: shading_random_distribution {
             switch self {
-            case .fixed: .fixed
+            case .fixed: .init(law: .fixed, within: 0...1)
             case .uniform(let range): shading_random_distribution(law: .uniform, within: range)
             case .normal(let mean, let deviation, let range): shading_random_distribution(law: .normal, location: mean, spread: deviation, within: range)
             case .logNormal(let median, let deviation, let range): shading_random_distribution(law: .log_normal, location: median, spread: deviation, within: range)
             case .power(let exponent, let range): shading_random_distribution(law: .power, spread: exponent, within: range)
             case .gamma(let shape, let scale, let range): shading_random_distribution(law: .gamma, location: scale, spread: shape, within: range)
+            case .weibull(let shape, let scale, let range): shading_random_distribution(law: .weibull, location: scale, spread: shape, within: range)
             case .poisson(let mean, let range): shading_random_distribution(law: .poisson, location: mean, within: range)
             case .rain(let rate, let units, let range): shading_random_distribution(law: .marshall_palmer, location: rate, spread: units, within: range)
             }
@@ -52,6 +54,7 @@ internal import SwiftUI
     public var spacing: Double
     public var size: Varying
     public var density: Varying = 0.35
+    public var fade: Float = 0.1
     public var brightness: Varying = 0
     public var evenness: Double = 0
     public var levels: Int = 1
@@ -102,15 +105,15 @@ internal import SwiftUI
 
     func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: String, use: UInt32 = 1) -> shading_scatter_settings {
         let (levels, cell, numbers) = (effectiveLevels, effectiveSpacing, numbers)
-        func graded(_ stops: Float) -> shading_random_distribution {
+        func graded(_ stops: Float) -> Spread {
             let span = exp2(stops * Float(levels))
-            return stops == 0 ? .fixed : shading_random_distribution(law: .power, spread: 2 / stops, least: min(1, span), most: max(1, span))
+            return stops == 0 ? .fixed : .power(exponent: 2 / stops, within: min(1, span)...max(1, span))
         }
         var elements = shading_scatter_settings()
         (elements.density, elements.size, elements.gain, elements.attractor) = (Float(numbers.density.value), Float(numbers.size.value), Float(numbers.gain.value), 1)
         (elements.spacing, elements.levels) = (Float(cell), UInt32(levels))
-        elements.size_spread = sizes?.record ?? graded(Float(growth))
-        elements.gain_spread = gains?.record ?? graded(Float(rise))
+        elements.size_spread = (sizes ?? graded(Float(growth))).record
+        elements.gain_spread = (gains ?? graded(Float(rise))).record
         elements.ranks = SIMD4(growth < 0 ? -1 : 1, rise < 0 ? -1 : 1, 0, 0)
         elements.variation = variation
         elements.attitude = attitude.record
@@ -122,7 +125,7 @@ internal import SwiftUI
         (elements.launch, elements.wander, elements.wander_rate) = (Float(motion.launch), Float(motion.wander), Float(motion.wanderRate))
         (elements.lifetime, elements.onset, elements.time, elements.zoom) = (Float(life), Float(onset), Float(time), Float(zoom ?? 0))
         (elements.parallax, elements.recession, elements.layers) = (Float(parallax), Float(recession), UInt32(clamping: layers))
-        elements.fade = density.isMoving ? 0.1 : 0
+        elements.fade = density.isMoving ? fade : 0
         elements.flying = zoom == nil ? 0 : 1
         return elements
     }
@@ -154,13 +157,7 @@ extension Scatter? {
 }
 
 extension shading_random_distribution {
-    static let fixed = Self(law: .fixed, least: 0, most: 1)
-
-    init(law: shading_random_law, location: Float = 0, spread: Float = 0, least: Float, most: Float) {
-        self.init(table: .init(), law: law, location: location, spread: spread, least: least, most: most, reserved: 0)
-    }
-
     fileprivate init(law: shading_random_law, location: Float = 0, spread: Float = 0, within range: ClosedRange<Float>) {
-        self.init(law: law, location: location, spread: spread, least: range.lowerBound, most: range.upperBound)
+        self.init(table: .init(), law: law, location: location, spread: spread, least: range.lowerBound, most: range.upperBound, reserved: 0)
     }
 }

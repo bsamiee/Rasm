@@ -32,12 +32,12 @@ struct FindQueryTests {
     }
 
     @Test @MainActor func aSearchStartsFromTheLastOneSharedAndAPrivateOneStaysOut() {
-        let name = NSPasteboard.Name(UUID().uuidString)
-        defer { NSPasteboard(name: name).releaseGlobally() }
-        FindQuery(pattern: "needle", pasteboard: name).sharePattern()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        FindQuery(pattern: "needle", pasteboard: board.name).sharePattern()
         FindQuery(pattern: "secret", pasteboard: nil).sharePattern()
-        FindQuery(pattern: "", pasteboard: name).sharePattern()
-        let started = [FindQuery(pasteboard: name), FindQuery(pattern: "mine", pasteboard: name), FindQuery(pasteboard: nil)].map { query in
+        FindQuery(pattern: "", pasteboard: board.name).sharePattern()
+        let started = [FindQuery(pasteboard: board.name), FindQuery(pattern: "mine", pasteboard: board.name), FindQuery(pasteboard: nil)].map { query in
             var query = query
             query.adoptSharedPattern()
             return query.pattern

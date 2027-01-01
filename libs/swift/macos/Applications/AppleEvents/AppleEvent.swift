@@ -125,7 +125,12 @@ extension NSAppleEventDescriptor {
             })
     }
 
-    static func list(_ items: some Sequence<NSAppleEventDescriptor>) -> NSAppleEventDescriptor { items.reduce(into: Self.list()) { list, item in list.insert(item, at: 0) } }
+    static func list(_ items: some Sequence<NSAppleEventDescriptor>) -> NSAppleEventDescriptor {
+        let list = Self.list()
+        items.forEach { list.insert($0, at: 0) }
+        return list
+    }
+
     static func record(_ fields: some Sequence<(AEKeyword, NSAppleEventDescriptor)>, as type: DescType) -> NSAppleEventDescriptor? { Self.record().keyed(fields).coerce(toDescriptorType: type) }
 
     static func specifier(_ desired: DescType, form: AppleEventValue.KeyForm, key: NSAppleEventDescriptor, in container: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {

@@ -17,17 +17,17 @@ extension HIDPP {
             var device: HIDConnection.Target?
         }
 
-        let input: [UInt8]
+        let input: [Frame]
         let receiver: Receiver.Kind?
         var devices: [HIDConnection.Target: Directory] = [:]
         private(set) var positions: [UInt8: Position] = [:]
-        private let output: [UInt8]
+        private let output: [Frame]
         private let isBluetooth: Bool
         private var serial: Data?
         private var directDevice: HIDConnection.Target?
 
         static func open(_ descriptor: HIDConnection.Descriptor) -> Self? {
-            func reports(_ type: HIDReportType) -> [UInt8] { [0x10, 0x11].filter { descriptor.wireLength(type, id: HIDReportID(rawValue: $0)) == HIDPP.length($0) } }
+            func reports(_ type: HIDReportType) -> [Frame] { Frame.allCases.filter { descriptor.wireLength(type, id: HIDReportID(rawValue: $0.rawValue)) == $0.length } }
             let (input, output) = (reports(.input), reports(.output))
             let usages = HIDPP.collections.filter { $0.matches(descriptor) }
             return input.isEmpty || output.isEmpty || usages.isEmpty
@@ -83,13 +83,10 @@ extension HIDPP {
                 }
             let transitioned = link != .unknown && link != previous?.link && (link == .offline || previous?.link == .offline)
             let expired = changed || transitioned ? expire(index) : []
-            positions[index] = positions[index].map { position in
-                var next = position
-                next.pairing = pairing ?? position.pairing
-                next.productID = pairing?.productID ?? position.productID
-                next.occupancy = occupancy == .unknown ? position.occupancy : occupancy
-                next.link = link == .unknown ? position.link : link
-                return next
+            positions[index] = positions[index].map { slot in
+                Position(
+                    target: slot.target, pairing: pairing ?? slot.pairing, occupancy: occupancy == .unknown ? slot.occupancy : occupancy, link: link == .unknown ? slot.link : link,
+                    productID: pairing?.productID ?? slot.productID, device: slot.device)
             }
             return expired
         }
@@ -121,7 +118,9 @@ extension HIDPP {
 
         mutating func receive(_ report: HIDReport, at endpoint: HIDConnection.Target) -> HIDConnection.Classification {
             let address = report.wireBytes.dropFirst().first ?? 0
-            switch (HIDPP.isMessage(report), link(in: report), positions[address]) {
+            let isMessage = HIDPP.isMessage(report)
+            let link = isMessage && report.id?.rawValue == Frame.short.rawValue ? receiver?.link(report[2], report[3], payload: report.wireBytes.dropFirst(Frame.headerLength)) : nil
+            switch (isMessage, link, positions[address]) {
             case (false, _, _): return .init(target: endpoint)
             case (true, let link?, let position?):
                 let productID = link == .unknown ? nil : report.word(at: 5, .littleEndian)
@@ -139,24 +138,14 @@ extension HIDPP {
             }
         }
 
-        private func link(in report: HIDReport) -> Slot.Link? {
-            let isShort = HIDPP.isMessage(report) && report.id?.rawValue == 0x10
-            let notice = isShort ? receiver?.notice(report[2], report[3]) : nil
-            return switch notice {
-            case .disconnection? where report.bytes(4..<7).allSatisfy({ $0 == 0 }): .unknown
-            case .connection?: report[4] & 0x40 == 0 ? .online : .offline
-            default: nil
-            }
-        }
-
         // --- [REQUESTS]
 
         func request(_ command: Command, tag: UInt8) throws(DeviceError) -> HIDReport {
-            let id = try DeviceError.require(output.first { HIDPP.length($0) - 4 >= command.arguments.count }, or: .unsupportedReport)
+            let frame = try DeviceError.require(output.first { $0.capacity >= command.arguments.count }, or: .unsupportedReport)
             let feature = command.feature
             let function = feature.isRegister ? command.function : command.function << 4 | tag
             let address: UInt8 = feature.isRegister ? 0xFF : feature.target.address ?? 0xFF
-            return HIDReport(.output, id: id, length: HIDPP.length(id), payload: [address, feature.index, function] + command.arguments)
+            return HIDReport(.output, id: frame.rawValue, length: frame.length, payload: [address, feature.index, function] + command.arguments)
         }
 
         func authorize(_ request: HIDReport, isExplicit: Bool, on turn: HIDConnection.Turn) async throws(DeviceError) {
@@ -169,20 +158,18 @@ extension HIDPP {
         }
 
         func expectation(for request: HIDReport, at target: HIDConnection.Target) throws(DeviceError) -> HIDConnection.Expectation? {
-            let (address, index, function, arguments) = (request[1], request[2], request[3], request.wireBytes.dropFirst(4))
+            let (address, index, function, arguments) = (request[1], request[2], request[3], request.wireBytes.dropFirst(Frame.headerLength))
             let (isRegister, isPing) = (self.isRegister(request), index == 0 && function >> 4 == 1)
             let feature = index == 0 ? Feature.root(target) : devices[occupant(of: target)]?.byIndex[index]
             let selector: [UInt8?] = index == 0x83 && function == 0xB5 ? arguments.prefix(1).map(Optional.some) : []
             let echo = isRegister ? selector : feature?.echo(of: function >> 4, arguments) ?? []
-            let resembled = input.contains(0x10) && (1...6).contains(address) ? receiver?.notice(index, function) : nil
-            let isBlank = echo.prefix(3).allSatisfy { byte in (byte ?? 0) == 0 }
-            let isNotice = resembled == .connection || resembled == .disconnection && isBlank
+            let isNotice = input.contains(.short) && Receiver.positions.contains(address) && receiver?.link(index, function, payload: echo.lazy.map { $0 ?? 0 }) != nil
             let addresses: [UInt8] = isPing && receiver == nil && isBluetooth ? [0xFF, 0] : [address]
-            let alternatives = product(addresses, input).flatMap { destination, id -> [HIDReport.Reply] in
-                func reply(_ fields: [UInt8?], isRefusal: Bool) -> HIDReport.Reply { .fields([destination] + fields, id: id, length: HIDPP.length(id), offset: 1, isRefusal: isRefusal) }
-                let fits = 4 + echo.count <= HIDPP.length(id) && (id == 0x11 || !isRegister || index != 0x83)
+            let alternatives = product(addresses, input).flatMap { destination, frame -> [HIDReport.Reply] in
+                func reply(_ fields: [UInt8?], isRefusal: Bool) -> HIDReport.Reply { .fields([destination] + fields, id: frame.rawValue, length: frame.length, offset: 1, isRefusal: isRefusal) }
+                let fits = echo.count <= frame.capacity && (frame == .long || !isRegister || index != 0x83)
                 let answers = fits ? [reply([index, function] + echo, isRefusal: false)] : []
-                let legacy = id == 0x10 && (isRegister || isPing) ? [reply([0x8F, index, function], isRefusal: true)] : []
+                let legacy = frame == .short && (isRegister || isPing) ? [reply([0x8F, index, function], isRefusal: true)] : []
                 let refusals = isRegister ? [] : [reply([0xFF, index, function], isRefusal: true)]
                 return answers + legacy + refusals
             }
@@ -203,8 +190,8 @@ extension HIDPP {
 
         // --- [CLAIMS]
 
-        fileprivate func command(_ request: HIDReport, to target: HIDConnection.Target) -> (index: UInt8, function: UInt8, device: HIDConnection.Target) {
-            (request[2], isRegister(request) ? request[3] : request[3] >> 4, occupant(of: target))
+        fileprivate func command(_ request: HIDReport, to target: HIDConnection.Target, at endpoint: HIDConnection.Target) -> (index: UInt8, function: UInt8, device: HIDConnection.Target) {
+            isRegister(request) ? (request[2], request[3], endpoint) : (request[2], request[3] >> 4, occupant(of: target))
         }
     }
 }
@@ -213,7 +200,7 @@ extension HIDConnection.State {
     mutating func admit(_ request: HIDReport, for purpose: HIDConnection.Purpose, to target: HIDConnection.Target, restoring: Bool) throws(DeviceError) {
         switch session {
         case var owner as HIDPP.Session where HIDPP.isMessage(request):
-            let command = owner.command(request, to: target)
+            let command = owner.command(request, to: target, at: endpoint)
             try claims.admit(command, request: request, claim: purpose.claim, restoring: restoring)
             let profile = owner.devices[command.device]?.byIndex[command.index]?.id == 0x8100
             switch (profile, command.function) {

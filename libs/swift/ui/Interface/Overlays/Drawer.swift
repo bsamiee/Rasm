@@ -1,12 +1,29 @@
 internal import Algorithms
 internal import AppKit
 private import CasePathsCore
-internal import Desktop
+public import Desktop
 public import Foundation
+internal import MemberwiseInit
 internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct DrawerStyle: Sendable {
+    public var edge: Edge = .bottom
+    public var crossExtent: Extent = .fraction(1)
+    public var surface: SurfaceStyle.Tier? = .panel
+    public var corners: CornerRadii.Tier = .panel
+    public var gripDepth: CGFloat?
+    public var gripSize: CGSize?
+    public var gripColor: AdaptiveColor?
+    public var gripCorners: CornerRadii.Tier = .pill
+    public var gripDrag: Drag.Configuration?
+    public var contentDrag: Drag.Configuration?
+    public var allowsScrollHandoff: Bool = true
+    public var rubberBand: RubberBand?
+    public var spring: Spring?
+}
 
 public struct Drawer<Content: View>: View {
     private enum InputSource: Equatable {
@@ -38,30 +55,19 @@ public struct Drawer<Content: View>: View {
         }
     }
 
-    private struct AxisProjection: Equatable {
-        let isVertical: Bool
-        let normal: CGVector
-
-        init(edge: Edge, direction: LayoutDirection) { (isVertical, normal) = (!edge.isHorizontal, edge.physical(in: direction).outwardNormal) }
-
-        var wheelAxis: Axis { isVertical ? .vertical : .horizontal }
-        var dragAxis: Drag.AxisLock { isVertical ? .vertical : .horizontal }
-        var sign: CGFloat { normal.dx + normal.dy }
-
-        func outward(_ travel: CGVector) -> CGFloat { travel.dx * normal.dx + travel.dy * normal.dy }
-    }
-
     private struct Controls {
-        let axis: AxisProjection
+        let edge: Edge
         let stops: DrawerStops
         let canResize: Bool
         let canDismiss: Bool
 
         var isInteractive: Bool { canResize || canDismiss }
+        var sign: CGFloat { edge.outwardNormal.dx + edge.outwardNormal.dy }
+        var dragAxis: Drag.AxisLock { edge.isHorizontal ? .horizontal : .vertical }
     }
 
     private struct PullContext: Equatable {
-        let axis: AxisProjection?
+        let edge: Edge?
         let owner: Overlay.Presentation?
         let selection: Extent
         let stop: DrawerStops.Stop
@@ -83,57 +89,42 @@ public struct Drawer<Content: View>: View {
 
     @Binding private var selection: Extent
 
-    private let edge: Edge
+    private let style: DrawerStyle
     private let detents: [Extent]
-    private let crossExtent: Extent
-    private let preferredGripDepth: CGFloat?
     private let gripLabel: Text
-    private let allowsScrollHandoff: Bool
-    private let surface: SurfaceStyle.Tier?
-    private let gripColor: AdaptiveColor?
     private let onDimmingChange: (@MainActor (Double) -> Void)?
     private let content: Content
 
     public init(
-        detents: [Extent], selection: Binding<Extent>, gripLabel: Text, edge: Edge = .bottom, crossExtent: Extent = .fraction(1), gripDepth: CGFloat? = nil, allowsScrollHandoff: Bool = true,
-        surface: SurfaceStyle.Tier? = .panel, gripColor: AdaptiveColor? = nil, onDimmingChange: (@MainActor (Double) -> Void)? = nil, @ContentBuilder content: () -> Content
+        detents: [Extent], selection: Binding<Extent>, gripLabel: Text, style: DrawerStyle = .init(), onDimmingChange: (@MainActor (Double) -> Void)? = nil, @ContentBuilder content: () -> Content
     ) {
-        self.edge = edge
+        self.style = style
         self.detents = detents
         _selection = selection
         self.gripLabel = gripLabel
-        self.crossExtent = crossExtent
-        self.preferredGripDepth = gripDepth
-        self.allowsScrollHandoff = allowsScrollHandoff
-        self.surface = surface
-        self.gripColor = gripColor
         self.onDimmingChange = onDimmingChange
         self.content = content()
     }
 
     public var body: some View {
-        let axis = AxisProjection(edge: edge, direction: direction)
+        let edge = style.edge
         let allowsDismissal = presentation?.overlay.allowsInteractiveDismissal == true
         let (limit, contentLength) = edge.oriented(measured.width, measured.height)
         let stops = DrawerStops(
-            detents, selection: selection, limit: limit, content: contentLength.positiveFinite, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth ?? theme.panels.drawerGripDepth)
-        let acceptsInput =
-            switch presentation?.phase {
-            case nil, .presenting, .presented: isEnabled
-            case .queued, .confirmingClose, .dismissing, .finished: false
-            }
-        let controls = Controls(axis: axis, stops: stops, canResize: acceptsInput && stops.canResize, canDismiss: acceptsInput && allowsDismissal && stops.limit > 0)
+            detents, selection: selection, limit: limit, content: contentLength.positiveFinite, allowsDismissal: allowsDismissal, gripDepth: style.gripDepth ?? theme.panels.drawerGripDepth,
+            rubberBand: style.rubberBand ?? presentation?.overlay.swipe?.rubberBand ?? .standard)
+        let acceptsInput = isEnabled && presentation?.phase.isLive != false && presentation?.phase.confirmingClose == nil
+        let controls = Controls(edge: edge.physical(in: direction), stops: stops, canResize: acceptsInput && stops.canResize, canDismiss: acceptsInput && allowsDismissal && stops.limit > 0)
         let isDeparting = presentation?.phase.is(\.dismissing) == true
         let extent = interaction.extent(in: stops, canDismiss: controls.canDismiss, hasBegunDeparture: isDeparting)
-        let vertical = axis.isVertical
-        let context = PullContext(axis: controls.isInteractive ? axis : nil, owner: presentation, selection: selection, stop: stops.selected, allowsScrollHandoff: allowsScrollHandoff)
+        let context = PullContext(edge: controls.isInteractive ? controls.edge : nil, owner: presentation, selection: selection, stop: stops.selected, allowsScrollHandoff: style.allowsScrollHandoff)
 
-        DrawerLayout(edge: edge, crossExtent: crossExtent, stops: stops, extent: extent) {
+        DrawerLayout(edge: edge, crossExtent: style.crossExtent, stops: stops, extent: extent) {
             Color.clear.allowsHitTesting(false).accessibilityHidden(true).onGeometryChange(for: CGSize.self, of: \.size) { size in measured = size }
             bodyContainer(controls).accessibilityHidden(extent <= stops.gripDepth)
             gripperView(controls).accessibilityHidden(extent == 0 || !controls.isInteractive)
-        }.surface(surface, in: theme.surfaceShape(.panel)).onGeometryChange(for: Double.self) { proxy in
-            stops.dimmingProgress(for: vertical ? proxy.size.height : proxy.size.width)
+        }.surface(style.surface, in: theme.surfaceShape(style.corners)).onGeometryChange(for: Double.self) { proxy in
+            stops.dimmingProgress(for: edge.isHorizontal ? proxy.size.width : proxy.size.height)
         } action: { progress in
             presentation?.backdropOpacity = progress
             onDimmingChange?(progress)
@@ -141,7 +132,7 @@ public struct Drawer<Content: View>: View {
             let moved = prior.owner !== current.owner
             (moved ? prior.owner : nil)?.backdropOpacity = 1
             (moved ? current.owner : nil)?.backdropOpacity = stops.dimmingProgress(for: stops.selected.extent)
-            let changed = moved || prior.axis != current.axis || prior.selection != current.selection || prior.stop != current.stop
+            let changed = moved || prior.edge != current.edge || prior.selection != current.selection || prior.stop != current.stop
             interaction =
                 switch interaction {
                 case .pointer(let source, _) where changed || source == .scrollContent && !current.allowsScrollHandoff: .interrupted(source)
@@ -168,70 +159,57 @@ public struct Drawer<Content: View>: View {
     // --- [PARTS]
 
     private func bodyContainer(_ controls: Controls) -> some View {
-        SettledLayout(edge: edge, stops: controls.stops, pixelLength: pixelLength) { VStack(spacing: 0) { content }.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity) }
-            .clipped().contentShape(.interaction, .rect).onScrollGeometryChange(
-                for: DrawerScrollHandoff.self, of: { DrawerScrollHandoff($0, edge: edge, layoutDirection: direction, tolerance: pixelLength) }, action: { _, boundary in scrollHandoff = boundary }
-            ).onRoutedWheel { wheel($0, source: .scrollContent, controls: controls) }.pointerDrag(
-                Drag.Configuration(minimumDistance: theme.panels.drawerScrollHandoffDistance, axisLock: controls.axis.dragAxis, isCancellableByScrollGesture: false),
-                isEnabled: allowsScrollHandoff && controls.isInteractive, shouldBegin: { _ in scrollHandoff.isAtScrollBoundary }, onTransition: { drag($0, source: .scrollContent, controls: controls) }
-            )
+        let handsOff = style.allowsScrollHandoff && controls.isInteractive
+        return SettledLayout(edge: style.edge, stops: controls.stops, pixelLength: pixelLength) {
+            VStack(spacing: 0) { content }.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        }.clipped().contentShape(.interaction, .rect).onScrollGeometryChange(
+            for: DrawerScrollHandoff.self, of: { DrawerScrollHandoff($0, edge: style.edge, layoutDirection: direction, tolerance: pixelLength) }, action: { _, boundary in scrollHandoff = boundary }
+        ).onRoutedWheel(isEnabled: handsOff) { wheel($0, source: .scrollContent, controls: controls) }.pointerDrag(
+            style.contentDrag ?? .init(minimumDistance: theme.panels.drawerScrollHandoffDistance, axisLock: controls.dragAxis, isCancellableByScrollGesture: false), isEnabled: handsOff,
+            shouldBegin: { _ in scrollHandoff.isAtScrollBoundary }, onTransition: { drag($0, source: .scrollContent, controls: controls) })
     }
 
     private func gripperView(_ controls: Controls) -> some View {
-        let vertical = controls.axis.isVertical
-        let grip = theme.panels.drawerGripSize
-        return Color.clear.overlay {
-            theme.surfaceShape(.pill).fill(gripColor ?? theme.colors.secondary).frame(maxWidth: vertical ? grip.width : grip.height, maxHeight: vertical ? grip.height : grip.width).allowsHitTesting(
-                false)
-        }.contentShape(.interaction, .rect).pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).focusable(
-            controls.isInteractive, interactions: controls.canResize ? .edit : .activate
-        ).focused($isGripFocused).focusEffectDisabled().focusVisibleRing(isFocused: isGripFocused, tier: .pill).onKeyPress(
-            keys: KeyEquivalent.arrows.union([.home, .end, .return, .space]), phases: [.down, .repeat]
-        ) { press in handleGripKey(press, controls: controls) }.onRoutedWheel { wheel($0, source: .grip, controls: controls) }.pointerDrag(
-            Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive
-        ) { transition in drag(transition, source: .grip, controls: controls) }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
-            let dismiss = (controls.canDismiss ? presentation : nil).map { context in
-                Button {
-                    context.dismiss(.gesture)
-                } label: {
-                    Text(.dismiss)
+        let vertical = !controls.edge.isHorizontal
+        let grip = style.gripSize ?? theme.panels.drawerGripSize
+        let (width, height) = controls.edge.oriented(grip.height, grip.width)
+        return Color.clear.overlay { theme.surfaceShape(style.gripCorners).fill(style.gripColor ?? theme.colors.secondary).frame(maxWidth: width, maxHeight: height).allowsHitTesting(false) }
+            .contentShape(.interaction, .rect).pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).focusable(
+                controls.isInteractive, interactions: controls.canResize ? .edit : .activate
+            ).focused($isGripFocused).focusEffectDisabled().focusVisibleRing(isFocused: isGripFocused, tier: style.gripCorners).onKeyPress(
+                keys: KeyEquivalent.arrows.union([.home, .end, .return, .space]), phases: [.down, .repeat]
+            ) { press in handleGripKey(press, controls: controls) }.onRoutedWheel(isEnabled: controls.isInteractive) { wheel($0, source: .grip, controls: controls) }.pointerDrag(
+                style.gripDrag ?? .init(axisLock: controls.dragAxis), isEnabled: controls.isInteractive
+            ) { transition in drag(transition, source: .grip, controls: controls) }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
+                let dismiss = (controls.canDismiss ? presentation : nil).map { context in Button(.dismiss) { context.dismiss(.gesture) } }
+                let stops = controls.stops
+                switch (controls.canResize, controls.canDismiss) {
+                case (true, _):
+                    gripLabel.accessibilityValue(Text(Double(stops.selected.extent / stops.limit), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction { change in
+                        selection = stops.adjacent(change) ?? selection
+                    }.accessibilityActions { dismiss }
+                case (false, true): dismiss.accessibilityLabel(gripLabel)
+                case (false, false): EmptyView()
                 }
             }
-            let stops = controls.stops
-            switch (controls.canResize, controls.canDismiss) {
-            case (true, _):
-                gripLabel.accessibilityValue(Text(Double(stops.limit > 0 ? stops.selected.extent / stops.limit : 0), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction {
-                    change in
-                    let constraint: (CGFloat) -> Bool =
-                        switch change {
-                        case .increment: { $0 > stops.selected.extent }
-                        case .decrement: { $0 < stops.selected.extent }
-                        @unknown default: { _ in false }
-                        }
-                    selection = stops.nearest(to: stops.selected.extent, where: constraint) ?? selection
-                }.accessibilityActions { dismiss }
-            case (false, true): dismiss.accessibilityLabel(gripLabel)
-            case (false, false): EmptyView()
-            }
-        }
     }
 
     // --- [INPUT]
 
     private func handleGripKey(_ press: KeyPress, controls: Controls) -> KeyPress.Result {
         let stops = controls.stops
-        let selected = stops.selected.extent
-        let pointed = press.key.edge(in: .leftToRight)?.outwardNormal
+        let pointed = press.key.edge(in: .leftToRight)
         let target: Extent? =
-            switch (controls.canResize && press.modifiers.isDisjoint(with: [.command, .control, .option]), press.key, pointed.map(controls.axis.outward)) {
-            case (false, _, _): nil
-            case (true, .home, _): stops.nearest(to: stops.minimum)
-            case (true, .end, _): stops.nearest(to: stops.maximum)
-            case (true, _, let outward?) where outward != 0: stops.nearest(to: selected) { extent in outward < 0 ? extent > selected : extent < selected }
-            case (true, _, _): nil
+            switch press.key {
+            case _ where !controls.canResize || !press.heldModifiers.isSubset(of: .shift): nil
+            case .home: stops.nearest(to: stops.minimum)
+            case .end: stops.nearest(to: stops.maximum)
+            case _ where pointed == controls.edge.opposite: stops.adjacent(.increment)
+            case _ where pointed == controls.edge: stops.adjacent(.decrement)
+            default: nil
             }
         switch target {
-        case nil where !controls.canResize && controls.canDismiss && press.phase == .down && press.modifiers.isEmpty && (press.key == .space || press.key == .return):
+        case nil where !controls.canResize && controls.canDismiss && press.phase == .down && press.heldModifiers.isEmpty && (press.key == .space || press.key == .return):
             presentation?.dismiss(.gesture)
             return .handled
         case let target?:
@@ -243,15 +221,15 @@ public struct Drawer<Content: View>: View {
 
     private func wheel(_ delivery: WheelDelivery, source: InputSource, controls: Controls) -> Bool {
         switch delivery {
-        case .packet(let packet, _, _, let onset) where controls.isInteractive && (source == .grip || allowsScrollHandoff):
-            let sample = WheelSample(packet, axis: controls.axis.wheelAxis, startsSequence: onset != nil)
+        case .packet(let packet, _, _, let onset) where controls.isInteractive && (source == .grip || style.allowsScrollHandoff):
+            let sample = WheelSample(packet, axis: controls.edge.axis, startsSequence: onset != nil)
             let sequence: WheelSequence<CGFloat>? =
                 switch interaction {
                 case .wheel(let owner, let active) where owner == source: active
-                case .idle where onset != nil && !sample.isMomentum && (source == .grip || scrollHandoff.canBeginDrawerDrag(outwardDelta: sample.delta * controls.axis.sign)): .idle
+                case .idle where onset != nil && !sample.isMomentum && (source == .grip || scrollHandoff.canBeginDrawerDrag(outwardDelta: sample.delta * controls.sign)): .idle
                 default: nil
                 }
-            let next = sequence.flatMap { scrollHandoff.evaluateWheel(sample: sample, sequence: $0, outwardOffset: $0.pendingPosition ?? 0, sign: controls.axis.sign) }
+            let next = sequence.flatMap { scrollHandoff.evaluateWheel(sample: sample, sequence: $0, sign: controls.sign) }
             switch next {
             case let transition?:
                 switch transition.step {
@@ -273,18 +251,18 @@ public struct Drawer<Content: View>: View {
 
     private func drag(_ transition: Drag.Transition, source: InputSource, controls: Controls) {
         let translation = transition.sample?.translation ?? .zero
-        let offset = controls.axis.outward(CGVector(dx: translation.width, dy: translation.height))
+        let offset = controls.edge.outward(CGVector(dx: translation.width, dy: translation.height))
         let accepts: Bool =
             switch interaction {
             case .idle: source == .grip || scrollHandoff.canBeginDrawerDrag(outwardDelta: offset)
             case .pointer(let owner, _): source == owner
             case .interrupted, .wheel, .dismissing: false
             }
-        let admitted = accepts && controls.isInteractive && (source == .grip || allowsScrollHandoff)
+        let admitted = accepts && controls.isInteractive && (source == .grip || style.allowsScrollHandoff)
         switch (transition.phase, interaction) {
         case (.active, _) where admitted: interaction = .pointer(source: source, offset: offset)
         case (.active, .idle): interaction = .interrupted(source)
-        case (.ended, _) where admitted: finishGesture(offset: offset, velocity: transition.sample.map { controls.axis.outward($0.velocity) } ?? 0, controls: controls)
+        case (.ended, _) where admitted: finishGesture(offset: offset, velocity: transition.sample.map { controls.edge.outward($0.velocity) } ?? 0, controls: controls)
         case (.ended, .interrupted(source)), (.cancelled, .interrupted(source)), (.cancelled, .pointer(source, _)), (.ended, .pointer(source, _)): interaction = .idle
         default: ()
         }
@@ -307,7 +285,7 @@ public struct Drawer<Content: View>: View {
         }
     }
 
-    private func springAnimation(initialVelocity: Double = 0) -> Animation { .interpolatingSpring(theme.motion.snappy, initialVelocity: initialVelocity) }
+    private func springAnimation(initialVelocity: Double = 0) -> Animation { .interpolatingSpring(style.spring ?? theme.motion.snappy, initialVelocity: initialVelocity) }
 }
 
 enum DrawerDragResolution: Equatable, Sendable {
@@ -322,7 +300,6 @@ struct DrawerStops: Equatable, Sendable {
     }
 
     let limit: CGFloat
-    let content: CGFloat?
     let gripDepth: CGFloat
     let resolvedStops: [Stop]
     let selected: Stop
@@ -334,15 +311,18 @@ struct DrawerStops: Equatable, Sendable {
     private let selection: Extent
     private let preferredGripDepth: CGFloat
     private let allowsDismissal: Bool
+    private let rubberBand: RubberBand
 
-    init(_ detents: [Extent], selection: Extent, limit: CGFloat, content: CGFloat? = nil, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
+    init(
+        _ detents: [Extent], selection: Extent, limit: CGFloat, content: CGFloat? = nil, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth, rubberBand: RubberBand = .standard
+    ) {
         let safeLimit = limit.positiveFinite ?? 0
         self.detents = detents
         self.selection = selection
         self.preferredGripDepth = gripDepth.nonnegativeFinite ?? PanelMetrics().drawerGripDepth
         self.allowsDismissal = allowsDismissal
+        self.rubberBand = rubberBand
         self.limit = safeLimit
-        self.content = content
 
         let preferredDepth = min(preferredGripDepth, safeLimit * 0.5)
         let insetStops = Self.resolvedStops(detents, in: safeLimit - preferredDepth, content: content).map { stop in Stop(detent: stop.detent, extent: stop.extent + preferredDepth) }
@@ -370,24 +350,28 @@ struct DrawerStops: Equatable, Sendable {
     var measuresContent: Bool { detents.contains(.content) }
 
     func resolved(in limit: CGFloat, content: CGFloat?) -> Self {
-        limit == self.limit ? self : Self(detents, selection: selection, limit: limit, content: content, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth)
+        limit == self.limit ? self : Self(detents, selection: selection, limit: limit, content: content, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth, rubberBand: rubberBand)
     }
 
     func settledExtent(covering extent: CGFloat, tolerance: CGFloat = 0.5) -> CGFloat { resolvedStops.lazy.map(\.extent).filter { stop in stop + tolerance >= extent }.min() ?? maximum }
 
-    func visibleExtent(outwardOffset: CGFloat, canDismiss: Bool, rubberBand: RubberBand = .standard) -> CGFloat {
+    func visibleExtent(outwardOffset: CGFloat, canDismiss: Bool) -> CGFloat {
         let proposed = selected.extent - (outwardOffset.isFinite ? outwardOffset : 0)
-        let dimension = Double(max(1, limit))
-        return switch (proposed > maximum, !canDismiss && proposed < minimum) {
-        case (true, _): maximum + CGFloat(rubberBand.offset(for: Double(proposed - maximum), dimension: dimension))
-        case (false, true): max(0, minimum - CGFloat(rubberBand.offset(for: Double(minimum - proposed), dimension: dimension)))
-        case (false, false): max(0, proposed)
-        }
+        let range = Double(canDismiss ? 0 : minimum)...Double(maximum)
+        return max(0, rubberBand.clampedOffset(proposed, within: range, dimension: max(1, limit)))
     }
 
     func dimmingProgress(for extent: CGFloat) -> Double { maximum > 0 && extent.isFinite ? min(max(Double(extent / maximum), 0), 1) : 0 }
 
     func nearest(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> Extent? { nearestStop(to: target, where: includes)?.detent }
+
+    func adjacent(_ direction: AccessibilityAdjustmentDirection) -> Extent? {
+        switch direction {
+        case .increment: nearest(to: selected.extent) { $0 > selected.extent }
+        case .decrement: nearest(to: selected.extent) { $0 < selected.extent }
+        @unknown default: nil
+        }
+    }
 
     func resolveDragEnd(
         outwardOffset: CGFloat, outwardVelocity: CGFloat, canDismiss: Bool, canResize: Bool, dismissVelocity: CGFloat = PanelMetrics().drawerDismissVelocity,
@@ -411,8 +395,8 @@ struct DrawerStops: Equatable, Sendable {
     }
 
     private func nearestStop(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> Stop? {
-        let candidate = resolvedStops.filter { stop in includes(stop.extent) }.min { lhs, rhs in (abs(lhs.extent - target), lhs.extent) < (abs(rhs.extent - target), rhs.extent) }
-        return candidate.map { stop in includes(selected.extent) && abs(selected.extent - target) <= abs(stop.extent - target) ? selected : stop }
+        func rank(_ stop: Stop) -> (CGFloat, Int, CGFloat) { (abs(stop.extent - target), stop == selected ? 0 : 1, stop.extent) }
+        return resolvedStops.min { lhs, rhs in includes(lhs.extent) && (!includes(rhs.extent) || rank(lhs) < rank(rhs)) }.flatMap { includes($0.extent) ? $0 : nil }
     }
 
     private static func resolvedStops(_ detents: [Extent], in limit: CGFloat, content: CGFloat?) -> [Stop] {
@@ -437,10 +421,8 @@ struct DrawerScrollHandoff: Equatable, Sendable {
 
     func canBeginDrawerDrag(outwardDelta: CGFloat) -> Bool { isAtScrollBoundary && outwardDelta > 0 }
 
-    func evaluateWheel(sample: WheelSample, sequence: WheelSequence<CGFloat>, outwardOffset: CGFloat, sign: CGFloat) -> (sequence: WheelSequence<CGFloat>, step: WheelStep, consumed: Bool)? {
-        let delta = sample.delta * sign
-        let next = sequence.declines(sample) ? nil : sequence.receiving(sample, position: outwardOffset, advance: { (sample.startsSequence ? 0 : $0) + delta }, finalize: { $0 })
-        return next.map { transition in
+    func evaluateWheel(sample: WheelSample, sequence: WheelSequence<CGFloat>, outwardOffset: CGFloat? = nil, sign: CGFloat) -> (sequence: WheelSequence<CGFloat>, step: WheelStep, consumed: Bool)? {
+        sequence.accumulating(sample, from: outwardOffset, sign: sign).map { transition in
             let cancelled = sample.phase.contains(.cancelled)
             let tracking = !cancelled && transition.sequence.isDirect
             let step: WheelStep =
@@ -461,7 +443,7 @@ private struct SettledLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         let ideal = proposal.width == nil || proposal.height == nil ? subviews.first?.sizeThatFits(proposal) ?? .zero : .zero
-        return CGSize(width: proposal.width ?? ideal.width, height: proposal.height ?? ideal.height)
+        return proposal.replacingUnspecifiedDimensions(by: ideal)
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
@@ -508,8 +490,6 @@ private struct SettledLayout: Layout {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CGRect { fileprivate func point(at unit: UnitPoint) -> CGPoint { CGPoint(x: minX + width * unit.x, y: minY + height * unit.y) } }
 
 extension Edge {
     fileprivate func proposal(length: CGFloat?, breadth: CGFloat?) -> ProposedViewSize {

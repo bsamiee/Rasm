@@ -169,19 +169,19 @@ internal import Testing
         expectNoDifference(events.elements, ["start", "stop", "start", "stop"])
     }
 
-    @Test func subscribersArrivingTogetherShareOneSource() {
+    @Test func subscribersArrivingTogetherShareOneSource() async {
         let broadcast = Broadcast<Int>()
-        let starts = Atomic(0)
-        let streams = Recorded<AsyncStream<Int>>()
-        DispatchQueue.concurrentPerform(iterations: 8) { _ in
-            let stream = broadcast.stream {
-                starts.add(1, ordering: .relaxed)
-                return {}
+        await confirmation { started in
+            let streams = Recorded<AsyncStream<Int>>()
+            DispatchQueue.concurrentPerform(iterations: 8) { _ in
+                let stream = broadcast.stream {
+                    started()
+                    return {}
+                }
+                streams.append(stream)
             }
-            streams.append(stream)
+            extendLifetime(streams)
         }
-        #expect(starts.load(ordering: .relaxed) == 1)
-        extendLifetime(streams)
     }
 
     @Test func aSourceSubscribesToItsOwnBroadcastAsItStartsAndStops() async {
@@ -208,62 +208,62 @@ internal import Testing
         expectNoDifference(nested.withLock(\.self), 1)
     }
 
-    @Test func aFailedStartEndsTheStreamsThatJoinedIt() async {
+    @Test func aFailedStartEndsTheStreamsThatJoinedIt() async throws {
         let broadcast = Broadcast<Int>()
         let earlier = broadcast.stream()
-        let joined = Recorded<AsyncStream<Int>>()
-        let entered = Deferred<Void, Never>()
+        let entered = Deferred<AsyncStream<Int>, Never>()
         let release = Deferred<Void, Never>()
-        let refusal = Deferred<Refusal, Never>()
+        let opening = Deferred<AsyncStream<Int>, Refusal>()
+        defer { release.resolve() }
         DispatchQueue.global().async {
-            do throws(Refusal) {
-                _ = try broadcast.stream { () throws(Refusal) in
-                    joined.append(broadcast.stream())
-                    entered.resolve()
+            let result = Result { () throws(Refusal) in
+                try broadcast.stream { () throws(Refusal) in
+                    entered.resolve(broadcast.stream())
                     _ = release.wait()
                     throw Refusal("start")
                 }
-                refusal.resolve(Refusal("unexpected success"))
-            } catch { refusal.resolve(error) }
+            }
+            opening.resolve(with: result)
         }
-        _ = await entered.outcome()
+        let joined = try await entered.value()
         let independent = broadcast.stream()
         release.resolve()
-        #expect(await refusal.outcome() == .success(Refusal("start")))
-        let starts = Atomic(0)
-        let retry = broadcast.stream {
-            starts.add(1, ordering: .relaxed)
-            return {}
+        await #expect(throws: Refusal("start")) { try await opening.value() }
+        let retry = await confirmation { started in
+            broadcast.stream {
+                started()
+                return {}
+            }
         }
         broadcast.yield(1)
         broadcast.finish()
-        #expect(await Array(joined.elements[0]) == [])
+        #expect(await Array(joined) == [])
         #expect(await Array(earlier) == [1])
         #expect(await Array(independent) == [1])
         #expect(await Array(retry) == [1])
-        #expect(starts.load(ordering: .relaxed) == 1)
     }
 
     @Test func aBroadcastFinishedDuringItsStartStopsThatSource() async {
         let broadcast = Broadcast<Int>()
-        let stops = Atomic(0)
-        let stream = broadcast.stream {
-            broadcast.finish()
-            return { stops.add(1, ordering: .relaxed) }
+        let stream = await confirmation { stopped in
+            broadcast.stream {
+                broadcast.finish()
+                return { stopped() }
+            }
         }
-        #expect(stops.load(ordering: .relaxed) == 1)
         #expect(!(await stream.contains { _ in true }))
     }
 
     @Test(arguments: [true, false]) func aBroadcastThatFinishesOrGoesStopsItsSourceAndEndsItsStreams(end: Bool) async throws {
-        let stops = Atomic(0)
-        var broadcast: Broadcast<Int>? = Broadcast()
-        let stream = try #require(broadcast?.stream(initial: [1], bufferingPolicy: .bufferingOldest(1)) { { stops.add(1, ordering: .relaxed) } })
-        broadcast?.yield(2)
-        let retained = end ? broadcast : nil
-        broadcast = nil
-        retained?.finish()
-        #expect(stops.load(ordering: .relaxed) == 1)
+        let stream = try await confirmation { stopped in
+            var broadcast: Broadcast<Int>? = Broadcast()
+            let stream = try #require(broadcast?.stream(initial: [1], bufferingPolicy: .bufferingOldest(1)) { { stopped() } })
+            broadcast?.yield(2)
+            let retained = end ? broadcast : nil
+            broadcast = nil
+            retained?.finish()
+            return stream
+        }
         #expect(await Array(stream) == [1])
     }
 

@@ -73,24 +73,33 @@ public enum HIDPP: Sendable {
 
         public var target: HIDConnection.Target { feature.target }
         public var width: Int { report.wireBytes.count }
-        var parameters: Data { report.bytes(4..<width) }
+        var parameters: Data { report.bytes(Frame.headerLength..<width) }
 
-        subscript(offset: Int) -> UInt8 { report[4 + offset] }
-        subscript(ifPresent offset: Int) -> UInt8? { report[ifPresent: 4 + offset] }
+        subscript(offset: Int) -> UInt8 { report[Frame.headerLength + offset] }
+        subscript(ifPresent offset: Int) -> UInt8? { report[ifPresent: Frame.headerLength + offset] }
 
-        func word(_ offset: Int, _ order: ByteOrder = .bigEndian) -> UInt16 { report.word(at: 4 + offset, order) }
-        func bytes(_ range: Range<Int>) -> Data { report.bytes((range.lowerBound + 4)..<(range.upperBound + 4)) }
+        func word(_ offset: Int, _ order: ByteOrder = .bigEndian) -> UInt16 { report.word(at: Frame.headerLength + offset, order) }
+        func bytes(_ range: Range<Int>) -> Data { report.bytes((range.lowerBound + Frame.headerLength)..<(range.upperBound + Frame.headerLength)) }
     }
 
     protocol FeatureReading: HIDConnection.Observation { var reading: Reading { get } }
 
     // --- [FRAMING]
 
+    enum Frame: UInt8, CaseIterable, Sendable {
+        case short = 0x10
+        case long = 0x11
+
+        static let headerLength = 4
+
+        var capacity: Int { self == .short ? 3 : 16 }
+        var length: Int { Self.headerLength + capacity }
+    }
+
     public static let collections: [HIDDiscovery.ReportCollection] = usages.map { .init(vendorID: 0x046D, usage: $0) }
     private static let usages: [HIDUsage] = [HIDUsage(page: 0xFF00, usage: 1), HIDUsage(page: 0xFF00, usage: 2)] + [0x0202, 0x0602, 0x1A02].map { HIDUsage(page: 0xFF43, usage: $0) }
 
-    static func length(_ id: UInt8) -> Int { id == 0x10 ? 7 : 20 }
-    static func isMessage(_ report: HIDReport) -> Bool { report.id.map { [0x10, 0x11].contains($0.rawValue) && report.wireBytes.count == length($0.rawValue) } == true }
+    static func isMessage(_ report: HIDReport) -> Bool { report.id.flatMap { Frame(rawValue: $0.rawValue) }?.length == report.wireBytes.count }
 }
 
 extension HIDPP.FeatureReading { var target: HIDConnection.Target { reading.target } }

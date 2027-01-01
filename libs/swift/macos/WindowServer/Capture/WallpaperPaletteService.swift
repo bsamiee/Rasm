@@ -121,7 +121,7 @@ public final class WallpaperPaletteService: Sendable {
     private let readings = SharedTasks<Request, ImagePalette?, WindowServerError>()
     private let state = Mutex(State())
 
-    public convenience init(capture: CaptureService, swatchCount: Int = 5) {
+    public convenience init(capture: CaptureService, swatchCount: Int = 5, options: CaptureOptions = CaptureOptions(scale: 1)) {
         self.init(read: { display throws(WindowServerError) in
             let configuration = display?.configuration
             let renderer = try capture.imagingQueue.map { queue throws(WindowServerError) in try WindowServerError.catching { try Renderer.shared(for: queue.device) } }
@@ -139,7 +139,7 @@ public final class WallpaperPaletteService: Sendable {
             try await capture.turns.requireAccess()
             try WindowServerError.checkCancellation()
             try WindowServerError.require(Self.isCurrent(configuration), .absent)
-            let shot = try await capture.captureWallpaper(over: configuration?.bounds ?? Display.ID.main.bounds)
+            let shot = try await capture.captureWallpaper(over: configuration?.bounds ?? Display.ID.main.bounds, options: options)
             let palette: ImagePalette? =
                 switch shot {
                 case let shot?: try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, using: renderer) }
@@ -255,7 +255,7 @@ extension ImagePalette.Swatch {
 }
 
 extension CaptureService {
-    @concurrent public func captureWallpaper(over area: CGRect? = nil) async throws(WindowServerError) -> CapturedWindowFrame? {
+    @concurrent public func captureWallpaper(over area: CGRect? = nil, options: CaptureOptions = CaptureOptions(scale: 1)) async throws(WindowServerError) -> CapturedWindowFrame? {
         try WindowServerError.checkCancellation()
         let windows = try connection.windows(reading: [])
         let ranked = windows.lazy.filter(\.isWallpaper).compactMap { window -> (record: WindowRecord, rank: (Int, Int, CGFloat))? in
@@ -265,8 +265,7 @@ extension CaptureService {
         return switch ranked.max(by: { lhs, rhs in lhs.rank < rhs.rank })?.record {
         case let window?:
             try await captureWindow(
-                window.id, region: area.map(window.bounds.intersection), options: CaptureOptions(scale: 1), catalog: Catalog(windows: windows, transport: connection.transport),
-                ownerPID: window.ownerPID)
+                window.id, region: area.map(window.bounds.intersection), options: options, catalog: Catalog(windows: windows, transport: connection.transport), ownerPID: window.ownerPID)
         case nil: nil
         }
     }

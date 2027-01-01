@@ -103,19 +103,13 @@ public import Tagged
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let (uuid, mirroredID, model, mode): (UUID?, ID?, Model?, Mode?) = try (
-                fields.decode(forKey: .registeredUUID), fields.decode(forKey: .mirroredID), fields.decode(forKey: .model), fields.decode(forKey: .mode)
-            )
-            let (pixelSize, refreshInterval, diagonalInches, reported): (CGSize, Duration?, Double, CGSize?) = try (
-                fields.decode(forKey: .pixelSize), fields.decode(forKey: .refreshInterval), fields.decode(forKey: .diagonalInches), fields.decode(forKey: .reportedSizeMillimeters)
-            )
-            let (isMain, isBuiltIn, isAsleep, isOnline, isActive): (Bool, Bool, Bool, Bool, Bool) = try (
-                fields.decode(forKey: .isMain), fields.decode(forKey: .isBuiltIn), fields.decode(forKey: .isAsleep), fields.decode(forKey: .isOnline), fields.decode(forKey: .isActive)
-            )
             try self.init(
-                id: fields.decode(forKey: .id), bounds: fields.decode(forKey: .bounds), uuid: uuid, scale: fields.decode(forKey: .scale), pixelSize: pixelSize, refreshInterval: refreshInterval,
-                diagonalInches: diagonalInches, rotation: fields.decode(forKey: .rotation), isMain: isMain, isBuiltIn: isBuiltIn, isAsleep: isAsleep, isOnline: isOnline, mirroredID: mirroredID,
-                model: model, mode: mode, reportedSizeMillimeters: reported, isActive: isActive)
+                id: fields.decode(forKey: .id), bounds: fields.decode(forKey: .bounds), uuid: fields.decode(forKey: .registeredUUID), scale: fields.decode(forKey: .scale),
+                pixelSize: fields.decode(CGSize.self, forKey: .pixelSize), refreshInterval: fields.decode(forKey: .refreshInterval),
+                diagonalInches: fields.decode(Double.self, forKey: .diagonalInches), rotation: fields.decode(forKey: .rotation), isMain: fields.decode(forKey: .isMain),
+                isBuiltIn: fields.decode(forKey: .isBuiltIn), isAsleep: fields.decode(forKey: .isAsleep), isOnline: fields.decode(forKey: .isOnline), mirroredID: fields.decode(forKey: .mirroredID),
+                model: fields.decode(forKey: .model), mode: fields.decode(forKey: .mode), reportedSizeMillimeters: fields.decode(forKey: .reportedSizeMillimeters),
+                isActive: fields.decode(forKey: .isActive))
         }
 
         public init(reading id: ID) {

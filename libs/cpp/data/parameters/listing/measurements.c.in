@@ -33,10 +33,10 @@ static void stated(const double number) { isfinite(number) ? printf("%.*g\n", DB
 
 static bool unread(const char* const path, const char* const place) {
     const size_t length = strlen(path);
-    const field_path_reading reading = field_path_read((const uint8_t*)path, length, nullptr, 0U);
+    const field_path_reading reading = field_path_read(path, length, nullptr, 0U);
     field_waypoint* const rows = reading.stopped == 0U && reading.count != 0U ? calloc(reading.count, sizeof(*rows)) : nullptr;
     const bool failed = reading.stopped == 0U && reading.count != 0U && rows == nullptr;
-    const field_path_reading written = rows == nullptr ? reading : field_path_read((const uint8_t*)path, length, rows, reading.count);
+    const field_path_reading written = rows == nullptr ? reading : field_path_read(path, length, rows, reading.count);
     const uint32_t count = written.stopped == 0U && !failed ? written.count : 0U;
     printf("[");
     for (uint32_t index = 0U; index < count; ++index) {

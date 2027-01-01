@@ -45,7 +45,7 @@ extension AudioOutput {
 
     // --- [REQUESTS]
 
-    public func apply(_ request: Request) async throws(HostError) -> Self { try await AudioSystem.shared.adjust(.device(target)) { output throws(HostError) in try output.adjusted(by: request) } }
+    public func apply(_ request: Request) async throws(HostError) -> Self { try await AudioSystem.shared.apply(request, to: .device(target)) }
 
     public func beginEdit() async throws(HostError) -> Edit { try await AudioSystem.shared.beginEdit(on: self) }
 
@@ -70,7 +70,7 @@ extension AudioOutput {
         await requests.prefix { _ in !Task.isCancelled }.forEach { request in
             do throws(HostError) {
                 try await system.listeners.follow(claim, .restarts)
-                _ = try await system.adjust(.route(.output)) { output throws(HostError) in try output.adjusted(by: request) }
+                try await system.apply(request)
             } catch { onFailure(error) }
         }
         do throws(HostError) { try await claim.close() } catch { onFailure(error) }

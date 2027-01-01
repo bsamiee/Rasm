@@ -127,9 +127,9 @@ extension PictureTransition: RenderedTransition {
         let scattered = try (stage.changes && Geometry.code == .shatter && maps.labels == nil && record.shatter.sites > 0 ? density : nil).map { field throws(RenderingError) in
             try laid(field, at: 0, over: pair, label: "Transition.Density", into: &graph)
         }
-        let gridded = try (stage.changes && maps.motion == nil ? motion : nil).map { grid throws(RenderingError) in try pair.texture(of: grid, for: .motion, in: graph) }
-        let drift = maps.motion ?? gridded
-        record.scene.motion = (maps.motion == nil ? motion?.field : nil) ?? record.scene.motion.stated(over: 1)
+        let grid = maps.motion == nil ? motion : nil
+        let gridded = try (stage.changes ? grid : nil).map { grid throws(RenderingError) in try pair.texture(of: grid, for: .motion, in: graph) }
+        record.scene.motion = grid?.field ?? record.scene.motion.stated(over: 1)
         record.scene.returning = record.scene.returning.stated(over: -1)
         let region = stage.frame.canvasRegion
         record.scene.frame.window = region ?? record.scene.frame.window
@@ -144,11 +144,11 @@ extension PictureTransition: RenderedTransition {
         (record.scene.frame.source, record.scene.frame.destination, record.scene.frame.output) = (first.pixels, second?.pixels ?? pair.pixels.destination, pair.pixels.output)
         let exposure = try (stage.changes && Geometry.code == .flat ? maps.exposure : nil).map { exposure throws(RenderingError) in try exposure.shown(over: pair, into: &graph) }
         let sources: [effect_transition_role: (any MTLTexture)?] = [
-            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .first_depth: maps.sourceDepth, .second_depth: maps.destinationDepth, .guide: arriving,
-            .labels: Geometry.code == .shatter ? maps.labels : nil, .density: scattered
+            .first: first.texture, .second: second?.texture, .motion: maps.motion ?? gridded, .returning: maps.returning, .first_depth: maps.sourceDepth, .second_depth: maps.destinationDepth,
+            .guide: arriving, .labels: Geometry.code == .shatter ? maps.labels : nil, .density: scattered
         ]
         let fields = sources.merging(exposure.map { [$0.0: $0.1] } ?? [:]) { given, _ in given }
-        let isStaged = !output.allows(.shaderWrite) || fields.values.compactMap(\.self).contains { image in StorageIdentity.overlaps(image, output) }
+        let isStaged = !output.allows(.shaderWrite) || fields.values.lazy.compactMap(\.self).contains { image in StorageIdentity.overlaps(image, output) }
         let target = try isStaged ? graph.effectTexture(like: output, format: output.pixelFormat.working, label: "Transition.Picture") : output
         let written: [effect_transition_role: (any MTLTexture)?] = [.picture: target, .arrival: moments]
         let plan = unsafe Pass.Plan(
@@ -179,7 +179,8 @@ extension PictureTransition: RenderedTransition {
 private func filterable(
     _ source: any MTLTexture, pixels: shading_color_pixel, footprint: Float, graph: inout PassGraph
 ) throws(RenderingError) -> (texture: any MTLTexture, pixels: shading_color_pixel) {
-    let levels = Int(log2(min(max(1, footprint), Float(source.extent.max()))).rounded(.up)) + 1
+    let available = MipPyramid.levelCount(width: source.width, height: source.height)
+    let levels = min(available, Int(log2(min(max(1, footprint), Float(source.extent.max()))).rounded(.up)) + 1)
     let (format, linear) = (source.pixelFormat.working(on: source.device), shading_color_pixel())
     return switch (levels, pixels.filtersLinearly && source.pixelFormat.canFilter(on: source.device)) {
     case (...source.mipmapLevelCount, true): (source, pixels)

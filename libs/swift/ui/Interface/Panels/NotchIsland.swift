@@ -10,45 +10,24 @@ public import SwiftUI
     public var bottomCornerRadius: CGFloat = SurfaceStyle.Notch().bottomCornerRadius
 
     public func path(in rect: CGRect) -> Path {
-        let bottomRadius = min(max(0, bottomCornerRadius), rect.height * 0.5, rect.width * 0.5)
-        return switch topCornerRadius {
-        case _ where !rect.isFiniteNonEmpty: Path()
-        case ..<0: concaveNotchPath(in: rect, flareRadius: min(-topCornerRadius, rect.width * 0.25, rect.height * 0.5), bottomRadius: bottomRadius)
-        default: convexIslandPath(in: rect, topRadius: min(topCornerRadius, rect.width * 0.5, rect.height * 0.5), bottomRadius: bottomRadius)
-        }
-    }
-
-    private func concaveNotchPath(in rect: CGRect, flareRadius: CGFloat, bottomRadius: CGFloat) -> Path {
-        var path = Path()
-        let wallLeft = rect.minX + flareRadius
-        let wallRight = rect.maxX - flareRadius
-        let floorRadius = min(bottomRadius, (wallRight - wallLeft) * 0.5)
-
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addQuadCurve(to: CGPoint(x: wallLeft, y: rect.minY + flareRadius), control: CGPoint(x: wallLeft, y: rect.minY))
-        path.addLine(to: CGPoint(x: wallLeft, y: rect.maxY - floorRadius))
-        path.addQuadCurve(to: CGPoint(x: wallLeft + floorRadius, y: rect.maxY), control: CGPoint(x: wallLeft, y: rect.maxY))
-        path.addLine(to: CGPoint(x: wallRight - floorRadius, y: rect.maxY))
-        path.addQuadCurve(to: CGPoint(x: wallRight, y: rect.maxY - floorRadius), control: CGPoint(x: wallRight, y: rect.maxY))
-        path.addLine(to: CGPoint(x: wallRight, y: rect.minY + flareRadius))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: wallRight, y: rect.minY))
-        path.closeSubpath()
-        return path
-    }
-
-    private func convexIslandPath(in rect: CGRect, topRadius: CGFloat, bottomRadius: CGFloat) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + topRadius, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - topRadius, y: rect.minY))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + topRadius), control: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - bottomRadius))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX - bottomRadius, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX + bottomRadius, y: rect.maxY))
-        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - bottomRadius), control: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + topRadius))
-        path.addQuadCurve(to: CGPoint(x: rect.minX + topRadius, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
-        path.closeSubpath()
-        return path
+        rect.isFiniteNonEmpty
+            ? Path { path in
+                let half = min(rect.width, rect.height) * 0.5
+                let flare = max(0, min(-topCornerRadius, rect.width * 0.25, half))
+                let top = min(max(0, topCornerRadius), half)
+                let left = rect.minX + flare
+                let right = rect.maxX - flare
+                let bottom = min(max(0, bottomCornerRadius), half, (right - left) * 0.5)
+                path.move(to: CGPoint(x: rect.minX + top, y: rect.minY))
+                path.addQuadCurve(to: CGPoint(x: left, y: rect.minY + top + flare), control: CGPoint(x: left, y: rect.minY))
+                path.addLine(to: CGPoint(x: left, y: rect.maxY - bottom))
+                path.addQuadCurve(to: CGPoint(x: left + bottom, y: rect.maxY), control: CGPoint(x: left, y: rect.maxY))
+                path.addLine(to: CGPoint(x: right - bottom, y: rect.maxY))
+                path.addQuadCurve(to: CGPoint(x: right, y: rect.maxY - bottom), control: CGPoint(x: right, y: rect.maxY))
+                path.addLine(to: CGPoint(x: right, y: rect.minY + top + flare))
+                path.addQuadCurve(to: CGPoint(x: rect.maxX - top, y: rect.minY), control: CGPoint(x: right, y: rect.minY))
+                path.closeSubpath()
+            } : Path()
     }
 }
 
@@ -93,8 +72,6 @@ struct NotchIsland<Content: View>: View {
         let frame = scene.frame(in: stage)
         let region = frame.flippedTopLeft(in: datum)
         let radii = RectangleCornerRadii(bottomLeading: scene.style.bottomCornerRadius, bottomTrailing: scene.style.bottomCornerRadius)
-        let isUsable = behavior.envelope.isFiniteNonEmpty
-        let isDrawn = isUsable && (stage != .closed || !behavior.hidesStrip)
         let drawn = Group(subviews: content.environment(\.layoutDirection, direction).containerCornerRadii(radii)) { parts in
             ZStack(alignment: .topLeading) {
                 NotchShadow(scene: scene, shape: shape).frame(width: region.width, height: region.height).offset(x: region.minX, y: region.minY).opacity(stage == .closed ? 0 : 1)
@@ -104,7 +81,7 @@ struct NotchIsland<Content: View>: View {
                 }.surface(.notch(isExpanded: stage == .open), in: shape).offset(x: region.minX, y: region.minY)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        let animated = drawn.reachable(isDrawn).animation(animation, value: stage).animation(animation, value: region)
+        let animated = drawn.reachable(behavior.isDrawn).animation(animation, value: stage).animation(animation, value: region)
         let settling = animated.transaction(value: scene) { transaction in transaction.addAnimationCompletion(criteria: .removed) { behavior.settle(scene) } }
         settling.offset(x: datum.minX - behavior.envelope.minX, y: behavior.envelope.maxY - datum.maxY).environment(\.layoutDirection, .leftToRight).onChange(of: message?.id) {
             switch message {

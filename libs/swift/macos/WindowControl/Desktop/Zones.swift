@@ -24,36 +24,6 @@ struct ZoneSlotKey: Hashable, Sendable {
     let zoneIndex: Int
 }
 
-struct InZoneTabGroup: Equatable, Sendable {
-    let windowIDs: [WindowSnapshot.ID]
-    let activeIndex: Int
-
-    init(windowIDs: [WindowSnapshot.ID], activeIndex: Int = 0) {
-        self.windowIDs = windowIDs
-        self.activeIndex = max(0, min(activeIndex, windowIDs.count - 1))
-    }
-
-    var activeWindowID: WindowSnapshot.ID? { windowIDs.dropFirst(activeIndex).first }
-
-    func adding(_ windowID: WindowSnapshot.ID) -> Self {
-        windowIDs.firstIndex(of: windowID).map { index in Self(windowIDs: windowIDs, activeIndex: index) } ?? Self(windowIDs: windowIDs + [windowID], activeIndex: windowIDs.count)
-    }
-
-    func retaining(where isRetained: (WindowSnapshot.ID) -> Bool) -> Self? {
-        let retained = windowIDs.filter(isRetained)
-        return retained.isEmpty ? nil : Self(windowIDs: retained, activeIndex: activeWindowID.flatMap(retained.firstIndex(of:)) ?? activeIndex)
-    }
-
-    func cycling(_ order: SortOrder) -> Self {
-        let step =
-            switch order {
-            case .forward: 1
-            case .reverse: windowIDs.count - 1
-            }
-        return Self(windowIDs: windowIDs, activeIndex: (activeIndex + step) % max(1, windowIDs.count))
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopState {
@@ -80,17 +50,30 @@ extension DesktopState {
     mutating func snap(_ window: WindowSnapshot, into zoned: (selection: ZonePreview.Selection, frame: CGRect), history: FrameHistoryPolicy = .record) -> [DesktopEffect] {
         let display = zoned.selection.display
         let request = move(window.id, to: zoned.frame, on: display, history: history)
-        let satisfied = request == nil && window.frame == zoned.frame && window.displayID == display.id
-        (zones, zoneTabs) = satisfied ? joining(window, zoned.selection) : (zones, zoneTabs)
-        managed[window.id, default: ManagedWindow()].pendingZones = request.map { _ in zoned.selection }
+        switch request {
+        case nil where window.frame == zoned.frame && window.displayID == display.id: join(window, in: zoned.selection)
+        case .some: managed[window.id, default: ManagedWindow()].pendingZones = zoned.selection
+        case nil: managed[window.id]?.pendingZones = nil
+        }
         return written([request])
     }
 
-    func joining(_ window: WindowSnapshot, _ selection: ZonePreview.Selection) -> (zones: ZoneStore, tabs: [ZoneSlotKey: InZoneTabGroup]) {
-        let slot = selection.indices.first.map { zone in ZoneSlotKey(surface: selection.surface, zoneIndex: zone) }
-        let joined = slot.map { slot in [slot: zoneTabs[slot, default: InZoneTabGroup(windowIDs: [])].adding(window.id)] } ?? [:]
-        let remembered = window.bundleID.isEmpty ? zones : zones.remembering(selection.indices, for: appZone(of: window, on: selection.surface))
-        return (remembered, zoneTabs.compactMapValues { group in group.retaining { id in id != window.id } }.merging(joined) { _, joined in joined })
+    mutating func join(_ window: WindowSnapshot, in selection: ZonePreview.Selection) {
+        moveZoneTab(window.id, to: selection.indices.first.map { ZoneSlotKey(surface: selection.surface, zoneIndex: $0) })
+        zones = window.bundleID.isEmpty ? zones : zones.remembering(selection.indices, for: appZone(of: window, on: selection.surface))
+    }
+
+    mutating func moveZoneTab(_ id: WindowSnapshot.ID, to slot: ZoneSlotKey? = nil) {
+        let previous = zoneTabs.filter { key, group in key != slot && group.members.contains(id) }
+        previous.forEach { key, group in
+            let remaining = group.members.subtracting([id])
+            let selected = group.active == id ? remaining.dropFirst(group.members.firstIndex(of: id) ?? 0).first ?? remaining.last : group.active
+            zoneTabs[key] = selected.map { TileStack(remaining, recent: [$0] + group.recent.elements) }
+        }
+        switch slot {
+        case let slot?: zoneTabs[slot] = zoneTabs[slot]?.focusing(id) ?? TileStack([id])
+        case nil: break
+        }
     }
 
     private func appZone(of window: WindowSnapshot, on surface: ZoneSurfaceKey) -> AppZoneKey { AppZoneKey(bundleID: window.bundleID, surface: surface, role: window.role, subrole: window.subrole) }
@@ -107,16 +90,17 @@ extension DesktopState {
         } ?? []
     }
 
-    mutating func placeNewWindow(_ id: WindowSnapshot.ID) -> [DesktopEffect] {
-        windows[id].flatMap { window -> [DesktopEffect]? in
-            let relocation = (policy.openWindowOnActiveMonitor ? activeDisplay : nil).flatMap { display in display.id == window.displayID ? nil : display }
-            let zoned = (relocation ?? display(for: window)).flatMap { display in rememberedZones(for: window, on: display).map { zoned in snap(window, into: zoned) } }
-            return zoned
-                ?? relocation.flatMap { display in
-                    WindowPlacement(PlacementPreset.anchor(anchor: .center).action, in: display.usableBounds, current: window.frame, minimumSize: policy.minimumWindowSize).map { centered in
-                        place(window.id, at: centered, on: display)
-                    }
-                }
+    mutating func placeNewWindow(_ window: WindowSnapshot) -> [DesktopEffect] {
+        let relocation = policy.openWindowOnActiveMonitor ? activeDisplay.flatMap { $0.id == window.displayID ? nil : $0 } : nil
+        return (relocation ?? display(for: window)).map { display in
+            switch rememberedZones(for: window, on: display) {
+            case let zoned?: snap(window, into: zoned)
+            case nil where relocation != nil:
+                WindowPlacement(PlacementPreset.anchor(anchor: .center).action, in: display.usableBounds, current: window.frame, minimumSize: policy.minimumWindowSize).map { placement in
+                    place(window.id, at: placement, on: display)
+                } ?? []
+            case nil: []
+            }
         } ?? []
     }
 
@@ -153,10 +137,10 @@ extension DesktopState {
     mutating func selectTab(_ member: WindowSnapshot, in key: LogicalWorkspaceKey) -> [DesktopEffect] {
         switch (windows[member.id], projection(for: key)) {
         case (let live?, let shown?) where isWorkspaceVisible(key) && live.isVisible && live.isSameOccupant(as: member):
-            switch (shown.backgroundTabs[member.id], zoneTabs.first { slot, group in slot.surface == key.surface && group.windowIDs.contains(member.id) }?.key) {
-            case (.some, _): return cancelStripSwipe() + selectLayoutMember(member.id)
-            case (nil, let slot?) where shown.floatingFrames[member.id] != nil:
-                zoneTabs[slot] = zoneTabs[slot]?.adding(member.id)
+            switch (shown.backgroundTabs[member.id], zoneTabs.first { slot, group in slot.surface == key.surface && group.members.contains(member.id) }) {
+            case (.some, _): return cancelStripSwipe() + selectLayoutMember(member.id, in: key, over: shown)
+            case (nil, let (slot, group)?) where shown.floatingFrames[member.id] != nil:
+                zoneTabs[slot] = group.focusing(member.id)
                 return cancelStripSwipe() + focus(member.id)
             default: return []
             }
@@ -167,14 +151,13 @@ extension DesktopState {
     private mutating func cycleZoneTab(on surface: ZoneSurfaceKey, zone: Int, order: SortOrder) -> [DesktopEffect] {
         let slot = ZoneSlotKey(surface: surface, zoneIndex: zone)
         let key = workspaceKey(on: surface)
-        switch (zoneTabs[slot], projection(for: key)) {
-        case (let group?, let shown?) where isWorkspaceVisible(key):
-            let next = sequence(first: group.cycling(order)) { $0.cycling(order) }.prefix(group.windowIDs.count).first { candidate in
-                candidate.activeWindowID.flatMap { id in shown.floatingFrames[id] } != nil
-            }
-            return next.map { selected in
-                zoneTabs[slot] = selected
-                return focus(selected.activeWindowID)
+        switch zoneTabs[slot] {
+        case let group? where isWorkspaceVisible(key):
+            let shown = projection(for: key)
+            let members = group.members.indices.lazy.compactMap { index in group.member(offsetBy: order == .forward ? index + 1 : -index - 1) }
+            return members.first { shown?.floatingFrames[$0] != nil }.map { selected in
+                zoneTabs[slot] = group.focusing(selected)
+                return focus(selected)
             } ?? []
         default: return []
         }
@@ -186,7 +169,7 @@ extension DesktopState {
         display(uuid: surface.displayUUID).map { display in
             let teardown = exitInteractionMode()
             let assigned = zones.layout(for: surface)
-            let draft = assigned ?? ZoneLayout(name: String(localized: "Custom Grid", bundle: .module), kind: .columns(count: 2), spacing: policy.padding.windowGap)
+            let draft = assigned ?? ZoneLayout(name: String(localized: "Custom Grid", bundle: .module), kind: policy.initialZoneKind ?? .columns(count: 2), spacing: policy.padding.windowGap)
             interactionMode = .zoneEditing(ZoneEditState(id: UUID(), surface: surface, display: display, assigned: assigned, layout: draft))
             return teardown
         } ?? []
@@ -205,17 +188,14 @@ extension DesktopState {
         let interrupted = displays == next && activeSpaceByDisplay == spaces ? [] : exitSteering(on: next)
         let previous = exchange(&displays, with: next)
         let (priorWindows, priorStash) = (windows, stash)
-        let renumbered = Dictionary(
-            previous.compactMap { prior in
-                prior.configuration.registeredUUID.flatMap { id in next.first { display in display.configuration.registeredUUID == id } }.flatMap { display in
-                    display.id == prior.id ? nil : (prior.id, display.id)
-                }
-            }
-        ) { first, _ in first }
+        let registered = Dictionary(next.compactMap { display in display.configuration.registeredUUID.map { ($0, display.id) } }) { first, _ in first }
+        let renumbered = Dictionary(previous.compactMap { prior in prior.configuration.registeredUUID.flatMap { registered[$0] }.flatMap { $0 == prior.id ? nil : (prior.id, $0) } }) { first, _ in
+            first
+        }
         windows = renumbered.isEmpty ? windows : windows.mapValues { window in window.with { window in window.displayID = renumbered[window.displayID] ?? window.displayID } }
         stash.indices.forEach { index in stash[index].displayID = renumbered[stash[index].displayID] ?? stash[index].displayID }
         managedSurfaces = surfaces
-        activeDisplayID = active.flatMap(display(id:))?.id ?? next.first { $0.isMain && $0.isUsable }?.id ?? next.first(where: \.isUsable)?.id
+        activeDisplayID = (active.flatMap(display(id:)) ?? defaultDisplay)?.id
         activeSpaceByDisplay = spaces
         retireTemporarySurfaces(of: Set(previous.lazy.filter { $0.configuration.registeredUUID == nil }.map(\.uuid)).subtracting(next.map(\.uuid)))
         settleHiddenMotions()

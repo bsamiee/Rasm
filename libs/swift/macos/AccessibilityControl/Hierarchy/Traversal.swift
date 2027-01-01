@@ -115,8 +115,8 @@ package struct Traversal<Node: Hashable & Sendable, Match: Sendable>: Sendable {
                 case 0? where countsBelow: Optional(0)
                 default: Optional<Int>.none
                 }
-            let first = minimumDepths.updateValue(visit.depth, forKey: visit.node) == nil
-            return Visit(node: visit.node, depth: visit.depth, isCandidate: visit.isCandidate && (order == .breadthFirst || first), childLimit: limit)
+            let first = order == .breadthFirst || minimumDepths.updateValue(visit.depth, forKey: visit.node) == nil
+            return Visit(node: visit.node, depth: visit.depth, isCandidate: visit.isCandidate && first, childLimit: limit)
         }
     }
 
@@ -135,11 +135,12 @@ package struct Traversal<Node: Hashable & Sendable, Match: Sendable>: Sendable {
 
     private mutating func insert(_ nodes: [Node], at depth: Int) {
         let capacity = min(budget - attempted, Int.max - 1)
-        let fresh = Array(nodes.lazy.uniqued().filter { [minimumDepths] node in minimumDepths[node].map { depth < $0 } ?? true }.prefix(capacity + 1))
-        let visits = fresh.map { node in Visit(node: node, depth: depth, isCandidate: depth > 0 || includesRoot) }
+        let isCandidate = depth > 0 || includesRoot
+        let visits = Array(
+            nodes.lazy.uniqued().filter { [minimumDepths] node in minimumDepths[node].map { depth < $0 } ?? true }.prefix(capacity + 1).map { Visit(node: $0, depth: depth, isCandidate: isCandidate) })
         switch order {
         case .breadthFirst:
-            minimumDepths.merge(fresh.map { ($0, depth) }, uniquingKeysWith: min)
+            minimumDepths.merge(visits.lazy.map { ($0.node, depth) }, uniquingKeysWith: min)
             pending.append(contentsOf: visits)
         case .depthFirst: pending.prepend(contentsOf: visits)
         }
@@ -283,35 +284,34 @@ extension Element {
         let interval = requestTimeout(limitedTo: timeout)
         let end = ProcessRequests.deadline(after: interval, startingAt: client.currentInstant())
         let climbing = request.requiring(.parent)
-        var seen: Set<Element> = []
-        func read(_ element: Element?, requesting request: ElementSnapshotRequest) async throws(AccessibilityError) -> ElementSnapshot<Element>? {
-            switch element.flatMap({ seen.insert($0).inserted ? $0 : nil }) {
-            case nil: return nil
-            case let target?:
-                try AccessibilityError.require(seen.count <= budget, .incomplete(.nodes))
-                try AccessibilityError.require(end.map { client.currentInstant() < $0 } ?? true, .system(.timedOut))
-                return try await ProcessRequests.withDeadline(end) { () async throws(AccessibilityError) in try await target.snapshot(request, priority: priority, file: file, line: line) }
-            }
-        }
-        func ascend(from sample: ElementSnapshot<Element>?) async throws(AccessibilityError) -> ElementSnapshot<Element>? {
-            switch sample.map({ sample in Result { () throws(AccessibilityError) in try sample.value(\.parent) } }) {
-            case nil: try await read(self, requesting: climbing)
-            case .success(let parent)?: try await read(parent, requesting: climbing)
-            case .failure(let error)? where error.cause == .accessibility(AccessibilityStatus(.noValue)): nil
-            case .failure(let error)?: throw error
-            }
-        }
-        func examine(_ sample: ElementSnapshot<Element>) async throws(AccessibilityError) -> Match? {
-            let match = try await ProcessRequests.withDeadline(end) { () async throws(AccessibilityError) in try await select(sample) }
-            try client.requireOpen()
-            try AccessibilityError.require(end.map { client.currentInstant() < $0 } ?? true, .system(.timedOut))
-            return match
-        }
+        let root = ElementSnapshotRequest(attributes: [.parent], retryingOmissions: request.retryingOmissions, excludingProtectedContent: request.excludingProtectedContent)
+        func requireTime() throws(AccessibilityError) { try AccessibilityError.require(end.map { client.currentInstant() < $0 } ?? true, .system(.timedOut)) }
         do throws(AccessibilityError) {
-            var sample = includingRoot ? nil : try await read(self, requesting: .init(attributes: [.parent], excludingProtectedContent: request.excludingProtectedContent))
-            var match: Match?
-            while match == nil, let ancestor = try await ascend(from: sample) { (sample, match) = (ancestor, try await examine(ancestor)) }
-            return match
+            return try await ProcessRequests.withDeadline(end) { () async throws(AccessibilityError) in
+                var seen: Set<Element> = []
+                func next(_ element: Element) async throws(AccessibilityError) -> (ElementSnapshot<Element>, Bool)? {
+                    switch seen.update(with: element) {
+                    case .some: return nil
+                    case nil:
+                        try AccessibilityError.require(seen.count <= budget, .incomplete(.nodes))
+                        try requireTime()
+                        let isCandidate = includingRoot || seen.count > 1
+                        let sample = try await element.snapshot(isCandidate ? climbing : root, priority: priority, file: file, line: line)
+                        return (sample, isCandidate)
+                    }
+                }
+                var cursor = self
+                while let (sample, isCandidate) = try await next(cursor) {
+                    let match = isCandidate ? try await select(sample) : nil
+                    try client.requireOpen()
+                    try requireTime()
+                    switch match {
+                    case let value?: return value
+                    case nil: do throws(AccessibilityError) { cursor = try sample.value(\.parent) } catch where error.cause == .accessibility(AccessibilityStatus(.noValue)) { return nil }
+                    }
+                }
+                return nil
+            }
         } catch { throw error.located(file: file, line: line) }
     }
 

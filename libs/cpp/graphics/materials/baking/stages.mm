@@ -24,6 +24,7 @@
 #include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/textures.h"
 
 #include "region.h"
 
@@ -196,7 +197,11 @@ struct Stages::Tile_run {
         std::ranges::for_each(changed, [this](Pass& pass) { enqueue(std::move(pass)); });
     }
 
-    static auto work_of(const Forming_step& step, std::uint64_t workload) -> std::uint64_t { return step.worn != 0U ? ~workload : workload; }
+    auto work_of(const Forming_step& step, std::uint64_t workload) const -> std::uint64_t {
+        const auto& relief = stages.domain.relief;
+        const std::array flags{step.worn != 0U, relief.across == shading_texture_wrap_periodic, relief.down == shading_texture_wrap_periodic, continued.x != 0U, continued.y != 0U};
+        return Digest{}.add(workload).add(std::as_bytes(std::span{flags})).value();
+    }
 
     MEANING("Whether two states lie in storage of their own") auto apart(std::size_t from, std::size_t into) const -> bool {
         return from != 0U && from != into && (held.states.contains(from) || held.states.contains(into) || plan.slots[from] != plan.slots[into]);

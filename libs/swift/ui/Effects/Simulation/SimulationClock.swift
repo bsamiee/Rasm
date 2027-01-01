@@ -119,7 +119,7 @@ struct StageTime: Editable, Sendable {
 }
 
 struct SolverCourse: Sendable {
-    struct State: Sendable {
+    struct State: Hashable, Sendable {
         let step: SimulationStep
         var start: Double
         var whole = Double.infinity
@@ -136,9 +136,10 @@ struct SolverCourse: Sendable {
     }
 
     struct Mark: Hashable, Sendable {
-        let held: SimulationStep?
-        let spans: [Double?]
+        let held: State?
         let kept: [SimulationStep?]
+        let first: Double?
+        let asked: Double?
         let isTurn: Bool?
     }
 
@@ -166,7 +167,7 @@ struct SolverCourse: Sendable {
 
     init(by clock: SimulationClock = SimulationClock(), from reached: State? = nil, keeping room: Int = 0) { (self.clock, self.reached, kept) = (clock, reached, Array(repeating: nil, count: room)) }
 
-    var mark: Mark { Mark(held: reached?.step, spans: [reached?.start, reached?.whole, search?.first, search?.asked], kept: kept.map { state in state?.step }, isTurn: search?.isTurn) }
+    var mark: Mark { Mark(held: reached, kept: kept.map { state in state?.step }, first: search?.first, asked: search?.asked, isTurn: search?.isTurn) }
     var behind: Double { held.map { held in max(0, clock.tick(reaching: time) - held) } ?? 0 }
 
     private var held: Double? { reached.map { state in clock.tick(of: state.step) } }
@@ -321,17 +322,19 @@ struct SolverCourse: Sendable {
         return course
     }
 
-    private func newest(after held: Double?, until target: Double, where fits: (State) -> Bool) -> (index: Int, tick: Double)? {
-        let slots = kept.indexed().compactMap { index, state in state.flatMap { state in fits(state) ? (index: index, tick: clock.tick(of: state.step)) : nil } }
-        return slots.lazy.filter { slot in slot.tick > held ?? -1 && slot.tick <= target }.max { one, other in one.tick < other.tick }
+    private func newest(after held: Double?, until target: Double, where fits: @escaping (State) -> Bool) -> (index: Int, tick: Double)? {
+        let slots = kept.indexed().lazy.compactMap { index, state in state.flatMap { state in fits(state) ? (index: index, tick: clock.tick(of: state.step)) : nil } }
+        return slots.filter { slot in slot.tick > held ?? -1 && slot.tick <= target }.max { one, other in one.tick < other.tick }
     }
 
     func slot(for step: SimulationStep) -> Int? {
         switch (step.index, kept.firstIndex(where: { state in state == nil })) {
         case (0, _): return nil
         case (_, let slot?): return slot
+        case (_, nil) where kept.isEmpty: return nil
         case (_, nil):
-            let held = kept.indexed().compactMap { slot, state in state.map { state in (slot: slot, time: state.step.time) } }.sorted { earlier, later in earlier.time < later.time }
+            let slots: [(slot: Int, time: Double)] = kept.indexed().compactMap { slot, state in state.map { state in (slot, state.step.time) } }
+            let held = slots.sorted { earlier, later in earlier.time < later.time }
             let gaps = held.indices.lazy.map { (index: Int) -> (slot: Int, gap: Double) in
                 let entry = held[index]
                 let isPast = entry.time <= step.time

@@ -161,8 +161,7 @@ struct ShapeVertices: Sendable {
         case .sheet(let across, let down):
             try RenderingError.require(across > 0 && down > 0, .parameters)
             let repeats = SIMD2(Float(across), Float(down))
-            let extent = SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel
-            let size: SIMD2<Float> = domain.placement.texel > 0 ? extent * repeats : repeats
+            let size: SIMD2<Float> = domain.placement.texel > 0 ? domain.extent * repeats : repeats
             let corners: [SIMD2<Float>] = [SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 0), SIMD2(1, 1), SIMD2(0, 1)]
             self.init(corners.map { at in Corner(position: SIMD3((at - 0.5) * size, 0), normal: SIMD3(0, 0, 1), coordinate: at * repeats) }, isOriented: isOriented)
         case .mesh(let mesh): try self.init(mesh, isOriented: isOriented)

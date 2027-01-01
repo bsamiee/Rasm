@@ -28,10 +28,6 @@ struct PendingSpaceMembership: Sendable {
         var current: Set<SpaceRecord.ID> { Set(observed) }
         var owner: WindowOwner { WindowOwner(record, process: process) }
 
-        func observing(_ spaces: [SpaceRecord.ID]?, expecting goal: Set<SpaceRecord.ID>) -> Self? {
-            spaces.flatMap { spaces in Set(spaces) == goal ? Self(record: record, process: process, observed: spaces) : nil }
-        }
-
         func removing(_ spaces: Set<SpaceRecord.ID>, retaining required: SpaceRecord.ID? = nil) throws(WindowServerError) -> Set<SpaceRecord.ID> {
             let current = current
             let remaining = current.subtracting(spaces)
@@ -139,30 +135,36 @@ extension ServerConnection {
             unresolved.withLock { $0[id] = nil }
             return member
         }
-        let (opening, destinations) = (Set(members.flatMap(\.observed)), Set([destination].compactMap(\.self)))
+        let opening = Set(members.lazy.flatMap(\.observed))
+        let destinations: Set<SpaceRecord.ID> = destination.map { [$0] } ?? []
         let spaces = try withQueryConnection { query throws(WindowServerError) in try transport.spacesForChange(opening.union(destinations), on: query) }
         let deadline = clock.now.advanced(by: max(timeout, .zero))
         func apply(
             _ change: skylight_space_membership, to members: [PendingSpaceMembership.Window], expecting goal: (PendingSpaceMembership.Window) throws(WindowServerError) -> Set<SpaceRecord.ID>
         ) async throws(WindowServerError) -> [PendingSpaceMembership.Window] {
-            let choices = try members.map { member throws(WindowServerError) in try (member: member, goal: goal(member)) }
-            let moving = choices.filter { $0.member.current != $0.goal }
+            let choices = try members.map { member throws(WindowServerError) in
+                let target = try goal(member)
+                let delta = change == .removing ? member.current.subtracting(target) : target.subtracting(member.current)
+                return (member: member, goal: target, delta: delta)
+            }
+            let moving = choices.filter { !$0.delta.isEmpty }
             let ids = moving.map(\.member.record.id)
-            let (held, failure) = try verified(moving.map(\.member))
+            let (held, failure) = try verified(moving.map { ($0.member, $0.member.observed) })
             try failure?.raise()
             try WindowServerError.require(held.count == moving.count, .absent)
             try requireOpen()
             try WindowServerError.require(spaceMembershipChanges.withLock { pending in ids.allSatisfy { pending[$0]?.reservation == request } }, .absent)
-            let changed = moving.flatMap { member, goal -> Set<SpaceRecord.ID> in change == .removing ? member.current.subtracting(goal) : goal.subtracting(member.current) }
+            let changed = Set(moving.lazy.flatMap(\.delta)).sorted()
             let backend: skylight_space_backend = moving.allSatisfy { $0.member.record.ownerPID == getpid() } ? .preferred : .fallback
-            let status: CGError = moving.isEmpty ? .success : transport.changeMembership(sharedConnectionID, ids, Set(changed).sorted(), change, backend)
+            let status: CGError = moving.isEmpty ? .success : transport.changeMembership(sharedConnectionID, ids, changed, change, backend)
             try WindowServerError.checkSubmission(status, awaitingObservation: true)
             unresolved.withLock { $0 = Dictionary(uniqueKeysWithValues: moving.map { ($0.member.record.id, PendingSpaceMembership(request: request, owner: $0.member.owner, goal: $0.goal)) }) }
             do throws(WindowServerError) {
                 return try await moving.isEmpty
                     ? members
                     : clock.settled(until: deadline) { [self] () throws(WindowServerError) -> [PendingSpaceMembership.Window]? in
-                        let (windows, failure) = try verified(choices.compactMap { member, goal in member.observing(spaceMembership(of: member.record.id), expecting: goal) })
+                        let observed = choices.compactMap { choice in spaceMembership(of: choice.member.record.id).flatMap { spaces in Set(spaces) == choice.goal ? (choice.member, spaces) : nil } }
+                        let (windows, failure) = try verified(observed)
                         let confirmed = spaceMembershipChanges.withLock { pending in windows.filter { pending[$0.record.id]?.reservation == request } }
                         unresolved.withLock { pending in confirmed.forEach { pending[$0.record.id] = nil } }
                         try failure?.raise()
@@ -176,16 +178,18 @@ extension ServerConnection {
         do throws(WindowServerError) {
             let settled = try await removals.isEmpty ? observed : apply(.removing, to: observed) { member throws(WindowServerError) in try member.removing(removals, retaining: destination) }
             return Dictionary(uniqueKeysWithValues: settled.map { ($0.record.id, $0.observed) })
-        } catch { throw members.map(\.current) == observed.map(\.current) ? error : error.afterSubmission }
+        } catch { throw members.elementsEqual(observed, by: { before, after in before.current == after.current }) ? error : error.afterSubmission }
     }
 
-    private func verified(_ members: [PendingSpaceMembership.Window]) throws(WindowServerError) -> (windows: [PendingSpaceMembership.Window], failure: WindowServerError?) {
-        let current = try windows(.ids(members.map(\.record.id)), reading: [])
+    private func verified(
+        _ members: [(member: PendingSpaceMembership.Window, spaces: [SpaceRecord.ID])]
+    ) throws(WindowServerError) -> (windows: [PendingSpaceMembership.Window], failure: WindowServerError?) {
+        let current = try windows(.ids(members.map(\.member.record.id)), reading: [])
         let owners = current.ownerProcesses(using: transport)
-        let held = members.compactMap { member in
+        let held = members.compactMap { member, observed in
             current[id: member.record.id].flatMap { record in
                 owners[record.ownerPID]?.success == member.process && member.record.sameOwner(as: record)
-                    ? PendingSpaceMembership.Window(record: record, process: member.process, observed: member.observed) : nil
+                    ? PendingSpaceMembership.Window(record: record, process: member.process, observed: observed) : nil
             }
         }
         return (held, owners.values.firstNonNil(\.failure))

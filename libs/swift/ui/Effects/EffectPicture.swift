@@ -29,12 +29,7 @@ enum DrawnPicture: PictureSource {
         }
     }
 
-    static func sheet(of pictures: [Self], in cells: [CGRect]) -> Image {
-        let whole = cells.reduce(CGRect.zero) { whole, cell in whole.union(cell) }
-        return Image(size: whole.size, colorMode: .extendedLinear) { context in zip(pictures, cells).forEach { picture, cell in picture.draw(in: context, cell) } }
-    }
-
-    fileprivate func image(in size: CGSize) -> Image {
+    func image(in size: CGSize) -> Image {
         switch self {
         case .image(let image): image
         case .drawing(_, let content): Image(size: size, colorMode: .extendedLinear) { context in content(&context, size) }
@@ -66,50 +61,55 @@ enum PictureUse {
 
 struct PicturePart: Sendable {
     var area = SIMD4<Float>(0, 0, 1, 1)
-    var texels = Data()
-    var width = 0
-    var height = 0
+    var samples: FieldPicture.Samples?
 }
 
-struct PackedPictures: Sendable {
-    private static let gap: CGFloat = 2
-    fileprivate static let mostTexels = (4 << 20) / MemoryLayout<SIMD4<Float>>.stride
+extension FieldPicture {
+    func drawn() throws(RenderingError) -> DrawnPicture {
+        switch source {
+        case .made(let picture as DrawnPicture):
+            try RenderingError.require(region == nil, .region)
+            return picture
+        case .image, .file: return .image(Image(decorative: try RenderingError.require(opened(), or: .textureInputs), scale: 1))
+        case .content, .texture, .made: throw .textureInputs
+        }
+    }
+}
 
-    let image: Image?
-    let parts: [PicturePart]
-
-    init(_ pictures: [FieldPicture], in frame: EffectFrame) throws(RenderingError) {
+extension [FieldPicture] {
+    func packed(in frame: EffectFrame) throws(RenderingError) -> (image: Image?, parts: [PicturePart]) {
         let size = frame.bounds.size
-        let drawn = try pictures.map { picture throws(RenderingError) -> DrawnPicture? in
+        let drawn = try map { picture throws(RenderingError) -> DrawnPicture? in
             switch (picture.source, picture.holds) {
-            case (.made(let source as DrawnPicture), _):
-                try RenderingError.require(picture.region == nil, .region)
-                return source
             case (.made(is FieldReading), _) where frame.grids != nil: return nil
             case (.image, .data), (.file, .data): return nil
-            case (.image, .color), (.file, .color): return try picture.opened().map { image in .image(Image(decorative: image, scale: 1)) }
-            case (.content, _), (.texture, _), (.made, _): throw .textureInputs
+            case (.image, .color), (.file, .color), (.content, _), (.texture, _), (.made, _): return try picture.drawn()
             }
         }
         let shown = drawn.compactMap(\.self)
-        let (width, height) = (max(size.width, 1), max(size.height, 1))
-        let across = CGFloat(shown.count) * (width + Self.gap) - Self.gap
-        let cells = shown.indices.map { index in CGRect(x: CGFloat(index) * (width + Self.gap), y: 0, width: width, height: height) }
-        image =
+        let (width, height) = (Swift.max(size.width, 1), Swift.max(size.height, 1))
+        let pitch = width + 2 * frame.pixelSize.width
+        @Sendable func cell(_ index: Int) -> CGRect { CGRect(x: CGFloat(index) * pitch, y: 0, width: width, height: height) }
+        let across = shown.indices.last.map { cell($0).maxX } ?? width
+        let image: Image? =
             switch shown.count {
             case 0: nil
             case 1: shown[0].image(in: size)
-            default: DrawnPicture.sheet(of: shown, in: cells)
+            default:
+                Image(size: CGSize(width: across, height: height), colorMode: .extendedLinear) { context in shown.enumerated().forEach { index, picture in picture.draw(in: context, cell(index)) } }
             }
-        var places = cells.map { cell in SIMD4(Float(cell.minX / across), 0, Float(cell.width / across), 1) }[...]
-        parts = try zip(pictures, drawn).map { picture, drawn throws(RenderingError) in
-            switch (drawn, try drawn == nil ? picture.numbers(in: frame) : nil) {
-            case (.some, _): return places.popFirst().map { cell in PicturePart(area: cell) } ?? PicturePart()
-            case (nil, let (texels, width, height)?) where width > 0 && height > 0 && width <= Self.mostTexels / height:
-                return try PicturePart(area: PicturePart.area(of: picture.part, in: SIMD2(width, height)), texels: texels, width: width, height: height)
-            case (nil, _): throw .textureInputs
+        var places = shown.indices.makeIterator()
+        let parts = try zip(self, drawn).map { picture, drawn throws(RenderingError) in
+            switch drawn {
+            case .some:
+                let rect = cell(try RenderingError.require(places.next(), or: .textureInputs))
+                return PicturePart(area: SIMD4(Float(rect.minX / across), 0, Float(rect.width / across), 1))
+            case nil:
+                let samples = try RenderingError.require(picture.numbers(in: frame, within: frame.budget.pictureTexels), or: .textureInputs)
+                return try PicturePart(area: PicturePart.area(of: picture.part, in: SIMD2(samples.width, samples.height)), samples: samples)
             }
         }
+        return (image, parts)
     }
 }
 
@@ -141,10 +141,10 @@ extension effect_placement {
         }
         var next = try end(after: Int(start), adding: chain.count)
         let rows = try parts.map { part throws(RenderingError) in
-            let width = try RenderingError.require(UInt32(exactly: part.width), or: .unmet(.parameters))
-            let height = try RenderingError.require(UInt32(exactly: part.height), or: .unmet(.parameters))
-            let first = part.texels.isEmpty ? 0 : UInt32(next)
-            next = try end(after: next, adding: part.texels.count)
+            let width = try RenderingError.require(UInt32(exactly: part.samples?.width ?? 0), or: .unmet(.parameters))
+            let height = try RenderingError.require(UInt32(exactly: part.samples?.height ?? 0), or: .unmet(.parameters))
+            let first = part.samples == nil ? 0 : UInt32(next)
+            next = try end(after: next, adding: part.samples?.byteCount ?? 0)
             return effect_picture_part(area: part.area, texels: first, width: width, height: height, lanes: UInt32(SIMD4<Float>.scalarCount))
         }
         var placement = self
@@ -154,7 +154,7 @@ extension effect_placement {
         bytes.append(RecordRows(rows).bytes)
         bytes.append(Data(count: Int(start) - bytes.count))
         bytes.append(chain)
-        parts.forEach { part in bytes.append(part.texels) }
+        parts.forEach { part in part.samples?.texels.withUnsafeBytes { texels in unsafe bytes.append(contentsOf: texels) } }
         return bytes
     }
 }
@@ -183,27 +183,11 @@ extension FieldPicture: EffectInput {
 
     public static func image(_ image: Image) -> Self { .made(DrawnPicture.image(image)) }
 
-    func rows(in frame: EffectFrame) throws(RenderingError) -> (texels: [SIMD4<Float>], columns: Int)? {
-        let most = 1 << 14
-        switch (source, frame.grids) {
-        case (.made(let reading as FieldReading), let grids?):
-            let grid = try grids.grid(of: reading, in: frame, within: most)
-            return (grid.texels, grid.width)
-        case (_, .some):
-            return try numbers(within: most).map { held in
-                let stride = MemoryLayout<SIMD4<Float>>.stride
-                let samples = (0..<(held.texels.count / stride)).map { index in held.texels.bytes.load(fromByteOffset: index * stride, as: SIMD4<Float>.self) }
-                return (samples, held.width)
-            }
-        case (_, nil): return nil
-        }
-    }
+    func rows(in frame: EffectFrame) throws(RenderingError) -> Samples? { try frame.grids == nil ? nil : numbers(in: frame, within: frame.budget.warpTexels) }
 
-    fileprivate func numbers(in frame: EffectFrame, within most: Int = PackedPictures.mostTexels) throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
+    fileprivate func numbers(in frame: EffectFrame, within most: Int) throws(RenderingError) -> Samples? {
         switch (source, frame.grids) {
-        case (.made(let reading as FieldReading), let grids?):
-            let grid = try grids.grid(of: reading, in: frame, within: most)
-            return (grid.texels.span.bytes.withUnsafeBytes { bytes in unsafe Data(bytes) }, grid.width, grid.height)
+        case (.made(let reading as FieldReading), let grids?): return try grids.grid(of: reading, in: frame, within: most)
         case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return try numbers(within: most)
         }
     }

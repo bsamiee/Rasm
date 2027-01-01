@@ -1,6 +1,5 @@
 internal import Concurrency
 internal import Desktop
-internal import Foundation
 internal import Observation
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,20 +28,15 @@ struct SurfaceSleepState: Equatable, Sendable {
 
     @ObservationIgnored var onFailure: (@MainActor (DesktopError) -> Void)?
 
-    @ObservationIgnored private let broadcast = Broadcast<RenderActivity>()
     @ObservationIgnored private var monitor: Task<Void, Never>?
     @ObservationIgnored private var observation: WindowObservation?
+    @ObservationIgnored private var onActivity: (@MainActor (RenderActivity) -> Void)?
 
     init(initialState: SurfaceSleepState = .awake) { state = initialState }
 
-    isolated deinit {
-        monitor?.cancel()
-        broadcast.finish()
-    }
+    isolated deinit { monitor?.cancel() }
 
     var activity: RenderActivity { state.activity }
-
-    func activities() -> AsyncStream<RenderActivity> { broadcast.stream() }
 
     func startMonitoring() {
         monitor =
@@ -60,19 +54,15 @@ struct SurfaceSleepState: Equatable, Sendable {
             }
     }
 
-    func attach(to observer: WindowObserver) {
-        applyWindowState(observer.currentState)
+    func attach(to observer: WindowObserver, onActivity: (@MainActor (RenderActivity) -> Void)? = nil) {
+        self.onActivity = onActivity
         observation = WindowObservation(observer) { [weak self] event, windowState in event == .willClose ? self?.setOccluded(true) : self?.applyWindowState(windowState) }
+        applyWindowState(observer.currentState)
     }
 
     func stopMonitoring() {
         monitor.take()?.cancel()
-        observation = nil
-    }
-
-    func performTeardown() {
-        stopMonitoring()
-        broadcast.finish()
+        (observation, onActivity) = (nil, nil)
     }
 
     func follow(_ profile: PanelProfile) { updateState { next in (next.requestedThrottleHz, next.staysAboveLockScreen) = (profile.renderThrottleHz, profile.staysAboveLockScreen) } }
@@ -94,14 +84,14 @@ struct SurfaceSleepState: Equatable, Sendable {
     private func updateState(_ mutate: (inout SurfaceSleepState) -> Void) {
         var next = state
         mutate(&next)
-        let previous = state.activity
+        let activity = state.activity
         switch next {
-        case state: ()
+        case state: return
         default: state = next
         }
         switch next.activity {
-        case previous: ()
-        case let activity: broadcast.yield(activity)
+        case activity: ()
+        case let changed: onActivity?(changed)
         }
     }
 }

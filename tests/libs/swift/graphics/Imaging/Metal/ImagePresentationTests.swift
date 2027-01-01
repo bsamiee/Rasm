@@ -39,16 +39,17 @@ internal import Testing
         let output = try device.output(.rgba8, picture.width, picture.height)
         let present = try ImagePresentation(halfPlane: imaging_present_half_plane(start: SIMD2(0.25, 0), end: SIMD2(0.25, 1))).passes(source, into: output)
         _ = try await Renderer.shared(for: device).run(present)
-        try output.raster(.rgba8).expect(matches: Raster(width: picture.width, height: picture.height) { x, y in x < 2 ? .zero : picture[x, y] }, within: 1)
+        try output.raster(.rgba8).expect(matches: picture.map { x, _, pixel in x < 2 ? .zero : pixel }, within: 1)
     }
 
     @Test func keepsTheCoverageOfAnOverlayInStandardRange() async throws {
-        let source = try device.texture(.rgba8, 2, 2) { _, _ in SIMD4<UInt8>(50, 50, 50, 100) }
-        let drawable = try ImagingQueue(device: device).makeTexture(width: 2, height: 2, role: .drawable, usage: [.renderTarget, .shaderRead])
-        let output = try device.output(.rgba8, 2, 2)
+        let overlay = Raster(width: 2, height: 2) { _, _ in SIMD4<UInt8>(50, 50, 50, 100) }
+        let source = try device.texture(.rgba8, overlay)
+        let drawable = try ImagingQueue(device: device).makeTexture(width: overlay.width, height: overlay.height, role: .drawable, usage: [.renderTarget, .shaderRead])
+        let output = try device.output(.rgba8, overlay.width, overlay.height)
         let present = ImagePresentation(blend: .disabled)
         _ = try await Renderer.shared(for: device).run(present.passes(source, into: drawable) + present.passes(drawable, into: output))
-        try output.raster(.rgba8).expect(matches: Raster(width: 2, height: 2) { _, _ in SIMD4(50, 50, 50, 100) })
+        try output.raster(.rgba8).expect(matches: overlay)
     }
 
     @Test func cutsAProjectedPictureByThePlanesOfItsScene() async throws {

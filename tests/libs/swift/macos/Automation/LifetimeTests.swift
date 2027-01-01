@@ -13,17 +13,6 @@ internal import Testing
 
 @testable internal import Automation
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension InstanceState.Termination.Report {
-    fileprivate var found: CrashReport? {
-        switch self {
-        case .completed(let report): report
-        case .pending: nil
-        }
-    }
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let lifetimes: [(exit: Result<ProcessExit, Errno>?, states: [InstanceState], elapsed: Duration)] = [
@@ -33,7 +22,7 @@ private let lifetimes: [(exit: Result<ProcessExit, Errno>?, states: [InstanceSta
     (nil, [ended(.unobserved(nil), .pending), ended(.unobserved(nil))], .milliseconds(2_000)), (.failure(.noSuchProcess), [.failed(failure: .system(.noSuchProcess))], .zero)
 ]
 
-private func ended(_ exit: ProcessExit, _ report: InstanceState.Termination.Report = .completed(nil)) -> InstanceState { .exited(termination: .init(exit: exit, report: report)) }
+func ended(_ exit: ProcessExit, _ report: InstanceState.Termination.Report = .completed(nil)) -> InstanceState { .exited(termination: .init(exit: exit, report: report)) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -51,7 +40,7 @@ private func ended(_ exit: ProcessExit, _ report: InstanceState.Termination.Repo
 
     @Test(.temporaryFolder) func theReportOfAnEarlierProcessWithTheSameNumberIsNotTaken() async throws {
         let folder = try TemporaryFolder.current.url
-        let process = try #require(ProcessInstance(rawValue: "501@1735689600250042"))
+        let process = ProcessInstance(pid: 501, started: 1_735_689_600_250_042)
         let (staged, report) = (folder.appending(component: "Worker.partial"), folder.appending(component: "Worker.ips"))
         try CrashReportFixture.write(
             to: folder.appending(component: "Earlier.ips"), pid: process.pid, captured: "2025-01-01 00:00:00.2400 +0000", launched: "2025-01-01 00:00:00.1000 +0000", modifiedAt: .testEpoch)
@@ -62,13 +51,19 @@ private func ended(_ exit: ProcessExit, _ report: InstanceState.Termination.Repo
             exits: [Result<ProcessExit, Errno>.success(.statusWithheld(detail: []))].async, terminated: AsyncStream<Bool>.makeStream().stream,
             reportLookup: { CrashReport.reports(since: .testEpoch, limit: 1, in: [folder]) { report in report.kind == .crash && report.isWritten(by: process) }.reports.first }, clock: clock)
         let ends = await Array(states).compactMap { state in state[case: \.exited]?.report }
+        let found: URL? =
+            switch ends.last {
+            case .completed(let report)?: report?.url
+            case .pending?, nil: nil
+            }
+        expectNoDifference(ends.count, 2)
         expectNoDifference(ends.first, .pending)
-        expectNoDifference(ends.last?.found?.url.lastPathComponent, "Worker.ips")
+        expectNoDifference(found?.lastPathComponent, report.lastPathComponent)
         expectNoDifference(began.duration(to: clock.now), .milliseconds(250))
     }
 
-    @Test func everyReaderHearsBothEndsOnceWheneverItJoins() async throws {
-        let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
+    @Test func everyReaderHearsBothEndsOnceWheneverItJoins() async {
+        let process = ProcessInstance(pid: 42, started: 1_700_000_000)
         let exit = ProcessExit.exited(.signaled(SIGSEGV), detail: [])
         let ends = [(41, InstanceState.Termination.Report.pending), (44, .completed(nil))].map { sequence, report in
             InstanceEvent(instance: process, sequence: sequence, at: .testEpoch, change: .exited(termination: .init(exit: exit, report: report)))
@@ -85,7 +80,8 @@ private func ended(_ exit: ProcessExit, _ report: InstanceState.Termination.Repo
         let after = state.messages(on: live, closedWith: ended(exit), replay: [])
         func heard(_ messages: AsyncStream<ApplicationSession.Message>) async -> [Int] { await Array(messages).compactMap { message in message.event?.sequence } }
         let readers = await [heard(before), heard(between), heard(after)]
-        expectNoDifference(readers, [[41, 44], [41, 44], [41, 44]])
-        expectNoDifference(recorded.elements, [41, 44])
+        let sequences = ends.map(\.sequence)
+        expectNoDifference(readers, [sequences, sequences, sequences])
+        expectNoDifference(recorded.elements, sequences)
     }
 }

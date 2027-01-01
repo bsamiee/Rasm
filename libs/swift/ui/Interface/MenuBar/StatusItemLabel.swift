@@ -17,7 +17,7 @@ internal import SwiftUI
     private let content: @MainActor () -> Content
     private let scope: @MainActor () -> WindowScope?
     private var configuration: Configuration?
-    private var variants: [(appearance: NSAppearance.Name, renderers: [ImageRenderer<StatusItemLabel<Content>>])] = []
+    private var variants: [(appearance: NSAppearance.Name, renderer: ImageRenderer<StatusItemLabel<Content>>)] = []
     private var changed: AsyncStream<Void>.Continuation?
     private var observation: AnyCancellable?
 
@@ -37,7 +37,7 @@ internal import SwiftUI
         return stream
     }
 
-    private func observe() { observation = changed.map { continuation in Publishers.MergeMany(variants.flatMap(\.renderers).map(\.objectWillChange)).sink { @Sendable in continuation.yield() } } }
+    private func observe() { observation = changed.map { continuation in Publishers.MergeMany(variants.map(\.renderer.objectWillChange)).sink { @Sendable in continuation.yield() } } }
 
     func image(height: CGFloat?, renderingMode: SwiftUI.Image.TemplateRenderingMode, scale: CGFloat? = nil) -> NSImage? {
         let isTemplate = renderingMode == .template
@@ -54,56 +54,37 @@ internal import SwiftUI
         default:
             configuration = next
             let appearances: [(NSAppearance.Name, ColorScheme)] = isTemplate ? [(.aqua, .light)] : [(.aqua, .light), (.darkAqua, .dark)]
-            variants = appearances.map { appearance, scheme in
-                let renderers = scales.map { scale in
+            variants = appearances.flatMap { appearance, scheme in
+                scales.map { scale in
                     let label = StatusItemLabel(content: content, scope: scope, colorScheme: scheme, scale: scale, contrast: next.contrast, locale: next.locale, direction: next.direction)
                     let renderer = ImageRenderer(content: label)
                     renderer.scale = scale
                     renderer.isObservationEnabled = true
-                    return renderer
+                    return (appearance, renderer)
                 }
-                return (appearance, renderers)
             }
             observe()
         }
-        let images = variants.compactMap { variant -> StatusItemArtwork.Variant? in
-            let rasters = variant.renderers.compactMap { renderer in Self.raster(of: renderer, height: height) }
-            return rasters.isEmpty ? nil : StatusItemArtwork.Variant(appearance: variant.appearance, rasters: rasters)
+        let images = variants.compactMap { appearance, renderer -> StatusItemRaster? in
+            switch renderer.proposedSize.height {
+            case height: ()
+            default: renderer.proposedSize = ProposedViewSize(width: nil, height: height)
+            }
+            return renderer.cgImage.map { StatusItemRaster(image: $0, scale: renderer.scale, appearance: appearance) }
         }
-        return StatusItemArtwork(images).map { artwork in isTemplate ? artwork.template() : artwork.following() }
-    }
-
-    private static func raster(of renderer: ImageRenderer<StatusItemLabel<Content>>, height: CGFloat?) -> StatusItemRaster? {
-        switch renderer.proposedSize.height {
-        case height: ()
-        default: renderer.proposedSize = ProposedViewSize(width: nil, height: height)
-        }
-        return renderer.cgImage.map { picture in StatusItemRaster(image: picture, scale: renderer.scale) }
+        let size = images.lazy.map(\.size).reduce(CGSize.zero) { current, next in CGSize(width: max(current.width, next.width), height: max(current.height, next.height)) }
+        let artwork = StatusItemArtwork(rasters: images, size: size)
+        return size.isPositiveFinite ? (isTemplate ? artwork.template() : artwork.following()) : nil
     }
 }
 
 private struct StatusItemArtwork: Sendable {
-    struct Variant: Sendable {
-        let appearance: NSAppearance.Name
-        let rasters: [StatusItemRaster]
-    }
-
-    let variants: [Variant]
+    let rasters: [StatusItemRaster]
     let size: CGSize
-
-    init?(_ variants: [Variant]) {
-        let sizes = variants.flatMap(\.rasters).map(\.size)
-        self.variants = variants
-        size = CGSize(width: sizes.map(\.width).max() ?? 0, height: sizes.map(\.height).max() ?? 0)
-        switch size {
-        case let size where size.isPositiveFinite: ()
-        default: return nil
-        }
-    }
 
     nonisolated func template() -> NSImage {
         let image = NSImage(size: size)
-        image.addRepresentations(variants.prefix(1).flatMap(\.rasters).compactMap(representation))
+        image.addRepresentations(rasters.compactMap(representation))
         image.isTemplate = true
         return image
     }
@@ -134,10 +115,10 @@ private struct StatusItemArtwork: Sendable {
 
     private nonisolated func draw(in frame: CGRect) -> Bool {
         let context = NSGraphicsContext.current?.cgContext
-        let name = NSAppearance.currentDrawing().bestMatch(from: variants.map(\.appearance))
-        let rasters = (variants.first { $0.appearance == name } ?? variants.first)?.rasters ?? []
+        let name = NSAppearance.currentDrawing().bestMatch(from: rasters.map(\.appearance)) ?? rasters.first?.appearance
+        let matching = rasters.lazy.filter { $0.appearance == name }
         let deviceScale = context.map { abs($0.convertToDeviceSpace(CGSize(width: 1, height: 1)).width) } ?? 1
-        switch (context, rasters.first { $0.scale >= deviceScale } ?? rasters.last) {
+        switch (context, matching.first { $0.scale >= deviceScale } ?? matching.last) {
         case (let context?, let raster?):
             context.draw(raster.image, in: raster.place(in: frame, of: size))
             return true
@@ -149,6 +130,7 @@ private struct StatusItemArtwork: Sendable {
 private struct StatusItemRaster: Sendable {
     let image: CGImage
     let scale: CGFloat
+    let appearance: NSAppearance.Name
 
     var size: CGSize { CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale) }
 

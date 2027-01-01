@@ -12,13 +12,16 @@ internal import Testing
     private func closing(_ panel: WorkbenchPaneDescriptor, answer: WorkbenchPaneDescriptor.CloseAnswer? = nil) async -> (closes: Bool, offered: [WorkbenchPaneDescriptor.CloseAnswer]?, reports: Int) {
         var offered: [WorkbenchPaneDescriptor.CloseAnswer]?
         var reports = 0
-        let closes = await panel.permitsClose { question in
-            offered = question.answers.map(\.value)
-            return answer
-        } report: { error in
-            #expect(error as? SaveError == .full)
-            reports += 1
-        }
+        let closes = await WorkbenchPaneDescriptor.permitsClose(
+            { panel },
+            ask: { question in
+                offered = question.answers.map(\.value)
+                return answer
+            },
+            report: { error in
+                #expect(error as? SaveError == .full)
+                reports += 1
+            })
         return (closes, offered, reports)
     }
 

@@ -1,9 +1,12 @@
-internal import MemberwiseInit
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.package) package struct UTF8Key: Hashable, Sendable {
-    @Init(label: "_") package let text: String
+package struct UTF8Key: Hashable, Sendable {
+    package let text: String
+
+    package init(_ text: consuming String) {
+        text.makeContiguousUTF8()
+        self.text = text
+    }
 
     package static func == (lhs: Self, rhs: Self) -> Bool { lhs.text.isTriviallyIdentical(to: rhs.text) || lhs.text.utf8Span.bytesEqual(to: rhs.text.utf8) }
 

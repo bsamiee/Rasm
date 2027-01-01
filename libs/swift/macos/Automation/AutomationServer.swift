@@ -4,12 +4,9 @@ internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
-internal import Containers
-internal import CoreGraphics
 internal import Darwin
 internal import Desktop
 internal import Encoding
-internal import Files
 internal import Foundation
 internal import Host
 internal import Hosting
@@ -217,7 +214,7 @@ extension AutomationRequest {
                 }
             }
         case .screen(let longestSide): return try await .value(CaptureResult((frames: Capture.screen(longestSide: longestSide), activation: nil, restored: nil)))
-        case .scale(let image, let longestSide): return try await .value(ScaledImage(Capture.scale(image, longestSide: longestSide)))
+        case .scale(let image, let longestSide): return try await .value(Capture.Image(Capture.scale(image, longestSide: longestSide)))
         case .diagnostics(let application, let folders, let since, let limit, let find):
             return try await .value(
                 sessions.diagnostics(of: application.map { app in (app.url, app.instance) }, folders: folders, since: since?.duration, limit: Int(clamping: limit), find: find, matching: matching))
@@ -343,14 +340,6 @@ struct CaptureResult<Frame: Encodable & Sendable>: Encodable, Sendable {
         let shown = recorded.value.flatMap { _ in recorded.frames }.mapError { failure in failure.adding([recorded.restored]) }
         (frames, activation, restored) = try (shown.get(), nil, recorded.restored)
     }
-}
-
-private struct ScaledImage: Encodable, Sendable {
-    let png: Data
-    let width: Int
-    let height: Int
-
-    init(_ image: CGImage) throws(AutomationError) { (png, width, height) = try (Capture.png(of: image), image.width, image.height) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -6,17 +6,17 @@ internal import Color
 public import CoreGraphics
 internal import Desktop
 public import Encoding
-internal import Interface
-internal import Keyboard
+public import Interface
+public import Keyboard
+internal import MemberwiseInit
 internal import Privacy
-internal import Processes
 internal import SwiftUI
 internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SwitcherConfiguration: Codable, Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct SwitcherConfiguration: Equatable, Sendable {
     public static let standard = Self()
 
     public var imageAspect: CGFloat = 16 / 10
@@ -24,15 +24,19 @@ public struct SwitcherConfiguration: Codable, Equatable, Sendable {
     public var previewMaxPixelDimension: CGFloat = 2_048
     public var tileMaxPixelDimension: CGFloat = 512
     public var maximumCachedTiles = 32
-    public var maximumCacheBytes = 32 * 1_024 * 1_024
+    public var maximumCacheBytes: Int = 32 * 1_024 * 1_024
     public var selectedBorderWidthMultiplier: CGFloat = 2
     public var previewHeightInTiles: CGFloat = 3
     public var previewWidthFraction: CGFloat = 0.5
-    @Seconds public var hoverEnterDelay: Duration = HoverDwell.asymmetric.enterDelay
-    @Seconds public var hoverExitDelay: Duration = HoverDwell.asymmetric.exitDelay
-    @Seconds public var previewDelay = Duration.milliseconds(80)
+    @Init(.public) @Seconds private var hoverEnterDelay: Duration = HoverDwell.asymmetric.enterDelay
+    @Init(.public) @Seconds private var hoverExitDelay: Duration = HoverDwell.asymmetric.exitDelay
+    @Init @Seconds public var previewDelay: Duration = .milliseconds(80)
+    public var shortcuts: [SystemWindowCommand: KeyChord]? = nil
 
-    public init() {}
+    public var hoverDwell: HoverDwell {
+        get { HoverDwell(enterDelay: hoverEnterDelay, exitDelay: hoverExitDelay) }
+        set { (hoverEnterDelay, hoverExitDelay) = (newValue.enterDelay, newValue.exitDelay) }
+    }
 
     mutating func clamp() {
         imageAspect = imageAspect.isFinite && imageAspect > 0 ? imageAspect : Self.standard.imageAspect
@@ -40,11 +44,12 @@ public struct SwitcherConfiguration: Codable, Equatable, Sendable {
         previewMaxPixelDimension = previewMaxPixelDimension.clamped(to: 1...CGFloat.greatestFiniteMagnitude, fallback: Self.standard.previewMaxPixelDimension)
         tileMaxPixelDimension = tileMaxPixelDimension.clamped(to: 1...CGFloat.greatestFiniteMagnitude, fallback: Self.standard.tileMaxPixelDimension)
         maximumCachedTiles = max(1, maximumCachedTiles)
-        maximumCacheBytes = max(1_024, maximumCacheBytes)
+        maximumCacheBytes = max(1, maximumCacheBytes)
         previewDelay = max(.zero, previewDelay)
         previewHeightInTiles = previewHeightInTiles.clamped(to: 1...CGFloat.greatestFiniteMagnitude, fallback: Self.standard.previewHeightInTiles)
         previewWidthFraction = previewWidthFraction.clamped(to: 0...1, fallback: Self.standard.previewWidthFraction)
-        (hoverEnterDelay, hoverExitDelay) = (max(.zero, hoverEnterDelay), max(.zero, hoverExitDelay))
+        let dwell = hoverDwell
+        (hoverEnterDelay, hoverExitDelay) = (dwell.enterDelay, dwell.exitDelay)
         selectedBorderWidthMultiplier = selectedBorderWidthMultiplier.clamped(to: 1...CGFloat.greatestFiniteMagnitude, fallback: Self.standard.selectedBorderWidthMultiplier)
     }
 }
@@ -57,14 +62,14 @@ struct SwitcherPanelView: View {
 
     let state: SwitcherState
     let policy: DesktopPolicy
-    var configuration = SwitcherConfiguration()
+    let configuration: SwitcherConfiguration
     let accent: AdaptiveColor?
     let displays: [Desktop.Display]
-    var destination: Desktop.Display?
+    let destination: Desktop.Display
     let thumbnails: SwitcherThumbnails
     let capture: CaptureService
-    var requestingScreenCapture = true
-    let send: @Sendable (DesktopEvent) -> Void
+    let requestingScreenCapture: Bool
+    let dispatch: @MainActor (SwitcherEvent.Action) -> Void
 
     @Environment(\.theme) private var theme
     @Environment(\.fontResolutionContext) private var fontContext
@@ -90,32 +95,38 @@ struct SwitcherPanelView: View {
     private var defaultField: FocusField { state.input.hold == nil ? .search : .selection }
     private var profiles: [SwitcherProfile] { policy.switcherProfiles.uniqued(on: \.slot) }
     private var capturesAreVisible: Bool { window?.visibility.isEffectivelyVisible == true }
-    private var isComposing: Bool { (NSApplication.shared.window(withWindowNumber: window?.windowNumber ?? 0)?.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true }
+    private var isComposing: Bool { window.flatMap { NSApplication.shared.window(withWindowNumber: $0.windowNumber)?.firstResponder as? any NSTextInputClient }?.hasMarkedText() == true }
+
+    private var pending: (session: UInt64, text: String, ordinal: UInt64, submits: Bool)? { edit.flatMap { $0.session == state.id ? $0 : nil } }
 
     private var query: Binding<String> {
         Binding(
-            get: { edit.flatMap { draft in draft.session == state.id ? draft.text : nil } ?? state.query },
+            get: { pending?.text ?? state.query },
             set: { text in
-                let last = max(state.queryOrdinal, edit.flatMap { draft in draft.session == state.id ? draft.ordinal : nil } ?? 0)
+                let last = max(state.queryOrdinal, pending?.ordinal ?? 0)
                 let ordinal = last == .max ? last : last + 1
                 edit = (state.id, text, ordinal, false)
                 dispatch(.query(text, ordinal: ordinal))
             })
     }
 
-    static func preferredSize(in available: CGSize, columns: Int, configuration: SwitcherConfiguration = .standard, environment: EnvironmentValues = EnvironmentValues()) -> CGSize {
+    static func preferredSize(in available: CGSize, columns: Int, configuration: SwitcherConfiguration, environment: EnvironmentValues) -> CGSize {
         let theme = environment.theme
         let context = environment.fontResolutionContext
         let spacing = theme.spacing
-        let tile = SwitcherTileLayout.naturalTileWidth(in: theme, context: context, configuration: configuration)
         let screen = available.width > 0 ? available.width : .infinity
-        let naturalColumns = SwitcherTileLayout.fitting(columns, in: screen - 2 * spacing.contentPadding, minimum: tile, gap: spacing.item)
-        let naturalWidth = tile * CGFloat(naturalColumns) + spacing.item * CGFloat(naturalColumns - 1) + 2 * spacing.contentPadding
-        let width = min(screen, naturalWidth)
-        let controls = theme.typography.body.resolve(in: context).pointSize + 2 * theme.typography.caption.resolve(in: context).pointSize + 2 * spacing.sm
-        let content = CGSize(width: max(0, width - 2 * spacing.contentPadding), height: CGFloat.infinity)
-        let layout = SwitcherTileLayout(size: content, columns: naturalColumns, theme: theme, context: context, configuration: configuration)
-        let height = layout.imageSize.height + layout.previewHeight + controls + 5 * spacing.section
+        let content = CGSize(width: max(0, screen - 2 * spacing.contentPadding), height: CGFloat.infinity)
+        let layout = SwitcherTileLayout(size: content, columns: columns, theme: theme, context: context, configuration: configuration, ideal: true)
+        let width = min(screen, layout.contentWidth + 2 * spacing.contentPadding)
+        func line(_ font: Font) -> CGFloat {
+            let face = font.resolve(in: context).ctFont as NSFont
+            return (face.ascender - face.descender + face.leading).rounded(.up)
+        }
+        let caption = line(theme.typography.caption)
+        let labels = line(theme.typography.callout) + spacing.xxs + line(theme.typography.caption2)
+        let roster = layout.imageSize.height + spacing.xs + labels + 2 * spacing.sm
+        let rows = [line(theme.typography.body) + 2 * spacing.sm, caption + 2 * spacing.xs, layout.previewHeight, roster, caption + 2 * spacing.xxs]
+        let height = rows.reduce(0, +) + CGFloat(rows.count - 1) * spacing.item + 2 * spacing.contentPadding
         return CGSize(width: width, height: available.height > 0 ? min(available.height, height) : height)
     }
 
@@ -136,26 +147,25 @@ struct SwitcherPanelView: View {
                 footer(count: items.count)
             }.padding(theme.spacing.contentPadding).frame(maxWidth: .infinity, maxHeight: .infinity).defaultFocus($field, defaultField).onChange(of: state.input, initial: true) { _, _ in
                 field = defaultField
-            }.onChange(of: layout.columns, initial: true) { _, columns in dispatch(.columns(columns)) }.onChange(of: state.id, initial: true) { _, _ in (edit, visible) = (nil, []) }.onChange(
-                of: state.queryOrdinal
-            ) { _, ordinal in
-                let acknowledged = edit.flatMap { draft in draft.session == state.id && draft.ordinal == ordinal ? draft : nil }
-                edit = acknowledged == nil ? edit : nil
-                switch selected?.activation {
-                case let action? where acknowledged?.submits == true: dispatch(action)
-                case .some, nil: ()
-                }
-            }.onChange(of: field) { _, focused in
-                switch (focused, state.input.hold) {
-                case (.search, .some): dispatch(.search)
-                default: ()
-                }
-            }.onChange(of: selected?.target) { _, _ in hovered = nil }.onChange(of: state.profile.slot) { _, _ in hovered = nil }.onChange(of: items.map(\.target)) { _, _ in hovered = nil }.task(
-                id: requests
-            ) { await thumbnails.follow(requests, requesting: requestingScreenCapture) { [capture] in await capture.thumbnails() } }.onDisappear { thumbnails.reset(session: state.id) }.onKeyPress(
-                phases: .down
-            ) { press in press.heldModifiers.contains(.command) && !isComposing ? handleNavigation(press) : .ignored }.accessibilityAction(.escape) { dispatch(.cancel) }
-        }.environment(\.themeAccent, accent)
+            }.onChange(of: layout.columns, initial: true) { _, columns in dispatch(.columns(columns)) }.onChange(of: state.id, initial: true) { _, _ in (edit, hovered, visible) = (nil, nil, []) }
+                .onChange(of: state.queryOrdinal) { _, ordinal in
+                    let acknowledged = pending.flatMap { $0.ordinal == ordinal ? $0 : nil }
+                    edit = acknowledged == nil ? edit : nil
+                    switch selected?.activation {
+                    case let action? where acknowledged?.submits == true && !isComposing: dispatch(action)
+                    case .some, nil: ()
+                    }
+                }.onChange(of: field) { _, focused in
+                    switch (focused, state.input.hold) {
+                    case (.search, .some): dispatch(.search)
+                    default: ()
+                    }
+                }.onChange(of: selected?.target) { _, _ in hovered = nil }.onChange(of: state.profile.slot) { _, _ in hovered = nil }.onChange(of: items.map(\.target)) { _, _ in hovered = nil }.task(
+                    id: requests
+                ) { await thumbnails.follow(requests, requesting: requestingScreenCapture) { [capture] in await capture.thumbnails() } }.onDisappear { thumbnails.reset(session: state.id) }.onKeyPress(
+                    phases: .down
+                ) { press in !press.heldModifiers.isEmpty && !isComposing ? handleNavigation(press) : .ignored }.accessibilityAction(.escape) { dispatch(.cancel) }
+        }.id(state.id).environment(\.themeAccent, accent)
     }
 
     private var search: some View {
@@ -165,11 +175,11 @@ struct SwitcherPanelView: View {
             TextField(LocalizedStringResource("Filter windows", bundle: .module), text: query).textFieldStyle(.plain).focused($field, equals: .search).onKeyPress(
                 keys: [.upArrow, .downArrow], phases: [.down, .repeat]
             ) { press in press.heldModifiers.isEmpty && !isComposing && selected != nil ? handleNavigation(press) : .ignored }.onSubmit {
-                let isPending = edit.map { draft in draft.session == state.id && draft.ordinal > state.queryOrdinal } == true
-                edit?.submits = isPending && !isComposing
-                switch selected?.activation {
-                case let action? where !isPending && !isComposing: dispatch(action)
-                case .some, nil: ()
+                switch (pending, selected?.activation) {
+                case _ where isComposing: edit?.submits = false
+                case (let draft?, _) where draft.ordinal > state.queryOrdinal: edit?.submits = true
+                case (_, let action?): dispatch(action)
+                case (_, nil): ()
                 }
             }
         }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).background(theme.colors.surface, in: shape).hairlineBorder(
@@ -221,10 +231,9 @@ struct SwitcherPanelView: View {
                 ForEach(state.groups, id: \.representative.target) { group in
                     let candidate = group.representative
                     SwitcherTile(
-                        candidate: candidate, count: group.count, desktop: state.desktop(of: candidate), isSelected: candidate.target == selected?.target, isHovered: candidate.target == hovered,
-                        layout: layout, borderWidthMultiplier: configuration.selectedBorderWidthMultiplier, picture: candidate.window.map { _ in thumbnails.picture(of: candidate.target, .tile) },
-                        session: state.id, send: send
-                    ).onHoverIntent(candidate.target, tracking: $hovered, dwell: HoverDwell(enterDelay: configuration.hoverEnterDelay, exitDelay: configuration.hoverExitDelay))
+                        group: group, desktop: state.desktop(of: candidate), isSelected: candidate.target == selected?.target, isHovered: candidate.target == hovered, layout: layout,
+                        borderWidthMultiplier: configuration.selectedBorderWidthMultiplier, picture: candidate.window.map { _ in thumbnails.picture(of: candidate.target, .tile) }, dispatch: dispatch
+                    ).onHoverIntent(candidate.target, tracking: $hovered, dwell: configuration.hoverDwell)
                 }
             }.scrollTargetLayout()
         }.scrollPosition($scroll).onScrollTargetVisibilityChange(idType: SwitcherCandidate.Target.self) { visible = Set($0) }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).fixedSize(
@@ -243,9 +252,9 @@ struct SwitcherPanelView: View {
         HStack(spacing: theme.spacing.item) {
             selected.map { candidate in
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: theme.spacing.item) { SwitcherActions(candidate: candidate, showsKeys: true, session: state.id, send: send) }.buttonStyle(.borderless).fixedSize()
+                    HStack(spacing: theme.spacing.item) { SwitcherActions(candidate: candidate, shortcuts: configuration.commandShortcuts, dispatch: dispatch) }.buttonStyle(.borderless).fixedSize()
                     Menu {
-                        SwitcherActions(candidate: candidate, session: state.id, send: send)
+                        SwitcherActions(candidate: candidate, dispatch: dispatch)
                     } label: {
                         Label(LocalizedStringResource("Window actions", bundle: .module), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                     }.menuStyle(.button).buttonStyle(.borderless).help(Text("Window actions", bundle: .module))
@@ -267,27 +276,30 @@ struct SwitcherPanelView: View {
 
     // --- [INTERACTION]
 
-    private func dispatch(_ action: SwitcherEvent.Action) { send(.input(.switcher(.acted(action, from: .panel(state.id))))) }
+    private var pressedCommand: SwitcherEvent.Action? {
+        switch (state.input.hold, selected, NSApplication.shared.currentEvent.flatMap({ SystemShortcut(event: $0) })) {
+        case (nil, let candidate?, let pressed?):
+            let bindings = configuration.switcherShortcuts(on: KeyboardLayout.layouts())
+            return bindings.first { $0.key.matches(pressed) && candidate.windowActions.contains($0.value) }.map { .perform($0.value, on: candidate.target) }
+        default: return nil
+        }
+    }
 
     private func handleNavigation(_ press: KeyPress) -> KeyPress.Result {
         let action: SwitcherEvent.Action? =
-            switch (press.heldModifiers.isEmpty, press.key) {
-            case (true, .leftArrow): .navigate(layoutDirection == .leftToRight ? .left : .right)
-            case (true, .rightArrow): .navigate(layoutDirection == .leftToRight ? .right : .left)
-            case (true, .upArrow): .navigate(.up)
-            case (true, .downArrow): .navigate(.down)
-            case (true, .home): .navigate(.first)
-            case (true, .end): .navigate(.last)
-            case (true, .return) where press.phase == .down, (true, .space) where press.phase == .down: selected?.activation
-            case (true, KeyEquivalent("/")) where press.phase == .down: .search
-            case (true, _) where press.phase == .down: profiles.first { profile in profile.digit == press.key }.map { profile in .profile(profile.slot) }
-            case (false, _) where press.phase == .down && state.input.hold == nil:
-                selected.flatMap { candidate in
-                    candidate.windowActions.first { action in action.presentation.shortcut.map { shortcut in shortcut.key == press.key && shortcut.modifiers == press.heldModifiers } == true }.map {
-                        action in .perform(action, on: candidate.target)
-                    }
-                }
-            default: nil
+            switch press.key {
+            case _ where !press.heldModifiers.isEmpty: press.phase == .down ? pressedCommand : nil
+            case .leftArrow: .navigate(layoutDirection == .leftToRight ? .left : .right)
+            case .rightArrow: .navigate(layoutDirection == .leftToRight ? .right : .left)
+            case .upArrow: .navigate(.up)
+            case .downArrow: .navigate(.down)
+            case .home: .navigate(.first)
+            case .end: .navigate(.last)
+            case _ where press.phase != .down: nil
+            case .return, .space: selected?.activation
+            case KeyEquivalent("/"): .search
+            case let key where key.character.isASCII: profiles.first { $0.slot == key.character.wholeNumberValue }.map { .profile($0.slot) } ?? pressedCommand
+            default: pressedCommand
             }
         switch action {
         case .search:
@@ -309,7 +321,7 @@ struct SwitcherPanelView: View {
     }
 
     private func demand(from items: [SwitcherCandidate], preview: SwitcherCandidate?, layout: SwitcherTileLayout) -> SwitcherThumbnailDemand {
-        let scale = window?.backingScaleFactor ?? destination?.drawingScale ?? 1
+        let scale = window?.backingScaleFactor ?? destination.drawingScale
         let screens = displays.keyed(by: \.id)
         let sources = items.compactMap(\.window).map { snapshot in
             let display = screens[snapshot.displayID]
@@ -331,59 +343,49 @@ struct SwitcherPanelView: View {
     }
 }
 
-private struct SwitcherTileLayout: Equatable {
+private struct SwitcherTileLayout {
     let columns: Int
     let width: CGFloat
+    let contentWidth: CGFloat
     let imageSize: CGSize
     let previewHeight: CGFloat
 
-    init(size: CGSize, columns requested: Int, theme: Theme, context: Font.Context, configuration: SwitcherConfiguration) {
+    init(size: CGSize, columns requested: Int, theme: Theme, context: Font.Context, configuration: SwitcherConfiguration, ideal: Bool = false) {
         let gap = theme.spacing.item
-        let minimum = Self.naturalTileWidth(in: theme, context: context, configuration: configuration)
-        columns = Self.fitting(requested, in: size.width, minimum: minimum, gap: gap)
-        width = max(0, (size.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
-        let imageWidth = max(0, width - 2 * theme.spacing.sm)
+        let padding = 2 * theme.spacing.sm
+        let minimum = configuration.tileWidthMultiplier * theme.typography.callout.resolve(in: context).pointSize + padding
+        let fitting = Int(exactly: ((size.width + gap) / (minimum + gap)).rounded(.down))
+        columns = max(1, min(requested, fitting ?? requested))
+        let gaps = gap * CGFloat(columns - 1)
+        contentWidth = ideal ? min(size.width, minimum * CGFloat(columns) + gaps) : size.width
+        width = max(0, (contentWidth - gaps) / CGFloat(columns))
+        let imageWidth = max(0, width - padding)
         imageSize = CGSize(width: imageWidth, height: min(size.height / configuration.previewHeightInTiles, imageWidth / configuration.imageAspect))
-        previewHeight = min(configuration.previewHeightInTiles * imageSize.height, size.width * configuration.previewWidthFraction / configuration.imageAspect)
-    }
-
-    static func naturalTileWidth(in theme: Theme, context: Font.Context, configuration: SwitcherConfiguration) -> CGFloat {
-        configuration.tileWidthMultiplier * theme.typography.callout.resolve(in: context).pointSize + 2 * theme.spacing.sm
-    }
-
-    static func fitting(_ count: Int, in width: CGFloat, minimum: CGFloat, gap: CGFloat) -> Int {
-        let fitting = Int(exactly: ((width + gap) / (minimum + gap)).rounded(.down))
-        return max(1, min(count, fitting ?? DesktopPolicy.standard.switcherColumns))
+        previewHeight = min(configuration.previewHeightInTiles * imageSize.height, contentWidth * configuration.previewWidthFraction / configuration.imageAspect)
     }
 }
 
 private struct SwitcherTile: View {
-    let candidate: SwitcherCandidate
-    let count: Int
+    let group: SwitcherState.Group
     let desktop: SwitcherState.Desktop?
     let isSelected: Bool
     let isHovered: Bool
     let layout: SwitcherTileLayout
     let borderWidthMultiplier: CGFloat
     let picture: SwitcherThumbnails.Picture?
-    let session: UInt64
-    let send: @Sendable (DesktopEvent) -> Void
+    let dispatch: @MainActor (SwitcherEvent.Action) -> Void
 
     @Environment(\.theme) private var theme
 
     var body: some View {
+        let (candidate, count) = (group.representative, group.count)
         let (label, subtitle) = candidate.names
         let (isMinimized, isHidden) = (candidate.isMinimized, candidate.owner.isHidden)
         let subtitles = [subtitle.map { name in Text(verbatim: name) }, desktop?.title].compactMap(\.self)
         let facts: [(visible: Bool, text: Text)] = [
             (count > 1, Text("^[\(count) window](inflect: true)", bundle: .module)), (isMinimized, Text("Minimized", bundle: .module)), (isHidden, Text("Hidden", bundle: .module))
         ]
-        let statusSymbol: String? =
-            switch (isMinimized, isHidden) {
-            case (true, _): "minus.circle"
-            case (false, true): "eye.slash"
-            case (false, false): nil
-            }
+        let statusSymbol: String? = isMinimized ? "minus.circle" : isHidden ? "eye.slash" : nil
         let stated = subtitles + facts.filter(\.visible).map(\.text)
         let summary = stated.dropFirst().reduce(stated.first ?? Text(verbatim: "")) { text, value in Text("\(text), \(value)", bundle: .module) }
         let colors = theme.colors
@@ -392,7 +394,7 @@ private struct SwitcherTile: View {
         let shape = theme.surfaceShape(.card)
         let imageShape = theme.surfaceShape(.control)
         Button {
-            send(.input(.switcher(.acted(.activate(candidate.target), from: .panel(session)))))
+            dispatch(.activate(candidate.target))
         } label: {
             VStack(alignment: .leading, spacing: theme.spacing.xs) {
                 imageShape.fill(theme.colors.surface).overlay { SwitcherPicture(candidate: candidate, outcome: picture?.outcome, quality: .tile) }.frame(
@@ -416,7 +418,7 @@ private struct SwitcherTile: View {
                 }
             }.padding(theme.spacing.sm).frame(width: layout.width).background(fill, in: shape).hairlineBorder(border, in: shape, widthMultiplier: borderWidth).contentShape(shape)
         }.buttonStyle(.plain).disabled(candidate.activation == nil).help(label).accessibilityLabel(Text(verbatim: label)).accessibilityValue(summary).accessibilityAddTraits(trait).accessibilityActions
-        { SwitcherActions(candidate: candidate, session: session, send: send) }.contextMenu { SwitcherActions(candidate: candidate, session: session, send: send) }
+        { SwitcherActions(candidate: candidate, dispatch: dispatch) }.contextMenu { SwitcherActions(candidate: candidate, dispatch: dispatch) }
     }
 
     private func badge(_ title: Text) -> some View {
@@ -435,43 +437,38 @@ private struct SwitcherPicture: View {
     @State private var icon: NSImage?
 
     var body: some View {
-        Group {
-            switch outcome?.captured {
-            case let image?: Image(decorative: image, scale: 1).resizable().scaledToFit()
-            case nil:
-                VStack(spacing: theme.spacing.xs) {
-                    switch icon {
-                    case let icon?: Image(nsImage: icon).resizable().scaledToFit().frame(width: theme.spacing.xxl, height: theme.spacing.xxl).accessibilityHidden(true)
-                    case nil:
-                        Image(systemName: candidate.window == nil ? "app" : "macwindow").font(quality == .preview ? theme.typography.largeTitle : theme.typography.title2).foregroundStyle(
-                            theme.colors.secondary
-                        ).accessibilityHidden(true)
-                    }
-                    (quality == .preview ? outcome?.status : nil)?.font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+        switch outcome?.captured {
+        case let image?: Image(decorative: image, scale: 1).resizable().scaledToFit()
+        case nil:
+            VStack(spacing: theme.spacing.xs) {
+                switch icon {
+                case let icon?: Image(nsImage: icon).resizable().scaledToFit().frame(width: theme.spacing.xxl, height: theme.spacing.xxl).accessibilityHidden(true)
+                case nil:
+                    Image(systemName: candidate.window == nil ? "app" : "macwindow").font(quality == .preview ? theme.typography.largeTitle : theme.typography.title2).foregroundStyle(
+                        theme.colors.secondary
+                    ).accessibilityHidden(true)
                 }
-            }
-        }.onChange(of: candidate.target, initial: true) { icon = candidate.applicationIcon }
+                (quality == .preview ? outcome?.status : nil)?.font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+            }.onChange(of: candidate.target, initial: true) { icon = candidate.applicationIcon }
+        }
     }
 }
 
 private struct SwitcherActions: View {
     let candidate: SwitcherCandidate
-    var showsKeys = false
-    let session: UInt64
-    let send: @Sendable (DesktopEvent) -> Void
+    var shortcuts: [SystemWindowCommand: KeyChord] = [:]
+    let dispatch: @MainActor (SwitcherEvent.Action) -> Void
 
     @Environment(\.theme) private var theme
 
     var body: some View {
         ForEach(candidate.windowActions, id: \.self) { action in
-            let (title, shortcut, role) = action.presentation
-            Button(role: role) {
-                send(.input(.switcher(.acted(.perform(action, on: candidate.target), from: .panel(session)))))
+            Button(role: action == .quit ? .destructive : nil) {
+                dispatch(.perform(action, on: candidate.target))
             } label: {
                 HStack(spacing: theme.spacing.xxs) {
-                    Text(title)
-                    (showsKeys ? shortcut : nil).map { shortcut in Text(verbatim: shortcut.modifiers.modifiers.symbols + shortcut.key.character.uppercased()) }?.foregroundStyle(theme.colors.secondary)
-                        .accessibilityHidden(true)
+                    Text(action.traits.title)
+                    shortcuts[action].flatMap { CommandShortcut($0) }.map { ShortcutBadge($0).accessibilityHidden(true) }
                 }
             }
         }
@@ -498,25 +495,6 @@ extension SwitcherState.Desktop {
         }
     }
 }
-
-extension SystemWindowCommand {
-    fileprivate var presentation: (title: LocalizedStringResource, shortcut: KeyboardShortcut?, role: ButtonRole?) {
-        let name: LocalizedStringResource =
-            switch self {
-            case .close: LocalizedStringResource("Close", bundle: .module)
-            case .minimize: LocalizedStringResource("Minimize", bundle: .module)
-            case .unminimize: LocalizedStringResource("Unminimize Window", bundle: .module)
-            case .minimizeOthers: LocalizedStringResource("Minimize Others", bundle: .module)
-            case .fullscreen: LocalizedStringResource("Fullscreen", bundle: .module)
-            case .hide: LocalizedStringResource("Hide App", bundle: .module)
-            case .quit: LocalizedStringResource("Quit App", bundle: .module)
-            }
-        let shortcut = switcherShortcut.map { binding in KeyboardShortcut(KeyEquivalent(binding.key), modifiers: EventModifiers(binding.modifiers)) }
-        return (name, shortcut, self == .quit ? .destructive : nil)
-    }
-}
-
-extension SwitcherProfile { fileprivate var digit: KeyEquivalent? { (0...9).contains(slot) ? String(slot).first.map { digit in KeyEquivalent(digit) } : nil } }
 
 extension SwitcherCandidate {
     fileprivate var activation: SwitcherEvent.Action? {

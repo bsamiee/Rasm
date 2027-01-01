@@ -63,6 +63,8 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_octaves_limit :
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_noise_limit : uint32_t { shading_noise_limit_stages = 4U, shading_noise_limit_shards = 8U } shading_noise_limit;
 
+enum : uint32_t { shading_gabor_impulse_limit MEMBER(shading_gabor, maximum_impulses) = 8U };
+
 typedef struct SUBJECT(pattern) shading_octaves {
     float detail PARAMETER(parameter_unit_one, 0.0F, shading_octaves_limit_count - 1U, "Octaves over the first, the last of them faded in by its fraction") USUAL(0.0F, 8.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of an octave over the one below it") USUAL(0.3F, 0.7F);
@@ -133,10 +135,11 @@ typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_no
     shading_voronoi voronoi;
     uint32_t drawn MEANING("1 for the draw of the nearest Voronoi cell in the fourth lane too, which takes a second search");
     shading_gabor gabor;
-    uint32_t impulses PARAMETER(parameter_unit_one, 1, 8, "Gabor wavelets in a cell, few leave it patchy") SUBJECT(quality);
+    uint32_t impulses ACTIVE_WHEN(basis, shading_noise_basis_gabor) UNUSED_WHEN_ZERO PARAMETER(parameter_unit_one, 1, shading_gabor_impulse_limit, "Gabor wavelets in a cell, few leave it patchy")
+        SUBJECT(quality);
     shading_magic magic;
     shading_wave_noise wave;
-    shading_shard shard;
+    shading_shard shard ACTIVE_WHEN(basis, shading_noise_basis_shard) UNUSED_WHEN_ZERO;
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto operator()(const Field_site& at, const Read& read) const -> Field_sample;
@@ -663,7 +666,7 @@ static inline auto fbm(const Point point, const shading_octaves spectrum, const 
 
 // --- [WAVELETS]
 
-template <typename Heading = Steady_heading, uint Most = 8U>
+template <typename Heading = Steady_heading, uint Most = shading_gabor_impulse_limit>
 struct Wavelets {
     float frequency;
     float spread;
@@ -698,8 +701,9 @@ struct Wavelets {
             metal::matrix<float, L, L> lost_slope;
         };
 
-        const float gain = metal::rsqrt(0.5F * float(metal::max(Steps<Most>(impulses).count, 1U)) * envelope.energy);
-        const Packet summed = splatted<L>(Packet{}, place, Steps<Most>(impulses), [&](const Packet sum, const Impulse<L> impulse) __attribute__((always_inline)) {
+        const Steps<Most> draws(impulses);
+        const float gain = metal::rsqrt(0.5F * float(metal::max(draws.count, 1U)) * envelope.energy);
+        const Packet summed = splatted<L>(Packet{}, place, draws, [&](const Packet sum, const Impulse<L> impulse) __attribute__((always_inline)) {
             const float4 draw = unit_draws(pcg(impulse.words));
             const metal::vec<float, L> wave = aimed(draw, impulse.site.xy);
             const float transmission = Filtered && seen > unseen_energy ? passed(wave) : float(!Filtered);

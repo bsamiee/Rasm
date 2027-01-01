@@ -2,7 +2,6 @@ internal import Algorithms
 internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
-internal import Clocks
 internal import Concurrency
 internal import Containers
 internal import CoreGraphics
@@ -84,15 +83,18 @@ extension WindowController {
 
         mutating func observeSources(of writing: [CGWindowID: Int]) {
             let observed = writing.isEmpty ? [] : event[case: \.windowsObserved] ?? [event[case: \.windowObserved]].compactMap(\.self)
-            observed.lazy.filter { window in writing[window.id.rawValue] != nil }.forEach { observed in
-                let window = next.windows[observed.id].flatMap { current in
-                    let ranked = observed.with { window in window.creationRank = current.creationRank }
-                    return current.matches(ranked) ? ranked : nil
+            let ranked = observed.lazy.filter { writing[$0.id.rawValue] != nil }.compactMap { [windows = next.windows] observed in
+                windows[observed.id].flatMap { current in
+                    let window = observed.with { $0.creationRank = current.creationRank }
+                    return current.matches(window) ? window : nil
                 }
-                let isReplaced = window != nil && source.windows[observed.id]?.creationRank != window?.creationRank
-                source.windows[observed.id] = window ?? source.windows[observed.id]
-                source.managed[observed.id] = isReplaced ? nil : source.managed[observed.id]
-                source.stash[id: observed.id] = isReplaced ? nil : source.stash[id: observed.id]
+            }
+            ranked.forEach { window in
+                let prior = source.windows.updateValue(window, forKey: window.id)
+                switch prior?.creationRank {
+                case window.creationRank: ()
+                default: (source.managed[window.id], source.stash[id: window.id]) = (nil, nil)
+                }
             }
         }
     }
@@ -103,7 +105,7 @@ extension WindowController {
 extension WindowController {
     // --- [TURNS]
 
-    func apply(_ event: DesktopEvent, reconciling workspaces: OrderedSet<LogicalWorkspaceKey> = []) async throws(WindowControlError) -> Delivery {
+    @discardableResult func apply(_ event: DesktopEvent, reconciling workspaces: OrderedSet<LogicalWorkspaceKey> = []) async throws(WindowControlError) -> Delivery {
         let gesture = event[case: \.input]?[case: \.trackpadGesture]
         let isCancellation = gesture?.phase == .cancelled
         let isCurrent: @Sendable () -> Bool = { [multitouch = inputs.multitouch, stop] in
@@ -162,8 +164,11 @@ extension WindowController {
     }
 
     private func reduce(_ turn: inout Turn) async throws(WindowControlError) -> [DesktopEffect] {
-        let effects = turn.next.begin(turn.event)
-        let started = turn.next.workspacePlacementRevision == state.workspacePlacementRevision ? nil : turn.next.pendingWorkspacePlacement
+        var started: WorkspacePlacementPlan?
+        let effects = turn.next.reduce(turn.event) { plan in
+            started = plan
+            return nil
+        }
         let located: WorkspaceLayoutSnapshot? =
             switch started {
             case let plan?: await layoutPersistence?.located(plan.layout) ?? plan.layout
@@ -320,7 +325,7 @@ extension WindowController {
     }
 
     private func prepare(_ required: [DesktopEffect], in turn: inout Turn) async throws(WindowControlError) {
-        var undo: [DesktopEffect] = []
+        var inverses: [DesktopEffect?] = []
         do throws(WindowControlError) {
             try await required.async.forEach { effect async throws(WindowControlError) in
                 try turn.requireCurrent()
@@ -328,57 +333,52 @@ extension WindowController {
                     switch (effect, error) {
                     case (.unparkWindow(let window, _), .windowServer(.absent)): state.forgetParking([window.id])
                     case (.unparkWindow(let window, _), _), (.parkWindow(let window, _, _), _): state.windows[window.id]?.nativeMembershipConfirmed = false
-                    default: ()
+                    default: break
                     }
-                    undo.removeAll { inverse in inverse.parkedWindow.map { window in window.id == effect.parkedWindow?.id } == true }
+                    let refused = effect.parkedWindow?.id
+                    inverses.removeAll { refused != nil && $0?.parkedWindow?.id == refused }
                     throw error
                 }
-                undo += [inverse(of: effect, in: turn)].compactMap(\.self)
-                switch effect {
-                case .parkWindow(let window, _, _): turn.next.managed[window.id, default: ManagedWindow()].isParked = true
-                case .unparkWindow(let window, _): turn.next.managed[window.id, default: ManagedWindow()].isParked = false
-                default: ()
-                }
+                inverses.append(inverse(of: effect, updating: &turn.next))
             }
             try turn.requireCurrent()
             turn.failures += try [saveZones(of: turn)].compactMap(\.self)
             turn.savedZones = turn.next.zones
         } catch {
-            let inverses = undo
-            throw error.adding(await withTaskCancellationShield { await unwind(inverses) })
+            let undo = inverses.reversed().compactMap(\.self)
+            let failures = await withTaskCancellationShield { await Array(undo.async.compactMap { effect in await self.undo(effect) }) }
+            throw error.adding(failures)
         }
     }
 
-    private func inverse(of effect: DesktopEffect, in turn: Turn) -> DesktopEffect? {
+    private func inverse(of effect: DesktopEffect, updating next: inout DesktopState) -> DesktopEffect? {
         switch effect {
-        case .parkWindow(let window, _, _) where !turn.next.isParked(window.id): .unparkWindow(window: window, targetSpaceID: state.windows[window.id]?.spaceID)
-        case .unparkWindow(let window, _) where turn.next.isParked(window.id): (state.windows[window.id] ?? turn.next.windows[window.id]).map(state.parking)
-        case .persistWorkspaceLayout(let layout): state.workspaceLayouts[layout.id].map(DesktopEffect.persistWorkspaceLayout) ?? .deleteWorkspaceLayout(id: layout.id)
-        case .deleteWorkspaceLayout(let id): state.workspaceLayouts[id].map(DesktopEffect.persistWorkspaceLayout)
-        default: nil
-        }
-    }
-
-    private func unwind(_ inverses: [DesktopEffect]) async -> [WindowControlError?] {
-        var failures: [WindowControlError?] = []
-        await inverses.reversed().async.forEach { effect in
-            do throws(WindowControlError) { try await perform(effect, in: state) } catch {
-                failures.append(error)
-                switch effect.parkedWindow {
-                case let window?: reread(window.id)
-                case nil: ()
-                }
+        case .parkWindow(let window, _, _), .unparkWindow(let window, _):
+            let requested = effect.is(\.parkWindow)
+            let parked = exchange(&next.managed[window.id, default: ManagedWindow()].isParked, with: requested)
+            return switch (parked, requested) {
+            case (false, true): .unparkWindow(window: window, targetSpaceID: state.windows[window.id]?.spaceID)
+            case (true, false): (state.windows[window.id] ?? next.windows[window.id]).map(state.parking)
+            default: nil
             }
+        case .persistWorkspaceLayout(let layout): return state.workspaceLayouts[layout.id].map(DesktopEffect.persistWorkspaceLayout) ?? .deleteWorkspaceLayout(id: layout.id)
+        case .deleteWorkspaceLayout(let id): return state.workspaceLayouts[id].map(DesktopEffect.persistWorkspaceLayout)
+        default: return nil
         }
-        return failures
     }
 
-    private func reread(_ id: WindowSnapshot.ID) {
-        state.windows[id]?.nativeMembershipConfirmed = false
-        let record = try? session?.connection.window(id: id.rawValue)
-        switch record.flatMap({ record in session?.snapshot(of: record, in: state) }) {
-        case let window?: feedback.yield(.windowObserved(window))
-        case nil: ()
+    private func undo(_ effect: DesktopEffect) async -> WindowControlError? {
+        do throws(WindowControlError) {
+            try await perform(effect, in: state)
+            return nil
+        } catch {
+            let observed = effect.parkedWindow.flatMap { window -> WindowSnapshot? in
+                state.windows[window.id]?.nativeMembershipConfirmed = false
+                let record = try? session?.connection.window(id: window.id.rawValue)
+                return record.flatMap { session?.snapshot(of: $0, in: state) }
+            }
+            observed.flatMap { feedback.enqueue([.windowObserved($0)]) }?()
+            return error
         }
     }
 
@@ -494,13 +494,19 @@ extension WindowController {
     // --- [FRAME_WRITES]
 
     static func selectingFrameWrites(in remaining: [DesktopEffect]) -> (writing: [CGWindowID: Int], effects: [DesktopEffect]) {
-        let writing = Dictionary(remaining.enumerated().lazy.flatMap { index, effect in (effect[case: \.writeFrames] ?? []).lazy.map { request in (request.windowID, index) } }, uniquingKeysWith: max)
-        let effects = remaining.enumerated().map { index, effect in
-            effect[case: \.writeFrames].map { batch in
-                let selected = OrderedDictionary(batch.lazy.filter { request in writing[request.windowID] == index }.map { request in (request.windowID, request) }) { _, last in last }
-                return .writeFrames(selected.values.elements)
-            } ?? effect
-        }
+        let batches = remaining.enumerated().lazy.compactMap { index, effect in effect[case: \.writeFrames].map { (index, $0) } }
+        let writing = Dictionary(batches.flatMap { index, batch in batch.lazy.map { ($0.windowID, index) } }, uniquingKeysWith: max)
+        let effects =
+            writing.isEmpty
+            ? remaining
+            : remaining.enumerated().map { index, effect -> DesktopEffect in
+                switch effect {
+                case .writeFrames(let batch):
+                    let selected = OrderedDictionary(batch.lazy.filter { writing[$0.windowID] == index }.map { ($0.windowID, $0) }) { _, last in last }
+                    return .writeFrames(selected.values.elements)
+                default: return effect
+                }
+            }
         return (writing, effects)
     }
 

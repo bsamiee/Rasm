@@ -17,39 +17,40 @@ extension ColorRecord { public static var function: String { code.function } }
 
 public struct ImageColorStep: Sendable {
     fileprivate let bytes: Data
-    fileprivate let reads: [(offset: Int, texture: any MTLTexture)]
-    fileprivate let refusals: [RenderingError.Refusal]
+    fileprivate let reads: [(offset: Int, texture: any MTLTexture, solid: UInt32)]
+    fileprivate let refusal: RenderingError.Refusal?
 
-    public init(_ step: ColorStep) { self.init(step, reading: [], refusing: []) }
+    public init(_ step: ColorStep) {
+        let record = step.authored
+        (bytes, reads) = (record.bytes, [])
+        refusal = record.refusals.first ?? (record.members.isEmpty ? nil : .init(.unfit, at: step.code.function, stating: "A texture program cannot follow a field"))
+    }
 
     public init<Record: ColorRecord & BitwiseCopyable>(_ record: Record, attaching handles: [(WritableKeyPath<Record, shading_texture_table>, (any MTLTexture)?)] = []) {
-        self.init(Record.code, record, reading: handles.map { member, texture in (member, texture) })
+        self.init(Record.code, record, reading: handles)
     }
 
-    init<Record: BitwiseCopyable>(
-        _ code: imaging_color_step_code, _ record: Record, rows: RecordRows = RecordRows(), reading held: [(PartialKeyPath<Record>, (any MTLTexture)?)] = [], in space: imaging_working_space = .stored
+    private init(_ code: imaging_color_step_code, _ record: some BitwiseCopyable = ()) { self.init(ColorStep(code, in: .stored, AuthoredRecord(record))) }
+
+    init<Record: BitwiseCopyable, Slot>(
+        _ code: imaging_color_step_code, _ record: Record, rows: RecordRows = RecordRows(), reading held: [(WritableKeyPath<Record, Slot>, (any MTLTexture)?)],
+        in space: imaging_working_space = .stored
     ) {
+        let authored = ColorStep(code, in: space, AuthoredRecord(record).followed(by: rows)).authored
         let head = MemoryLayout<imaging_color_step>.stride
-        let given = held.compactMap { member, texture in texture.map { texture in (place: MemoryLayout<Record>.place(of: member), texture: texture) } }
-        let reads = given.compactMap { read -> (offset: Int, texture: any MTLTexture)? in read.place.map { place in (head + place, read.texture) } }
-        let lost = reads.count == given.count ? [] : [RenderingError.Refusal(.unfit, at: code.function, stating: "A picture is bound to a member this record does not store")]
-        self.init(ColorStep(code, in: space, AuthoredRecord(record).followed(by: rows)), reading: reads, refusing: lost)
-    }
-
-    private init(_ step: ColorStep, reading: [(offset: Int, texture: any MTLTexture)], refusing lost: [RenderingError.Refusal]) {
-        let record = step.authored
-        let follows = !record.members.isEmpty
-        let refused = follows ? [RenderingError.Refusal(.unfit, at: step.code.function, stating: "The step follows a field, which an effect reads and a program over a texture does not")] : []
-        (reads, refusals) = (reading, record.refusals + refused + lost)
-        bytes = record.bytes + Data(count: RecordArena.aligned(record.bytes.count) - record.bytes.count)
+        let solid: UInt32 = Slot.self == shading_texture_volume.self ? 1 : 0
+        bytes = authored.bytes
+        reads = held.compactMap { member, texture in texture.flatMap { texture in MemoryLayout<Record>.place(of: member).map { offset in (head + offset, texture, solid) } } }
+        let lost = reads.count != held.count(where: { $0.1 != nil })
+        refusal = authored.refusals.first ?? (lost ? .init(.unfit, at: code.function, stating: "A picture is bound to a member this record does not store") : nil)
     }
 }
 
 extension ImageColorStep {
-    public static let premultiply = Self(.premultiplied, ())
-    public static let unpremultiply = Self(.unpremultiplied, ())
-    public static let opaque = Self(.opaque, ())
-    public static let normals = Self(.normals, ())
+    public static let premultiply = Self(.premultiplied)
+    public static let unpremultiply = Self(.unpremultiplied)
+    public static let opaque = Self(.opaque)
+    public static let normals = Self(.normals)
 
     public static func depth(_ coding: shading_camera_depth) throws(RenderingError) -> Self {
         try RenderingError.require(coding.scale.isFinite && coding.scale != 0 && coding.offset.isFinite && !coding.empty.isNaN, .parameters)
@@ -58,6 +59,21 @@ extension ImageColorStep {
 
     public static func depth(metersPerUnit scale: Float) throws(RenderingError) -> Self { try depth(shading_camera_depth(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
 
+    public static func overlay(
+        _ settings: consuming imaging_overlay = .contours(), of field: any MTLTexture, line: (any MTLTexture)? = nil, above: (any MTLTexture)? = nil, hatch: (any MTLTexture)? = nil,
+        scale: (any MTLTexture)? = nil
+    ) -> Self {
+        func ink(_ texture: (any MTLTexture)?, _ opacity: inout Float) -> (any MTLTexture)? {
+            opacity = texture == nil ? 0 : opacity
+            return opacity > 0 ? texture : nil
+        }
+        let handles: [(WritableKeyPath<imaging_overlay, shading_texture_table>, (any MTLTexture)?)] = [
+            (\.field, field), (\.below, ink(line, &settings.below_opacity)), (\.above, ink(above ?? line, &settings.above_opacity)), (\.hatch, ink(hatch, &settings.hatch_opacity)),
+            (\.scale, ink(scale, &settings.scale_opacity))
+        ]
+        return Self(settings, attaching: handles)
+    }
+
     public static func cube(
         _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral, keepingTone tone: Float = 0, color: Float = 0,
         extended: Bool = true, in space: imaging_working_space = .display
@@ -65,7 +81,7 @@ extension ImageColorStep {
         try RenderingError.require(volume.textureType == .type3D && volume.height == volume.width && volume.depth == volume.width, .textureType(.type3D))
         try RenderingError.require(ColorCube.isDomain(minimum, maximum), .parameters)
         let record = imaging_cube(size: volume.width, minimum: minimum, maximum: maximum, interpolation: interpolation, keptTone: tone, keptColor: color, isExtended: extended)
-        return Self(.cube, record, reading: [(\.volume, volume)], in: space)
+        return Self(.cube, record, reading: [(\imaging_cube.volume, volume)], in: space)
     }
 
     public static func halftone(_ screens: ImagePrint.Screens, corner: SIMD2<Float>? = nil) -> Self { screens.step(at: corner) }
@@ -83,15 +99,18 @@ public struct ImageColorProgram: Sendable {
     public init(_ steps: [ImageColorStep], alpha: shading_color_alpha = .premultiplied, outputAlpha: shading_color_alpha? = nil) throws(RenderingError) {
         let most = Int(imaging_color_program_limit.steps.rawValue)
         try RenderingError.require(steps.count <= most, .capacity(steps.count, limit: most))
-        try RenderingError.require(none: steps.flatMap(\.refusals))
-        let starts = steps.reductions(0) { start, step in start + step.bytes.count }
+        try RenderingError.require(none: steps.lazy.compactMap(\.refusal))
+        let starts = steps.reductions(0) { start, step in start + RecordArena.aligned(step.bytes.count) }
         let length = starts.last ?? 0
         try RenderingError.require(length <= Int(UInt32.max), .capacity(length, limit: Int(UInt32.max)))
-        let placed = zip(starts, steps).flatMap { start, step in step.reads.map { read in (offset: start + read.offset, texture: read.texture) } }
-        textures = placed.map { place, texture in imaging_color_texture(offset: UInt32(place), solid: texture.textureType == .type3D ? 1 : 0) }
-        reads = placed.map(\.texture)
-        bytes = steps.reduce(into: Data(capacity: length)) { bytes, step in bytes += step.bytes }
-        (count, self.alpha) = (steps.count, (alpha, outputAlpha ?? alpha))
+        textures = zip(starts, steps).flatMap { start, step in step.reads.lazy.map { read in imaging_color_texture(offset: UInt32(start + read.offset), solid: read.solid) } }
+        reads = steps.flatMap { step in step.reads.lazy.map(\.texture) }
+        var packed = Data(capacity: length)
+        zip(steps, starts.dropFirst()).forEach { step, end in
+            packed.append(step.bytes)
+            packed.count = end
+        }
+        (bytes, count, self.alpha) = (packed, steps.count, (alpha, outputAlpha ?? alpha))
     }
 
     public func plan(of picture: any MTLTexture, origin: shading_kernel_origin = .init(), in whole: shading_kernel_origin = .init(), into shown: any MTLTexture) throws(RenderingError) -> Pass.Plan {

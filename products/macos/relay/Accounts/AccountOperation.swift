@@ -28,14 +28,6 @@ enum AccountOperation: String, Sendable {
             }
         }
     }
-
-    fileprivate func waits(for earlier: Self) -> Bool {
-        switch self {
-        case .remove: true
-        case .refresh: earlier == .refresh
-        case .activate, .signIn: false
-        }
-    }
 }
 
 final class AccountOperations {
@@ -43,7 +35,14 @@ final class AccountOperations {
 
     func start<Value: Sendable>(_ operation: AccountOperation, on account: UUID, _ work: @escaping @MainActor (UUID) async throws(AccountError) -> Value) -> AccountOperation.Request<Value> {
         let (token, outcome) = (UUID(), Deferred<Value, AccountError>())
+        let earlier: [AccountOperation.Run] =
+            switch operation {
+            case .remove: runs.values.filter { $0.account == account }
+            case .refresh: runs.values.filter { $0.account == account && $0.kind == .refresh }
+            case .activate, .signIn: []
+            }
         let task = Task(name: operation.rawValue) {
+            await earlier.wait()
             outcome.resolve(with: await Result { () async throws(AccountError) in try await work(token) })
             runs[token] = nil
         }
@@ -51,8 +50,6 @@ final class AccountOperations {
         runs[token] = run
         return .init(run: run, outcome: outcome)
     }
-
-    func runs(before operation: AccountOperation, on account: UUID) -> [AccountOperation.Run] { runs.values.filter { $0.account == account && operation.waits(for: $0.kind) } }
 
     func cancelAll() -> [AccountOperation.Run] {
         runs.values.forEach { $0.task.cancel() }

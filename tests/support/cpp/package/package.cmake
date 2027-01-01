@@ -86,7 +86,7 @@ function(test_package target)
             trees
     )
         if(DEFINED ${variable})
-            string(APPEND settings "set(CACHE{${variable}} VALUE [==[${${variable}}]==])\n")
+            string(APPEND settings "set(CACHE{${variable}} FORCE VALUE [==[${${variable}}]==])\n")
         endif()
     endforeach()
     file(CONFIGURE OUTPUT "${folder}.cmake" CONTENT "${settings}" @ONLY)

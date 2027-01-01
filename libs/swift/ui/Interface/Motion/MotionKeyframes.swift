@@ -1,3 +1,4 @@
+internal import AppKit
 internal import Desktop
 public import Foundation
 public import QuartzCore
@@ -5,9 +6,22 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+extension Motion {
+    public struct Playback<Trigger: Equatable & SendableMetatype> {
+        fileprivate let trigger: Trigger?
+        public var isActive: Bool
+
+        public static func trigger(_ value: Trigger, isActive: Bool = true) -> Self { Self(trigger: value, isActive: isActive) }
+        public static func repeating(while isActive: Bool = true) -> Self where Trigger == Never { Self(trigger: nil, isActive: isActive) }
+    }
+}
+
+extension Motion.Playback: Sendable where Trigger: Sendable {}
+
 private struct MotionKeyframesModifier<Trigger: Equatable & SendableMetatype, Value: Sendable, Effect: VisualEffect, Track: Keyframes<Value> & SendableMetatype>: ViewModifier {
     @Environment(\.motionPolicy) private var policy
     @Environment(\.renderActivity) private var activity
+    @Environment(\.windowObserver) private var window
     @Environment(\.configuredTheme.motion.reducedDuration) private var duration
     @Environment(\.configuredTheme.controls.inactiveOpacity) private var opacity
 
@@ -15,47 +29,37 @@ private struct MotionKeyframesModifier<Trigger: Equatable & SendableMetatype, Va
     @State private var plays = 0
     @State private var fades = 0
 
-    let trigger: Trigger
+    let playback: Motion.Playback<Trigger>
     let initialValue: Value
     let fallback: Motion.Fallback
     let effect: @Sendable (EmptyVisualEffect, Value, GeometryProxy) -> Effect
-    let keyframes: (Value) -> Track
+    let keyframes: (Value, Int?) -> Track
 
-    func body(content: Content) -> some View {
-        let mode = activity.isPaused ? .disabled : policy.limited(by: fallback)
-        let active = mode == admitted ? mode : .disabled
-        content.keyframeAnimator(
-            initialValue: initialValue, trigger: plays,
-            content: { [effect, initialValue] view, value in view.visualEffect { base, proxy in effect(base, active.permitsMotion ? value : initialValue, proxy) } }, keyframes: keyframes
-        ).keyframeAnimator(initialValue: CGFloat(1), trigger: fades) { view, value in
-            view.opacity(active == .reduced ? Double(value) : 1)
-        } keyframes: { value in
-            pulseTrack(CGFloat(opacity), from: value, duration: duration, delay: 0)
-        }.onChange(of: mode) { admitted = .disabled }.onChange(of: trigger) { (admitted, plays, fades) = (mode, plays + (mode == .system ? 1 : 0), fades + (mode == .reduced ? 1 : 0)) }
-    }
-}
-
-private struct RepeatingKeyframesModifier<Value: Sendable, Effect: VisualEffect, Track: Keyframes<Value> & SendableMetatype>: ViewModifier {
-    @Environment(\.motionPolicy) private var policy
-    @Environment(\.renderActivity) private var activity
-    @Environment(\.configuredTheme.controls.inactiveOpacity) private var opacity
-
-    let isActive: Bool
-    let initialValue: Value
-    let fallback: Motion.Fallback
-    let effect: @Sendable (EmptyVisualEffect, Value, GeometryProxy) -> Effect
-    let keyframes: (Value) -> Track
-
-    func body(content: Content) -> some View {
-        let mode = isActive && !activity.isPaused ? policy.limited(by: fallback) : .disabled
-        content.keyframeAnimator(
-            initialValue: initialValue, repeating: mode.permitsMotion,
-            content: { [effect, initialValue] view, value in view.visualEffect { base, proxy in effect(base, mode.permitsMotion ? value : initialValue, proxy) } }, keyframes: keyframes
-        ).keyframeAnimator(initialValue: CGFloat(1), repeating: mode == .reduced) { view, value in
-            view.opacity(mode == .reduced ? Double(value) : 1)
-        } keyframes: { value in
-            let period = mode == .reduced ? KeyframeTimeline(initialValue: initialValue) { keyframes(initialValue) }.duration : 0
-            pulseTrack(CGFloat(opacity), from: value, duration: period, delay: 0)
+    @ContentBuilder func body(content: Content) -> some View {
+        let display = window?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond
+        let cadence = display.map { activity.merged(with: .throttled(hz: $0)) } ?? activity
+        let track = { [keyframes] (value: Value) in keyframes(value, cadence.effectiveHz) }
+        let mode = playback.isActive && !activity.isPaused ? policy.limited(by: fallback) : .disabled
+        let active = playback.trigger == nil || mode == admitted ? mode : .disabled
+        let frame = { @Sendable [effect, initialValue] (view: PlaceholderContentView<Content>, value: Value) in
+            view.visualEffect { base, proxy in effect(base, active.permitsMotion ? value : initialValue, proxy) }
+        }
+        switch playback.trigger {
+        case let trigger?:
+            content.keyframeAnimator(initialValue: initialValue, trigger: plays, content: frame, keyframes: track).keyframeAnimator(initialValue: CGFloat(1), trigger: fades) { view, value in
+                view.opacity(active == .reduced ? Double(value) : 1)
+            } keyframes: { value in
+                pulseTrack(CGFloat(opacity), from: value, duration: duration, delay: 0)
+            }.onChange(of: mode) { admitted = .disabled }.onChange(of: trigger) { (admitted, plays, fades) = (mode, plays &+ (mode == .system ? 1 : 0), fades &+ (mode == .reduced ? 1 : 0)) }
+        case nil:
+            content.keyframeAnimator(initialValue: initialValue, repeating: mode.permitsMotion, content: frame, keyframes: track).keyframeAnimator(
+                initialValue: CGFloat(1), repeating: mode == .reduced
+            ) { view, value in
+                view.opacity(mode == .reduced ? Double(value) : 1)
+            } keyframes: { value in
+                let period = mode == .reduced ? KeyframeTimeline(initialValue: initialValue) { track(initialValue) }.duration : 0
+                pulseTrack(CGFloat(opacity), from: value, duration: period, delay: 0)
+            }
         }
     }
 }
@@ -104,47 +108,37 @@ extension Spring {
 }
 
 extension View {
-    public func motionKeyframes<Value: Sendable, Track: Keyframes<Value> & SendableMetatype>(
-        initialValue: Value, trigger: some Equatable & SendableMetatype, fallback: Motion.Fallback = .cut, effect: @escaping @Sendable (EmptyVisualEffect, Value, GeometryProxy) -> some VisualEffect,
+    public func motionKeyframes<Value: Sendable, Trigger, Track: Keyframes<Value> & SendableMetatype>(
+        initialValue: Value, playback: Motion.Playback<Trigger>, fallback: Motion.Fallback = .cut, effect: @escaping @Sendable (EmptyVisualEffect, Value, GeometryProxy) -> some VisualEffect,
         @KeyframesBuilder<Value> keyframes: @escaping (Value) -> Track
-    ) -> some View { modifier(MotionKeyframesModifier(trigger: trigger, initialValue: initialValue, fallback: fallback, effect: effect, keyframes: keyframes)) }
+    ) -> some View { modifier(MotionKeyframesModifier(playback: playback, initialValue: initialValue, fallback: fallback, effect: effect) { value, _ in keyframes(value) }) }
 
-    public func motionKeyframes<Value: Sendable, Track: Keyframes<Value> & SendableMetatype>(
-        initialValue: Value, while isActive: Bool, fallback: Motion.Fallback = .cut, effect: @escaping @Sendable (EmptyVisualEffect, Value, GeometryProxy) -> some VisualEffect,
-        @KeyframesBuilder<Value> keyframes: @escaping (Value) -> Track
-    ) -> some View { modifier(RepeatingKeyframesModifier(isActive: isActive, initialValue: initialValue, fallback: fallback, effect: effect, keyframes: keyframes)) }
-
-    public func pulse(_ scale: CGFloat = 1.06, duration: TimeInterval = 0.28, delay: TimeInterval = 0, trigger: some Equatable & SendableMetatype) -> some View {
-        motionKeyframes(initialValue: CGFloat(1), trigger: trigger) { view, scale, _ in
+    public func pulse<Trigger>(_ scale: CGFloat = 1.06, duration: TimeInterval = 0.28, delay: TimeInterval = 0, playback: Motion.Playback<Trigger>, fallback: Motion.Fallback = .cut) -> some View {
+        motionKeyframes(initialValue: CGFloat(1), playback: playback, fallback: fallback) { view, scale, _ in
             view.scaleEffect(scale)
         } keyframes: { current in
             pulseTrack(scale, from: current, duration: duration, delay: delay)
         }
     }
 
-    public func pulse(_ scale: CGFloat = 1.06, duration: TimeInterval = 0.28, delay: TimeInterval = 0, while isActive: Bool) -> some View {
-        motionKeyframes(initialValue: CGFloat(1), while: isActive) { view, scale, _ in
-            view.scaleEffect(scale)
-        } keyframes: { current in
-            pulseTrack(scale, from: current, duration: duration, delay: delay)
-        }
-    }
-
-    public func swing(
-        cycles: Int = 3, duration: TimeInterval = 0.32, delay: TimeInterval = 0, trigger: some Equatable & SendableMetatype,
+    public func swing<Trigger>(
+        cycles: Int = 3, duration: TimeInterval = 0.32, delay: TimeInterval = 0, playback: Motion.Playback<Trigger>, fallback: Motion.Fallback = .cut,
         effect: @escaping @Sendable (EmptyVisualEffect, CGFloat, GeometryProxy) -> some VisualEffect
-    ) -> some View { motionKeyframes(initialValue: CGFloat.zero, trigger: trigger, effect: effect) { current in swingTrack(from: current, cycles: cycles, duration: duration, delay: delay) } }
-
-    public func swing(
-        cycles: Int = 3, duration: TimeInterval = 0.32, delay: TimeInterval = 0, while isActive: Bool, effect: @escaping @Sendable (EmptyVisualEffect, CGFloat, GeometryProxy) -> some VisualEffect
-    ) -> some View { motionKeyframes(initialValue: CGFloat.zero, while: isActive, effect: effect) { current in swingTrack(from: current, cycles: cycles, duration: duration, delay: delay) } }
-
-    public func shake(_ amplitude: CGFloat = 6, cycles: Int = 3, duration: TimeInterval = 0.32, delay: TimeInterval = 0, trigger: some Equatable & SendableMetatype) -> some View {
-        swing(cycles: cycles, duration: duration, delay: delay, trigger: trigger) { view, swing, _ in view.offset(x: amplitude * swing) }
+    ) -> some View {
+        modifier(
+            MotionKeyframesModifier(playback: playback, initialValue: CGFloat.zero, fallback: fallback, effect: effect) { current, rate in
+                swingTrack(from: current, cycles: cycles, duration: duration, delay: delay, maximumHz: rate)
+            })
     }
 
-    public func jump(_ height: CGFloat = 24, squash limit: CGFloat = 0.2, spring: Spring = Spring(mass: 1, stiffness: 100, damping: 6.7), trigger: some Equatable & SendableMetatype) -> some View {
-        motionKeyframes(initialValue: CGFloat.zero, trigger: trigger) { view, altitude, proxy in
+    public func shake<Trigger>(
+        _ amplitude: CGFloat = 6, cycles: Int = 3, duration: TimeInterval = 0.32, delay: TimeInterval = 0, playback: Motion.Playback<Trigger>, fallback: Motion.Fallback = .cut
+    ) -> some View { swing(cycles: cycles, duration: duration, delay: delay, playback: playback, fallback: fallback) { view, swing, _ in view.offset(x: amplitude * swing) } }
+
+    public func jump<Trigger>(
+        _ height: CGFloat = 24, squash limit: CGFloat = 0.2, spring: Spring = Spring(mass: 1, stiffness: 100, damping: 6.7), playback: Motion.Playback<Trigger>, fallback: Motion.Fallback = .cut
+    ) -> some View {
+        motionKeyframes(initialValue: CGFloat.zero, playback: playback, fallback: fallback) { view, altitude, proxy in
             let length = pressedLength(under: -altitude, of: proxy.size.height, limit: limit)
             return view.scaleEffect(x: 1 / length, y: length, anchor: .bottom).offset(y: -max(0, altitude))
         } keyframes: { altitude in
@@ -171,10 +165,10 @@ func pulseTrack(_ scale: CGFloat, from current: CGFloat, duration: TimeInterval,
     }
 }
 
-func swingTrack(from current: CGFloat, cycles: Int, duration: TimeInterval, delay: TimeInterval) -> some Keyframes<CGFloat> & SendableMetatype {
+func swingTrack(from current: CGFloat, cycles: Int, duration: TimeInterval, delay: TimeInterval, maximumHz: Int? = nil) -> some Keyframes<CGFloat> & SendableMetatype {
     let duration = duration.nonnegativeFinite ?? 0
-    let visible = Int(exactly: (duration * 60).rounded(.down)) ?? 0
-    let swings = min(max(0, cycles), visible, Int.max / 2) * 2
+    let frames = maximumHz.map { Int(exactly: (duration * Double($0)).rounded(.down)) ?? 0 } ?? Int.max
+    let swings = min(max(0, cycles), (max(1, frames) - 1) / 2) * 2
     let swingDuration = duration / Double(swings + 1)
     return KeyframeTrack {
         held(current, for: delay)

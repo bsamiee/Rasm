@@ -13,12 +13,15 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
     let edge: HorizontalEdge
     let target: Target
     let hidesIndicator: Bool
-    let symbol: String
+    let symbol: SystemSymbol?
     let heading: Typography.Role
 
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.disclosureIndentation) private var indentation
+    @Environment(\.disclosureSymbol) private var defaultSymbol
 
     @State private var isHovered = false
 
@@ -30,58 +33,69 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             switch target {
             case .header: toggle(configuration) { header(configuration) { indicator(configuration) }.contentShape(.rect) }
-            case .indicator: header(configuration) { toggle(configuration) { indicator(configuration).padding(theme.spacing.xs).contentShape(.rect) }.accessibilityLabel(Text(.options)) }
+            case .indicator: header(configuration) { toggle(configuration) { indicator(configuration).padding(theme.spacing.xs).contentShape(.rect) }.accessibilityLabel { _ in configuration.label } }
             }
 
             configuration.isExpanded
-                ? configuration.content.padding(.leading, theme.spacing.md).focused($focused, equals: .content).accessibilityElement(children: .contain).accessibilityFocused($spoken, equals: .content)
-                : nil
+                ? configuration.content.padding(.leading, indentation?.nonnegativeFinite ?? theme.spacing.md).focused($focused, equals: .content).accessibilityElement(children: .contain)
+                    .accessibilityFocused($spoken, equals: .content) : nil
         }.onHoverIntent { isHovered = $0 }
     }
 
     private func toggle(_ configuration: Configuration, @ContentBuilder label: () -> some View) -> some View {
-        let state: LocalizedStringResource = configuration.isExpanded ? .expanded : .collapsed
         let opening: KeyEquivalent = layoutDirection == .rightToLeft ? .leftArrow : .rightArrow
         return Button {
             expand(!configuration.isExpanded, configuration)
         } label: {
             label()
         }.buttonStyle(.plain).focused($focused, equals: .toggle).accessibilityFocused($spoken, equals: .toggle).accessibilityAddTraits(target == .header ? .isHeader : []).accessibilityValue(
-            Text(state)
+            configuration.isExpanded ? Text(.expanded) : Text(.collapsed)
         ).onFieldKey([.leftArrow, .rightArrow], phases: .down) { press in
-            press.heldModifiers.isEmpty && (press.key == opening) != configuration.isExpanded && expand(press.key == opening, configuration)
+            isEnabled && press.heldModifiers.isEmpty && (press.key == opening) != configuration.isExpanded && expand(press.key == opening, configuration)
         }
     }
 
     @discardableResult private func expand(_ isExpanded: Bool, _ configuration: Configuration) -> Bool {
-        (focused, spoken) = isExpanded ? (focused, spoken) : (focused.map { _ in .toggle }, spoken.map { _ in .toggle })
         withAnimation(theme.motion.animation(.snappy, policy: motionPolicy, fallback: .cut)) { configuration.isExpanded = isExpanded }
-        return true
+        let accepted = configuration.isExpanded == isExpanded
+        (focused, spoken) = accepted && !isExpanded ? (focused.map { _ in .toggle }, spoken.map { _ in .toggle }) : (focused, spoken)
+        return accepted
     }
 
     private func header(_ configuration: Configuration, @ContentBuilder indicator: () -> some View) -> some View {
         HStack(spacing: theme.spacing.xs) {
             edge == .leading ? indicator() : nil
-            configuration.label.textRole(heading).foregroundStyle(theme.colors.primary)
+            configuration.label.textRole(heading).foregroundStyle(theme.colors.primary).accessibilityAddTraits(target == .indicator ? .isHeader : [])
             Spacer(minLength: 0)
             edge == .trailing ? indicator() : nil
         }
     }
 
     private func indicator(_ configuration: Configuration) -> some View {
-        SystemSymbol(symbol).resolved.image.font(theme.typography.caption).foregroundStyle(theme.colors.secondary).rotationEffect(configuration.isExpanded ? .degrees(90) : .zero)
-            .flipsForRightToLeftLayoutDirection(true).motionAnimation(.micro, value: configuration.isExpanded).opacity(
-                hidesIndicator && !isHovered && focused != .toggle && spoken != .toggle && !configuration.isExpanded ? 0 : 1
-            ).accessibilityHidden(target == .header)
+        (symbol ?? defaultSymbol).disclosureIndicator(isExpanded: configuration.isExpanded, in: theme).opacity(
+            hidesIndicator && !isHovered && focused != .toggle && spoken != .toggle && !configuration.isExpanded ? 0 : 1
+        ).accessibilityHidden(target == .header)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension SystemSymbol {
+    @MainActor func disclosureIndicator(isExpanded: Bool, in theme: Theme) -> some View {
+        resolved.image.font(theme.typography.caption).foregroundStyle(theme.colors.secondary).rotationEffect(isExpanded ? .degrees(90) : .zero).flipsForRightToLeftLayoutDirection(true)
+            .motionAnimation(.micro, value: isExpanded)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry public var disclosureSymbol: SystemSymbol = SystemSymbol("chevron.right")
+    @Entry public var disclosureIndentation: CGFloat?
+}
+
 extension DisclosureGroupStyle where Self == HeaderDisclosureGroupStyle {
     public static var header: Self { header(edge: .leading) }
 
     public static func header(
-        edge: HorizontalEdge, target: HeaderDisclosureGroupStyle.Target = .header, hidesIndicator: Bool = false, symbol: String = "chevron.right", heading: Typography.Role = .headline
-    ) -> Self { Self(edge: edge, target: target, hidesIndicator: hidesIndicator, symbol: symbol, heading: heading) }
+        edge: HorizontalEdge, target: HeaderDisclosureGroupStyle.Target = .header, hidesIndicator: Bool = false, symbol: String? = nil, heading: Typography.Role = .headline
+    ) -> Self { Self(edge: edge, target: target, hidesIndicator: hidesIndicator, symbol: symbol.map { SystemSymbol($0) }, heading: heading) }
 }

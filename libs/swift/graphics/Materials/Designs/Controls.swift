@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Foundation
 internal import MaterialsLayout
 internal import OrderedCollections
@@ -35,7 +36,7 @@ extension MaterialDesign {
         public let isHeld: Bool
     }
 
-    public indirect enum Value: Sendable {
+    public enum Value: Sendable {
         case numbers([Double])
         case choice([String])
         case reference(Int)
@@ -60,8 +61,8 @@ extension MaterialDesign {
         func at(_ path: String) -> Control? {
             switch value {
             case _ where place == path: self
-            case .part(let controls): controls.lazy.compactMap { control in control.at(path) }.first
-            case .rows(let rows): rows.joined().lazy.compactMap { control in control.at(path) }.first
+            case .part(let controls): controls.firstNonNil { control in control.at(path) }
+            case .rows(let rows): rows.joined().firstNonNil { control in control.at(path) }
             case .numbers, .choice, .reference, .picture, .word, .response, .guide: nil
             }
         }
@@ -77,22 +78,11 @@ extension MaterialDesign {
         private let index: Int
         private let isField: Bool
 
-        @unsafe fileprivate init?(_ node: material_node, at index: Int, isField: Bool, of graph: MaterialGraph) {
-            let name = unsafe String(cString: node.stage)
-            let stage =
-                switch graph {
-                case .design(let design): design.library.stages[name]
-                case .program(let program): program.library.stages[name]
-                case .preset(let preset): preset.storage.stage(name)
-                }
-            switch stage {
-            case nil: return nil
-            case let stage?:
-                (self.stage, self.graph, self.index, self.isField) = (stage, graph, index, isField)
-                place = unsafe node.place.map { place in unsafe String(cString: place) } ?? ""
-                entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).map { entry in unsafe Entry(entry) }
-                (before, second) = unsafe (node.before == 0 ? nil : Int(node.before) - 1, node.second == 0 ? nil : Int(node.second) - 1)
-            }
+        @unsafe fileprivate init(_ node: material_node, stage: MaterialLibrary.Stage, at index: Int, isField: Bool, of graph: MaterialGraph) {
+            (self.stage, self.graph, self.index, self.isField) = (stage, graph, index, isField)
+            place = unsafe node.place.map { place in unsafe String(cString: place) } ?? ""
+            entries = unsafe node.listed.map { entry in unsafe Entry(entry) }
+            (before, second) = unsafe (node.before == 0 ? nil : Int(node.before) - 1, node.second == 0 ? nil : Int(node.second) - 1)
         }
 
         public var id: String { name.map { name in isField ? "fields.\(name)" : "surfaces.\(name)" } ?? place }
@@ -101,34 +91,43 @@ extension MaterialDesign {
 
         public var controls: [Control] {
             graph.reading { held in
-                let node = unsafe (isField ? held.fields : held.nodes).map { nodes in unsafe nodes[index] }
-                return unsafe node.map { node in
-                    let standard = unsafe node.standard.map { usual in unsafe UnsafeRawBufferPointer(start: usual, count: stage.size) }
-                    return unsafe NodeReading(node, for: self).controls(of: stage.name, in: UnsafeRawBufferPointer(start: node.record, count: stage.size), beside: standard)
-                } ?? []
+                let node = unsafe held.nodes(areFields: isField)[index]
+                let standard = unsafe node.standard.map { usual in unsafe UnsafeRawBufferPointer(start: usual, count: stage.size) }
+                return unsafe NodeReading(node, for: self).controls(of: stage.name, in: UnsafeRawBufferPointer(start: node.record, count: stage.size), beside: standard)
             }
         }
 
         public func names(for control: Control) -> [String?] {
             switch control.parameter.kind {
-            case .field: graph.steps(areFields: true).prefix(isField ? index : Int.max).map(\.name)
-            case .surface: graph.steps(areFields: false).prefix(isField ? Int.max : index).map(\.name)
+            case .field, .surface:
+                graph.reading { held in
+                    let fields = control.parameter.kind == .field
+                    let nodes = unsafe held.nodes(areFields: fields)
+                    let declarations = graph.storage.declarations
+                    let known = unsafe nodes.lazy.filter { node in unsafe declarations[String(cString: node.stage)] != nil }
+                    return unsafe known.prefix(fields == isField ? index : nodes.count).map { node in
+                        let root = unsafe node.listed.first { entry in unsafe entry.place.pointee == 0 }
+                        return unsafe root?.name.map { name in unsafe String(cString: name) }
+                    }
+                }
             case .entry: listed(control.parameter.part ?? "", around: control.place.dropFirst(place.count + 1))
             case .number, .color, .choice, .word, .part, .picture, .guide, .response, .rows: []
             }
         }
 
+        func names(in list: String) -> [Int: String?] {
+            let prefix = "\(list)["
+            let rows = entries.lazy.filter { entry in entry.place.hasPrefix(prefix) && entry.place.hasSuffix("]") }
+            return Dictionary(rows.compactMap { entry in Int(entry.place.dropFirst(prefix.count).dropLast()).map { row in (row, entry.name) } }) { first, _ in first }
+        }
+
         private func listed(_ list: String, around path: Substring) -> [String?] {
             let around = sequence(first: path) { path in path.lastIndex(of: ".").map { dot in path[..<dot] } }.dropFirst()
             let outer = around.map { path in "\(path).\(list)" } + [list]
-            let named = outer.lazy.compactMap { list -> [Int: String?]? in
-                let rows = entries.compactMap { entry -> (Int, String?)? in
-                    let row = entry.place.hasPrefix("\(list)[") && entry.place.hasSuffix("]") ? Int(entry.place.dropFirst(list.count + 1).dropLast()) : nil
-                    return row.map { row in (row, entry.name) }
-                }
-                return rows.isEmpty ? nil : Dictionary(rows) { first, _ in first }
-            }.first
-            return named.map { rows in (0...(rows.keys.max() ?? 0)).map { row in rows[row, default: nil] } } ?? []
+            return outer.firstNonNil { list in
+                let rows = names(in: list)
+                return rows.keys.max().map { last in (0...last).map { row in rows[row, default: nil] } }
+            } ?? []
         }
     }
 }
@@ -189,8 +188,16 @@ enum MaterialGraph: Sendable {
 
     func steps(areFields: Bool) -> [MaterialDesign.Step] {
         reading { graph in
-            let nodes = unsafe UnsafeBufferPointer(start: areFields ? graph.fields : graph.nodes, count: areFields ? graph.field_count : graph.count)
-            return unsafe nodes.enumerated().compactMap { index, node in unsafe MaterialDesign.Step(node, at: index, isField: areFields, of: self) }
+            unsafe graph.nodes(areFields: areFields).enumerated().compactMap { index, node in
+                let name = unsafe String(cString: node.stage)
+                let stage =
+                    switch self {
+                    case .design(let design): design.library.stages[name]
+                    case .program(let program): program.library.stages[name]
+                    case .preset(let preset): preset.storage.stage(name)
+                    }
+                return stage.map { stage in unsafe MaterialDesign.Step(node, stage: stage, at: index, isField: areFields, of: self) }
+            }
         }
     }
 }
@@ -300,7 +307,11 @@ extension MaterialLibrary.Preset {
     public var fields: [MaterialDesign.Step] { MaterialGraph.preset(self).steps(areFields: true) }
 }
 
+extension material_node { @unsafe var listed: UnsafeBufferPointer<material_entry> { unsafe UnsafeBufferPointer(start: entries, count: entry_count) } }
+
 extension material_graph {
+    @unsafe fileprivate func nodes(areFields: Bool) -> UnsafeBufferPointer<material_node> { unsafe UnsafeBufferPointer(start: areFields ? fields : nodes, count: areFields ? field_count : count) }
+
     @unsafe func images(holding held: [String: FieldPicture], relativeTo directory: URL?) -> [MaterialDesign.Image] {
         unsafe UnsafeBufferPointer(start: images, count: image_count).map { image in
             let (path, layer, isColor, page) = unsafe (String(cString: image.path), String(cString: image.layer), image.color != 0, Int(image.page))

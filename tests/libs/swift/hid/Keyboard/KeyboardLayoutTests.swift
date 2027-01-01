@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Carbon.HIToolbox
 internal import CoreGraphics
 internal import CoreServices.CarbonCore
@@ -16,7 +17,7 @@ private let (silent, stateOutput, sequenceOutput) = (UInt16(0xFFFE), UInt16(kUCK
 private struct LayoutResource {
     private(set) var bytes: Data
 
-    init(types: Int) { bytes = Data(count: 12 + types * 28) }
+    init(types: Int) { bytes = Data(count: MemoryLayout<UCKeyboardLayout>.size + (types - 1) * MemoryLayout<UCKeyboardTypeHeader>.stride) }
 
     mutating func place(_ parts: Data...) -> UInt32 {
         bytes.append(Data(count: -bytes.count & 3))
@@ -33,33 +34,40 @@ private struct DeadState: Sendable {
     let entries: [(state: UInt16, output: UInt16, next: UInt16)]
 }
 
-func layout(_ keys: [Int: UnicodeScalar]) -> KeyboardLayout { unsafe KeyboardLayout(data: layoutData([(0...0, [keys.mapValues { letter in UInt16(letter.value) }])]), keyboardType: 40) }
+func layout(_ keys: [Int: UnicodeScalar]) -> KeyboardLayout { unsafe KeyboardLayout(data: layoutData([keys.mapValues { letter in UInt16(letter.value) }]), keyboardType: 40) }
 
-private func layoutData(_ types: [(types: ClosedRange<UInt32>, tables: [[Int: UInt16]])], states: [DeadState] = [], terminators: [UInt16] = [], sequences: [String] = []) -> Data {
-    var resource = LayoutResource(types: types.count)
-    let layers = [(shiftKey, 1), (optionKey, 2), (shiftKey | optionKey, 3), (controlKey, 4), (cmdKey, 5), (cmdKey | shiftKey, 5)]
-    let modifiers = layers.reduce(into: Data(count: 32)) { map, layer in map[layer.0 >> 8] = UInt8(layer.1) }
+private func layoutData(
+    _ tables: [[Int: UInt16]], variants: [(types: RangeSet<UInt32>, tables: [[Int: UInt16]])] = [], states: [DeadState] = [], terminators: [UInt16] = [], sequences: [String] = []
+) -> Data {
+    let layouts = [(types: RangeSet<UInt32>(0..<1), tables: tables)] + variants
+    let headerCount = layouts.reduce(0) { count, layout in count + layout.types.ranges.count }
+    var resource = LayoutResource(types: headerCount)
+    let layers = columns.enumerated().map { index, column in (column.carbon, UInt8(index)) }
+    let tablesByMask = Dictionary(uniqueKeysWithValues: layers + [(cmdKey | shiftKey, UInt8(columns.count - 1))])
+    let modifiers = Data((0..<32).map { mask in tablesByMask[mask << 8] ?? 0 })
     let modifierOffset = resource.place(words([UInt16(kUCKeyModifiersToTableNumFormat), 0]), words([UInt32(modifiers.count)]), modifiers)
     let records = states.map { state in
         resource.place(
             words([state.output, state.next, UInt16(state.entries.count), UInt16(kUCKeyStateEntryRangeFormat)]), words(state.entries.flatMap { entry in [entry.state, 0, entry.output, entry.next] }))
     }
-    let offsets = (0...sequences.count).map { index in UInt16(4 + (sequences.count + 1) * 2 + sequences.prefix(index).joined().utf16.count * 2) }
+    let header = [UInt16(kUCKeySequenceDataIndexFormat), UInt16(sequences.count)]
+    let start = (header.count + sequences.count + 1) * MemoryLayout<UInt16>.stride
+    let offsets = sequences.reductions(start) { offset, sequence in offset + sequence.utf16.count * MemoryLayout<UniChar>.stride }
     let shared = [
         resource.place(words([UInt16(kUCKeyStateRecordsIndexFormat), UInt16(records.count)]), words(records)),
         resource.place(words([UInt16(kUCKeyStateTerminatorsFormat), UInt16(terminators.count)] + terminators)),
-        resource.place(words([UInt16(kUCKeySequenceDataIndexFormat), UInt16(sequences.count)] + offsets), words(sequences.flatMap(\.utf16)))
+        resource.place(words(header + offsets.map { UInt16($0) }), words(sequences.flatMap(\.utf16)))
     ]
-    let entries = types.flatMap { range, tables -> [UInt32] in
-        let layers = (tables + Array(repeating: [:], count: max(0, 5 - tables.count)) + [tables[0]]).prefix(6)
+    let entries = layouts.flatMap { types, tables -> [UInt32] in
+        let layers = (tables + Array(repeating: [:], count: max(0, columns.count - 1 - tables.count)) + [tables[0]]).prefix(columns.count)
         let offsets = layers.map { table in resource.place(words((0..<128).map { code in table[code] ?? silent })) }
         let index = resource.place(words([UInt16(kUCKeyToCharTableIndexFormat), 128]), words([UInt32(offsets.count)] + offsets))
-        return [range.lowerBound, range.upperBound, modifierOffset, index] + shared
+        return types.ranges.flatMap { range in [range.lowerBound, range.upperBound - 1, modifierOffset, index] + shared }
     }
-    return resource.headed(by: words([UInt16(kUCKeyLayoutHeaderFormat), 0x0100]) + words([0, UInt32(types.count)] + entries))
+    return resource.headed(by: words([UInt16(kUCKeyLayoutHeaderFormat), 0x0100]) + words([0, UInt32(headerCount)] + entries))
 }
 
-private func words<Word: FixedWidthInteger>(_ values: [Word]) -> Data { values.reduce(into: Data()) { data, value in withUnsafeBytes(of: value) { bytes in unsafe data.append(contentsOf: bytes) } } }
+private func words<Word: FixedWidthInteger & BitwiseCopyable>(_ values: [Word]) -> Data { values.withUnsafeBytes { bytes in unsafe Data(bytes) } }
 
 // --- [LAYOUTS]
 
@@ -72,7 +80,9 @@ private let accented: Data = {
         DeadState(output: silent, next: 1, entries: [(1, silent, 1)]), DeadState(output: 101, next: 0, entries: [(1, 0x00E9, 0), (2, 0x00EA, 0), (3, 0x1EBF, 0)]),
         DeadState(output: silent, next: 2, entries: [(1, silent, 3), (2, silent, 2)])
     ]
-    return layoutData([(0...0, [plain] + others), (1...2, greek), (41...42, greek)], states: states, terminators: [0x00B4, 0x02C6, sequenceOutput | 2], sequences: ["😀", "x\u{0301}", "´ˆ"])
+    let layouts = [PhysicalKeyboardLayoutType(kKeyboardISO), PhysicalKeyboardLayoutType(kKeyboardJIS)]
+    let alternate = (1..<(UInt32(UInt8.max) + 1)).indices { type in layouts.contains(KBGetLayoutType(Int16(type))) }
+    return layoutData([plain] + others, variants: [(alternate, greek)], states: states, terminators: [0x00B4, 0x02C6, sequenceOutput | 2], sequences: ["😀", "x\u{0301}", "´ˆ"])
 }()
 
 private let columns: [(modifiers: Set<Modifier>, carbon: Int)] = [
@@ -139,7 +149,7 @@ struct KeyboardLayoutTests {
 
     @Test(arguments: [([.command], "c"), ([.command, .shift], "C")] as [(Set<Modifier>, String)]) func commandMovesALetterToItsOwnKey(modifiers: Set<Modifier>, text: String) throws {
         let plain = [kVK_ANSI_I: UInt16(99), kVK_ANSI_C: 106]
-        let data = layoutData([(0...0, [plain, [kVK_ANSI_I: 67, kVK_ANSI_C: 74], [:], [:], [:], [kVK_ANSI_C: 99, kVK_ANSI_I: 105]])])
+        let data = layoutData([plain, [kVK_ANSI_I: 67, kVK_ANSI_C: 74], [:], [:], [:], [kVK_ANSI_C: 99, kVK_ANSI_I: 105]])
         let layout = unsafe KeyboardLayout(data: data, keyboardType: 40)
         expectNoDifference(try KeyChord(.character("c"), modifiers).shortcut(on: [layout]), SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_C), modifiers: modifiers))
         expectNoDifference(layout.translate(CGKeyCode(kVK_ANSI_C), flags: CGEventFlags(modifiers))?.text, text)

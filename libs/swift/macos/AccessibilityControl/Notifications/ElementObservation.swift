@@ -1,8 +1,6 @@
 public import AppKit
 @unsafe @preconcurrency public import ApplicationServices.HIServices
-internal import Concurrency
 @unsafe @preconcurrency public import CoreFoundation
-internal import Processes
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,13 +45,9 @@ public struct ElementObservation: AsyncSequence, Sendable {
 
     public func makeAsyncIterator() -> AsyncIterator { AsyncIterator(self) }
 
-    public func add(_ notifications: [NSAccessibility.Notification]) async -> [NSAccessibility.Notification: Result<AXError, AccessibilityError>] {
-        located(await stream.session.changeNotifications(adding: notifications))
-    }
-
-    public func remove(_ notifications: [NSAccessibility.Notification]) async -> [NSAccessibility.Notification: Result<AXError, AccessibilityError>] {
-        located(await stream.session.changeNotifications(removing: notifications))
-    }
+    public func changeNotifications(
+        adding additions: [NSAccessibility.Notification] = [], removing removals: [NSAccessibility.Notification] = []
+    ) async -> [NSAccessibility.Notification: Result<AXError, AccessibilityError>] { located(await stream.session.changeNotifications(adding: additions, removing: removals)) }
 
     private func located(_ replies: [NSAccessibility.Notification: Result<AXError, AccessibilityError>]) -> [NSAccessibility.Notification: Result<AXError, AccessibilityError>] {
         replies.mapValues { reply in reply.mapError { $0.located(file: file, line: line) } }

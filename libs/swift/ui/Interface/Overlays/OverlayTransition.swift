@@ -71,6 +71,8 @@ extension Transition where Self == GrowTransition {
 }
 
 extension CGRect {
+    func point(at anchor: UnitPoint, fitting size: CGSize = .zero) -> CGPoint { CGPoint(x: minX + (width - size.width) * anchor.x, y: minY + (height - size.height) * anchor.y) }
+
     fileprivate func unitPoint(of point: CGPoint, isMirrored: Bool) -> UnitPoint? {
         let across = (point.x - minX) / width
         return width > 0 && height > 0 ? UnitPoint(x: isMirrored ? 1 - across : across, y: (point.y - minY) / height) : nil

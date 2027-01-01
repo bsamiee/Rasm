@@ -18,12 +18,7 @@ public struct Server: Service {
     }
 
     public struct Response: Sendable {
-        fileprivate enum Body: Sendable {
-            case value(any Encodable & Sendable)
-            case chunks(any AsyncSequence<Values, any Error> & Sendable)
-        }
-
-        fileprivate struct Values: Encodable, Sendable {
+        private struct Values: Encodable, Sendable {
             let values: [any Encodable & Sendable]
 
             func encode(to encoder: any Encoder) throws(any Error) {
@@ -32,18 +27,30 @@ public struct Server: Service {
             }
         }
 
-        fileprivate let body: Body
+        let encoded: @Sendable (Envelope.ID?, Peer) async throws(any Error) -> Data?
 
-        public static func value(_ value: (any Encodable & Sendable)?) -> Self { Self(body: .value(value ?? JSONValue.null)) }
+        public static func value(_ value: (any Encodable & Sendable)?) -> Self {
+            let payload: any Encodable & Sendable = value ?? JSONValue.null
+            return Self { id, peer in try id.map { try peer.wire.result($0, payload) } }
+        }
+
         public static func stream(_ values: some AsyncSequence<some Encodable & Sendable, some Error> & Sendable) -> Self { stream(batches: values.map { value in [value] }) }
 
         public static func stream(batches: some AsyncSequence<[any Encodable & Sendable], some Error> & Sendable) -> Self {
-            Self(
-                body: .chunks(
-                    batches.compactMap { batch throws(any Error) in
-                        try Task.checkCancellation()
-                        return batch.isEmpty ? nil : Values(values: batch)
-                    }))
+            Self { id, peer in
+                let chunks = batches.compactMap { batch throws(any Error) -> Values? in
+                    try Task.checkCancellation()
+                    return batch.isEmpty ? nil : Values(values: batch)
+                }
+                switch id {
+                case nil where peer.wire.dialect.rules == .effect:
+                    try await chunks.forEach { _ in try Task.checkCancellation() }
+                    return nil
+                case nil: return nil
+                case let id? where peer.wire.dialect.acknowledge == nil: return try await whole(chunks, for: id, over: peer.wire)
+                case let id?: return try await peer.update({ $0.beginStream(id) }) ? acknowledged(chunks, for: id, on: peer) : nil
+                }
+            }
         }
     }
 
@@ -74,18 +81,6 @@ public struct Server: Service {
 }
 
 extension Server.Response {
-    func encoded(for id: Envelope.ID?, on peer: Peer) async throws(any Error) -> Data? {
-        switch (id, body) {
-        case (nil, .chunks(let chunks)) where peer.wire.dialect.rules == .effect:
-            try await chunks.forEach { _ in try Task.checkCancellation() }
-            return nil
-        case (nil, _): return nil
-        case (let id?, .value(let value)): return try peer.wire.result(id, value)
-        case (let id?, .chunks(let chunks)) where peer.wire.dialect.acknowledge == nil: return try await Self.whole(chunks, for: id, over: peer.wire)
-        case (let id?, .chunks(let chunks)): return try await peer.update({ $0.beginStream(id) }) ? Self.acknowledged(chunks, for: id, on: peer) : nil
-        }
-    }
-
     private static func whole(_ chunks: some AsyncSequence<Values, any Error> & Sendable, for id: Envelope.ID, over wire: Wire) async throws(any Error) -> Data {
         var remaining = try wire.maxMessageBytes - wire.result(id, Values(values: [])).count
         var values: [any Encodable & Sendable] = []

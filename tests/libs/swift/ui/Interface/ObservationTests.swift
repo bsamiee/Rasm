@@ -15,10 +15,11 @@ private let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct ObservationTests {
+    private let observer = WindowObserver(state: visible)
 
     // --- [CHROME]
 
-    @Test func visibleScreenHeightExcludesWindowChrome() {
+    @Test static func visibleScreenHeightExcludesWindowChrome() {
         let state = WindowState(
             frame: CGRect(x: 0, y: 0, width: 800, height: 600), contentLayoutRect: CGRect(x: 0, y: 0, width: 800, height: 562), screenFrame: CGRect(x: -1440, y: 0, width: 1440, height: 900),
             screenVisibleFrame: CGRect(x: -1440, y: 0, width: 1440, height: 876))
@@ -35,36 +36,34 @@ private let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: 
             (.willClose, covered, [.willClose])
         ] as [(WindowEvent?, WindowState, [WindowEvent])]) func aWindowTellsWhatHappenedAndThenWhatChanged(event: WindowEvent?, state: WindowState, told: [WindowEvent])
     {
-        let observer = WindowObserver(state: visible)
         var events: [WindowEvent] = []
         withExtendedLifetime(WindowObservation(observer) { event, _ in events.append(event) }) { observer.receive(event, state: state) }
         expectNoDifference(events, told)
     }
 
     @Test func anObservationThatIsLetGoHearsNothingMore() {
-        let observer = WindowObserver(state: visible)
         var events: [WindowEvent] = []
         withExtendedLifetime(WindowObservation(observer) { event, _ in events.append(event) }) { observer.receive(.moved, state: visible) }
         observer.receive(.resized, state: visible)
         expectNoDifference(events, [.moved])
     }
 
-    @Test func aReaderOfOneFactIsNotToldOfAnother() {
+    @Test static func aReaderOfOneFactIsNotToldOfAnother() {
         let state = WindowState(windowNumber: 1, frame: CGRect(x: 0, y: 0, width: 800, height: 600), isVisible: true, isOccluded: false)
         let observer = WindowObserver(state: state)
-        let told = Mutex(0)
+        let told = Atomic(0)
         withObservationTracking {
             _ = observer.isOccluded
         } onChange: {
-            told.withLock { $0 += 1 }
+            told.add(1, ordering: .relaxed)
         }
         var moved = state
         moved.frame.origin.x = 40
         observer.receive(.moved, state: moved)
-        let afterMove = told.withLock(\.self)
+        let afterMove = told.load(ordering: .relaxed)
         moved.isOccluded = true
         observer.receive(.changedOcclusion, state: moved)
-        let afterCover = told.withLock(\.self)
+        let afterCover = told.load(ordering: .relaxed)
         expectNoDifference([afterMove, afterCover], [0, 1])
         expectNoDifference(observer.frame, moved.frame)
     }
@@ -74,11 +73,11 @@ private let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: 
     @Test(
         arguments: [
             (.changedOcclusion, covered, .visibility), (.changedOcclusion, visible, nil), (.willMiniaturize, visible, .visibility), (.activeSpaceChanged, visible, .visibility), (.moved, visible, nil)
-        ] as [(WindowEvent, WindowState, WindowInputInterruption?)]) func aPressEndsOnceItsWindowIsOutOfSight(event: WindowEvent, state: WindowState, interruption: WindowInputInterruption?)
+        ] as [(WindowEvent, WindowState, WindowInputInterruption?)]) static func aPressEndsOnceItsWindowIsOutOfSight(event: WindowEvent, state: WindowState, interruption: WindowInputInterruption?)
     { expectNoDifference(WindowInputInterruption.classify(event, state: state, window: nil), interruption) }
 
     @Test(arguments: [(.titled, false, .application), (.nonactivatingPanel, false, nil), (.nonactivatingPanel, true, .application)] as [(NSWindow.StyleMask, Bool, WindowInputInterruption?)])
-    func aPressInAPanelThatStaysOutlastsItsApp(style: NSWindow.StyleMask, hidesWithApp: Bool, interruption: WindowInputInterruption?) {
+    static func aPressInAPanelThatStaysOutlastsItsApp(style: NSWindow.StyleMask, hidesWithApp: Bool, interruption: WindowInputInterruption?) {
         let panel = NSPanel(contentRect: .zero, styleMask: style, backing: .buffered, defer: true)
         panel.hidesOnDeactivate = hidesWithApp
         expectNoDifference(WindowInputInterruption.classify(.willResignActive, state: visible, window: panel), interruption)
@@ -89,7 +88,6 @@ private let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: 
     @Test(arguments: [(covered, .paused), (miniaturized, .paused), (visible, .active)] as [(WindowState, RenderActivity)]) func drawingRestsWhileItsWindowIsOutOfSight(
         state: WindowState, activity: RenderActivity
     ) {
-        let observer = WindowObserver(state: visible)
         let gate = SurfaceSleepGate()
         gate.attach(to: observer)
         observer.receive(nil, state: state)
@@ -97,7 +95,6 @@ private let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: 
     }
 
     @Test func aWindowShownAgainAfterItsCloseIsStillObserved() {
-        let observer = WindowObserver(state: visible)
         let gate = SurfaceSleepGate()
         gate.attach(to: observer)
         observer.receive(.willClose, state: visible)

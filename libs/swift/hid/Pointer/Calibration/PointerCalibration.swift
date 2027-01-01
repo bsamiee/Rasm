@@ -120,18 +120,22 @@ public struct PointerCalibration: Equatable, Sendable {
 
     // --- [READINGS]
 
-    public func reading(at speed: Double, using transfer: PointerTransfer) throws(PointerError) -> Reading {
+    public func reading(at speed: Double, using transfer: PointerTransfer) throws(PointerError) -> Reading { try response(at: speed, using: transfer)(transfer.curve) }
+
+    private func response(at speed: Double, using transfer: PointerTransfer) throws(PointerError) -> (AccelerationCurve) throws(PointerError) -> Reading {
         try Range.nonnegative.check(speed)
         let counts = try speed / countSpeed
-        let reports = PointerTransfer.wholeReports(counts)
-        let whole = try PointerError.require(reports.first, or: .unrepresentable(counts))
-        let wholeCount = try PointerError.require(Int(exactly: whole.count), or: .unrepresentable(counts))
         let correction = try transfer.correction(over: reportRate.map { rate in 1 / rate })
-        let first = transfer.pointsPerCount(for: whole.count, correction: correction)
-        let pointsPerCount = try reports.dropFirst().reduce(first * whole.share) { sum, report in sum + report.share * transfer.pointsPerCount(for: report.count, correction: correction) }.finite
-        return Reading(
-            counts: max(1, counts), isLimit: counts < 1, wholeCount: wholeCount, wholePoints: try (whole.count * first).finite, pointsPerCount: pointsPerCount,
-            gain: gain(pointsPerCount: pointsPerCount), pixelsPerCount: backingScale.map { scale in pointsPerCount * scale }, skipsPixels: backingScale.map { scale in abs(first) * scale > 1 })
+        let (count, samples) = PointerTransfer.wholeReports(counts) { count in transfer.input(for: count, correction: correction) }
+        let whole = try PointerError.require(Int(exactly: count), or: .unrepresentable(counts))
+        let scale = transfer.pointsPerCount
+        return { curve throws(PointerError) in
+            let first = curve.gain(at: samples[0].input, scale: scale)
+            let pointsPerCount = try samples.dropFirst().reduce(first * samples[0].share) { sum, report in sum + report.share * curve.gain(at: report.input, scale: scale) }.finite
+            return Reading(
+                counts: max(1, counts), isLimit: counts < 1, wholeCount: whole, wholePoints: try (count * first).finite, pointsPerCount: pointsPerCount, gain: gain(pointsPerCount: pointsPerCount),
+                pixelsPerCount: backingScale.map { scale in pointsPerCount * scale }, skipsPixels: backingScale.map { scale in abs(first) * scale > 1 })
+        }
     }
 
     public func ticks(in speeds: ClosedRange<Double>) throws(PointerError) -> [(count: Int, speed: Double)] {
@@ -165,15 +169,11 @@ public struct PointerCalibration: Equatable, Sendable {
     ) throws(PointerError) -> (accepted: AccelerationCurve.Selection, encoded: AccelerationCurve.Selection) {
         try Range.finite.check(target, current)
         try Range.nonnegative.check(speed, allowed.lowerBound, allowed.upperBound)
-        let output = { (index: Double) throws(PointerError) -> Double in
-            var candidate = transfer
-            candidate.curve = try .table(table, index: index)
-            return try reading(at: speed, using: candidate).pointsPerCount
-        }
+        let evaluate = try response(at: speed, using: transfer)
         let word = 1 / Double.fixedPointScale
         let select = { (bounds: [Double], beside: (Double) -> [Double], choices: (Double) -> [Double]) throws(PointerError) -> AccelerationCurve.Selection in
             let edges = Set((bounds + table.rows.flatMap { row in beside(row.index) }).filter(allowed.contains)).sorted()
-            let samples = try edges.map { index throws(PointerError) in (index: index, value: try output(index)) }
+            let samples = try edges.map { index throws(PointerError) in (index: index, value: try evaluate(.table(table, index: index)).pointsPerCount) }
             let solutions = samples.adjacentPairs().flatMap { start, end in
                 let span = start.index...end.index
                 let distance = end.index - start.index

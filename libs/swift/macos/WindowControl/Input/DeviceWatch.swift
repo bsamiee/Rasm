@@ -41,11 +41,7 @@ final class DeviceWatch: Sendable {
     }
 
     func caughtUp() async {
-        let pending = progress.withLock { progress in progress.applied == nil || devices.revision == progress.applied ? nil : progress.advanced }
-        switch await pending?.outcome() {
-        case .success?: await caughtUp()
-        case nil: ()
-        }
+        while let pending = progress.withLock({ progress in progress.applied == nil || devices.revision == progress.applied ? nil : progress.advanced }), await pending.outcome() != nil {}
     }
 
     func follow(

@@ -198,7 +198,7 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
     private var isEnabled: Bool { host?.isEnabled == true }
     private var hairline: CGFloat { host?.hairline ?? convertFromBacking(CGSize(width: 1, height: 1)).width }
 
-    func marks(on line: Int) -> [CodeGutterMark] { host?.behavior.gutter?(line + 1) ?? [] }
+    private func marks(on line: Int) -> [CodeGutterMark] { host?.behavior.gutter?(line + 1) ?? [] }
 
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
@@ -215,9 +215,8 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
 
     private var laneLayout: Layout {
         let digits = String(lines.lineCount) as NSString
-        let leading: [(lane: Lane, width: CGFloat?)] = [
-            (.breakpoint, host?.behavior.breakpoints == nil ? nil : metrics.gutterBreakpointDiameter), (.diagnostic, rendering.contents.problems.ordered.isEmpty ? nil : metrics.gutterDiagnosticSize)
-        ]
+        let diagnostics = rendering.contents.problems.ordered.isEmpty ? nil : metrics.diagnosticMarks.values.map { shape in shape.size(font: font, metrics: metrics).width }.max()
+        let leading: [(lane: Lane, width: CGFloat?)] = [(.breakpoint, host?.behavior.breakpoints == nil ? nil : metrics.gutterBreakpointDiameter), (.diagnostic, diagnostics)]
         let marked: [(lane: Lane, width: CGFloat?)] = markWidths.enumerated().map { index, width in (.mark(index), width) }
         let trailing: [(lane: Lane, width: CGFloat?)] = [
             (.number, digits.size(withAttributes: [.font: font]).width.rounded(.up)), (.disclosure, disclosure?.size(font: font, metrics: metrics).width),
@@ -273,7 +272,7 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette[isActive ? SyntaxRole.plain : .lineNumber].nsColor, .paragraphStyle: paragraph]
         let own: [(shape: CodeGutterMark.Shape, lane: Lane, color: PerceptualColor)?] = [
             fold(on: row.line).flatMap { _ in disclosure.map { shape in (shape, .disclosure, palette[SyntaxRole.lineNumber]) } },
-            rendering.contents.problems.severity[row.line].map { severity in (.symbol(severity.symbolName), .diagnostic, severity.color(in: palette)) },
+            rendering.contents.problems.severity[row.line].flatMap { severity in metrics.diagnosticMarks[severity].map { shape in (shape, .diagnostic, palette[severity.token]) } },
             breakpoints.contains(row.line + 1) ? (.dot, .breakpoint, palette[.diagnosticError]) : nil, (diffMarkers[row.line + 1]?.mark).map { mark in (mark.shape, .change, palette[mark.token]) }
         ]
         let supplied = marks(on: row.line).enumerated().map { index, mark in (shape: mark.shape, lane: Lane.mark(index), color: palette[mark.role]) }
@@ -328,7 +327,7 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
 }
 
 private struct BoundSession<Content: View>: View {
-    @MainActor private final class Source: ObservableObject {
+    @MainActor private final class Source: Combine.ObservableObject {
         let session: EditorSession
         var known: String
 

@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 public import Color
+public import Containers
 public import CoreHID
 public import Desktop
 public import Encoding
@@ -12,18 +13,16 @@ public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WindowSettings: Codable, Equatable, Sendable {
-    public struct Input: Codable, Equatable, Sendable {
-        public var eventTap = EventTapPolicy.default
-        public var deviceRefresh = DeviceRefreshPolicy()
-        public var multitouch = MultitouchPolicy.default
-        public var windows = WindowFilterPolicy(excludedTags: [], minimumAlpha: .zero)
+public struct WindowSettings: Codable, Editable, Equatable, Sendable {
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Input: Codable, Equatable, Sendable {
+        public var eventTap: EventTapPolicy = .default
+        public var deviceRefresh: DeviceRefreshPolicy = .init()
+        public var multitouch: MultitouchPolicy = .default
+        public var windows: WindowFilterPolicy = .init(excludedTags: [], minimumAlpha: .zero)
         public var hyperKey: HyperKeyPolicy?
         public var eventBufferCapacity = 256
-        @Seconds public var reservedShortcutCacheTTL: Duration = .seconds(30)
-        @Seconds public var windowNotificationRetryInterval: Duration = .milliseconds(100)
-
-        public init() {}
+        @Init @Seconds public var reservedShortcutCacheTTL: Duration = .seconds(30)
+        @Init @Seconds public var windowNotificationRetryInterval: Duration = .milliseconds(100)
 
         fileprivate mutating func clamp() {
             eventTap.clamp()
@@ -36,22 +35,20 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         }
     }
 
-    public struct Overlays: Codable, Equatable, Sendable {
-        public var radial = RadialMenuConfiguration()
-        public var zones = ZonePreviewConfiguration()
-        public var focusBorder = FocusBorderConfiguration()
-        public var navigation = WorkspaceNavigationConfiguration()
-        public var switcher = SwitcherConfiguration()
-        public var proxy = WindowProxyStyle()
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Overlays: Codable, Equatable, Sendable {
+        public var radial: RadialMenuConfiguration = .init()
+        public var zones: ZonePreviewConfiguration = .init()
+        public var focusBorder: FocusBorderConfiguration = .init()
+        public var navigation: WorkspaceNavigationConfiguration = .init()
+        public var switcher: SwitcherConfiguration = .init()
+        public var proxy: WindowProxyStyle = .init()
         public var glassVariant: Int?
         public var forcesActiveAppearance = false
         public var proxyPixelBudget: Int?
         public var lockScreenLevel: Int32?
-        public var accent = WindowAccent.system
+        public var accent: WindowAccent = .system
         public var avoidsOccupiedMenuBar = true
         public var notchToasts = false
-
-        public init() {}
 
         fileprivate mutating func clamp() {
             (radial, navigation) = (radial.clamped, navigation.clamped)
@@ -64,12 +61,10 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         }
     }
 
-    public struct Socket: Codable, Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Socket: Codable, Equatable, Sendable {
         public var enabled = true
-        @Seconds public var requestTimeout: Duration? = nil
-        public var server = JSONRPC::Server.Configuration()
-
-        public init() {}
+        @Init @Seconds public var requestTimeout: Duration? = nil
+        public var server: JSONRPC::Server.Configuration = .init()
 
         fileprivate mutating func clamp() { requestTimeout = requestTimeout.map { duration in max(.zero, duration) } }
     }
@@ -77,18 +72,36 @@ public struct WindowSettings: Codable, Equatable, Sendable {
     public static let `default` = Self()
 
     public var policy: DesktopPolicy { didSet { policy.clamp() } }
-    public var bindings = BindingStore<KeyChord>()
-    public var rules = RuleMatcher()
-    public var zones = ZoneStore()
-    public var input = Input() { didSet { input.clamp() } }
-    public var overlays = Overlays() { didSet { overlays.clamp() } }
-    public var motion = WindowMotion.instant { didSet { motion = motion.clamped } }
-    public var socket = Socket() { didSet { socket.clamp() } }
+    public var bindings: BindingStore<KeyChord>
+    public var rules: RuleMatcher
+    public var zones: ZoneStore
+    public var input: Input { didSet { input.clamp() } }
+    public var overlays: Overlays { didSet { overlays.clamp() } }
+    public var motion: WindowMotion { didSet { motion = motion.clamped } }
+    public var socket: Socket { didSet { socket.clamp() } }
 
-    public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand] = [:]) {
-        self.policy = policy
+    public init(
+        policy: DesktopPolicy = .standard, bindings: BindingStore<KeyChord> = .init(), rules: RuleMatcher = .init(), zones: ZoneStore = .init(), input: Input = .init(), overlays: Overlays = .init(),
+        motion: WindowMotion = .instant, socket: Socket = .init()
+    ) {
+        (self.policy, self.bindings, self.rules, self.zones) = (policy, bindings, rules, zones)
+        (self.input, self.overlays, self.motion, self.socket) = (input, overlays, motion.clamped, socket)
+        self.policy.clamp()
+        self.input.clamp()
+        self.overlays.clamp()
+        self.socket.clamp()
+    }
+
+    public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand]) {
+        self.init(policy: policy)
         self.shortcuts = shortcuts
-        clamp()
+    }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            policy: fields.decode(forKey: .policy), bindings: fields.decode(forKey: .bindings), rules: fields.decode(forKey: .rules), zones: fields.decode(forKey: .zones),
+            input: fields.decode(forKey: .input), overlays: fields.decode(forKey: .overlays), motion: fields.decode(forKey: .motion), socket: fields.decode(forKey: .socket))
     }
 
     public var shortcuts: [KeyChord: WindowCommand] {
@@ -102,23 +115,10 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         }
     }
 
-    mutating func clamp() {
-        policy.clamp()
-        input.clamp()
-        overlays.clamp()
-        motion = motion.clamped
-        socket.clamp()
-    }
-
     consuming func excludingDisplays(_ ids: Set<UUID>) -> Self {
         zones = zones.excludingDisplays(ids)
         bindings = BindingStore(bindings: bindings.bindings.compactMap { link in link.command.excludingDisplays(ids).map { link.assigning($0, to: link.trigger) } })
-        rules.rules = rules.rules.map { rule in
-            var outcome = rule.outcome
-            outcome.command = outcome.command?.excludingDisplays(ids)
-            return WindowRule(
-                outcome: outcome, id: rule.id, appBundlePattern: rule.appBundlePattern, titlePattern: rule.titlePattern, rolePattern: rule.rolePattern, subrolePattern: rule.subrolePattern)
-        }
+        rules.rules = rules.rules.map { rule in rule.with { $0.outcome.command = rule.outcome.command?.excludingDisplays(ids) } }
         var retained = policy
         retained.radialCenterCommand = policy.radialCenterCommand?.excludingDisplays(ids)
         retained.radialSlotCommands = policy.radialSlotCommands.compactMapValues { $0.excludingDisplays(ids) }
@@ -173,14 +173,9 @@ public enum WindowMotion: Codable, Equatable, Sendable {
         case combined
     }
 
-    public struct Timing: Codable, Equatable, Sendable {
-        @Seconds public var duration: Duration
-        @Seconds public var interval: Duration?
-
-        public init(duration: Duration = .milliseconds(180), interval: Duration? = nil) {
-            self.duration = duration
-            self.interval = interval
-        }
+    @MemberwiseInit(.public) public struct Timing: Codable, Equatable, Sendable {
+        @Init @Seconds public var duration: Duration = .milliseconds(180)
+        @Init @Seconds public var interval: Duration? = nil
     }
 
     case instant
@@ -188,9 +183,7 @@ public enum WindowMotion: Codable, Equatable, Sendable {
     case proxy(timing: Timing = Timing(), mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
 
     fileprivate var clamped: Self {
-        func bounded(_ timing: Timing) -> Timing {
-            Timing(duration: max(.zero, timing.duration), interval: timing.interval.map { max(.zero, $0) })
-        }
+        func bounded(_ timing: Timing) -> Timing { Timing(duration: max(.zero, timing.duration), interval: timing.interval.map { max(.zero, $0) }) }
         return switch self {
         case .instant: self
         case .frame(let timing): .frame(timing: bounded(timing))

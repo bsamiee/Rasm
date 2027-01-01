@@ -197,7 +197,7 @@ typedef struct imaging_display {
     imaging_display_screen screen;
     imaging_display_phosphor phosphor MEANING("Colors of its light and how long each lasts. Filters and diodes state the colors alone");
     imaging_display_beam beam MEANING("Beam that draws the picture line by line, as in a tube");
-    imaging_display_cells cells MEANING("Cells that hold the picture in place of a beam, as in a panel, an LED wall, paper or a digital projector");
+    imaging_display_cells cells UNUSED_WHEN_ZERO MEANING("Cells that hold the picture in place of a beam, as in a panel, an LED wall, paper or a digital projector");
     imaging_display_projection projection MEANING("Lens and wall of a projector, for a tube as well as for cells");
 } imaging_display;
 

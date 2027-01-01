@@ -1,4 +1,4 @@
-internal import AppKit
+public import AppKit
 public import CoreFoundation
 internal import Encoding
 public import Foundation
@@ -62,24 +62,26 @@ public import SwiftUI
     public var divider: Divider = .init()
 }
 
-public struct WorkbenchPaneSize: Equatable, Sendable {
-    private static let keepsWidthHoldingPriority: Float = NSLayoutConstraint.Priority.defaultLow.rawValue + 10
+@MemberwiseInit(.public) public struct WorkbenchConfiguration: Sendable {
+    public var panelCommands: CommandPlacement = .after(.sidebar)
+    public var tabCommands: CommandPlacement = .after(.saveItem)
+    public var sceneBridging: NSHostingSceneBridgingOptions = []
+    public var retainedTabs: Int = 6
+    public var splitRatio: Double = 0.5
+    public var dividerStyle: NSSplitView.DividerStyle = .thin
+    public var dividerColor: AdaptiveColor? = nil
+    public var activeDividerColor: AdaptiveColor? = nil
+    public var dividerFeedback: NSHapticFeedbackManager.FeedbackPattern? = .alignment
+    public var dividerHelp: LocalizedStringResource? = nil
+}
 
-    let minimum: CGFloat
-    let maximum: CGFloat
-    let isCollapsible: Bool
-    let collapsesWithWindow: Bool?
-    let holdingPriority: Float?
-
-    public static func range(_ range: ClosedRange<CGFloat>, isCollapsible: Bool = false, collapsesWithWindow: Bool? = nil, keepsWidth: Bool = false, holdingPriority: Float? = nil) -> Self {
-        let priority =
-            holdingPriority.flatMap { priority in priority.isFinite ? min(max(1, priority), NSLayoutConstraint.Priority.required.rawValue) : nil }
-            ?? (keepsWidth ? Self.keepsWidthHoldingPriority : nil)
-        return Self(
-            minimum: range.lowerBound.isFinite ? max(0, range.lowerBound) : NSSplitViewItem.unspecifiedDimension,
-            maximum: range.upperBound.isFinite ? max(0, range.upperBound) : NSSplitViewItem.unspecifiedDimension, isCollapsible: isCollapsible, collapsesWithWindow: collapsesWithWindow,
-            holdingPriority: priority)
-    }
+@MemberwiseInit(.public) public struct WorkbenchPaneSize: Equatable, Sendable {
+    @Init(label: "_") public var thickness: ClosedRange<CGFloat>? = nil
+    public var automaticMaximum: CGFloat? = nil
+    public var holdingPriority: NSLayoutConstraint.Priority = .defaultLow
+    public var isCollapsible: Bool = false
+    public var collapsesWithWindow: Bool? = nil
+    public var isSpringLoaded: Bool? = nil
 }
 
 @MemberwiseInit(.public) public struct WorkbenchPaneDescriptor: Sendable {
@@ -97,7 +99,7 @@ public struct WorkbenchPaneSize: Equatable, Sendable {
 
     public var title: LocalizedStringResource
     public var detail: LocalizedStringResource? = nil
-    public var systemImage: String? = nil
+    public var icon: SymbolSource? = nil
     public var size: WorkbenchPaneSize? = nil
     public var isBusy: Bool = false
     public var isDirty: Bool = false
@@ -124,8 +126,6 @@ public struct WorkbenchPaneSize: Equatable, Sendable {
         case (false, nil): nil
         }
     }
-
-    @MainActor func permitsClose(ask: (CloseQuestion) async -> CloseAnswer?, report: (any Error) async -> Void) async -> Bool { await Self.permitsClose({ self }, ask: ask, report: report) }
 
     @MainActor static func permitsClose(_ latest: @escaping @MainActor () -> Self?, ask: (CloseQuestion) async -> CloseAnswer?, report: (any Error) async -> Void) async -> Bool {
         let current = { @MainActor in Task.isCancelled ? nil : latest().flatMap { $0.isPinned ? nil : $0 } }
@@ -168,18 +168,21 @@ struct WorkbenchPaneLabel: View {
 
     var body: some View {
         HStack(spacing: spacing?.nonnegativeFinite ?? theme.spacing.xs) {
-            panel.isBusy ? ProgressView().controlSize(.mini).accessibilityLabel(Text(.inProgress)) : nil
-            (panel.isBusy ? nil : panel.systemImage).map { Image(systemName: $0).accessibilityHidden(true) }
+            if panel.isBusy { ProgressView().controlSize(.mini).accessibilityLabel(Text(.inProgress)) } else if let icon = panel.icon { Glyph(icon) }
             Text(panel.title).italic(isPreview).lineLimit(1).truncationMode(.middle).helpWhenTruncated(Text(panel.title))
             panel.detail.map { detail in Text(detail).monospacedDigit().foregroundStyle(theme.colors.secondary).lineLimit(1).layoutPriority(1) }
             panel.isDirty ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text(.unsavedChanges)) : nil
+            panel.isPinned ? Image(systemName: "pin.fill").accessibilityLabel(Text(.pinned)) : nil
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var workbenchMetrics: WorkbenchMetrics = .standard }
+extension EnvironmentValues {
+    @Entry public var workbenchMetrics: WorkbenchMetrics = .standard
+    @Entry public var workbenchConfiguration = WorkbenchConfiguration()
+}
 
 extension ContainerValues { @Entry var workbenchPane: WorkbenchPaneDescriptor? }
 

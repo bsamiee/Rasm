@@ -32,20 +32,14 @@ public struct ErrorCause: Sendable {
     }
 
     private struct Statement: Encodable {
-        let causes: [ErrorCause]
-        let index: Int
+        let causes: ArraySlice<ErrorCause>
 
         func encode(to encoder: any Encoder) throws(any Error) {
+            let index = causes.startIndex
+            var fields: KeyedEncodingContainer<CodingKeys>
             switch causes[index].error {
-            case let representative as any RepresentativeError where !(representative is any DomainError): try representative.encode(to: encoder)
-            case let error: try encodeFields(of: error, to: encoder)
-            }
-        }
-
-        private func encodeFields(of error: any Error, to encoder: any Encoder) throws(any Error) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            switch error {
             case let failure as any DomainError:
+                fields = encoder.container(keyedBy: CodingKeys.self)
                 let reason = failure.reason
                 let values = reason.values
                 try fields.encode(type(of: failure).errorDomain, forKey: .tag)
@@ -53,13 +47,17 @@ public struct ErrorCause: Sendable {
                 try fields.encode(values, forKey: .values)
                 try fields.encode(reason.sentence(stating: values), forKey: .message)
                 try fields.encodeIfPresent(failure.recoverySuggestion, forKey: .recoverySuggestion)
-            default:
+            case let representative as any RepresentativeError:
+                try representative.encode(to: encoder)
+                return
+            case let error:
+                fields = encoder.container(keyedBy: CodingKeys.self)
                 try fields.encode(error.hasFoundationDomain ? (error as NSError).domain : String(describing: type(of: error)), forKey: .name)
                 try fields.encode(error.encodedMessage, forKey: .message)
                 try fields.encodeIfPresent((error as NSError).localizedRecoverySuggestion, forKey: .recoverySuggestion)
             }
-            let child = causes.dropFirst(index + 1).firstIndex { $0.parent == index }
-            try fields.encodeIfPresent(child.map { Self(causes: causes, index: $0) }, forKey: .cause)
+            let child = causes.dropFirst().firstIndex { $0.parent == index }
+            try fields.encodeIfPresent(child.map { Self(causes: causes[$0...]) }, forKey: .cause)
         }
     }
 
@@ -70,7 +68,7 @@ public struct ErrorCause: Sendable {
     public func encode(to encoder: any Encoder) throws(any Error) {
         let found = error.causes(maximumDepth: maximumDepth)
         let representative = causes == .promoted ? found.firstIndex { $0.error is any RepresentativeError } : nil
-        try Statement(causes: found, index: representative ?? found.startIndex).encode(to: encoder)
+        try Statement(causes: found[(representative ?? found.startIndex)...]).encode(to: encoder)
     }
 }
 

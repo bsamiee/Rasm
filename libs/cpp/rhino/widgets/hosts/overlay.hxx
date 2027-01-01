@@ -232,7 +232,7 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, std::s
 
     template <typename Case>
     auto take(Gesture next = {}) -> std::optional<Case> {
-        return held<Case>().transform([&](Case& active) {
+        return held<Case>().and_then([&](Case& active) -> std::optional<Case> {
             auto taken = std::move(active);
             *this = std::move(next);
             return taken;

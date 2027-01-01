@@ -63,26 +63,28 @@ extension Field {
     public static func value(_ value: Float, unit: parameter_unit = .one) -> Self { self.value(SIMD4(repeating: value), unit: unit) }
 
     public static func ramp(_ shape: field_ramp_shape = .linear, from start: SIMD3<Float>, to end: SIMD3<Float>, past: field_repeat = .held, basis: field_basis = .frame) -> Self {
-        Self(field_ramp(shape: shape, past: past, basis: basis, start: .init(x: start.x, y: start.y, z: start.z), end: .init(x: end.x, y: end.y, z: end.z), along: 0))
+        Self(field_ramp(shape: shape, past: past, basis: basis, start: packed_float3(start), end: packed_float3(end), along: 0))
     }
 
     public static func picture(
         _ picture: FieldPicture, at place: field_placement = .init(basis: .frame, origin: .init(), turn: .init()), extent: SIMD3<Float> = .zero, fit: shading_picture_fit = .stretched,
-        across: shading_texture_wrap = .clamp, down: shading_texture_wrap = .clamp, through: shading_texture_wrap = .clamp, sampling: field_sampling = .linear, layer: Float = 0,
-        unit: parameter_unit = .one, scale: Float = 1, offset: Float = 0, lanes: Range<Int> = 0..<4, weight: Int? = nil, isStaggered: Bool = false, time: Double = 0
+        across: shading_texture_wrap = .clamp, down: shading_texture_wrap = .clamp, through: shading_texture_wrap = .clamp, sampling: field_sampling = .linear, texel: SIMD2<Float> = .zero,
+        layer: Float = 0, unit: parameter_unit = .one, scale: Float = 1, offset: Float = 0, lanes: Range<Int> = 0..<SIMD4<Float>.scalarCount, weight: Int? = nil, isStaggered: Bool = false,
+        time: Double = 0
     ) -> Self {
-        let width = lanes.upperBound.subtractingReportingOverflow(lanes.lowerBound)
-        let first = (0...3).contains(lanes.lowerBound) ? UInt32(exactly: lanes.lowerBound) : nil
-        let count = !width.overflow && (0...4).contains(width.partialValue) ? UInt32(exactly: width.partialValue) : nil
-        let channel = weight.map { lane in (0...3).contains(lane) ? UInt32(exactly: lane + 1) : nil } ?? 0
+        let channels = SIMD4<Float>.zero.indices
+        let width = Int128(lanes.upperBound) - Int128(lanes.lowerBound)
+        let first = channels.contains(lanes.lowerBound) ? UInt32(lanes.lowerBound) : nil
+        let count = (0...Int128(channels.count)).contains(width) ? UInt32(width) : nil
+        let channel = weight.map { lane in channels.contains(lane) ? UInt32(lane + 1) : nil } ?? 0
         let record = unsafe field_picture(
-            picture: .init(), place: place, extent: packed_float3(extent), sides: (across, down, through), fit: fit, sampling: sampling, texel: .zero, layer: layer, unit: unit, scale: scale,
+            picture: .init(), place: place, extent: packed_float3(extent), sides: (across, down, through), fit: fit, sampling: sampling, texel: texel, layer: layer, unit: unit, scale: scale,
             offset: offset, first: first ?? 0, lanes: count ?? 0, weight: channel ?? 0, staggered: isStaggered ? 1 : 0, time: Float(time))
         let body = unsafe AuthoredRecord(record, [.picture(picture, at: \.picture)], storage: field_picture.storage)
         return switch (first, count, channel) {
-        case (nil, _, _): Self(body, refusing: "first", Int128(lanes.lowerBound), through: 3)
-        case (_, nil, _): Self(body, refusing: "lanes", Int128(lanes.upperBound) - Int128(lanes.lowerBound), through: 4)
-        case (_, _, nil): Self(body, refusing: "weight", Int128(weight ?? 0), through: 3)
+        case (nil, _, _): unsafe Self(body, refusing: \field_picture.first, Int128(lanes.lowerBound), through: Double(channels.count - 1))
+        case (_, nil, _): unsafe Self(body, refusing: \field_picture.lanes, width, through: Double(channels.count))
+        case (_, _, nil): unsafe Self(body, refusing: \field_picture.weight, Int128(weight ?? 0), through: Double(channels.count - 1))
         default: Self(body)
         }
     }
@@ -95,10 +97,11 @@ extension Field {
         let record = unsafe field_shape(figures: .init(), picture: .init(), place: place, joined: joined, depth: held)
         let pictures: [FieldMember<field_shape>] = unsafe picture.map { picture in unsafe [.picture(picture, at: \.picture)] } ?? []
         let body = unsafe AuthoredRecord(record, [.rows(figures, at: \.figures)] + pictures)
-        return held == depth ? Self(body) : Self(body, refusing: "depth", Int128(depth), through: Double(last))
+        return unsafe held == depth ? Self(body) : Self(body, refusing: \field_shape.depth, Int128(depth), through: Double(last))
     }
 
-    private init(_ record: AuthoredRecord, refusing name: String, _ value: Int128, through last: Double) {
+    private init<Record>(_ record: AuthoredRecord, refusing member: KeyPath<Record, UInt32>, _ value: Int128, through last: Double) {
+        let name = MemoryLayout<Record>.place(of: member).flatMap(record.layout.name(at:)) ?? String(describing: member)
         let refusal = RenderingError.Refusal(.integer(value), outside: 0...last, at: "\(record.name).\(name)", titled: name)
         self.init(record.adding(.init(offset: -1, .refused(refusal))))
     }
@@ -122,10 +125,11 @@ extension Field {
     public var inverted: Self { .value(1).combined(.difference, with: self) }
 
     public func combined(
-        _ operation: field_operation, with other: Self, lanes: (first: field_lane, second: field_lane) = (.each, .each), share: Float = 1, softness: Float = 0, within mask: Self? = nil
+        _ operation: field_operation, with other: Self, lanes: (first: field_lane, second: field_lane) = (.each, .each), share: Float = 1, softness: Float = 0, within mask: Self? = nil,
+        maskLane: field_lane = .x
     ) -> Self {
         let record = field_combination(
-            operation: operation, first: 0, second: 0, mask: 0, first_lane: lanes.first, second_lane: lanes.second, mask_lane: .x, other: .zero, share: share, softness: softness)
+            operation: operation, first: 0, second: 0, mask: 0, first_lane: lanes.first, second_lane: lanes.second, mask_lane: maskLane, other: .zero, share: share, softness: softness)
         let masks: [FieldMember<field_combination>] = mask.map { mask in [.field(mask, at: \.mask)] } ?? []
         return Self(AuthoredRecord(record, [.field(self, at: \.first), .field(other, at: \.second)] + masks))
     }

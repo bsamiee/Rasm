@@ -28,7 +28,7 @@ public final class Connection<Failure: Error>: Service {
         }
     }
 
-    public var isClosed: Bool { peer.update { $0.input >= .ended } }
+    public var isClosed: Bool { peer.input >= .ended }
     public var processIdentifier: ProcessIdentifier? { get async throws(Failure) { try await Result(catching: peer.opened.value).mapError(failure).get() } }
 
     private func converting<Value>(_ body: () throws(JSONRPCError) -> Value) throws(Failure) -> Value { try Result(catching: body).mapError(failure).get() }
@@ -40,7 +40,32 @@ public final class Connection<Failure: Error>: Service {
     // --- [LIFECYCLE]
 
     public func run() async throws(Failure) {
-        try converting { () throws(JSONRPCError) in try peer.update { held throws(JSONRPCError) in try held.start() } }
+        try start()
+        try await serve()
+    }
+
+    public func run<Value: Sendable>(_ use: @escaping @Sendable (Connection) async throws(Failure) -> Value) async throws(Failure) -> Value {
+        try start()
+        let finished = Deferred<Void, Failure>()
+        return try await Task.race(
+            { [self] () async throws(Failure) in
+                try converting(JSONRPCError.checkCancellation)
+                let value = try await use(self)
+                close()
+                try await finished.wait().get()
+                try converting(JSONRPCError.checkCancellation)
+                return value
+            },
+            against: { [self] in
+                let result = await Result(catching: serve)
+                finished.resolve(with: result)
+                return result.failure.map(Result.failure)
+            })
+    }
+
+    private func start() throws(Failure) { try converting { () throws(JSONRPCError) in try peer.update { held throws(JSONRPCError) in try held.start() } } }
+
+    private func serve() async throws(Failure) {
         let exchanged = await withGracefulShutdownHandler {
             await Result { () async throws(JSONRPCError) in try await transport.open(peer) }
         } onGracefulShutdown: { [self] in

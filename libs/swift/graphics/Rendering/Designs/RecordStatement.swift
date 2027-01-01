@@ -1,3 +1,4 @@
+internal import CasePathsCore
 package import Encoding
 package import Foundation
 internal import OrderedCollections
@@ -49,13 +50,6 @@ extension RecordLayout {
 }
 
 extension AuthoredRecord.Member {
-    package var lanes: Int? {
-        switch content {
-        case .following(_, let lanes, _): lanes
-        case .field, .picture, .rows, .refused: nil
-        }
-    }
-
     package func stated(by parts: DesignParts, beside numbers: [JSONValue] = [], includingDefaults: Bool = false) throws(RenderingError) -> JSONValue? {
         switch content {
         case .refused(let refusal): throw .refused(refusal)
@@ -83,7 +77,7 @@ extension RecordLayout {
         let entries = Dictionary(grouping: members, by: \.row)
         let own = Dictionary((entries[nil] ?? []).map { member in (member.offset, member) }) { _, last in last }
         let fields = active(in: bytes.bytes).filter { field in field.isFigure || own[field.offset] != nil }
-        let missing = entries.keys.compactMap(\.self).filter { row in own[row.list]?.count.map { count in !(0..<count).contains(row.index) } ?? true }
+        let missing = entries.keys.compactMap(\.self).filter { row in own[row.list]?.content.rows.map { rows in !(0..<rows.count).contains(row.index) } ?? true }
         try RenderingError.require(none: members.compactMap(\.refusal) + missing.map { row in .init(.absent, at: record, row: row.index, stating: "\(record) has no row \(row.index) at \(row.list)") })
         try RenderingError.require(Set(own.keys).isSubset(of: fields.map(\.offset)), .unfit, at: record, stating: "\(record) reads an unstated member")
         func list(_ field: Field) -> Substring { field.name.prefix { letter in letter != "[" } }
@@ -103,8 +97,8 @@ extension RecordLayout {
     ) throws(RenderingError) -> JSONValue {
         let member = own[lanes[0].offset]
         let numbers = lanes.map { lane in lane.stated(in: bytes.bytes) }
-        switch (member?.content, member?.slot) {
-        case (.rows(let rows, let count)?, let slot?):
+        switch member?.content {
+        case .rows(let rows, let count, let slot)?:
             let stride = slot.row.stride
             try RenderingError.require(rows.bytes.count == count * stride, .unfit, at: place, stating: "\(place) needs rows of its declared size")
             return .array(
@@ -112,17 +106,8 @@ extension RecordLayout {
                     let members = entries[.init(list: lanes[0].offset, index: index)] ?? []
                     return try slot.row.stated(rows.bytes.subdata(in: (index * stride)..<((index + 1) * stride)), members.map { member in member.placed(in: nil) }, of: "\(place)[\(index)]", by: parts)
                 })
-        case (.some, _) where (member?.lanes ?? lanes.count) == lanes.count: return try member?.stated(by: parts, beside: lanes[0].isFigure ? numbers : []) ?? .null
+        case .some where (member?.lanes ?? lanes.count) == lanes.count: return try member?.stated(by: parts, beside: lanes[0].isFigure ? numbers : []) ?? .null
         default: return .stated(try zip(lanes, numbers).map { lane, number throws(RenderingError) in try own[lane.offset]?.stated(by: parts, beside: [number]) ?? number })
-        }
-    }
-}
-
-extension AuthoredRecord.Member {
-    fileprivate var count: Int? {
-        switch content {
-        case .rows(_, let count): count
-        case .field, .picture, .following, .refused: nil
         }
     }
 }
@@ -179,7 +164,7 @@ extension RecordLayout {
                 let place = AuthoredRecord.Member.Row(list: field.offset, index: index)
                 return row.members.map { member in member.placed(in: place) }
             }
-            let own = AuthoredRecord.Member(offset: field.offset, .rows(held, count: list.count), slot: slot)
+            let own = AuthoredRecord.Member(offset: field.offset, .rows(held, count: list.count, slot: slot))
             return RecordPart(members: [own] + Array(inner.joined()), refusals: read.flatMap(\.refusals))
         case (let field?, _, _) where field.parameter?.kind == .picture: return RecordPart(members: [.init(offset: field.offset, .picture(try parts.picture(value)))])
         case (_, .string(""), _) where isNamed: return RecordPart()

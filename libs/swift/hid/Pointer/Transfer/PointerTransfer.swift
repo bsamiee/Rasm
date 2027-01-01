@@ -4,24 +4,22 @@ internal import Encoding
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PointerTransfer: Equatable, Sendable {
-    static let pointRate = 96.0
-    static let normalizationRate = 67.0
-    static let minimumInput = 1 / Double.fixedPointScale
-
     public var curve: AccelerationCurve
+    public let scale: AccelerationCurve.Scale
     public let resolution: Double
     public let reportRate: Double?
     public let fixedMultiplier: Double
 
-    public init(_ curve: AccelerationCurve, resolution: Double, reportRate: Double? = nil, fixedMultiplier: Double = 1) throws(PointerError) {
-        try Range.positive.check(resolution, reportRate, fixedMultiplier)
+    public init(_ curve: AccelerationCurve, resolution: Double, reportRate: Double? = nil, fixedMultiplier: Double = 1, scale: AccelerationCurve.Scale = .init()) throws(PointerError) {
+        try Range.positive.check(resolution, reportRate, fixedMultiplier, scale.pointsPerInch, scale.frameRate)
+        self.scale = scale
         (self.curve, self.resolution, self.reportRate, self.fixedMultiplier) = (curve, resolution, reportRate, fixedMultiplier)
     }
 
     public func displacement(for counts: SIMD2<Double>, elapsed: Duration?) throws(PointerError) -> SIMD2<Double> {
         let seconds = try elapsed?.forward.secondCount
         let magnitude = try hypot(counts.x, counts.y).finite.rounded(.down)
-        let moved = try counts == .zero ? SIMD2<Double>.zero : counts * pointsPerCount(for: magnitude, correction: correction(over: seconds))
+        let moved = try counts == .zero ? SIMD2<Double>.zero : counts * curve.gain(at: input(for: magnitude, correction: correction(over: seconds)), scale: pointsPerCount)
         return try SIMD2(moved.x.finite, moved.y.finite)
     }
 
@@ -34,21 +32,18 @@ public struct PointerTransfer: Equatable, Sendable {
         }
     }
 
-    func input(for count: Double, correction: Double) -> Double { max(Self.minimumInput, count * correction) * Self.normalizationRate / resolution }
+    var pointsPerCount: Double { scale.pointsPerInch / resolution }
 
-    func pointsPerCount(for count: Double, correction: Double) -> Double {
-        let input = input(for: count, correction: correction)
-        return Self.pointRate / resolution * curve(input) / input
-    }
+    func input(for count: Double, correction: Double) -> Double { max(1 / Double.fixedPointScale, count * correction) * scale.frameRate / resolution }
 
-    static func wholeReports(_ counts: Double) -> [(count: Double, share: Double)] {
+    static func wholeReports(_ counts: Double, input: (Double) -> Double) -> (whole: Double, samples: [(input: Double, share: Double)]) {
         let counts = max(1, counts)
         let whole = counts.rounded(.down)
         let fraction = counts - whole
         return switch fraction {
-        case 0: [(whole, 1)]
-        case 0..<1: [(whole, (1 - fraction) * whole / counts), (whole + 1, fraction * (whole + 1) / counts)]
-        default: []
+        case 0: (whole, [(input(whole), 1)])
+        case 0..<1: (whole, [(input(whole), (1 - fraction) * whole / counts), (input(whole + 1), fraction * (whole + 1) / counts)])
+        default: (whole, [])
         }
     }
 }

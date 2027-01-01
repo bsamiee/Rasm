@@ -137,20 +137,6 @@ struct MarkdownFormat {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension RichTextCommand {
-    public static let markdown = allCases.filter { command in command.markdown != nil }
-
-    fileprivate var markdown: MarkdownFormat? {
-        switch self {
-        case .bold: MarkdownFormat(mark: "**", intent: .stronglyEmphasized)
-        case .italic: MarkdownFormat(mark: "*", intent: .emphasized)
-        case .strikethrough: MarkdownFormat(mark: "~~", intent: .strikethrough)
-        case .inlineCode: MarkdownFormat(mark: "`", intent: .code)
-        case .underline, .clearFormatting: nil
-        }
-    }
-}
-
 extension NSString {
     fileprivate func wordRange(around location: Int) -> NSRange {
         let others = CharacterSet.alphanumerics.inverted

@@ -6,6 +6,7 @@ internal import Foundation
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import OrderedCollections
 internal import ParametersLayout
 public import Rendering
 internal import VectorLayout
@@ -50,9 +51,6 @@ public struct GlyphField: Sendable {
     enum Shape: Sendable {
         case outline(GlyphOutline)
         case bitmap(Bitmap)
-
-        var outline: GlyphOutline? { if case .outline(let outline) = self { outline } else { nil } }
-        var bitmap: Bitmap? { if case .bitmap(let bitmap) = self { bitmap } else { nil } }
     }
 
     struct Shaped: Sendable {
@@ -68,7 +66,7 @@ public struct GlyphField: Sendable {
 
 extension GlyphField {
     public init(_ glyphs: [(outline: GlyphOutline, clipTransform: simd_float4x4)], color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) {
-        try self.init(glyphs.enumerated().map { rank, glyph in Shaped(shape: .outline(glyph.outline), transform: glyph.clipTransform, rank: rank) }, color: color, on: device)
+        try self.init(glyphs.enumerated().lazy.map { rank, glyph in Shaped(shape: .outline(glyph.outline), transform: glyph.clipTransform, rank: rank) }, color: color, on: device)
     }
 
     public init(
@@ -78,8 +76,20 @@ extension GlyphField {
         try self.init(Self.shaped(in: lines, source: source, color: color, rasterScale: rasterScale, rasterColorSpace: rasterColorSpace, texelLimit: limit), color: color, on: device)
     }
 
-    private init(_ shaped: [Shaped], color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) {
-        let drawn = shaped.filter { glyph in glyph.shape.outline?.path.verbs.isEmpty != true }
+    private init(_ shaped: some Sequence<Shaped>, color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) {
+        var shapes: OrderedSet<GlyphOutline> = []
+        var bitmaps: [Bitmap] = []
+        let absent = Int(vector_shape.absent_index)
+        let drawn = shaped.compactMap { glyph -> (transform: simd_float4x4, rank: Int?, outline: Int, picture: Int)? in
+            switch glyph.shape {
+            case .outline(let shape) where shape.path.verbs.isEmpty: return nil
+            case .outline(let shape): return (glyph.transform, glyph.rank, shapes.append(shape).index, absent)
+            case .bitmap(let bitmap):
+                let picture = bitmaps.endIndex
+                bitmaps.append(bitmap)
+                return (glyph.transform, glyph.rank, absent, picture)
+            }
+        }
         switch drawn.first {
         case nil:
             letters = []
@@ -87,33 +97,26 @@ extension GlyphField {
         case .some: break
         }
         _ = try UInt32(rows: drawn.count)
-        let shapes = Array(drawn.lazy.compactMap(\.shape.outline).uniqued())
-        let bitmaps = drawn.compactMap(\.shape.bitmap)
-        let offsets = bitmaps.lazy.map(\.pixels.count).offsets
-        let count = offsets.last ?? 0
+        let count = bitmaps.reduce(0) { total, bitmap in total + bitmap.pixels.count }
         _ = try UInt32(rows: count)
         let pixels = try bitmaps.isEmpty ? nil : device.buffer(of: SIMD4<Float16>.self, count: count, options: .storageModeShared, label: "GlyphTexels")
-        let outlines = try shapes.isEmpty ? RenderingError.require(pixels, or: .unavailable(.plan)) : Self.written(shapes, on: device)
+        let outlines = try shapes.isEmpty ? RenderingError.require(pixels, or: .unavailable(.plan)) : Self.written(shapes.elements, on: device)
         let texels = pixels ?? outlines
-        let framed = zip(bitmaps, offsets).map { bitmap, first in
-            bitmap.pixels.withUnsafeBytes { source in
-                let start = unsafe texels.contents().advanced(by: first * MemoryLayout<SIMD4<Float16>>.stride)
-                unsafe UnsafeMutableRawBufferPointer(start: start, count: source.count).copyMemory(from: source)
-            }
-            return vector_glyph_picture(bounds: bitmap.bounds, width: bitmap.size.x, height: bitmap.size.y, first_texel: UInt32(first))
-        }
-        let tables = Tables(outlines: outlines, pictures: try framed.isEmpty ? outlines : device.buffer(copying: framed.span, label: "GlyphPictures"), texels: texels)
-        let places = Dictionary(uniqueKeysWithValues: zip(shapes, UInt32.zero...))
-        let pictures = drawn.lazy.reductions(UInt32.zero) { count, glyph in glyph.shape.bitmap == nil ? count : count + 1 }
-        let absent = UInt32(vector_shape.absent_index)
-        letters = try zip(drawn, pictures).map { glyph, picture throws(RenderingError) in
-            let indices: (outline: UInt32, picture: UInt32) =
-                switch glyph.shape {
-                case .outline(let shape): (try RenderingError.require(places[shape], or: .unavailable(.plan)), absent)
-                case .bitmap: (absent, picture)
+        let pictures =
+            try bitmaps.isEmpty
+            ? outlines
+            : device.buffer(writing: bitmaps.count, as: vector_glyph_picture.self, label: "GlyphPictures") { rows in
+                let offsets = bitmaps.lazy.map(\.pixels.count).reductions(0, +)
+                zip(bitmaps, offsets).forEach { bitmap, first in
+                    bitmap.pixels.withUnsafeBytes { source in
+                        let start = unsafe texels.contents().advanced(by: first * MemoryLayout<SIMD4<Float16>>.stride)
+                        unsafe UnsafeMutableRawBufferPointer(start: start, count: source.count).copyMemory(from: source)
+                    }
+                    rows.append(vector_glyph_picture(bounds: bitmap.bounds, width: bitmap.size.x, height: bitmap.size.y, first_texel: UInt32(first)))
                 }
-            return Letter(transform: glyph.transform, color: color, rank: glyph.rank, tables: tables, outline: indices.outline, picture: indices.picture)
-        }
+            }
+        let tables = Tables(outlines: outlines, pictures: pictures, texels: texels)
+        letters = drawn.map { glyph in Letter(transform: glyph.transform, color: color, rank: glyph.rank, tables: tables, outline: UInt32(glyph.outline), picture: UInt32(glyph.picture)) }
     }
 
     public func pass(into target: any MTLTexture, embolden: Float = 0, load: MTLLoadAction = .load) -> Pass {
@@ -201,9 +204,8 @@ extension GlyphField {
                 }
             }
         }
-        let ordered = parents.keys.sorted().map { index in (index: index, root: root(of: index)) }
-        let ranks = Dictionary(uniqueKeysWithValues: zip(ordered.lazy.map(\.root).uniqued(), 0...))
-        return Dictionary(uniqueKeysWithValues: ordered.map { index, root in (index, ranks[root, default: 0]) })
+        var roots: OrderedSet<Index> = []
+        return Dictionary(uniqueKeysWithValues: parents.keys.sorted().map { index in (index, roots.append(root(of: index)).index) })
     }
 
     static func shaped(
@@ -222,7 +224,8 @@ extension GlyphField {
             let glyphs = runs.flatMap { run in Self.glyphs(of: run, in: characters, within: indices(CTRunGetStringRange(run)).clamped(to: valid)) }
             return (glyphs: glyphs, transform: transform)
         }
-        let ranks = Self.ranks(placed.lazy.flatMap { line in line.glyphs.lazy.compactMap(\.index).map { index in CollectionOfOne(index) } })
+        var ranks = OrderedSet(placed.lazy.flatMap { line in line.glyphs.lazy.compactMap(\.index) })
+        ranks.sort()
         let linear = CGColorSpace.extendedLinearSRGB
         let unavailable = RenderingError.unavailable(.colorSpace(linear as String))
         let space = try RenderingError.require(rasterColorSpace ?? CGColorSpace(name: linear), or: unavailable)
@@ -246,7 +249,7 @@ extension GlyphField {
             try line.glyphs.chunked { one, other in one.index != nil && one.index == other.index }.map { cluster throws(RenderingError) -> Shaped? in
                 let inked = try cluster.map { glyph throws(RenderingError) in (glyph: glyph, bounds: try bounds(of: glyph)) }.filter { !$0.bounds.isEmpty }
                 let paths = inked.compactMap(\.glyph.path)
-                let rank = cluster.first?.index.flatMap { index in ranks[index] }
+                let rank = cluster.first?.index.flatMap(ranks.firstIndex(of:))
                 switch paths.first {
                 case nil where inked.isEmpty: return nil
                 case let first? where paths.count == inked.count:

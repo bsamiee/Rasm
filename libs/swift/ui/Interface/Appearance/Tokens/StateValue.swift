@@ -1,3 +1,4 @@
+internal import MemberwiseInit
 public import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -19,11 +20,9 @@ public struct ControlState: OptionSet, Hashable, Sendable {
     public init(rawValue: Int) { self.rawValue = rawValue }
 }
 
-public struct StateValue<Value> {
-    public var rest: Value
-    public var overrides: OrderedDictionary<ControlState, Value>
-
-    public init(_ rest: Value, _ overrides: OrderedDictionary<ControlState, Value> = [:]) { (self.rest, self.overrides) = (rest, overrides) }
+@MemberwiseInit(.public) public struct StateValue<Value> {
+    @Init(label: "_") public var rest: Value
+    @Init(label: "_") public var overrides: OrderedDictionary<ControlState, Value> = [:]
 
     public subscript(state: ControlState) -> Value { overrides.elements.last { held, _ in state.isSuperset(of: held) }?.value ?? rest }
 }

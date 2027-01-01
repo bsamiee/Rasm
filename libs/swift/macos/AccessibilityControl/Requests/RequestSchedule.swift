@@ -68,8 +68,10 @@ struct RequestSchedule {
         switch Task.isCancelled ? .failure(.cancelled) : settle(request) {
         case let settled?: return settled
         case nil where canWait:
-            let contenders = waiting.indices.filter { index in waiting[index].worker === request.worker || request.leases.keys.contains { waiting[index].leases[$0] != nil } }
-            let overtaken = contenders.reversed().prefix { waiting[$0].precedence < request.precedence }
+            let overtaken = Array(
+                waiting.indices.reversed().lazy.filter { [waiting] index in waiting[index].worker === request.worker || request.leases.keys.contains { waiting[index].leases[$0] != nil } }.prefix {
+                    [waiting] index in waiting[index].precedence < request.precedence
+                })
             overtaken.forEach { waiting[$0].precedence = request.precedence }
             waiting.insert(request, at: overtaken.last ?? waiting.endIndex)
             return nil

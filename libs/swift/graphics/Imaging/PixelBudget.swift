@@ -95,7 +95,7 @@ public final class PixelBudget: Sendable {
 
 package final class Reservation: Sendable {
     private let share: Int
-    private let budget: PixelBudget
+    let budget: PixelBudget
 
     fileprivate init(of share: Int, from budget: PixelBudget) { (self.share, self.budget) = (share, budget) }
     deinit { budget.repay(share) }

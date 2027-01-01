@@ -99,6 +99,7 @@ internal import UniformTypeIdentifiers
         public let source: ThemeDocument
         public let document: ThemeDocument
         public let solvedPalette: Palette?
+        public var maximumDocumentBytes = ThemeDocument.maximumDocumentBytes
 
         public func applying(to inherited: Theme) -> Theme {
             var theme = inherited
@@ -205,12 +206,15 @@ internal import UniformTypeIdentifiers
         try fields.encodeIfPresent(typography, forKey: .typography)
     }
 
-    public func encoded() throws(InterfaceError) -> Data {
+    public func encoded(maximumBytes: Int = ThemeDocument.maximumDocumentBytes) throws(InterfaceError) -> Data {
         let data = try InterfaceError.catching(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(self)) { failure in .encoding(id, failure) }
-        return switch data.count {
-        case ...Self.maximumDocumentBytes: data
-        default: throw InterfaceError.oversizedDocument(id, bytes: data.count)
-        }
+        return try bounded(data, maximumBytes: maximumBytes)
+    }
+
+    func bounded(_ data: Data, maximumBytes: Int) throws(InterfaceError) -> Data {
+        let limit = max(0, maximumBytes)
+        try InterfaceError.require(data.count <= limit, .oversizedDocument(id, bytes: data.count, limit: limit))
+        return data
     }
 
     // --- [FILES]
@@ -225,8 +229,8 @@ internal import UniformTypeIdentifiers
         }
     }
 
-    public init(contentsOf file: URL, identifier: String = DesignTokens.identifier) throws(InterfaceError) {
-        switch try InterfaceError.decoded(Contents.self, from: try Self.data(at: file), at: file) {
+    public init(contentsOf file: URL, identifier: String = DesignTokens.identifier, maximumBytes: Int = ThemeDocument.maximumDocumentBytes) throws(InterfaceError) {
+        switch try InterfaceError.decoded(Contents.self, from: Self.data(at: file, maximumBytes: maximumBytes), at: file) {
         case .document(let document): self = document
         case .tokens(let tokens):
             let formats = [UTType.json.preferredFilenameExtension, DesignTokens.contentType.preferredFilenameExtension, "tokens"].compacted().uniqued()
@@ -235,32 +239,26 @@ internal import UniformTypeIdentifiers
         }
     }
 
-    init(_ data: Data, from file: URL) throws(InterfaceError) { self = try InterfaceError.decoded(Self.self, from: data, at: file) }
-
-    static func data(at file: URL) throws(InterfaceError) -> Data {
+    static func data(at file: URL, maximumBytes: Int) throws(InterfaceError) -> Data {
+        let limit = max(0, maximumBytes)
         let (status, data) = try InterfaceError.filing(file) {
             let path = try file.localPath
             let owner = OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly, options: [.nonBlocking, .closeOnExec]))
             defer { extendLifetime(owner) }
             let status = try owner.descriptor.stat()
-            return (status, status.type == .regular ? try contents(of: owner.descriptor) : Data())
+            let size = Int(clamping: status.size)
+            let block = max(1, status.preferredIOBlockSize)
+            var data = Data()
+            while status.type == .regular, size <= limit, data.count <= limit, case let remaining = (data.count <= size ? size : limit) - data.count,
+                case let chunk = try owner.descriptor.readData(fromAbsoluteOffset: Int64(data.count), length: remaining < block ? remaining + 1 : block), !chunk.isEmpty
+            { data.append(chunk) }
+            return (status, data)
         }
-        return switch (status.type, data.count) {
-        case (.regular, ...maximumDocumentBytes): data
-        case (.regular, let bytes): throw .oversizedFile(file, bytes: max(status.size, Int64(bytes)))
+        return switch (status.type, max(status.size, Int64(data.count))) {
+        case (.regular, ...Int64(limit)): data
+        case (.regular, let bytes): throw .oversizedFile(file, bytes: bytes, limit: limit)
         case (_, _): throw .notRegularFile(file)
         }
-    }
-
-    private static func contents(of descriptor: FileDescriptor) throws(Errno) -> Data {
-        var data = Data()
-        while let chunk = try chunk(of: descriptor, after: data) { data.append(chunk) }
-        return data
-    }
-
-    private static func chunk(of descriptor: FileDescriptor, after read: Data) throws(Errno) -> Data? {
-        let chunk = try descriptor.readData(fromAbsoluteOffset: Int64(read.count), length: max(0, maximumDocumentBytes + 1 - read.count))
-        return chunk.isEmpty ? nil : chunk
     }
 
     // --- [RESOLUTION]
@@ -338,7 +336,8 @@ extension ThemeDocument.Resolved {
 
 extension ThemeDocument.Resolved: Transferable {
     public static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .json) { resolved in try resolved.document.encoded() }.suggestedFileName { resolved in resolved.document.name }
+        DataRepresentation(exportedContentType: .json) { resolved in try resolved.document.encoded(maximumBytes: resolved.maximumDocumentBytes) }.suggestedFileName { resolved in resolved.document.name
+        }
         DataRepresentation(exportedContentType: DesignTokens.contentType) { resolved in
             try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(resolved.designTokens())
         }.suggestedFileName { resolved in resolved.document.name }

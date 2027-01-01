@@ -67,7 +67,7 @@ internal import Testing
         #expect(clock.now == start)
 
         async let overtaken: Void = clock.sleep(for: .seconds(5))
-        let first = try #require(await pending.next())
+        let first = try await pending.requireNext()
         #expect(first.input == .seconds(5))
         clock.advance(by: .seconds(7))
         first.answer()
@@ -75,12 +75,12 @@ internal import Testing
         #expect(start.duration(to: clock.now) == .seconds(7))
 
         async let refused = Result { try await clock.sleep(for: .seconds(1)) }
-        try #require(await pending.next()).refuse(Refusal("pause"))
+        try await pending.requireNext().refuse(Refusal("pause"))
         let failed = await refused
         #expect(throws: Refusal("pause")) { try failed.get() }
 
         let cancelled = Task { try await clock.sleep(for: .seconds(5)) }
-        let unanswered = try #require(await pending.next())
+        let unanswered = try await pending.requireNext()
         cancelled.cancel()
         unanswered.answer()
         await #expect(throws: CancellationError.self) { try await cancelled.value }

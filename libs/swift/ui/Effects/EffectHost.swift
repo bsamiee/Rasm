@@ -23,8 +23,6 @@ public import SwiftUI
 }
 
 struct EffectPlay {
-    private static let mostEvents = 64
-
     let origin: UnitPoint
     let onTap: Bool
     let limit: Int
@@ -32,13 +30,14 @@ struct EffectPlay {
     let effect: ([EffectEvent]) -> EffectChain
 
     init(origin: UnitPoint, onTap: Bool, limit: Int, margin: CGFloat, effect: @escaping ([EffectEvent]) -> EffectChain) {
-        (self.origin, self.onTap, self.limit, self.margin, self.effect) = (origin, onTap, min(max(0, limit), Self.mostEvents), margin, effect)
+        (self.origin, self.onTap, self.limit, self.margin, self.effect) = (origin, onTap, min(max(0, limit), 64), margin, effect)
     }
 
     func live(_ events: some Sequence<EffectEvent>, at time: TimeInterval, in size: CGSize) -> [EffectEvent] {
-        events.lazy.filter { event in
+        let frame = EffectFrame(size: size, context: EffectContext(time: time))
+        return events.lazy.filter { event in
             let chain = effect([event])
-            return !chain.drivers.contains(.clock) || chain.windows(in: EffectFrame(size: size))?.contains { window in time < window.upperBound } ?? true
+            return !chain.drivers.contains(.clock) || chain.animationWindows(in: frame)?.contains { window in time < window.upperBound } ?? true
         }.suffix(limit)
     }
 
@@ -69,9 +68,9 @@ struct EffectPlay {
 
     func take(_ next: EffectDemand, ticking: Bool) {
         last = ticking ? last : nil
-        let steps = events.isEmpty ? 0 : max(demand.steps, next.steps)
-        demand = next
-        demand.steps = steps
+        var updated = next
+        updated.steps = events.isEmpty ? 0 : max(demand.steps, next.steps)
+        demand = updated
     }
 
     func run(_ isRunning: Bool) { (clock, last) = (clock.running(isRunning, at: CACurrentMediaTime()), nil) }
@@ -444,7 +443,7 @@ extension View {
     ) -> some View {
         let play = EffectPlay(origin: origin, onTap: onTap, limit: min(limit, Int(imaging_warp_most_rows)), margin: movesOutline ? abs(style.amplitude) : 0) { events in
             let waves = events.map { event in Ripple.Wave(style: style, origin: event.location, startTime: event.start) }
-            return EffectChain.buildExpression(Ripple(waves: waves, movesOutline: movesOutline))
+            return EffectChain { Ripple(waves: waves, movesOutline: movesOutline) }
         }
         return playing(play, trigger: trigger, isEnabled: isEnabled)
     }
@@ -452,7 +451,7 @@ extension View {
     public func onEffectFailure(perform action: @escaping @MainActor (RenderingError) -> Void) -> some View { modifier(EffectFailureModifier(action: action)) }
 
     private func playing(_ play: EffectPlay, trigger: some Equatable, isEnabled: Bool) -> some View {
-        modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, play: play))
+        modifier(SurfaceEffectHostModifier(effect: EffectChain([]), drivers: [], isEnabled: isEnabled, trigger: trigger, play: play))
     }
 }
 

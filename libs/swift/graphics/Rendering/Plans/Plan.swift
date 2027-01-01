@@ -42,13 +42,15 @@ extension Pass {
                 }
             }
 
-            private var parts: (texture: (any MTLTexture)?, placement: (buffer: any MTLBuffer, offset: Int, length: Int?)?, version: UInt64?, accesses: [PassResourceUsage]?, format: MTLPixelFormat?) {
+            fileprivate var parts:
+                (texture: (any MTLTexture)?, placement: (buffer: any MTLBuffer, offset: Int, length: Int?)?, bytes: [UInt8]?, version: UInt64?, accesses: [PassResourceUsage]?, format: MTLPixelFormat?)
+            {
                 switch self {
-                case .texture(let texture, let version): (texture, nil, version, nil, texture.pixelFormat)
-                case .buffer(let buffer, let offset, let length, let version, let accesses): (nil, (buffer, offset, length), version, accesses, nil)
-                case .bytes(_, let version, let accesses): (nil, nil, version, accesses, nil)
-                case .destination(let format): (nil, nil, nil, nil, format)
-                case .expected: (nil, nil, nil, nil, nil)
+                case .texture(let texture, let version): (texture, nil, nil, version, nil, nil)
+                case .buffer(let buffer, let offset, let length, let version, let accesses): (nil, (buffer, offset, length), nil, version, accesses, nil)
+                case .bytes(let bytes, let version, let accesses): (nil, nil, bytes, version, accesses, nil)
+                case .destination(let format): (nil, nil, nil, nil, nil, format)
+                case .expected: (nil, nil, nil, nil, nil, nil)
                 }
             }
 
@@ -57,9 +59,8 @@ extension Pass {
             var placement: (buffer: any MTLBuffer, bytes: Range<Int>)? {
                 get throws(RenderingError) { try parts.placement.map { place throws(RenderingError) in (place.buffer, try place.buffer.region(offset: place.offset, length: place.length)) } }
             }
-            var version: UInt64? { parts.version }
             var accesses: [PassResourceUsage]? { parts.accesses }
-            var format: MTLPixelFormat? { parts.format }
+            var format: MTLPixelFormat? { parts.format ?? texture?.pixelFormat }
             var allocation: (any MTLResource)? { texture.map { texture in texture as any MTLResource } ?? buffer }
 
             public static func array<Element: BitwiseCopyable>(_ values: [Element], version: UInt64? = nil, accesses: [PassResourceUsage]? = nil) -> Self {
@@ -108,34 +109,26 @@ extension Pass {
                 let resource: Resource
                 var write: Write?
 
-                var isHeld: Bool { write?.isHeld.load(ordering: .acquiring) == true }
-                var content: Resource? { isHeld ? resource : nil }
+                var held: Self? { write?.isHeld.load(ordering: .acquiring) == true ? self : nil }
 
                 func isLocal(to device: any MTLDevice) -> Bool { resource.allocation?.device === device }
             }
 
             struct Pair: Sendable {
-                var places: [Place?] = [nil, nil]
+                var places: [2 of Place?] = [nil, nil]
                 var current: Int?
                 var revision: UInt64 = 0
 
-                var held: Place? {
-                    let place: Place? = current.flatMap { (side: Int) -> Place? in places[side] }
-                    return place?.isHeld == true ? place : nil
-                }
+                func held(at side: Int? = nil) -> (side: Int, place: Place)? { (side ?? current).flatMap { index in places[index]?.held.map { place in (index, place) } } }
 
                 func content(serving next: PlanResource, on device: any MTLDevice) -> Resource? {
-                    held.flatMap { place in place.state.serves(next.state) && place.isLocal(to: device) ? place.resource : nil }
+                    held().flatMap { _, place in place.state.serves(next.state) && place.isLocal(to: device) ? place.resource : nil }
                 }
 
-                func standing(at step: Int?) -> Self {
-                    var pair = self
-                    pair.current = step.map { step in step == 0 ? nil : step & 1 } ?? current
-                    return pair
-                }
+                func standing(at step: Int?) -> Self { Self(places: places, current: step.map { step in step == 0 ? nil : step & 1 } ?? current, revision: revision) }
 
                 func standing(in revision: UInt64) -> Self {
-                    self.revision == revision ? self : Self(places: places.map { place in place.map { place in Place(state: place.state, resource: place.resource) } }, revision: revision)
+                    self.revision == revision ? self : Self(places: .init { side in places[side].map { place in Place(state: place.state, resource: place.resource) } }, revision: revision)
                 }
 
                 func place(for next: PlanResource, at side: Int, on device: any MTLDevice, reusing offered: Resource? = nil) throws(RenderingError) -> Place {
@@ -154,8 +147,8 @@ extension Pass {
                 var claim: StreamClaim?
 
                 mutating func publish(_ snapshot: Snapshot) {
-                    let written = snapshot.pairs.filter { number, _ in generation == snapshot.generation && snapshot.written.contains(number) }
-                    pairs.merge(written) { _, next in next }
+                    let written = generation == snapshot.generation ? snapshot.written : []
+                    written.forEach { number in pairs[number] = snapshot.pairs[number] }
                     (generation, revision, claim) = (generation + 1, snapshot.revision, nil)
                 }
             }
@@ -171,29 +164,33 @@ extension Pass {
 
                 fileprivate init(_ stream: Stream, at revision: UInt64? = nil) {
                     let (pairs, generation, submitted) = stream.state.withLock { state in (state.pairs, state.generation, state.revision) }
-                    (self.stream, self.generation, self.revision) = (stream, generation, revision ?? submitted)
-                    self.pairs = pairs.mapValues { pair in pair.standing(in: revision ?? submitted) }
+                    let selected = revision ?? submitted
+                    (self.stream, self.generation, self.revision) = (stream, generation, selected)
+                    self.pairs = pairs.mapValues { pair in pair.standing(in: selected) }
                 }
 
                 package var allocations: [any MTLAllocation] {
-                    pairs.sorted { first, second in first.key < second.key }.flatMap { _, pair in pair.places.compactMap { place in place?.resource.allocation } }
+                    pairs.sorted { first, second in first.key < second.key }.flatMap { _, pair in pair.places.indices.compactMap { side in pair.places[side]?.resource.allocation } }
                 }
 
                 public func states(of role: some RawRepresentable<UInt32>, at step: Int? = nil) -> (before: Resource?, current: Resource?) {
-                    let sides = pairs.sorted { first, second in first.key < second.key }.compactMap { _, pair -> (now: Place, past: Place?)? in
-                        let side = step.map { step in 1 - (step & 1) } ?? pair.current
-                        return side.flatMap { side in pair.places[side].map { now in (now, pair.places[1 - side]) } }
+                    let side = step.map { step in 1 - (step & 1) }
+                    let candidates = pairs.lazy.compactMap { number, pair -> (number: UInt32, now: Place, past: Place?)? in
+                        switch pair.held(at: side) {
+                        case (let index, let now)? where now.state.role == role.rawValue: (number, now, pair.places[1 - index])
+                        case .some, nil: nil
+                        }
                     }
-                    let found = sides.first { now, _ in now.state.role == role.rawValue && now.isHeld }
+                    let found = candidates.min { first, second in first.number < second.number }
                     let continues = step != 0 && found?.past?.state == found?.now.state
-                    return (continues ? found?.past?.content : nil, found?.now.content)
+                    return (continues ? found?.past?.held?.resource : nil, found?.now.held?.resource)
                 }
 
                 mutating func advance(_ resource: PlanResource, from pair: Pair, on device: any MTLDevice) throws(RenderingError) -> Resource {
                     let side = 1 - (pair.current ?? 0)
                     var (next, place) = (pair, try pair.place(for: resource, at: side, on: device))
                     let write = Write()
-                    replaced += [place.write].compactMap(\.self)
+                    place.write.map { replaced.append($0) }
                     created.append(write)
                     place.write = write
                     (next.places[side], next.current, next.revision) = (place, side, revision)
@@ -217,16 +214,22 @@ extension Pass {
                 let earlier = submitted
                 let made = try plan.keptResources.sorted { first, second in first.pair < second.pair }.enumerated().map { index, next throws(RenderingError) -> (UInt32, Pair) in
                     var pair = earlier.pairs[next.pair] ?? Pair()
-                    pair.places = try pair.places.indices.map { side throws(RenderingError) in
+                    pair.places = try .init { side throws(RenderingError) in
                         try pair.place(for: next, at: side, on: device, reusing: allocations.dropFirst(index * pair.places.count + side).first.flatMap(Resource.init))
                     }
-                    pair.current = pair.held == nil ? nil : pair.current
+                    pair.current = pair.held()?.side
                     return (next.pair, pair)
                 }
                 let pairs = Dictionary(uniqueKeysWithValues: made)
                 let isKept =
                     pairs.count == earlier.pairs.count
-                    && pairs.allSatisfy { number, pair in pair.places.elementsEqual(earlier.pairs[number]?.places ?? []) { new, old in new?.resource.allocation === old?.resource.allocation } }
+                    && pairs.allSatisfy { number, pair in
+                        let previous = earlier.pairs[number]
+                        return pair.places.indices.allSatisfy { side in
+                            let (next, old) = (pair.places[side], previous?.places[side])
+                            return next?.state == old?.state && next?.resource.allocation === old?.resource.allocation
+                        }
+                    }
                 try state.withLock { state throws(RenderingError) in
                     try RenderingError.require(isKept || state.generation == earlier.generation, .cancelled)
                     (state.pairs, state.generation) = isKept ? (state.pairs, state.generation) : (pairs, state.generation + 1)
@@ -259,8 +262,9 @@ extension Pass {
         ) {
             let read = Dictionary(uniqueKeysWithValues: reading.compactMap { role, resource in resource.map { resource in (role.rawValue, resource) } })
             let written = Dictionary(uniqueKeysWithValues: writing.map { role, resource in (role.rawValue, resource) })
-            let picture = [written, read].firstNonNil { bound in bound.compactMapValues(\.texture).min { left, right in left.key < right.key }?.value }
-            self.size = size ?? picture?.extent ?? .zero
+            self.size =
+                size ?? [written, read].firstNonNil { bound in bound.lazy.filter { _, resource in resource.texture != nil }.min { left, right in left.key < right.key }?.value.texture?.extent }
+                ?? .zero
             (self.reading, self.writing, self.making) = (read, written, Set(making.map(\.rawValue)))
             (self.stream, self.step, self.library) = (stream, step, library)
             self.reaching = reaching.uniqued(on: ObjectIdentifier.init)
@@ -319,19 +323,15 @@ extension Pass {
             using storage: inout PlanStorage, following pairs: [UInt32: Stream.Pair] = [:], keeping mask: UInt64 = .max, on device: (any MTLDevice)? = nil,
             _ body: (scheduling_plan, [PlanResource]) throws(RenderingError) -> Value
         ) throws(RenderingError) -> Value {
-            let held = try pairs.filter { _, pair in pair.held != nil }.keys.bits & mask
+            let held = try pairs.lazy.filter { _, pair in pair.held() != nil }.map(\.key).bits & mask
             let (answer, lost) = try unsafe storage.read(requested(keeping: held), by: ask) { stated throws(RenderingError) -> (Value?, UInt64) in
                 let resources = try unsafe PlanResource.resources(of: stated, writing: writing)
-                let lost = try resources.filter { resource in resource.source == .previous && device.flatMap { device in pairs[resource.pair]?.content(serving: resource, on: device) } == nil }.map(
-                    \.pair
-                ).bits
+                let lost = try resources.lazy.filter { resource in resource.source == .previous && device.flatMap { device in pairs[resource.pair]?.content(serving: resource, on: device) } == nil }
+                    .map(\.pair).bits
                 try RenderingError.require(lost & ~held == 0, .requiredInput)
                 return (try lost == 0 ? unsafe body(stated, resources) : nil, lost)
             }
-            return switch answer {
-            case let answer?: answer
-            case nil: try unsafe asked(using: &storage, following: pairs, keeping: held & ~lost, on: device, body)
-            }
+            return try answer.value { () throws(RenderingError) in try unsafe asked(using: &storage, following: pairs, keeping: held & ~lost, on: device, body) }
         }
 
         package func run(label: String, on ring: FrameRing) async throws(RenderingError) -> Results {
@@ -360,9 +360,12 @@ struct PlanStorage: ~Copyable, Sendable {
                 try unsafe RenderingError.written { refusal in unsafe ask(request, room == 0 ? nil : UnsafeMutableRawPointer(words.baseAddress), room, refusal) }
             }
         }
-        words = needed <= room ? words : Array(repeating: .zero, count: (needed + stride - 1) / stride)
-        return try needed > room
-            ? unsafe read(request, by: ask, body) : words.withUnsafeBufferPointer { words throws(RenderingError) in try unsafe body(UnsafeRawBufferPointer(words).load(as: scheduling_plan.self)) }
+        switch needed {
+        case ...room: return try words.withUnsafeBufferPointer { words throws(RenderingError) in try unsafe body(UnsafeRawBufferPointer(words).load(as: scheduling_plan.self)) }
+        default:
+            words = Array(repeating: .zero, count: (needed + stride - 1) / stride)
+            return try unsafe read(request, by: ask, body)
+        }
     }
 }
 
@@ -430,10 +433,11 @@ struct PlanChanges: Sendable {
     // --- [OUTCOMES]
 
     func commit(in history: FrameHistory, isFinal: Bool) {
-        streams.values.flatMap(\.replaced).forEach { write in write.isHeld.store(false, ordering: .releasing) }
-        (isFinal ? Array(streams.values) : []).forEach { snapshot in snapshot.stream.state.withLock { state in state.publish(snapshot) } }
-        (isFinal ? claims : []).forEach { owner in owner.released.resolve() }
-        history.prepared.begin(isFinal ? prepared : [:], from: claim)
+        streams.values.forEach { snapshot in snapshot.replaced.forEach { write in write.isHeld.store(false, ordering: .releasing) } }
+        let (submitted, owners, made) = isFinal ? (streams, claims, prepared) : ([:], [], [:])
+        submitted.values.forEach { snapshot in snapshot.stream.state.withLock { state in state.publish(snapshot) } }
+        owners.forEach { owner in owner.released.resolve() }
+        history.prepared.begin(made, from: claim)
     }
 
     func finish(in history: FrameHistory) {
@@ -457,7 +461,7 @@ struct PlanChanges: Sendable {
     }
 
     func discard(isAbandoned: Bool = false) {
-        streams.filter { id, _ in isAbandoned || reserved[id] == nil }.forEach { id, snapshot in
+        streams.lazy.filter { id, _ in isAbandoned || reserved[id] == nil }.forEach { id, snapshot in
             let own = reserved[id] ?? claim
             snapshot.created.forEach { write in write.isHeld.store(false, ordering: .releasing) }
             snapshot.stream.state.withLock { state in state.claim = state.claim === own ? nil : state.claim }
@@ -483,18 +487,12 @@ final class PreparedResources: Sendable {
             let minLOD: Float
 
             init?(_ resource: PlanResource, reading bound: Pass.Plan.Resource?) throws(RenderingError) {
-                switch bound?.version {
-                case let version? where bound?.accesses?.isEmpty != false:
-                    (role, content, self.version) = (resource.role, resource.content, version)
-                    bytes =
-                        switch bound {
-                        case .bytes(let data, _, _)?: data
-                        default: nil
-                        }
-                    regions =
-                        try bound?.placement.map { place in StorageIdentity.regions(of: place.buffer, bytes: place.bytes) } ?? bound?.texture.map { texture in StorageIdentity.regions(of: texture) }
-                        ?? []
-                    (view, minLOD) = (bound?.texture.map(TextureKey.init), bound?.texture?.minLOD ?? 0)
+                let parts = bound?.parts
+                switch parts?.version {
+                case let version? where parts?.accesses?.isEmpty != false:
+                    (role, content, self.version, bytes) = (resource.role, resource.content, version, parts?.bytes)
+                    regions = try bound?.allocation.map { allocation throws(RenderingError) in try StorageIdentity.regions(of: allocation, bytes: bound?.placement?.bytes) } ?? []
+                    (view, minLOD) = (parts?.texture.map(TextureKey.init), parts?.texture?.minLOD ?? 0)
                 case .some, nil: return nil
                 }
             }
@@ -519,10 +517,9 @@ final class PreparedResources: Sendable {
 
         init(_ resources: [UInt32: Pass.Plan.Resource], for key: Key, in plan: Pass.Plan, library: Pass.Library) {
             self.resources = resources
-            let inputs = key.inputs.compactMap { input in (plan.reading[input.role] ?? plan.writing[input.role])?.allocation }
             pipelines = library.injected
-            sources = inputs.map { input in Source(allocation: input.storageRoot) }
-            let roots = resources.values.compactMap(\.allocation).flatMap(\.residentAllocations).uniqued(on: ObjectIdentifier.init)
+            sources = key.inputs.compactMap { input in (plan.reading[input.role] ?? plan.writing[input.role])?.allocation.map { allocation in Source(allocation: allocation.storageRoot) } }
+            let roots = resources.values.lazy.compactMap(\.allocation).flatMap(\.residentAllocations).uniqued(on: ObjectIdentifier.init)
             let stored = key.inputs.reduce(0) { total, input in total + (input.bytes?.count ?? 0) }
             bytes = roots.reduce(stored) { total, root in total + root.allocationBytes }
         }
@@ -530,7 +527,7 @@ final class PreparedResources: Sendable {
 
     private static let finished = Mutex<[ObjectIdentifier: BoundedCache<Key, Outputs>]>([:])
     private static let pressure = Task.detached(priority: .utility) {
-        await MemoryPressure.levels().filter { level in level > .normal }.forEach { _ in extendLifetime(finished.withLock { finished in exchange(&finished, with: [:]) }) }
+        await MemoryPressure.levels(from: .warning).forEach { _ in extendLifetime(finished.withLock { finished in exchange(&finished, with: [:]) }) }
     }
 
     private let device: ObjectIdentifier
@@ -587,11 +584,13 @@ extension Dictionary where Key: RawRepresentable<UInt32>, Value == Pass.Plan.Res
     public static func expected(_ roles: some Sequence<Key>) -> Self { Dictionary(roles.map { role in (role, Pass.Plan.Resource?.some(.expected)) }) { first, _ in first } }
 }
 
-extension Collection<UInt32> {
+extension Sequence<UInt32> {
     fileprivate var bits: UInt64 {
         get throws(RenderingError) {
-            try RenderingError.require(allSatisfy { place in place < UInt64.bitWidth }, .parameters)
-            return reduce(0) { bits, place in bits | 1 << place }
+            try folded(from: UInt64.zero) { bits, place throws(RenderingError) in
+                try RenderingError.require(place < UInt64.bitWidth, .parameters)
+                return bits | 1 << place
+            }
         }
     }
 }

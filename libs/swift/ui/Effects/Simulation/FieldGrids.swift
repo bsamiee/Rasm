@@ -1,6 +1,6 @@
 internal import Concurrency
+internal import CoreGraphics
 internal import Encoding
-internal import Foundation
 internal import Interface
 @unsafe @preconcurrency internal import Metal
 internal import Observation
@@ -10,19 +10,8 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable final class FieldGrids: Equatable {
-    struct Grid: Sendable {
-        let texels: [SIMD4<Float>]
-        let width: Int
-        let height: Int
-
-        fileprivate init(_ texture: any MTLTexture) throws(RenderingError) {
-            texels = try texture.rgba32FloatTexels()
-            (width, height) = (texture.width, texture.height)
-        }
-    }
-
     private struct Solved: Sendable {
-        let grid: Grid
+        let grid: FieldPicture.Samples
         let frame: EffectFrame
         let target: any MTLTexture
         let ring: FrameRing
@@ -39,8 +28,6 @@ internal import Synchronization
     }
 
     private struct State: Sendable {
-        private static let idleTurns = 8
-
         private(set) var solved: [FieldReading: Solved] = [:]
         private var refused: [FieldReading: (frame: EffectFrame, error: RenderingError)] = [:]
         private var wanted: [FieldReading: EffectFrame] = [:]
@@ -50,19 +37,19 @@ internal import Synchronization
         private var lost: [Reader: RenderingError] = [:]
         private var pending = Set<Reader>()
 
-        mutating func asking(for reading: FieldReading, in frame: EffectFrame, on grids: FieldGrids) -> Result<Grid, RenderingError> {
+        mutating func asking(for reading: FieldReading, in frame: EffectFrame, on grids: FieldGrids) -> Result<FieldPicture.Samples, RenderingError> {
             let refusal = refused[reading].flatMap { refused in refused.frame == frame ? refused.error : nil }
             let isAnswered = refusal != nil || solved[reading]?.frame == frame || running?[reading] == frame
             wanted[reading] = isAnswered ? nil : frame
             solved[reading]?.turn = turn
             work = work == nil && !wanted.isEmpty ? Task<Void, Never> { [weak grids] in await grids?.solve() } : work
-            let held = solved[reading].flatMap { solved in solved.frame.at(frame.context.time) == frame ? Result<Grid, RenderingError>.success(solved.grid) : nil }
+            let held = solved[reading].flatMap { solved in solved.frame.at(frame.context.time) == frame ? Result<FieldPicture.Samples, RenderingError>.success(solved.grid) : nil }
             return refusal.map(Result.failure) ?? held ?? .failure(.unmet(.measuredField(reading.name)))
         }
 
         mutating func next() -> [FieldReading: EffectFrame]? {
             turn += 1
-            solved = solved.filter { _, held in turn - held.turn < Self.idleTurns }
+            solved = solved.filter { _, held in turn - held.turn < held.frame.budget.gridRetention }
             running = wanted.isEmpty ? nil : exchange(&wanted, with: [:])
             work = running == nil ? nil : work
             return running
@@ -102,7 +89,7 @@ internal import Synchronization
 
     // --- [ASKING]
 
-    nonisolated func grid(of reading: FieldReading, in frame: EffectFrame, within most: Int) throws(RenderingError) -> Grid {
+    nonisolated func grid(of reading: FieldReading, in frame: EffectFrame, within most: Int) throws(RenderingError) -> FieldPicture.Samples {
         let sides = try reading.sides(in: frame, within: most)
         try RenderingError.require(sides.x <= most / sides.y, .capacity(sides.x * sides.y, limit: most))
         var asked = frame
@@ -154,7 +141,8 @@ internal import Synchronization
             try graph.write([FieldTarget(field, into: target)], over: FieldBox(frame.bounds.size.extent), of: textures, in: frame)
         }
         _ = try await ticket.completion()
-        return Solved(grid: try Grid(target), frame: frame, target: target, ring: ring, session: session)
+        let grid = try FieldPicture.Samples(texels: target.rgba32FloatTexels(), width: target.width)
+        return Solved(grid: grid, frame: frame, target: target, ring: ring, session: session)
     }
 
     private func refresh() { revision += 1 }
@@ -166,18 +154,18 @@ extension FieldReading {
     fileprivate func sides(in frame: EffectFrame, within most: Int) throws(RenderingError) -> SIMD2<Int> {
         try RenderingError.require(frame.isMeasured, .parameters)
         try RenderingError.require(count: cells, within: 1...most, at: "cells")
-        let size = frame.bounds.size.extent
-        return SIMD2<Int>(pointwiseMax(size / size.max() * Float(cells), .one), rounding: .toNearestOrAwayFromZero)
+        let size = SIMD2(Double(frame.bounds.width), Double(frame.bounds.height))
+        return SIMD2<Int>(pointwiseMax(size / size.max() * Double(cells), .one), rounding: .toNearestOrAwayFromZero)
     }
 
     fileprivate func target(in frame: EffectFrame, reusing held: (any MTLTexture)?, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
         let sides = try sides(in: frame, within: device.maximumTexture2DExtent)
-        let descriptor = MTLTextureDescriptor.plane(.rgba32Float, over: sides)
-        descriptor.storageMode = .shared
-        let kept = held.flatMap { held in held.device === device && held.extent == sides ? held : nil }
-        return switch kept {
-        case let kept?: kept
-        case nil: try device.texture(descriptor, label: "Effects.FieldGrid")
+        switch held {
+        case let held? where held.device === device && held.extent == sides: return held
+        case .some, nil:
+            let descriptor = MTLTextureDescriptor.plane(.rgba32Float, over: sides)
+            descriptor.storageMode = .shared
+            return try device.texture(descriptor, label: "Effects.FieldGrid")
         }
     }
 }

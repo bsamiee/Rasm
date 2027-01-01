@@ -1,8 +1,10 @@
 public import AVFoundation
+internal import Accelerate
 internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
 public import Containers
+internal import CoreAudio
 internal import CoreMedia
 internal import Encoding
 public import Foundation
@@ -33,22 +35,19 @@ final class Soundtrack: AVMutableComposition { var folder: StagingFolder? }
 
 extension ClipSound {
     struct Format {
-        private static let surround = 6
-
         let sampleRate: Double
-        let channels: Int
+        private let layout: ManagedAudioChannelLayout
 
         fileprivate init(of streams: [AudioStreamBasicDescription]) {
-            let count = Int(streams.map(\.mChannelsPerFrame).max() ?? 1)
-            sampleRate = max(8_000, streams.map(\.mSampleRate).max() ?? 0)
-            channels = count < Self.surround ? min(count, 2) : Self.surround
+            let count = streams.lazy.map(\.mChannelsPerFrame).max() ?? 1
+            let tag = [kAudioChannelLayoutTag_AAC_5_1, kAudioChannelLayoutTag_Stereo].first { tag in AudioChannelLayoutTag_GetNumberOfChannels(tag) <= count }
+            layout = ManagedAudioChannelLayout(tag: tag ?? kAudioChannelLayoutTag_Mono)
+            sampleRate = max(8_000, streams.lazy.map(\.mSampleRate).max() ?? 0)
         }
 
         var settings: [String: Any] {
-            var settings: [String: Any] = [AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: channels]
-            var layout = AudioChannelLayout()
-            layout.mChannelLayoutTag = kAudioChannelLayoutTag_AAC_5_1
-            settings[AVChannelLayoutKey] = channels == Self.surround ? withUnsafeBytes(of: layout) { bytes in unsafe Data(bytes) } : nil
+            var settings: [String: Any] = [AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: layout.numberOfChannels]
+            settings[AVChannelLayoutKey] = unsafe layout.tag == kAudioChannelLayoutTag_AAC_5_1 ? layout.withUnsafePointer { pointer in unsafe Data(bytes: pointer, count: layout.sizeInBytes) } : nil
             return settings
         }
     }
@@ -101,8 +100,8 @@ extension ClipSound {
             func moment(_ place: Double) -> Double { ((place == first ? from : place == last ? to : from + (place - first) / rate) - opens) * pace }
             let sources = try Self.rates.contains(abs(rate)) ? sources(from: min(first, last), to: max(first, last), of: range) : []
             return sources.map { place, source in
-                let ends = [moment(place.lowerBound), moment(place.upperBound)]
-                return Piece(sound: self, isBackward: rate < 0, place: min(ends[0], ends[1])..<max(ends[0], ends[1]), sampleRate: sampleRate, source: source, file: (url, track.trackID))
+                let (lower, upper) = (moment(place.lowerBound), moment(place.upperBound))
+                return Piece(sound: self, isBackward: rate < 0, place: min(lower, upper)..<max(lower, upper), sampleRate: sampleRate, source: source, file: (url, track.trackID))
             }
         }.flatMap(\.self)
     }
@@ -122,19 +121,15 @@ extension ClipSound {
     // --- [REVERSAL]
 
     private static func reversed(_ pieces: [Piece], of track: AVAssetTrack, in asset: AVURLAsset, storedIn folder: URL) async throws(any Error) -> [Piece] {
-        let intervals = pieces.map(\.source).sorted { one, other in one.lowerBound < other.lowerBound }.reduce(into: [Range<Double>]()) { joined, next in
-            let last = joined.last.flatMap { last in next.lowerBound <= last.upperBound ? last : nil }
-            joined.removeLast(last == nil ? 0 : 1)
-            joined.append(last.map { last in last.lowerBound..<max(last.upperBound, next.upperBound) } ?? next)
-        }
+        let intervals = RangeSet(pieces.lazy.map(\.source)).ranges
+        let grouped = Dictionary(grouping: pieces) { piece in intervals.partitioningIndex { interval in interval.upperBound > piece.source.lowerBound } }
         var turned: [Piece] = []
-        try await intervals.async.forEach { interval async throws(any Error) in
-            let (file, end) = try await backward(track, of: asset, over: interval, in: folder)
-            let own = pieces.filter { piece in interval.contains(piece.source.lowerBound) }
+        try await intervals.indices.async.forEach { index async throws(any Error) in
+            let (file, end) = try await backward(track, of: asset, over: intervals[index], in: folder)
             turned.append(
-                contentsOf: own.map { piece in
-                    var piece = piece
-                    (piece.file, piece.source) = (file, max(end - piece.source.upperBound, 0)..<max(end - piece.source.lowerBound, 0))
+                contentsOf: (grouped[index] ?? []).lazy.map { original in
+                    var piece = original
+                    (piece.file, piece.source) = (file, max(end - original.source.upperBound, 0)..<max(end - original.source.lowerBound, 0))
                     return piece
                 })
         }
@@ -152,10 +147,17 @@ extension ClipSound {
         while let sample = try await samples.next() {
             try RenderingError.checkCancellation()
             try sample.withUnsafeSampleBuffer { buffer throws(any Error) in
-                let block = try buffer.block()
-                let file = try written ?? block.map { block throws(any Error) in try AVAudioFile(forWriting: decoded, holding: block.format) }
-                try block.map { block throws(any Error) in try file?.write(from: block) }
-                written = file
+                let count = AVAudioFrameCount(buffer.numSamples)
+                let format = count > 0 ? buffer.formatDescription.flatMap { description in AVAudioFormat(formatDescription: description) } : nil
+                let block = format.flatMap { format in AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) }
+                written =
+                    try block.map { block throws(any Error) in
+                        block.frameLength = count
+                        try unsafe buffer.copyPCMData(fromRange: 0..<Int(count), into: block.mutableAudioBufferList)
+                        let file = try written ?? AVAudioFile(forWriting: decoded, holding: block.format)
+                        try file.write(from: block)
+                        return file
+                    } ?? written
             }
         }
         written.take()?.close()
@@ -167,7 +169,7 @@ extension ClipSound {
             let start = max(end - AVAudioFramePosition(framesPerBlock), 0)
             source.framePosition = start
             try source.read(into: block, frameCount: AVAudioFrameCount(end - start))
-            block.reverse()
+            try block.reverse()
             try target.write(from: block)
         }
         target.close()
@@ -270,19 +272,8 @@ extension ClipEncoding.Sound {
 
 extension CMTimeRange {
     fileprivate init(_ range: Range<Double>, sampleRate: Double) {
-        let ends = [range.lowerBound, range.upperBound].map { seconds in CMTime(value: CMTimeValue((seconds * sampleRate).rounded()), timescale: CMTimeScale(sampleRate.rounded())) }
-        self.init(start: ends[0], end: ends[1])
-    }
-}
-
-extension CMSampleBuffer {
-    fileprivate func block() throws(any Swift.Error) -> AVAudioPCMBuffer? {
-        let count = AVAudioFrameCount(numSamples)
-        let format = count > 0 ? formatDescription.flatMap { description in AVAudioFormat(formatDescription: description) } : nil
-        let block = format.flatMap { format in AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) }
-        block?.frameLength = count
-        try block.map { block throws(any Swift.Error) in try unsafe copyPCMData(fromRange: 0..<Int(count), into: block.mutableAudioBufferList) }
-        return block
+        func time(_ seconds: Double) -> CMTime { CMTime(value: CMTimeValue((seconds * sampleRate).rounded()), timescale: CMTimeScale(sampleRate.rounded())) }
+        self.init(start: time(range.lowerBound), end: time(range.upperBound))
     }
 }
 
@@ -293,10 +284,19 @@ extension AVAudioFile {
 }
 
 extension AVAudioPCMBuffer {
-    fileprivate func reverse() {
-        (0..<Int(format.channelCount)).forEach { channel in
-            var samples = unsafe UnsafeMutableBufferPointer(start: floatChannelData?[channel], count: Int(frameLength))
-            unsafe samples.reverse()
+    fileprivate func reverse() throws(RenderingError) {
+        let count = vDSP_Length(frameLength)
+        try (0..<Int(format.channelCount)).forEach { channel throws(RenderingError) in
+            switch unsafe mutableChannelData(channel) {
+            case .float(var samples):
+                samples.withUnsafeMutableBufferPointer { buffer in
+                    switch buffer.baseAddress {
+                    case let base?: unsafe vDSP_vrvrs(base, 1, count)
+                    case nil: break
+                    }
+                }
+            default: throw .unmet(.parameters)
+            }
         }
     }
 }

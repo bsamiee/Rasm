@@ -27,7 +27,9 @@ struct TilingRegressionTests {
     }
 
     private static let arrangements = ContainerStyle.allCases.map(ContainerArrangement.styled) + [.split(.horizontal), .split(.vertical)]
-    private static let trees = Gen.int(in: 0...999).array(of: 1...12)
+    private static let counts = 1...12
+    private static let trees = Gen.int(in: 0...999).array(of: counts)
+    private let bounds = CGRect(x: 0, y: 0, width: 1600, height: 900)
     private static let tiled = arrangements.filter { arrangement in [nil, .tiles].contains(arrangement.style?.kind) }
     private static let columnBounds = CGRect(x: 10, y: 20, width: 200, height: 320)
 
@@ -44,10 +46,16 @@ struct TilingRegressionTests {
             let children = nodes.enumerated().map { index, node in TilingNode<Int>.Container.Child(node, weight: Double((code / 7 + index * 3) % 5)) }
             return .container(.init(arrangements[code % arrangements.count], children: children, activeIndex: code % 3))
         }
-        let nodes = codes.enumerated().reduce(into: [TilingNode<Int>]()) { nodes, entry in
-            nodes.append(leaf(entry.offset))
-            let held = entry.element % 4
-            nodes = held == 0 ? nodes : nodes.dropLast(held) + [joined(nodes.suffix(held), entry.element)]
+        var nodes: [TilingNode<Int>] = []
+        codes.enumerated().forEach { index, code in
+            nodes.append(leaf(index))
+            switch code % 4 {
+            case 0: break
+            case let count:
+                let children = nodes.suffix(count).indices
+                let parent = joined(nodes[children], code)
+                nodes.replaceSubrange(children, with: CollectionOfOne(parent))
+            }
         }
         return joined(nodes[...], codes[0])
     }
@@ -90,17 +98,8 @@ struct TilingRegressionTests {
             input: Self.trees,
             perform: { codes in
                 let frames = tree(codes, arrangements: Self.tiled).layout(in: bounds).frames
-                let overlapping = frames.flatMap { first in
-                    frames.filter { second in
-                        let shared = first.value.intersection(second.value)
-                        return first.key < second.key && shared.width * shared.height > 0.01
-                    }.map { second in [first.key, second.key] }
-                }
                 expectNoDifference(frames.keys.sorted(), Array(codes.indices))
-                expectNoDifference(overlapping, [])
-                expectNoDifference(frames.filter { frame in !bounds.insetBy(dx: -0.001, dy: -0.001).contains(frame.value) }, [:])
-                let covered = frames.values.reduce(CGFloat(0)) { total, frame in total + frame.width * frame.height }
-                expectNoDifference(covered.rounded(), bounds.width * bounds.height)
+                Array(frames.values).expectToCover(bounds)
             }, sourceLocation: #Testing::sourceLocation)
     }
 
@@ -124,7 +123,6 @@ struct TilingRegressionTests {
     }
 
     @Test func aDividerMovesOnlyTheWindowsItPartsAndRestoringItReturnsTheLayout() async {
-        let bounds = CGRect(x: 0, y: 0, width: 1600, height: 900)
         await propertyCheck(
             input: Self.trees,
             perform: { codes in
@@ -152,7 +150,6 @@ struct TilingRegressionTests {
     // --- [NORMALIZATION]
 
     @Test func joiningNestedContainersIsDoneInOnePassAndMovesNoWindow() async {
-        let bounds = CGRect(x: 0, y: 0, width: 1600, height: 900)
         await propertyCheck(
             input: Self.trees,
             perform: { codes in
@@ -165,7 +162,6 @@ struct TilingRegressionTests {
     }
 
     @Test func focusingAWindowMovesNoneOutsideAnAccordion() async {
-        let bounds = CGRect(x: 0, y: 0, width: 1600, height: 900)
         let arrangements = Self.arrangements.filter { arrangement in arrangement.style?.kind != .accordion }
         await propertyCheck(
             input: Self.trees,
@@ -288,10 +284,10 @@ struct TilingRegressionTests {
 
     @Test(arguments: [DropZone.centerSwap, .centerStack] + Direction.allCases.map(DropZone.split(edge:))) func aDropKeepsEveryWindowOnceAndFocusesTheDroppedOne(zone: DropZone) async {
         await propertyCheck(
-            input: Self.trees, Gen.int(in: 0...143),
+            input: Self.trees, Gen.int(in: 0...(Self.counts.upperBound * Self.counts.upperBound - 1)),
             perform: { codes, pick in
                 let workspace = TilingWorkspace(root: tree(codes))
-                let (id, target) = (pick % codes.count, pick / 12 % codes.count)
+                let (id, target) = (pick % codes.count, pick / Self.counts.upperBound % codes.count)
                 let dropped = workspace.dropping(zone, dragging: id, onto: target)
                 expectNoDifference(dropped.root?.windowIDs.sorted(), Array(codes.indices))
                 expectNoDifference(dropped.root?.activeWindow, id == target ? workspace.root?.activeWindow : id)

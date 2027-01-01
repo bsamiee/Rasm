@@ -9,12 +9,14 @@ public import SwiftUI
 
 public enum FieldChrome: Hashable, CaseIterable, Sendable { case glass, outlined, inset, plain }
 
-@MemberwiseInit(.public) public struct FieldMetrics: Equatable, Sendable {
-    public var spacing: CGFloat? = nil
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct FieldMetrics: Equatable, Sendable {
+    public var spacing: CGFloat?
+    public var horizontalInset: CGFloat?
+    public var corners: CornerRadii.Tier = .control
     public var compactChrome: FieldChrome = .inset
     public var panelSurface: SurfaceStyle.Tier? = .panel
     public var insetShadow: Elevation.Shadow = .init(radius: 2, yOffset: 1, opacity: 0.2)
-    public var codeCellSpacing: CGFloat? = nil
+    public var codeCellSpacing: CGFloat?
     public var codeCellInset: CGFloat = 4
     public var recentSearchLimit: Int = 10
 }
@@ -95,13 +97,13 @@ struct FieldCaption: ViewModifier {
 struct FieldClearButton: View {
     private let label: LocalizedStringResource
     private let isVisible: Bool
-    private let action: () -> Void
+    private let action: @MainActor () -> Void
 
     @Environment(\.configuredTheme.controls.fieldVerticalInset) private var inset
 
-    init(_ label: LocalizedStringResource, isVisible: Bool = true, action: @escaping () -> Void) { (self.label, self.isVisible, self.action) = (label, isVisible, action) }
+    init(_ label: LocalizedStringResource, isVisible: Bool = true, action: @escaping @MainActor () -> Void) { (self.label, self.isVisible, self.action) = (label, isVisible, action) }
 
-    var body: some View { isVisible ? IconButton(label, systemImage: "xmark.circle.fill", action: action).imageScale(.small).foregroundStyle(.theme(.muted)).padding(.vertical, -inset) : nil }
+    var body: some View { isVisible ? IconButton(Text(label), icon: .system("xmark.circle.fill"), action: action).imageScale(.small).foregroundStyle(.theme(.muted)).padding(.vertical, -inset) : nil }
 }
 
 private struct FieldFrame: ViewModifier {
@@ -121,7 +123,8 @@ private struct FieldFrame: ViewModifier {
 
     func body(content: Content) -> some View {
         let chrome = chrome ?? inheritedChrome
-        let shape = theme.surfaceShape(.control)
+        let shape = theme.surfaceShape(theme.field.corners)
+        let focused = isFocused || isActive
         let border: (role: SolvedColorScheme.Role, width: CGFloat) =
             switch (chrome, validation.role) {
             case (.plain, _), (.glass, nil): (.borderSubtle, 0)
@@ -130,24 +133,16 @@ private struct FieldFrame: ViewModifier {
             case (.inset, nil): (.borderSubtle, 1)
             }
 
-        content.focused($isFocused).focusEffectDisabled().font(font ?? theme.typography.body).foregroundStyle(.theme(isEnabled ? .primary : .disabled)).padding(.horizontal, theme.spacing.sm).padding(
-            .vertical, theme.controls.fieldVerticalInset
-        ).modifier(FieldFill(chrome: chrome, isFocused: isFocused || isActive, shape: shape)).hairlineBorder(.theme(border.role), in: shape, widthMultiplier: border.width).interactiveControl(
-            validation: validation.status, pointerStyle: pointerStyle, in: shape
-        ).anchorPreference(key: EditingRegionKey.self, value: .bounds) { isFocused ? $0 : nil }.modifier(FieldCaption())
+        let field = content.focused($isFocused).focusEffectDisabled().font(font ?? theme.typography.body).foregroundStyle(.theme(isEnabled ? .primary : .disabled)).padding(
+            .horizontal, theme.field.horizontalInset ?? theme.spacing.sm
+        ).padding(.vertical, theme.controls.fieldVerticalInset)
+        filled(field, chrome: chrome, isFocused: focused, in: shape).focusVisibleRing(isFocused: focused && chrome != .glass, in: shape, alwaysVisible: true).hairlineBorder(
+            .theme(border.role), in: shape, widthMultiplier: border.width
+        ).interactiveControl(validation: validation.status, pointerStyle: pointerStyle, in: shape).anchorPreference(key: EditingRegionKey.self, value: .bounds) { isFocused ? $0 : nil }.modifier(
+            FieldCaption())
     }
-}
 
-private struct FieldFill: ViewModifier {
-    let chrome: FieldChrome
-    let isFocused: Bool
-    let shape: ConcentricRectangle
-
-    @Environment(\.theme) private var theme
-
-    func body(content: Content) -> some View { filled(content).focusVisibleRing(isFocused: isFocused && chrome != .glass, in: shape, alwaysVisible: true) }
-
-    @ContentBuilder private func filled(_ content: Content) -> some View {
+    @ContentBuilder private func filled(_ content: some View, chrome: FieldChrome, isFocused: Bool, in shape: ConcentricRectangle) -> some View {
         switch chrome {
         case .glass: content.surface(.field(isFocused: isFocused), in: shape)
         case .outlined: content.background(.theme(.surface), in: shape)

@@ -126,7 +126,6 @@ function(target_metallib target)
 
     set(output "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib")
     set(input "${output}")
-    set(strip -S --compress-sections=MODULE_LIST)
     get_property(script TARGET ${target} PROPERTY METAL_PIPELINE_SCRIPT)
     if(script)
         set(intermediate "$<${released}:${CMAKE_CURRENT_BINARY_DIR}/${target}.metallib>")
@@ -141,7 +140,7 @@ function(target_metallib target)
         BYPRODUCTS "$<${released}:${output}sym>" ${intermediate}
         COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${input}" ${metal_options} -frecord-sources ${library_LINK_OPTIONS} -- ${air_files} ${linked}
         COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;-o;${output}sym;${input}>"
-        COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-strip;${strip};${destination};${input}>"
+        COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-strip;-S;--compress-sections=MODULE_LIST;${destination};${input}>"
         DEPENDS ${air_files} ${linked} "${metal_config}" ${driver_sources} ${codegen}
         DEPENDS_EXPLICIT_ONLY
         COMMAND_EXPAND_LISTS
@@ -226,10 +225,9 @@ function(compile_metal_archive target)
         BYPRODUCTS "${library}" "${library}.rsp"
         COMMAND "${script_shell}" -c "${symbols}" archive "${script}" "${library}.rsp"
         COMMAND "${xcrun}" --sdk macosx metal-objcopy "@${library}.rsp" "${input}" "${library}"
-        COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-strip;${strip};${library}>"
         COMMAND
-            "${CMAKE_COMMAND}" -E time "${xcrun}" --sdk macosx metal-tt -gpu-family metal4 -time-report -compress-resources -macos-version-min "${CMAKE_OSX_DEPLOYMENT_TARGET}" "${library}" "${script}"
-            -o "${archive}"
+            "${CMAKE_COMMAND}" -E time "${xcrun}" --sdk macosx metal-tt -gpu-family metal4 -time-report -compress-resources "$<${released}:-no-pack-sources>" -macos-version-min
+            "${CMAKE_OSX_DEPLOYMENT_TARGET}" "${library}" "${script}" -o "${archive}"
         COMMAND wc -c "${archive}"
         DEPENDS "${output}" "${script}"
         DEPENDS_EXPLICIT_ONLY

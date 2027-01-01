@@ -29,13 +29,13 @@ struct AccountEntityQuery: EntityStringQuery, EnumerableEntityQuery {
 
     @Dependency private var store: AccountStore
 
-    func entities(for identifiers: [UUID]) async -> [AccountEntity] { await allEntities().filter { [wanted = Set(identifiers)] account in wanted.contains(account.id) } }
+    func entities(for identifiers: [UUID]) async -> [AccountEntity] { await store.entities { [wanted = Set(identifiers)] in wanted.contains($0.id) } }
 
     func entities(matching text: String) async -> [AccountEntity] {
-        await allEntities().filter { account in account.name.localizedStandardContains(text) || account.service.localizedStandardContains(text) }
+        await store.entities { model in model.account.identifyingName.localizedStandardContains(text) || model.provider.name.localizedStandardContains(text) }
     }
 
-    func allEntities() async -> [AccountEntity] { await store.entities }
+    func allEntities() async -> [AccountEntity] { await store.entities() }
 }
 
 struct SwitchAccountIntent: AppIntent {
@@ -81,8 +81,8 @@ struct RelayShortcuts: AppShortcutsProvider {
 nonisolated extension AccountError: CustomLocalizedStringResourceConvertible { var localizedStringResource: LocalizedStringResource { "\(presentation)" } }
 
 extension AccountStore {
-    fileprivate var entities: [AccountEntity] {
+    fileprivate func entities(matching matches: @MainActor (AccountModel) -> Bool = { _ in true }) -> [AccountEntity] {
         let date = now()
-        return accounts.map { AccountEntity($0, at: date) }
+        return accounts.compactMap { matches($0) ? AccountEntity($0, at: date) : nil }
     }
 }

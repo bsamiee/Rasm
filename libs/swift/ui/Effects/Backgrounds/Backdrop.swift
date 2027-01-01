@@ -1,3 +1,4 @@
+internal import Containers
 public import EffectsLayout
 internal import Encoding
 public import Rendering
@@ -7,14 +8,6 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public protocol BackdropRecord: NativeRecord, Sendable { func shown(after cycles: Double, colors: Int) -> Self }
-
-extension BackdropRecord {
-    fileprivate func setting<Value>(_ member: WritableKeyPath<Self, Value>, to value: Value) -> Self {
-        var record = self
-        record[keyPath: member] = value
-        return record
-    }
-}
 
 @DefaultedCodable @dynamicMemberLookup public struct Backdrop<Record: BackdropRecord & BitwiseCopyable>: BackgroundEffect {
     public var record: Record
@@ -46,12 +39,12 @@ extension BackdropRecord {
 // --- [MOTION]
 
 extension effect_background_studio: BackdropRecord { public func shown(after _: Double, colors _: Int) -> Self { self } }
-extension effect_background_curtains: BackdropRecord { public func shown(after cycles: Double, colors _: Int) -> Self { setting(\.phase, to: Float(simd_fract(cycles + Double(phase)))) } }
-extension effect_background_strands: BackdropRecord { public func shown(after cycles: Double, colors _: Int) -> Self { setting(\.phase, to: Float(simd_fract(cycles + Double(phase)))) } }
-extension effect_background_ridges: BackdropRecord { public func shown(after cycles: Double, colors _: Int) -> Self { setting(\.travel, to: Float(Double(travel) + cycles)) } }
+extension effect_background_curtains: BackdropRecord { public func shown(after cycles: Double, colors _: Int) -> Self { with { $0.phase = Float(simd_fract(cycles + Double(phase))) } } }
+extension effect_background_strands: BackdropRecord { public func shown(after cycles: Double, colors _: Int) -> Self { with { $0.phase = Float(simd_fract(cycles + Double(phase))) } } }
+extension effect_background_ridges: BackdropRecord { public func shown(after cycles: Double, colors _: Int) -> Self { with { $0.travel = Float(Double(travel) + cycles) } } }
 
 extension effect_background_silk: BackdropRecord {
-    public func shown(after cycles: Double, colors count: Int) -> Self { setting(\.phase, to: Float(simd_fract(cycles + Double(phase)))).setting(\.colors, to: UInt32(count)) }
+    public func shown(after cycles: Double, colors count: Int) -> Self { with { ($0.phase, $0.colors) = (Float(simd_fract(cycles + Double(phase))), UInt32(clamping: count)) } }
 }
 
 // --- [LOOKS]

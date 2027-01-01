@@ -1,4 +1,4 @@
-internal import ChartsLayout
+public import ChartsLayout
 internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
@@ -14,12 +14,6 @@ public import SwiftUI
         public var color: EffectColor
     }
 
-    @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
-        public var radius: Float
-        public var strength: Float
-        public var falloff: Float = 3
-    }
-
     @Init(label: "_") public var value: Double
     public var range: ClosedRange<Double> = 0...1
     public var width: Double
@@ -28,7 +22,7 @@ public import SwiftUI
     public var sweep: Angle = .degrees(360)
     public var track: EffectColor = .light(.zero)
     public var ticks: Ticks? = nil
-    public var glow: Glow? = nil
+    public var glow: chart_glow = chart_glow()
     public var margin: Double = 0
     public var lapSpacing: Double = 0.125
     public var cornerRadius: Float? = nil
@@ -53,16 +47,12 @@ extension RadialGauge: Ranged {
         let band = min(width, rim / (Double(laps) + Double(laps - 1) * lapSpacing))
         let gap = band * lapSpacing
         let round = chart_edge(corners: SIMD4(repeating: cornerRadius ?? 0x1p16), gap: .zero, least: .zero)
-        func ring(_ lap: Int, to share: Double, _ color: ChartChannel, follow: chart_follow = .row) -> BarLayer {
+        func ring(_ lap: Int, to share: Double, _ color: ChartChannel, follow: chart_follow = .row, glow: chart_glow = chart_glow()) -> BarLayer {
             let outer = rim - Double(lap) * (band + gap)
             let rows = ChartRows(across: .number(0), up: .number(outer - band), acrossEnd: .number(share * parts), upEnd: .number(outer), color: color)
-            return BarLayer(rows, follow: follow, edge: share < 1 ? round : chart_edge(), reach: 0)
+            return BarLayer(rows, follow: follow, edge: share < 1 ? round : chart_edge(), glow: glow, reach: 0)
         }
-        let drawn = (0..<(done > 0 ? laps : 0)).map { lap in
-            var bar = ring(lap, to: min(max(done - Double(lap), 0), 1), colored(lap, of: done, over: parts), follow: .across)
-            bar.glow = glow.map { glow in chart_glow(radius: glow.radius, strength: glow.strength, falloff: glow.falloff) } ?? chart_glow()
-            return bar
-        }
+        let drawn = (0..<(done > 0 ? laps : 0)).map { lap in ring(lap, to: min(done - Double(lap), 1), colored(lap, of: done, over: parts), follow: .across, glow: glow) }
         let marks = ticks.map { ticks in
             let half = ticks.width * parts / 2
             return BarLayer(
@@ -92,3 +82,7 @@ extension RadialGauge: Ranged {
         return ChartChannel(.number(0), on: ColorScale(Float(start)...Float(start + max(done, 1) * parts), colors: ramp.isEmpty ? [.light(.zero)] : ramp, blend: .linear))
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension chart_glow { public init(radius: Float, strength: Float) { self.init(radius: radius, strength: strength, falloff: 3) } }

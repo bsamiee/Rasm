@@ -9,32 +9,25 @@ public import SwiftUI
 @MemberwiseInit(.public) public struct RadialMenuItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: LocalizedStringResource
-    public var systemImage: String? = nil
+    public var icon: SymbolSource? = nil
     public var role: ButtonRole? = nil
     public var isEnabled: Bool = true
 }
 
-public struct RadialMenuAppearance: Hashable, Sendable {
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct RadialMenuAppearance: Hashable, Sendable {
     public static let standard = Self()
 
-    public var highlightScale: CGFloat
+    public var highlightScale: CGFloat = 1.08
     public var minimumHubDiameter: CGFloat?
-    public var hubRadiusMultiplier: Double
-    public var slotRingFraction: Double
+    public var hubRadiusMultiplier: Double = 1.45
+    public var slotRingFraction: Double = 0.52
     public var surface: SurfaceStyle.Tier? = .panel
     public var itemCorners: CornerRadii.Tier = .pill
     public var hubCorners: CornerRadii.Tier = .pill
     public var hubSurface: SurfaceStyle.Tier? = .opaque()
     public var hubSymbol: String? = "circle.circle"
     public var pointsPerStep: CGFloat?
-    public var acceptsOnClick = false
-
-    public init(highlightScale: CGFloat? = nil, minimumHubDiameter: CGFloat? = nil, hubRadiusMultiplier: Double? = nil, slotRingFraction: Double? = nil) {
-        self.highlightScale = highlightScale.flatMap(\.positiveFinite) ?? 1.08
-        self.minimumHubDiameter = minimumHubDiameter.flatMap(\.nonnegativeFinite)
-        self.hubRadiusMultiplier = hubRadiusMultiplier.flatMap(\.positiveFinite) ?? 1.45
-        self.slotRingFraction = slotRingFraction.flatMap(\.positiveFinite) ?? 0.52
-    }
+    public var acceptsOnClick: Bool = false
 }
 
 public struct RadialMenu<ID: Hashable & Sendable>: View {
@@ -132,6 +125,8 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     }
 
     private let items: [RadialMenuItem<ID>?]
+    private let enabledSlots: [Int]
+    private let enabledIDs: [ID]
     private let selection: Binding<ID?>?
     private let invocation: Invocation?
     private let centerItem: RadialMenuItem<ID>?
@@ -162,6 +157,8 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         outline: some Shape = Circle(), onSelect: @escaping @MainActor (RadialMenuItem<ID>, Int) -> Void, onCancel: @escaping @MainActor () -> Void = {}
     ) {
         self.items = items
+        enabledSlots = items.indices.filter { items[$0]?.isEnabled == true }
+        enabledIDs = enabledSlots.compactMap { items[$0]?.id }
         self.selection = selection
         self.invocation = invocation
         centerItem = center
@@ -174,8 +171,6 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
 
     private var highlighted: Binding<ID?> { selection ?? $chosen }
     private var origin: CGPoint { CGPoint(x: metrics.outerRadius, y: metrics.outerRadius) }
-    private var enabledSlots: [Int] { items.indices.filter { items[$0]?.isEnabled == true } }
-    private var enabledIDs: [ID] { items.compactMap { item in item.flatMap { $0.isEnabled ? $0.id : nil } } }
     private var enabledCenter: RadialMenuItem<ID>? { centerItem.flatMap { $0.isEnabled ? $0 : nil } }
 
     private var slot: Int? {
@@ -251,13 +246,13 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             commit(self.item(at: slot), ring: slot == nil ? 0 : ring)
         } label: {
             VStack(spacing: theme.spacing.xxs) {
-                item.systemImage.map { SystemSymbol($0).resolved.image.font(theme.typography.headline).accessibilityHidden(true) }
+                item.icon.map { Glyph($0).font(theme.typography.headline) }
                 Text(item.title).font(theme.typography.caption).lineLimit(1)
             }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(isHighlighted ? activeFill.swiftUIColor : .clear, in: shape)
                 .contentShape(.interaction, shape)
         }.buttonStyle(.plain).disabled(!item.isEnabled).focusable(false).accessibilityFocused($spoken, equals: item.id).focusVisibleRing(isFocused: isFocused && isHighlighted, in: shape)
             .accessibilityAddTraits(isHighlighted ? .isSelected : []).accessibilityValue(placed.map { $0.axis.describe($0.value.value, locale) } ?? position).scaleEffect(
-                isHighlighted && motionPolicy.permitsMotion ? appearance.highlightScale : 1
+                isHighlighted && motionPolicy.permitsMotion ? appearance.highlightScale.positiveFinite ?? RadialMenuAppearance.standard.highlightScale : 1
             ).motionAnimation(.micro, value: isHighlighted)
         switch placed {
         case .some: control.accessibilityAdjustableAction { direction in advance(item.id, by: direction == .increment ? 1 : -1) }
@@ -266,7 +261,8 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     }
 
     private func centerHub(_ highlighted: RadialMenuItem<ID>?) -> some View {
-        let hub = max(appearance.minimumHubDiameter ?? theme.spacing.xl, metrics.innerRadius * appearance.hubRadiusMultiplier)
+        let multiplier = appearance.hubRadiusMultiplier.positiveFinite ?? RadialMenuAppearance.standard.hubRadiusMultiplier
+        let hub = max(appearance.minimumHubDiameter?.nonnegativeFinite ?? theme.spacing.xl, metrics.innerRadius * multiplier)
         return ZStack {
             SwiftUI.Color.clear.surface(appearance.hubSurface, in: theme.surfaceShape(appearance.hubCorners)).allowsHitTesting(false)
 
@@ -285,7 +281,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
 
     private func offset(for index: Int) -> CGSize {
         let angle = metrics.sector(at: index, count: items.count).angle * (.pi / 180)
-        let radius = (metrics.innerRadius + metrics.outerRadius) * appearance.slotRingFraction
+        let radius = (metrics.innerRadius + metrics.outerRadius) * (appearance.slotRingFraction.positiveFinite ?? RadialMenuAppearance.standard.slotRingFraction)
         return CGSize(width: sin(angle) * radius, height: -cos(angle) * radius)
     }
 
@@ -344,8 +340,9 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
 
     private func adjusted(_ id: ID, from fraction: Double, by travel: CGFloat, modifiers: EventModifiers, over targets: Targets) -> Tracking {
         let signed = Double((layoutDirection == .rightToLeft ? -travel : travel) / (metrics.outerRadius * 2))
-        let reached = min(1, max(0, fraction + signed * theme.adjustment.factor(for: modifiers)))
-        _ = invocation?.adjust(id, onCancel: cancelled) { _, axis in axis.admitted.snap(axis.admitted.value(at: reached), bypassingAttraction: theme.adjustment.bypassesAttraction(for: modifiers)) }
+        let (factor, bypassesAttraction) = theme.adjustment.response(to: modifiers)
+        let reached = min(1, max(0, fraction + signed * factor))
+        _ = invocation?.adjust(id, onCancel: cancelled) { _, axis in axis.admitted.snap(axis.admitted.value(at: reached), bypassingAttraction: bypassesAttraction) }
         return invocation?.placement(of: id).map { _ in .adjusting(id, fraction: reached, over: targets) } ?? .invalidated
     }
 
@@ -364,13 +361,17 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     private func advanced(_ tracking: Tracking?, with sample: Drag.Sample, over targets: Targets) -> Tracking {
         let location = sample.location
         let pointer = layoutDirection == .rightToLeft ? CGPoint(x: origin.x * 2 - location.x, y: location.y) : location
-        let opened = highlighted.wrappedValue.flatMap { id in enabledIDs.contains(id) ? invocation?.placement(of: id).map { (id, $0.axis.admitted.fraction(of: $0.value.value)) } : nil }
-        return switch (tracking, opened) {
-        case (.invalidated?, _): .invalidated
-        case (.choosing(let state, _)?, _): .choosing(state.moving(to: pointer, metrics: metrics).state, over: targets)
-        case (.adjusting(let id, let fraction, _)?, _): adjusted(id, from: fraction, by: sample.delta.width, modifiers: sample.modifiers, over: targets)
-        case (nil, let (id, fraction)?): adjusted(id, from: fraction, by: sample.translation.width, modifiers: sample.modifiers, over: targets)
-        case (nil, nil): .choosing(RadialState(origin: origin, slotCount: items.count).moving(to: pointer, metrics: metrics).state, over: targets)
+        return switch tracking {
+        case .invalidated?: .invalidated
+        case .choosing(let state, _)?: .choosing(state.moving(to: pointer, metrics: metrics).state, over: targets)
+        case .adjusting(let id, let fraction, _)?: adjusted(id, from: fraction, by: sample.delta.width, modifiers: sample.modifiers, over: targets)
+        case nil:
+            highlighted.wrappedValue.flatMap { id in
+                enabledIDs.contains(id)
+                    ? invocation?.placement(of: id).map { placement in
+                        adjusted(id, from: placement.axis.admitted.fraction(of: placement.value.value), by: sample.translation.width, modifiers: sample.modifiers, over: targets)
+                    } : nil
+            } ?? .choosing(RadialState(origin: origin, slotCount: items.count).moving(to: pointer, metrics: metrics).state, over: targets)
         }
     }
 

@@ -14,7 +14,7 @@ public protocol MemoryPressureResponder: AnyObject, Sendable {
 }
 
 extension MemoryPressureResponder {
-    public func observeSystemPressure() { observePressure(MemoryPressure.levels().filter { level in level > .normal }) }
+    public func observeSystemPressure() { observePressure(MemoryPressure.levels(from: .warning)) }
 
     @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
         pressure.follow { [weak self, weak pressure] id in

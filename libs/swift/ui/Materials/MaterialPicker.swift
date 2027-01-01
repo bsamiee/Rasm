@@ -5,16 +5,25 @@ internal import Encoding
 internal import Files
 public import Foundation
 internal import Imaging
-internal import Interface
+public import Interface
 public import Materials
 internal import MaterialsLayout
+internal import MemberwiseInit
 internal import Rendering
 public import SwiftUI
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+extension EnvironmentValues { @Entry public var materialPickerOptions = MaterialPicker.Options() }
+
 public struct MaterialPicker: View {
+    @MemberwiseInit(.public) public struct Options: Sendable {
+        public var threshold: Float? = nil
+        public var hover: HoverDwell? = nil
+        public var preview: MaterialPreview.Stage = MaterialPreview.Stage()
+    }
+
     private struct Photograph: Equatable, Sendable {
         let id = UUID()
         let url: URL
@@ -27,10 +36,21 @@ public struct MaterialPicker: View {
         let text: String
         let photograph: UUID?
         let isUpright: Bool
+        let threshold: Float?
         let attempt: Int
+
+        @concurrent func matches(like likeness: material_likeness?, in search: MaterialSearch) async -> Result<MaterialSearch.Matches, RenderingError> {
+            Result { () throws(RenderingError) in
+                switch threshold {
+                case let share?: try search.matches(text, like: likeness, keeping: share)
+                case nil: try search.matches(text, like: likeness)
+                }
+            }
+        }
     }
 
     @Environment(\.theme.spacing) private var spacing
+    @Environment(\.materialPickerOptions.threshold) private var threshold
 
     @Binding private var selection: MaterialSearch.Match?
 
@@ -47,15 +67,10 @@ public struct MaterialPicker: View {
 
     private let title: LocalizedStringResource
     private let search: MaterialSearch
-    private let studio: Studio?
     private let open: (@MainActor (MaterialDesign) -> Bool)?
 
-    public init(_ title: LocalizedStringResource, selection: Binding<MaterialSearch.Match?>, in search: MaterialSearch, by studio: Studio? = nil) {
-        self.init(title, selection: selection, in: search, by: studio, opening: nil)
-    }
-
-    init(_ title: LocalizedStringResource, selection: Binding<MaterialSearch.Match?>, in search: MaterialSearch, by studio: Studio?, opening open: (@MainActor (MaterialDesign) -> Bool)?) {
-        (_selection, self.title, self.search, self.studio, self.open) = (selection, title, search, studio, open)
+    public init(_ title: LocalizedStringResource, selection: Binding<MaterialSearch.Match?>, in search: MaterialSearch, opening open: (@MainActor (MaterialDesign) -> Bool)? = nil) {
+        (_selection, self.title, self.search, self.open) = (selection, title, search, open)
     }
 
     public var body: some View {
@@ -66,8 +81,7 @@ public struct MaterialPicker: View {
             }
             switch outcome {
             case .success(let matches)?:
-                MaterialResults(matches: matches, text: text, selection: $selection, search: search, studio: studio, open: open, isCurrent: { matches === outcome?.success }).id(
-                    ObjectIdentifier(matches))
+                MaterialResults(matches: matches, text: text, selection: $selection, search: search, open: open, isCurrent: { matches === outcome?.success }).id(ObjectIdentifier(matches))
             case .failure(let error)?:
                 MaterialFailure(error: error, title: LocalizedStringResource("Search failed", bundle: .module))
                 Button(LocalizedStringResource("Retry", bundle: .module)) { attempt += 1 }
@@ -90,22 +104,25 @@ public struct MaterialPicker: View {
             }
     }
 
-    private var query: Query? { candidate == nil ? Query(search: ObjectIdentifier(search), text: text, photograph: likeness?.photograph.id, isUpright: isUpright, attempt: attempt) : nil }
+    private var query: Query? {
+        candidate == nil
+            ? Query(search: ObjectIdentifier(search), text: text, photograph: likeness?.photograph.id, isUpright: isUpright, threshold: threshold?.isFinite == true ? threshold : nil, attempt: attempt)
+            : nil
+    }
     private var outcome: Result<MaterialSearch.Matches, RenderingError>? { found.flatMap { found in found.query == query ? found.outcome : nil } }
 
     private func find(_ query: Query?) async {
         switch query {
-        case let query? where !Task.isCancelled:
+        case let query? where !Task.isCancelled && self.query == query:
             found = nil
             let like = likeness.map { held in material_likeness(held.appearance, isUpright: query.isUpright) }
-            let result = await Self.matches(query.text, like: like, in: search)
-            found = !Task.isCancelled && self.query == query ? (query, result) : found
+            let result = await query.matches(like: like, in: search)
+            switch self.query {
+            case query? where !Task.isCancelled: found = (query, result)
+            default: ()
+            }
         default: ()
         }
-    }
-
-    @concurrent private static func matches(_ text: String, like likeness: material_likeness?, in search: MaterialSearch) async -> Result<MaterialSearch.Matches, RenderingError> {
-        Result { () throws(RenderingError) in try search.matches(text, like: likeness) }
     }
 
     // --- [LIKENESS]
@@ -117,12 +134,12 @@ public struct MaterialPicker: View {
             Label {
                 Text("Search by photograph", bundle: .module)
             } icon: {
-                candidate == nil ? nil : ProgressView().controlSize(.mini)
-                candidate == nil
-                    ? likeness.map { held in
-                        MaterialSwatch(picture: held.photograph.url, observed: held.family) { (held.photograph == likeness?.photograph ? choose : nil)?(held.photograph.url) }.id(held.photograph.id)
-                    } : nil
-                candidate == nil && likeness == nil ? Image(systemName: "photo").accessibilityHidden(true) : nil
+                switch (candidate, likeness) {
+                case (.some, _): ProgressView().controlSize(.mini)
+                case (nil, let held?):
+                    MaterialSwatch(picture: held.photograph.url, observed: held.family) { choose(held.photograph == likeness?.photograph ? held.photograph.url : nil) }.id(held.photograph.id)
+                case (nil, nil): Image(systemName: "photo").accessibilityHidden(true)
+                }
             }
         }.labelStyle(.iconOnly).disabled(acceptsImport != nil)
         (likeness != nil || candidate != nil)
@@ -143,17 +160,16 @@ public struct MaterialPicker: View {
 
     private func measure(_ selected: Photograph?) async {
         switch selected {
-        case let held? where held.search == ObjectIdentifier(search):
-            let result = await Self.appearance(held.url, in: search.library)
-            switch result {
+        case let held? where held.search == ObjectIdentifier(search) && !Task.isCancelled && candidate == held:
+            switch await Self.appearance(held.url, in: search.library) {
             case _ where Task.isCancelled || candidate != held: ()
             case .failure(.cancelled) where !held.isRenewal: candidate = Photograph(url: held.url, search: held.search, isRenewal: true)
             case .success(let measured): (likeness, candidate, failure) = ((held, measured.family, measured.appearance), nil, nil)
             case .failure(let error):
                 let prior = likeness
-                let isCurrent = await Self.current(prior?.family)
+                let keep = await Self.current(prior?.family)
                 switch candidate {
-                case let current? where current == held && !Task.isCancelled: (likeness, candidate, failure) = (isCurrent ? prior : nil, nil, error)
+                case held? where !Task.isCancelled: (likeness, candidate, failure) = (keep ? prior : nil, nil, error)
                 default: ()
                 }
             }
@@ -178,30 +194,30 @@ public struct MaterialPicker: View {
 
 private struct MaterialResults: View {
     @Environment(\.theme) private var theme
+    @Environment(\.materialPickerOptions.hover) private var hover
 
     @State private var chosen: Int?
     @State private var pointed: Int?
     @State private var opening: Int?
-    @State private var retry: Int?
     @State private var failure: RenderingError?
-    @State private var reads = SharedTasks<Int, MaterialDesign?, RenderingError>()
     @State private var prepared: [Int: Result<MaterialDesign?, RenderingError>] = [:]
 
     let matches: MaterialSearch.Matches
     let text: String
     @Binding var selection: MaterialSearch.Match?
     let search: MaterialSearch
-    let studio: Studio?
     let open: (@MainActor (MaterialDesign) -> Bool)?
     let isCurrent: @MainActor () -> Bool
 
     var body: some View {
         let shown = pointed ?? chosen
+        let selectedRow = pending(chosen)
+        let preview = pointed == chosen ? nil : pending(pointed)
+        let ready = opening.flatMap { row in prepared[row] == nil ? nil : row }
         VStack(alignment: .trailing, spacing: theme.spacing.sm) {
             HStack(alignment: .top, spacing: theme.spacing.md) {
                 list
-                shown.map { row in MaterialProof(match: matches[row], design: prepared[row], studio: studio) { retry = row }.frame(maxWidth: .infinity) }.motionAnimation(
-                    .micro, value: shown, fallback: .fade)
+                shown.map { row in MaterialProof(match: matches[row], design: prepared[row]) { prepared[row] = nil }.frame(maxWidth: .infinity) }.motionAnimation(.micro, value: shown, fallback: .fade)
             }
             failure.map { error in MaterialFailure(error: error, isBrief: true) }
             open.map { _ in
@@ -211,29 +227,21 @@ private struct MaterialResults: View {
         }.onChange(of: selected, initial: true) { _, origin in
             switch origin {
             case nil: select(nil)
-            case let origin? where chosen.map({ row in matches[row].origin }) != origin: choose(row(for: origin))
+            case let origin? where chosen.map({ row in matches[row].origin }) != origin: choose(matches.firstIndex(of: origin))
             default: ()
             }
-        }.onChange(of: [chosen, pointed]) { _, live in prepared = prepared.filter { row, _ in live.contains(row) } }.task(id: chosen) { [chosen] in
+        }.onChange(of: [chosen, pointed]) { _, live in prepared = prepared.filter { row, _ in live.contains(row) } }.task(id: selectedRow) {
             await Task.yield()
-            await prepare(chosen)
-        }.task(id: pointed) { [pointed] in await prepare(pointed) }.task(id: opening) { [opening] in await take(opening) }.task(id: retry) { [requested = retry] in
-            switch requested {
-            case let row? where row == (pointed ?? chosen):
-                prepared[row] = nil
-                await prepare(row)
-                retry = Task.isCancelled ? retry : nil
-            default: ()
-            }
-        }
+            await prepare(selectedRow)
+        }.task(id: preview) { await prepare(preview) }.onChange(of: ready, initial: true) { _, row in take(row) }
     }
+
+    private func pending(_ row: Int?) -> Int? { row.flatMap { row in prepared[row] == nil ? row : nil } }
 
     private var selected: MaterialSearch.Origin? { selection?.search === search ? selection?.origin : nil }
 
-    private func row(for origin: MaterialSearch.Origin?) -> Int? { origin.flatMap { target in matches.firstIndex { match in match.origin == target } } }
-
     private var list: some View {
-        let dwell = HoverDwell(enterDelay: .seconds(theme.motion.micro.duration))
+        let dwell = hover ?? HoverDwell(enterDelay: .seconds(theme.motion.micro.duration))
         let obscured = pointed != nil && pointed != chosen ? chosen.flatMap { row in prepared[row]?.failure } : nil
         return List(selection: Binding(get: { chosen }, set: choose)) {
             ForEach(matches.indices, id: \.self) { index in
@@ -254,25 +262,23 @@ private struct MaterialResults: View {
         default:
             let proposed = row.map { index in matches[index] }
             selection = proposed
-            select(selected == proposed?.origin ? row : self.row(for: selected))
+            select(selected == proposed?.origin ? row : selected.flatMap(matches.firstIndex(of:)))
         }
     }
 
     private func select(_ row: Int?) { (opening, failure, chosen) = (chosen == row ? opening : nil, chosen == row ? failure : nil, row) }
 
-    @discardableResult private func prepare(_ requested: Int?) async -> MaterialDesign? {
-        switch requested {
-        case let row? where prepared[row] == nil && !Task.isCancelled && isCurrent():
+    private func prepare(_ requested: Int?) async {
+        func current(_ row: Int) -> Bool { !Task.isCancelled && isCurrent() && (row == chosen || row == pointed) }
+        switch pending(requested) {
+        case let row? where current(row):
             let match = matches[row]
-            let read = await reads.outcome(for: row) { () async throws(RenderingError) in try await Self.load(match) }
-            switch read {
-            case let result? where !Task.isCancelled && isCurrent() && (row == chosen || row == pointed):
-                prepared[row] = result
-                return result.success ?? nil
-            default: return nil
+            let result = await Result { () async throws(RenderingError) in try await Self.load(match) }
+            switch prepared[row] {
+            case nil where current(row): prepared[row] = result
+            default: ()
             }
-        case let row?: return prepared[row]?.success ?? nil
-        case nil: return nil
+        default: ()
         }
     }
 
@@ -290,12 +296,16 @@ private struct MaterialResults: View {
         }
     }
 
-    private func take(_ pending: Int?) async {
-        let design = await prepare(pending)
-        switch pending {
-        case let row? where !Task.isCancelled && isCurrent() && row == opening && row == chosen && selected == matches[row].origin:
+    private func take(_ ready: Int?) {
+        switch ready {
+        case let row? where row == opening:
             opening = nil
-            failure = design.flatMap { design in open?(design) } == false ? .refused(.init(.unfit, stating: String(localized: "The document declined the change", bundle: .module))) : nil
+            failure =
+                switch prepared[row] {
+                case .success(let design?)? where isCurrent() && row == chosen && selected == matches[row].origin:
+                    open?(design) == false ? .refused(.init(.unfit, stating: String(localized: "The document declined the change", bundle: .module))) : nil
+                default: nil
+                }
         default: ()
         }
     }
@@ -335,40 +345,46 @@ private struct MaterialSwatch: View {
 
     var body: some View {
         let side = multiplier * theme.spacing.xxl
-        let bucket = ImagePixelBucket.resolve(endpointSize: CGSize(width: side, height: side), displayScale: displayScale)
-        let family = observed ?? sample.flatMap { sample in sample.url == picture ? sample.family : nil }
+        let failed = Glyph(.system("photo.badge.exclamationmark"))
+        let loading = ProgressView().controlSize(.mini)
         Group {
-            picture.isFileURL
-                ? FetchedImage(family.map { family in ThumbnailRequest(sourceFamily: family, maximumPixelDimension: bucket.maximumPixelDimension, allowsEmbedded: true) }, scale: displayScale) {
-                    phase in
+            if picture.isFileURL {
+                let family = observed ?? sample.flatMap { sample in sample.url == picture ? sample.family : nil }
+                let bucket = ImagePixelBucket.resolve(endpointSize: CGSize(width: side, height: side), displayScale: displayScale)
+                let request = family.map { family in ThumbnailRequest(sourceFamily: family, maximumPixelDimension: bucket.maximumPixelDimension, allowsEmbedded: true) }
+                FetchedImage(request, scale: displayScale) { phase in
                     switch phase {
                     case .success(let image)?: image.resizable().scaledToFill()
-                    case .failure(let error)?:
-                        Image(systemName: "photo.badge.exclamationmark").accessibilityHidden(true).task(id: family) {
-                            switch family {
-                            case let family? where family.isReusable && error == .cancelled:
-                                let updated = await ImageSourceFamily.sampled(picture)
-                                let changed = !Task.isCancelled && updated != family
-                                sample = changed ? (picture, updated) : sample
-                                (changed ? renew : nil)?()
-                            default: ()
-                            }
-                        }
-                    case nil: ProgressView().controlSize(.mini)
+                    case .failure(.cancelled)? where family?.isReusable == true: failed.task(id: family) { await read(replacing: family) }
+                    case .failure?: failed
+                    case nil: loading
                     }
-                } : nil
-            picture.isFileURL
-                ? nil
-                : AsyncImage(url: picture) { phase in
-                    switch phase {
-                    case .success(let image): image.resizable().scaledToFill()
-                    case .failure: Image(systemName: "photo.badge.exclamationmark").accessibilityHidden(true)
-                    default: ProgressView().controlSize(.mini)
+                }.task(id: observed == nil ? picture : nil) {
+                    switch observed {
+                    case nil: await read(replacing: nil)
+                    case .some: ()
                     }
                 }
-        }.frame(width: side, height: side).clipShape(.rect(cornerRadius: theme.radii.control)).accessibilityIgnoresInvertColors().accessibilityHidden(true).task(id: picture) {
-            let family = picture.isFileURL && observed == nil ? await ImageSourceFamily.sampled(picture) : nil
-            sample = Task.isCancelled ? sample : family.map { family in (picture, family) }
+            } else {
+                AsyncImage(url: picture) { phase in
+                    switch phase {
+                    case .success(let image): image.resizable().scaledToFill()
+                    case .failure: failed
+                    default: loading
+                    }
+                }
+            }
+        }.frame(width: side, height: side).clipShape(.rect(cornerRadius: theme.radii.control)).accessibilityIgnoresInvertColors().accessibilityHidden(true)
+    }
+
+    private func read(replacing prior: ImageSourceFamily?) async {
+        let updated = await ImageSourceFamily.sampled(picture)
+        switch prior {
+        case _ where Task.isCancelled || prior == updated: ()
+        case nil: sample = (picture, updated)
+        case .some:
+            sample = (picture, updated)
+            renew?()
         }
     }
 }
@@ -376,16 +392,16 @@ private struct MaterialSwatch: View {
 private struct MaterialProof: View {
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
+    @Environment(\.materialPickerOptions.preview) private var stage
 
     let match: MaterialSearch.Match
     let design: Result<MaterialDesign?, RenderingError>?
-    let studio: Studio?
     let retry: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             switch design {
-            case .success(let design?)? where design.library.device != nil: MaterialPreview(design, spanning: match.width, by: studio)
+            case .success(let design?)? where design.library.device != nil: MaterialPreview(design, stage: .init(form: stage.form, meters: stage.meters ?? match.width, views: stage.views))
             case .success?:
                 match.look?.picture.map { picture in MaterialSwatch(picture: picture) }
                 Text("No preview", bundle: .module).foregroundStyle(.theme(.secondary))
@@ -402,10 +418,4 @@ private struct MaterialProof: View {
             match.source.map { source in Text(verbatim: source).font(theme.typography.caption2).foregroundStyle(.theme(.secondary)) }
         }
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ImageSourceFamily {
-    @concurrent fileprivate static func sampled(_ url: URL) async -> Self { ThumbnailRequest(.file(url), maximumPixelDimension: ImagePixelBucket.minimumBucketDimension).sourceFamily }
 }

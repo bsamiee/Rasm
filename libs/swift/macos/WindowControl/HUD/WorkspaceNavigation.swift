@@ -3,6 +3,7 @@ internal import AppKit
 public import Color
 public import CoreGraphics
 internal import Desktop
+internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
 internal import Interface
@@ -12,7 +13,7 @@ internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct WorkspaceNavigationConfiguration: Equatable, Sendable {
     public var tabHeight: CGFloat? = nil
     public var peekSize: CGFloat = 1
     public var marginRatio: CGFloat = 0.08
@@ -24,7 +25,7 @@ internal import Tagged
     var clamped: Self {
         let standard = Self()
         var result = self
-        result.tabHeight = tabHeight.flatMap { height in height.isFinite ? max(0, height) : nil }
+        result.tabHeight = tabHeight.finiteLength
         result.peekSize = peekSize.clamped(fallback: standard.peekSize)
         result.marginRatio = marginRatio.clamped(to: 0...0.5, fallback: standard.marginRatio)
         result.hitOutset = hitOutset.clamped(fallback: standard.hitOutset)
@@ -80,16 +81,10 @@ internal import Tagged
         let workspaceBand = navigation.workspaces.count > 1 ? workspaceBand(for: sizes, in: usable.offsetBy(dx: -display.minX, dy: -display.minY), excluding: controls) : nil
         let reach = controls + [workspaceBand].compactMap(\.self)
         panel.setHitRegion { point, _ in reach.contains { band in band.contains(point) } }
-        let presented = navigation.display.appKitFrame.map { frame in
-            frame.size == display.size && !navigation.display.isRetired
-                && panel.show(at: .frame(frame), referenceScreen: navigation.display.id.screen) {
-                    WorkspaceNavigationView(
-                        navigation: navigation, peeks: IdentifiedArray(uniqueElements: segments), tabs: tabs, workspaceBand: workspaceBand, configuration: configuration, accent: accent, send: send)
-                }
-        }
-        switch presented {
-        case true: ()
-        default: hide()
+        let frame = navigation.display.appKitFrame.flatMap { $0.size == display.size ? PanelPlacement.frame($0) : nil }
+        panel.place(on: navigation.display, at: frame) {
+            WorkspaceNavigationView(
+                navigation: navigation, peeks: IdentifiedArray(uniqueElements: segments), tabs: tabs, workspaceBand: workspaceBand, configuration: configuration, accent: accent, send: send)
         }
     }
 
@@ -145,14 +140,10 @@ struct WorkspaceNavigationView: View {
         var id: UUID { item.column }
 
         func segment(of band: CGRect) -> CGRect {
-            switch item.edge.axis {
-            case .horizontal:
-                let height = band.height / CGFloat(count)
-                return CGRect(x: band.minX, y: band.minY + CGFloat(index) * height, width: band.width, height: height)
-            case .vertical:
-                let width = band.width / CGFloat(count)
-                return CGRect(x: band.minX + CGFloat(index) * width, y: band.minY, width: width, height: band.height)
-            }
+            let axis = item.edge.axis.opposite
+            let length = band.size[keyPath: axis.length] / CGFloat(count)
+            let edge = axis.edges.near.rectEdge
+            return band.divided(atDistance: CGFloat(index) * length, from: edge).remainder.divided(atDistance: length, from: edge).slice
         }
 
         func marker(in band: CGRect, separator: CGFloat) -> CGRect {
@@ -172,7 +163,7 @@ struct WorkspaceNavigationView: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.displayScale) private var displayScale
+    @Environment(\.pixelLength) private var pixelLength
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -190,7 +181,6 @@ struct WorkspaceNavigationView: View {
     var body: some View {
         let highlighted = hovered.flatMap { id in peeks.ids.contains(id) ? id : nil } ?? focusedColumn
         let size = navigation.display.bounds.size
-        let pixel = 1 / displayScale
         let tint = configuration.indicatorColor.map(AdaptiveColor.init(uniform:)) ?? accent ?? theme.colors.accent
         let lifted = AdaptiveColor(SwiftUI.Color(tint.resolved(for: colorScheme, contrast: contrast)).exposureAdjust(log2(1 + Double(configuration.hdrBoost))))
         let rim = configuration.rimColor.map(AdaptiveColor.init(uniform:)) ?? theme.colors[.border]
@@ -199,7 +189,7 @@ struct WorkspaceNavigationView: View {
             ForEach(peeks.indexed(), id: \.element.id) { index, peek in
                 let hit = hitTargets[index].frame
                 let lit = highlighted == peek.id
-                let band = peek.marker(in: configuration.band(along: peek.item.edge, of: size, highlighted: lit), separator: pixel)
+                let band = peek.marker(in: configuration.band(along: peek.item.edge, of: size, highlighted: lit), separator: pixelLength)
                 let (fill, range, border) = lit ? (lifted, SwiftUI.Image.DynamicRange.high, CGFloat(1)) : (theme.colors[.highlight], .standard, 0)
                 Button {
                     send(.stripCentered(workspace: navigation.workspace, columnID: peek.id))
@@ -224,19 +214,18 @@ struct WorkspaceNavigationView: View {
                 }
                 let windows = Picker(LocalizedStringResource("Windows", bundle: .module), selection: selection) {
                     ForEach(group.members) { window in Text(verbatim: window.displayTitle).tag(window.id) }
-                }.labelsHidden()
-                ViewThatFits(in: .horizontal) {
-                    windows.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
-                    windows.pickerStyle(.menu)
-                }.environment(\.layoutDirection, layoutDirection).frame(width: tab.band.width, height: tab.band.height).position(x: tab.band.midX, y: tab.band.midY).contextMenu { hiddenWorkspaces }
+                }
+                fitted(windows, in: tab.band).contextMenu { hiddenWorkspaces }
             }
-            workspaceBand.map { workspaceBand in
-                ViewThatFits(in: .horizontal) {
-                    workspacePicker.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
-                    workspacePicker.pickerStyle(.menu)
-                }.labelsHidden().environment(\.layoutDirection, layoutDirection).frame(width: workspaceBand.width, height: workspaceBand.height).position(x: workspaceBand.midX, y: workspaceBand.midY)
-            }
+            workspaceBand.map { fitted(workspacePicker, in: $0) }
         }.frame(width: size.width, height: size.height).font(theme.typography.body).environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func fitted(_ picker: some View, in band: CGRect) -> some View {
+        ViewThatFits(in: .horizontal) {
+            picker.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+            picker.pickerStyle(.menu)
+        }.labelsHidden().environment(\.layoutDirection, layoutDirection).frame(width: band.width, height: band.height).position(x: band.midX, y: band.midY)
     }
 
     private var workspacePicker: some View {

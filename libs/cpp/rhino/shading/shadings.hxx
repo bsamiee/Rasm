@@ -30,7 +30,7 @@ public:
     Shadings(std::uint32_t first_pool, std::stop_token session)
         : closing_{std::move(session)}, shadings_{first_pool} {}
 
-    auto add(std::uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
+    auto add(std::uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks, bool validation) -> std::expected<rhino_handle, values::Rhino_error>;
 
     auto apply(const rhino_shading_edit& edit, rhino_handle shading) const -> std::expected<void, values::Rhino_error>;
 

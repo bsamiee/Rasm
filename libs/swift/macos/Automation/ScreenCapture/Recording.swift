@@ -6,6 +6,7 @@ internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import CoreMedia
+internal import CoreVideo
 internal import Desktop
 internal import Encoding
 public import Foundation
@@ -48,6 +49,8 @@ public enum Recording: Sendable {
         public let keyFrameLimit: PositiveInteger
         public var longestSide: PositiveInteger? = nil
         public var movie: URL? = nil
+        public var showsCursor: Bool? = nil
+        public var showMouseClicks: Bool? = nil
     }
 
     public struct KeyFrame: Encodable, Sendable {
@@ -178,7 +181,7 @@ struct RecordedFrame: Sendable {
     let image: CGImage
     let at: Date
     let bounds: CGRect
-    let changed: CGRect?
+    var changed: CGRect?
 }
 
 extension RecordedFrame {
@@ -262,7 +265,7 @@ struct KeyFrameSelection: Sendable {
             let previous = kept.remove(at: index)
             let next = kept[index]
             let dirty = previous.bounds == next.bounds ? (previous.changed ?? .null).union(next.changed ?? .null).intersection(next.bounds) : next.bounds
-            kept[index] = RecordedFrame(image: next.image, at: next.at, bounds: next.bounds, changed: dirty.isEmpty ? nil : dirty)
+            kept[index].changed = dirty.isEmpty ? nil : dirty
         }
     }
 
@@ -390,7 +393,10 @@ extension ApplicationSession {
             }
         let shown = display.map { area.intersection($0.frame) } ?? window.frame
         let configuration = try AutomationError.catching { try filter.streamConfiguration(for: shown, longestSide: viewport == nil ? options.longestSide?.rawValue : nil) }
-        (configuration.showsCursor, configuration.includeChildWindows, configuration.ignoreGlobalClipSingleWindow) = (false, false, true)
+        configuration.showsCursor = options.showsCursor ?? false
+        configuration.showMouseClicks = options.showMouseClicks ?? configuration.showMouseClicks
+        configuration.pixelFormat = configuration.showMouseClicks ? kCVPixelFormatType_32BGRA : configuration.pixelFormat
+        (configuration.includeChildWindows, configuration.ignoreGlobalClipSingleWindow) = (false, true)
         (configuration.ignoreShadowsSingleWindow, configuration.ignoreShadowsDisplay) = (true, true)
         configuration.sourceRect = display.map { shown.offsetBy(dx: -$0.frame.minX, dy: -$0.frame.minY) } ?? .zero
         return (filter, configuration, selected, viewport)
@@ -399,10 +405,9 @@ extension ApplicationSession {
     private func movie(to url: URL) throws(AutomationError) -> CaptureStream.Recording {
         let file = SCRecordingOutputConfiguration()
         let type = UTType(filenameExtension: url.pathExtension)
-        let supported = file.availableOutputFileTypes
+        let supported = file.availableOutputFileTypes.compactMap { file in UTType(file.rawValue).map { (file: file, type: $0) } }
         file.outputURL = url
-        file.outputFileType = try AutomationError.require(
-            supported.first { available in UTType(available.rawValue) == type }, or: .noEncoder(url, supportedTypes: supported.compactMap { available in UTType(available.rawValue) }))
+        file.outputFileType = try AutomationError.require(supported.first { $0.type == type }?.file, or: .noEncoder(url, supportedTypes: supported.map(\.type)))
         return CaptureStream.Recording(configuration: file, finishTimeout: policy.timing.recording)
     }
 }

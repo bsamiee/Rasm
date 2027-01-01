@@ -309,6 +309,10 @@ struct Bond_corners {
 struct Unit_box {
     metal::packed_float3 low;
     metal::packed_float3 high;
+
+    auto through(const int lane, const float depth) const -> float {
+        return lane != 2 && metal::isfinite(low[2]) && metal::isfinite(high[2]) ? metal::saturate(safe_div(depth - low[2], high[2] - low[2])) : 0.0F;
+    }
 };
 
 struct Unit_place {
@@ -594,8 +598,8 @@ public:
 
     auto repeats(const float2 most) const -> float2 {
         const auto over = [&](const int lane) {
-            const auto joined = [&](const float held, const float next) {
-                const float shared = shortest_shared(held, next);
+            const auto joined = [&](const float held, const float next, const float cycles = 1.0F) {
+                const float shared = shortest_shared(held, next * cycles);
                 return shared <= most[lane] ? shared : metal::max(held, next);
             };
             const auto drawn = [&](const uint entry, const float held) {
@@ -611,8 +615,9 @@ public:
                     const float pace = units.laid(between(row.joint, lane).width - joint);
                     const auto advanced = [&](const uint entry, const float found) {
                         const material_division next = row_at(bond.divisions, row.units.first[entry].inside);
-                        const float turns = metal::abs(float(units.count) * safe_div(metal::dot(float3(next.advance), pitch), summed(next.units).length));
-                        return turns > 0x1p-12F ? joined(found, pace * shortest_shared(1.0F, turns) / turns) : found;
+                        const float advance = metal::dot(float3(next.advance), pitch);
+                        const float turns = advance != 0.0F ? metal::abs(float(units.count) * safe_div(advance, summed(next.units).length)) : 0.0F;
+                        return turns > 0x1p-12F ? joined(found, pace, shortest_shared(1.0F, turns) / turns) : found;
                     };
                     return units.length > 0.0F ? fold(Steps<field_rows_limit>(row.units.count), joined(held, pace), advanced) : held;
                 };
@@ -626,7 +631,8 @@ public:
 
     // --- [UNITS]
 
-    [[gnu::always_inline]] auto rowed(const Unit_place& parent, const material_division& row, const float3 point, const Bond_corners ends_of_wall, const Bond_lines lines) const -> Unit_place {
+    [[gnu::always_inline]] auto rowed(const Unit_place& parent, const material_division& row, const float3 point, const Bond_corners ends_of_wall, const Bond_lines lines, const Row_sum& initial) const
+        -> Unit_place {
         return by_reference([&]() __attribute__((always_inline)) -> Unit_place {
             const int lane = int(row.axis);
             const bool outer = !parent.divided(lane);
@@ -634,9 +640,8 @@ public:
             const float stated = parting.width - joint;
             const float2 give = parting.give() + float2(-slack, slack);
             const float least = spanned(float3(row.least));
-            const float2 deep(parent.piece.low[2], parent.piece.high[2]);
-            const float through = lane != 2 && metal::all(metal::isfinite(deep)) ? metal::saturate(safe_div(point.z - deep.x, deep.y - deep.x)) : 0.0F;
-            const Row_sum again = summed(row.units, through);
+            const float through = parent.piece.through(lane, point.z);
+            const Row_sum again = parent.parted == 0U && initial.count > 0U ? initial : summed(row.units, through);
             const float pace = again.laid(stated);
             const auto fraction = [](const float turns) { return metal::abs(turns - metal::rint(turns)) < 0x1p-12F ? 0.0F : metal::fract(turns); };
             const auto shift = [&] {
@@ -805,13 +810,14 @@ public:
                 return shares ? Row_unit{laid.entry, laid.times, laid.place, 0.0F, end.flare > 0.0F ? edge - joint_flare : edge, 0.0F, laid.change} : laid;
             };
             const float farthest = spanned(float3(row.scatter));
+            const float spacing = 2.0F * row.side_lap;
+            const float step = set.turns > 0 && spacing > 0.0F ? period[lane] / shading_pattern_repeat_count(closed[lane] / spacing) : spacing;
+            const float phase = float(uint(held.course) & 1U) * (0.5F * step);
             const auto astray = [&](const int place, const float at) {
                 const bool fixed = (ends.x && at <= slack) || (set.length >= 0.0F && at >= set.cut.start - slack);
                 const uint own = shading_mixed_word(held.key + as_type<uint>(wrapped_index(place, set.turns * int(again.count))));
                 const float stray = farthest > 0.0F ? farthest * (2.0F * unit_draws(cell_words(own)).y - 1.0F) : 0.0F;
                 const auto lapped = [&] {
-                    const float step = 2.0F * row.side_lap;
-                    const float phase = float(uint(held.course) & 1U) * row.side_lap;
                     const float middle = base + (mirrored ? -1.0F : 1.0F) * (at * set.scale - half_gap);
                     const float moved = middle + (mirrored ? -stray : stray);
                     const float aligned = phase + step * metal::floor((moved - phase) / step + 0.5F);
@@ -820,7 +826,12 @@ public:
                 return fixed ? 0.0F : row.side_lap > 0.0F ? lapped() : stray;
             };
             const auto scattered = [&] {
-                const Row_unit found = searched(offset, set.spread, set.turns);
+                const auto unsnapped = [&] {
+                    const float threshold = phase + step * (metal::floor((x - phase) / step) + 0.5F);
+                    return metal::nextafter((threshold - base + half_gap) / set.scale, -INFINITY);
+                };
+                const float probe = farthest > 0.0F || metal::any(ends) ? offset : unsnapped();
+                const Row_unit found = searched(probe, set.spread, set.turns);
                 const float ended_at = found.start + found.span;
                 const bool earlier = offset < found.start + astray(found.place, found.start);
                 const bool later = offset >= ended_at + astray(found.place + 1, ended_at);
@@ -989,11 +1000,12 @@ public:
         });
     }
 
-    [[gnu::always_inline]] auto at(const float3 point, const Unit_box wall, const Bond_corners corners, const Bond_start first, const Bond_lines lines = {}) const -> Unit_place {
+    [[gnu::always_inline]] auto at(const float3 point, const Unit_box wall, const Bond_corners corners, const Bond_start first, const Row_sum& initial, const Bond_lines lines = {}) const
+        -> Unit_place {
         return by_reference([&]() __attribute__((always_inline)) -> Unit_place {
             const auto divided = [&](const uint, const Unit_place& held) __attribute__((always_inline)) {
                 const material_division row = bond.divisions.first[held.inside - 1U];
-                return row.drawing - 1U < bond.drawings.count ? drawn(held, row, point) : row.halvings > 0U ? halved(held, row, point) : rowed(held, row, point, corners, lines);
+                return row.drawing - 1U < bond.drawings.count ? drawn(held, row, point) : row.halvings > 0U ? halved(held, row, point) : rowed(held, row, point, corners, lines, initial);
             };
             const Unit_place start{
                 .whole = wall, .piece = wall, .nominal = wall, .kind = first.kind, .size = first.size, .projection = row_at(bond.kinds, first.kind).projection, .inside = first.inside
@@ -1053,19 +1065,22 @@ MEANING("Folds over each unit a window crosses, once, course by course from its 
         float next;
     };
 
-    const auto stepped = [&](const uint, const Sweep held) __attribute__((always_inline)) {
+    const auto seen = [&](const float3 point) { return float2(point[lanes.x], point[lanes.y]); };
+    const auto stepped = [&](const uint, const Sweep& held) __attribute__((always_inline)) {
         const Unit_place unit = look(held.at);
-        const float past = unit.nominal.high[lanes.x] + Bond_module::slack;
-        const float above = metal::min(held.next, unit.nominal.high[lanes.y] + Bond_module::slack);
-        const bool ends = past > high[lanes.x];
+        const float2 edge = metal::max(seen(held.at), seen(float3(unit.nominal.high)));
+        const float2 moved = edge + Bond_module::slack;
+        const float2 beyond = metal::all(moved > edge) ? moved : metal::max(moved, metal::nextafter(edge, float2(INFINITY)));
+        const float above = metal::min(held.next, beyond.y);
+        const bool ends = beyond.x > high[lanes.x];
         const float level = held.at[lanes.y];
         float3 at = held.at;
-        at[lanes.x] = ends ? low[lanes.x] : past;
+        at[lanes.x] = ends ? low[lanes.x] : beyond.x;
         at[lanes.y] = ends ? above : level;
-        const bool fresh = metal::isinf(held.before) || unit.nominal.low[lanes.y] > held.before;
+        const bool fresh = (held.at[lanes.x] == low[lanes.x] || unit.nominal.high[lanes.x] > held.at[lanes.x]) && (metal::isinf(held.before) || unit.nominal.low[lanes.y] > held.before);
         return Sweep{fresh ? visit(held.state, unit) : held.state, at, ends ? level : held.before, ends ? INFINITY : above};
     };
-    return fold(Steps<most>(), Sweep{start, low, -INFINITY, INFINITY}, stepped, [&](const Sweep held) __attribute__((always_inline)) { return held.at[lanes.y] <= high[lanes.y]; }).state;
+    return fold(Steps<most>(), Sweep{start, low, -INFINITY, INFINITY}, stepped, [&](const Sweep& held) __attribute__((always_inline)) { return held.at[lanes.y] <= high[lanes.y]; }).state;
 }
 
 #endif

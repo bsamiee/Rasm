@@ -33,24 +33,24 @@ extension VectorPenLine {
         let count = samples.adjacentPairs().reduce(samples.isEmpty ? 0.0 : 1.0) { count, pair in count + steps(pair.0, pair.1) }
         try RenderingError.require(count <= Double(vector_curve_limit), .parameters)
         func read(_ sample: vector_pen_sample) -> vector_pen_sample { sample.with { row in row.values = field(row.place) } }
-        var rows: [vector_pen_sample] = []
-        rows.reserveCapacity(Int(count))
-        samples.adjacentPairs().forEach { from, to in
-            let intervals = Int(steps(from, to))
-            rows.append(read(from))
-            (1..<intervals).forEach { index in
-                let t = Double(index) / Double(intervals)
-                func blend(_ a: Float, _ b: Float) -> Float { Float((1 - t) * Double(a) + t * Double(b)) }
-                func turn(_ a: Float, _ b: Float) -> Float { Float((Double(a) + t * (Double(b) - Double(a)).remainder(dividingBy: 2 * .pi)).remainder(dividingBy: 2 * .pi)) }
-                let place = SIMD2(blend(from.place.x, to.place.x), blend(from.place.y, to.place.y))
-                rows.append(
-                    vector_pen_sample(
-                        place: place, distance: blend(from.distance, to.distance), pressure: blend(from.pressure, to.pressure), altitude: blend(from.altitude, to.altitude),
-                        azimuth: turn(from.azimuth, to.azimuth), roll: turn(from.roll, to.roll), time: blend(from.time, to.time), values: field(place)))
+        let sampled = [vector_pen_sample](capacity: Int(count)) { rows in
+            samples.adjacentPairs().forEach { from, to in
+                let intervals = Int(steps(from, to))
+                rows.append(read(from))
+                (1..<intervals).forEach { index in
+                    let t = Double(index) / Double(intervals)
+                    func blend(_ a: Float, _ b: Float) -> Float { Float((1 - t) * Double(a) + t * Double(b)) }
+                    func turn(_ a: Float, _ b: Float) -> Float { Float((Double(a) + t * (Double(b) - Double(a)).remainder(dividingBy: 2 * .pi)).remainder(dividingBy: 2 * .pi)) }
+                    let place = SIMD2(blend(from.place.x, to.place.x), blend(from.place.y, to.place.y))
+                    rows.append(
+                        vector_pen_sample(
+                            place: place, distance: blend(from.distance, to.distance), pressure: blend(from.pressure, to.pressure), altitude: blend(from.altitude, to.altitude),
+                            azimuth: turn(from.azimuth, to.azimuth), roll: turn(from.roll, to.roll), time: blend(from.time, to.time), values: field(place)))
+                }
             }
+            samples.last.map { sample in rows.append(read(sample)) }
         }
-        rows.append(contentsOf: samples.suffix(1).map(read))
-        return Self(path: path, samples: rows)
+        return Self(path: path, samples: sampled)
     }
 
     @safe static func made(
@@ -82,11 +82,9 @@ extension VectorPenLine {
         let points = try unsafe rows(made.points, made.point_count)
         let weights = try unsafe rows(made.weights, made.weight_count)
         let samples = try unsafe rows(made.samples, made.sample_count)
-        let outlines = try unsafe VectorPath.paths(paths.span, verbs: verbs.span, points: points.span, weights: weights.span)
         var first = 0
-        let lines = try outlines.enumerated().map { index, path throws(RenderingError) in
-            let count = unsafe Int(paths[index].sample_count)
-            return try unsafe Self(path: path, samples: samples.span.take(count, at: &first))
+        let lines = try unsafe VectorPath.paths(paths.span, verbs: verbs.span, points: points.span, weights: weights.span) { path, count throws(RenderingError) in
+            try unsafe Self(path: path, samples: samples.span.take(count, at: &first))
         }
         try RenderingError.require(first == samples.count, .unavailable(.plan))
         return lines

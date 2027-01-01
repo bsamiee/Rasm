@@ -18,6 +18,9 @@ internal import WindowServer
 // --- [VALUES] --------------------------------------------------------------------------
 
 private let phases: [GesturePhase] = [.began, .changed, .changed, .ended, .cancelled]
+private let windows = (1...4).map { id in
+    WindowSnapshot(.init(rawValue: CGWindowID(id)), pid: pid_t(100 + id), bundleID: "com.example.\(id)", frame: CGRect(x: 100 * id, y: 100, width: 600, height: 500), mruRank: id)
+}
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -29,13 +32,16 @@ private struct Screen {
     var strays: Set<WindowSnapshot.ID> {
         let layouts = desktop.layoutWorkspaces.values.flatMap { workspace in [workspace.layout] + workspace.undo + workspace.redo }
         let tiled = layouts.flatMap { layout in Set(layout.strip.columns.flatMap(\.members)).union(layout.tiling.states.keys).union(layout.tiling.root?.windowIDs ?? []) }
-        let held = desktop.managed.keys.map(\.self) + desktop.stash.ids + desktop.zoneTabs.values.flatMap(\.windowIDs)
+        let held = Array(desktop.managed.keys) + desktop.stash.ids + desktop.zoneTabs.values.flatMap(\.members)
         let focused = [desktop.focusedWindowID].compactMap(\.self) + desktop.layoutWorkspaces.values.compactMap(\.focused)
         return Set(tiled + held + focused).subtracting(desktop.windows.keys)
     }
 
     mutating func perform(_ event: DesktopEvent) {
-        isMissionControlActive = event == .windowServer(.missionControlChanged(active: true)) || isMissionControlActive && event != .windowServer(.missionControlChanged(active: false))
+        switch event {
+        case .windowServer(.missionControlChanged(let active)): isMissionControlActive = active
+        default: break
+        }
         desktop.reduce(event).forEach { effect in
             switch effect {
             case .setWindowAlpha(let window, let alpha): opacity[window.id] = (window.creationRank, alpha)
@@ -47,119 +53,86 @@ private struct Screen {
     }
 }
 
-private func window(_ id: Int, step: Int = 0) -> WindowSnapshot {
-    DesktopFixtures.makeWindow(
-        id: WindowSnapshot.ID(rawValue: CGWindowID(id)), pid: pid_t(100 + id), bundleID: "com.example.\(id)", frame: CGRect(x: 100 * id + 10 * step, y: 100, width: 600, height: 500), mruRank: id)
+private func window(_ value: Int) -> WindowSnapshot { windows[value % windows.count] }
+
+private func drag(_ value: Int) -> DesktopEvent {
+    let source = window(value)
+    let cursor = CGPoint(x: source.frame.minX + 20 + CGFloat(value % 90), y: 120)
+    return source.hover(at: cursor, phase: phases[value % phases.count], kind: value.isMultiple(of: 3) ? .resize(edges: [.right]) : .move, isModifierDrag: true)
 }
 
-private func drag(_ phase: GesturePhase, _ id: Int, at x: Int, kind: DragKind) -> DesktopEvent {
-    let source = window(id)
-    let origin = CGPoint(x: source.frame.minX + 20, y: 120)
-    return source.hover(at: CGPoint(x: origin.x + CGFloat(x), y: origin.y), phase: phase, kind: kind, isModifierDrag: true)
-}
-
-private func trigger(_ phase: GesturePhase, at x: Int) -> DesktopEvent {
+private func trigger(_ value: Int) -> DesktopEvent {
     let action: RadialInput.Action =
-        switch phase {
-        case .began: .open(target: window(1))
+        switch phases[value % phases.count] {
+        case .began: .open(target: windows[0])
         case .changed: .move()
         case .ended: .release
         case .cancelled: .cancel
         }
-    return .input(.radial(RadialInput(invocation: DesktopFixtures.primaryUUID, action: action, location: CGPoint(x: 400 + x, y: 400))))
+    return .input(.radial(RadialInput(invocation: primaryDisplay.uuid, action: action, location: CGPoint(x: 400 + value % 80, y: 400))))
 }
 
-private func swipe(_ phase: GesturePhase, at x: Int) -> DesktopEvent {
+private func swipe(_ value: Int) -> DesktopEvent {
     let transition: TouchRecognizer.Transition =
-        switch phase {
+        switch phases[value % phases.count] {
         case .began: .began
         case .changed: .changed
         case .ended: .ended(.lifted)
         case .cancelled: .cancelled(.interrupted)
         }
-    return DesktopFixtures.swipe(transition, at: CGFloat(x % 100) / 100, time: .milliseconds(x), session: x < 500 ? DesktopFixtures.primaryUUID : DesktopFixtures.secondaryUUID)
+    return .swipe(transition, at: CGFloat(value % 100) / 100, time: .milliseconds(value), session: value < 500 ? primaryDisplay.uuid : secondaryDisplay.uuid)
 }
 
-private func event(_ code: Int, _ value: Int) -> DesktopEvent {
-    let id = value % 4 + 1
-    return switch code {
-    case 0: .execute(command: .place(.half(Direction.allCases[value % 4])))
-    case 1: .execute(command: .workspace(.setLayoutMode(mode: LayoutMode.allCases[value % LayoutMode.allCases.count])))
-    case 2: .execute(command: .workspace(.switchTo(slot: .init(rawValue: value % 3 + 1))))
-    case 3:
-        .execute(
-            command: .workspace(.moveWindow(workspace: LogicalWorkspaceKey(surface: DesktopFixtures.surface, slot: .init(rawValue: value % 3 + 1)))),
-            target: .window(id: .init(rawValue: CGWindowID(id))))
-    case 4: .execute(command: .switcher(.open(slot: value % 3 + 1)))
-    case 5: .input(.switcher(.acted(value.isMultiple(of: 2) ? .cancel : .commit, from: .panel(UInt64(value % 4)))))
-    case 6, 7: trigger(phases[value % 5], at: value % 80)
-    case 8, 9: drag(phases[value % 5], id, at: value % 90, kind: value.isMultiple(of: 3) ? .resize(edges: [.right]) : .move)
-    case 10: .execute(command: .zones(.edit()))
-    case 11: .interactionCancelled
-    case 12: .execute(command: .workspace(.editCapture(name: "Desk", id: .init(DesktopFixtures.primaryUUID))))
-    case 13: .shutdown
-    case 14: swipe(phases[value % 5], at: value)
-    case 15, 16: .windowServer(.missionControlChanged(active: value.isMultiple(of: 2)))
-    case 17: .windowObserved(window(id, step: value % 20))
-    case 18: .windowObserved(window(id).with { window in window.isMinimized = value.isMultiple(of: 3) })
-    case 19: .windowServer(.window(CGWindowID(id), .destroyed))
-    case 20: .focusObserved(.success(.init(rawValue: CGWindowID(id))))
-    case 21: .execute(command: value.isMultiple(of: 2) ? .stash(edge: .left) : .unstash(edge: .left))
-    case 22: .windowServer(.application(pid_t(100 + id), isResponsive: !value.isMultiple(of: 2)))
-    case 23: .windowServer(.activeSpaceChanged)
-    case 24: .execute(command: .tile(.focus(direction: Direction.allCases[value % 4])))
-    default: .windowServer(.secureInputChanged(enabled: value.isMultiple(of: 2)))
-    }
-}
+private func missionControl(_ value: Int) -> DesktopEvent { .windowServer(.missionControlChanged(active: value.isMultiple(of: 2))) }
+
+private let events: [@Sendable (Int) -> DesktopEvent] = [
+    { .execute(command: .place(.half(Direction.allCases[$0 % Direction.allCases.count]))) },
+    { .execute(command: .workspace(.setLayoutMode(mode: LayoutMode.allCases[$0 % LayoutMode.allCases.count]))) }, { .execute(command: .workspace(.switchTo(slot: .init(rawValue: $0 % 3 + 1)))) },
+    { value in .execute(command: .workspace(.moveWindow(workspace: LogicalWorkspaceKey(surface: primarySurface, slot: .init(rawValue: value % 3 + 1)))), target: .window(id: window(value).id)) },
+    { .execute(command: .switcher(.open(slot: $0 % 3 + 1))) }, { .input(.switcher(.acted($0.isMultiple(of: 2) ? .cancel : .commit, from: .panel(UInt64($0 % 4))))) }, trigger, trigger, drag, drag,
+    { _ in .execute(command: .zones(.edit())) }, { _ in .interactionCancelled }, { _ in .execute(command: .workspace(.editCapture(name: "Desk", id: .init(primaryDisplay.uuid)))) }, { _ in .shutdown },
+    swipe, missionControl, missionControl, { value in .windowObserved(window(value).with { $0.frame.origin.x += CGFloat(10 * (value % 20)) }) },
+    { value in .windowObserved(window(value).with { $0.isMinimized = value.isMultiple(of: 3) }) }, { .windowServer(.window(window($0).id.rawValue, .destroyed)) },
+    { .focusObserved(.success(window($0).id)) }, { .execute(command: $0.isMultiple(of: 2) ? .stash(edge: .left) : .unstash(edge: .left)) },
+    { .windowServer(.application(window($0).pid, isResponsive: !$0.isMultiple(of: 2))) }, { _ in .windowServer(.activeSpaceChanged) },
+    { .execute(command: .tile(.focus(direction: Direction.allCases[$0 % Direction.allCases.count]))) }, { .windowServer(.secureInputChanged(enabled: $0.isMultiple(of: 2))) }
+]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct DesktopInvariantTests {
-    private static let actions = zip(Gen.int(in: 0...25), Gen.int(in: 0...999)).array(of: 0...40)
-
-    private func play(_ actions: [(Int, Int)], checking check: (Screen) -> Void) {
+    private func play(sourceLocation: SourceLocation = #Testing::sourceLocation, _ inspect: (Screen) -> Void) async {
         var policy = DesktopPolicy.standard
         policy.makeDraggedWindowTransparent = true
-        var screen = Screen(desktop: DesktopFixtures.makeState(policy: policy))
-        screen.perform(.windowsObserved((1...3).map { id in window(id) }))
-        screen.perform(.focusObserved(.success(1)))
-        actions.forEach { code, value in
-            screen.perform(event(code, value))
-            check(screen)
+        let initial = Screen(desktop: DesktopState([], policy: policy))
+        await propertyCheck(
+            input: zip(Gen.int(in: 0...(events.count - 1)), Gen.int(in: 0...999)).array(of: 0...40),
+            perform: { sequence in
+                var screen = initial
+                screen.perform(.windowsObserved(Array(windows.prefix(3))))
+                screen.perform(.focusObserved(.success(windows[0].id)))
+                sequence.forEach { code, value in
+                    screen.perform(events[code](value))
+                    inspect(screen)
+                }
+            }, sourceLocation: sourceLocation)
+    }
+
+    @Test func nothingStandsOverMissionControl() async { await play { screen in expectNoDifference(screen.isMissionControlActive ? screen.desktop.overlays : DesktopOverlays(), DesktopOverlays()) } }
+
+    @Test func aDragLeavesEachWindowAsOpaqueAsItWas() async {
+        await play { screen in
+            let faded = screen.opacity.filter { id, applied in screen.desktop.windows[id].map { window in window.creationRank == applied.creationRank && window.opacity != applied.alpha } == true }
+            #expect(screen.desktop.interactionMode.is(\.dragging) || faded.isEmpty)
         }
     }
 
-    @Test func nothingStandsOverMissionControl() async {
-        await propertyCheck(
-            input: Self.actions, perform: { actions in play(actions) { screen in expectNoDifference(screen.isMissionControlActive ? screen.desktop.overlays : DesktopOverlays(), DesktopOverlays()) } },
-            sourceLocation: #Testing::sourceLocation)
-    }
-
-    @Test func aDragLeavesEachWindowAsOpaqueAsItWas() async {
-        await propertyCheck(
-            input: Self.actions,
-            perform: { actions in
-                play(actions) { screen in
-                    let faded = screen.opacity.filter { id, applied in
-                        screen.desktop.windows[id].map { window in window.creationRank == applied.creationRank && window.opacity != applied.alpha } == true
-                    }
-                    #expect(screen.desktop.interactionMode.is(\.dragging) || faded.isEmpty)
-                }
-            }, sourceLocation: #Testing::sourceLocation)
-    }
-
     @Test func aWindowTheDesktopShowsIsNotParked() async {
-        await propertyCheck(
-            input: Self.actions,
-            perform: { actions in
-                play(actions) { screen in
-                    let hidden = screen.desktop.parkedWindows.filter { id in screen.desktop.windows[id].map { window in screen.desktop.isProjectedVisible(window) } == true }
-                    expectNoDifference(hidden, [])
-                }
-            }, sourceLocation: #Testing::sourceLocation)
+        await play { screen in
+            let hidden = screen.desktop.parkedWindows.filter { id in screen.desktop.windows[id].map { window in screen.desktop.isProjectedVisible(window) } == true }
+            expectNoDifference(hidden, [])
+        }
     }
 
-    @Test func nothingRefersToAWindowThatIsGone() async {
-        await propertyCheck(input: Self.actions, perform: { actions in play(actions) { screen in expectNoDifference(screen.strays, []) } }, sourceLocation: #Testing::sourceLocation)
-    }
+    @Test func nothingRefersToAWindowThatIsGone() async { await play { screen in expectNoDifference(screen.strays, []) } }
 }

@@ -21,15 +21,10 @@ private let unconfirmedPings: [(ping: Exchange, occupancy: HIDPP.Slot.Occupancy,
     ("10 02 00 1t 00 00 nn > 10 02 8F 00 1t 07", .unknown, .unknown), (Exchange("10 02 00 1t 00 00 nn").failing(with: .coreHID(.timeout)), .unknown, .unknown)
 ]
 
-private let replacedOccupants: [[Exchange]] = [
-    [secondPairing[0], "10 FF 83 B5 31 > 11 FF 83 B5 31 AA BB CC DE 12 34 56 78 A2"],
-    secondPairing.prefix(2) + ["10 02 00 0t 00 03 > 10 02 00 0t 02 00 04", "10 02 02 0t > 11 02 02 0t 03 12 34 56 03 00 0D 12 34 56 78 9A BC 07 01 00"]
-]
+private let replacedOccupants: [[Exchange]] = [[secondPairing[0], "10 FF 83 B5 31 > 11 FF 83 B5 31 AA BB CC DE 12 34 56 78 A2"], secondPairing.prefix(2) + unitEvidence(2, unit: 3)]
 
-private func links(in events: [HIDConnection.Event]) -> [String] {
-    events.compactMap { event -> String? in
-        if case .link(let position, let state, let product)? = event.notification?.kind { "\(position) \(state) \(product.map { id in String(id, radix: 16) } ?? "-")" } else { nil }
-    }
+private func links(in events: [HIDConnection.Event]) -> [(position: UInt8, state: HIDPP.Slot.Link, productID: UInt16?)] {
+    events.compactMap { event in if case .link(let position, let state, let product)? = event.notification?.kind { (position, state, product) } else { nil } }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -115,7 +110,10 @@ private func links(in events: [HIDConnection.Event]) -> [String] {
             [secondOffline, secondGone].forEach { notice in receiver.connection.deliver(notice) }
             await #expect(throws: DeviceError.staleTarget) { try await receiver.device(in: slots[1], until: deadline) }
             let events = try await Array(receiver.connection.events().prefix(9))
-            expectNoDifference(links(in: events), ["2 offline 4082", "2 unknown -"])
+            let changes = links(in: events)
+            expectNoDifference(changes.map(\.position), [2, 2])
+            expectNoDifference(changes.map(\.state), [.offline, .unknown])
+            expectNoDifference(changes.map(\.productID), [0x4082, nil])
             expectNoDifference(events.compactMap(\.notification?.target), [receiver.target, receiver.target])
         }
     }
@@ -148,11 +146,11 @@ private func links(in events: [HIDConnection.Event]) -> [String] {
 
     @Test(arguments: ["10 02 8F 00 1t 08", "10 02 00 1t 04 05 nn"]) func aLatePingCannotAnswerForTheReplacementAtItsAddress(late: String) async throws {
         let first = Mutex(Data())
-        let lost = Exchange("10 02 00 1t 00 00 nn").performing { connection, request in
+        let lost = Exchange("10 02 00 1t 00 00 nn").then { connection, request in
             first.withLock { held in held = request }
             [secondGone, secondOnline].forEach { notice in connection.deliver(notice) }
         }
-        let current = Exchange("10 02 00 1t 00 00 nn").performing { connection, request in
+        let current = Exchange("10 02 00 1t 00 00 nn").then { connection, request in
             connection.deliver(late, answering: first.withLock(\.self))
             connection.deliver("10 02 00 1t 02 01 nn", answering: request)
         }
@@ -277,7 +275,10 @@ private func links(in events: [HIDConnection.Event]) -> [String] {
             let mouse = try await receiver.device(in: slot, until: deadline)
             _ = try await receiver.connection.send(removal, to: mouse.target, until: deadline)
             let setup = try await Array(events.prefix(6))
-            expectNoDifference(links(in: setup), ["2 online 4082"])
+            let changes = links(in: setup)
+            expectNoDifference(changes.map(\.position), [2])
+            expectNoDifference(changes.map(\.state), [.online])
+            expectNoDifference(changes.map(\.productID), [0x4082])
         }
         expectNoDifference(conversation.budgets.suffix(6), ArraySlice(repeating: .seconds(2), count: 6))
     }

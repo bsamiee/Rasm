@@ -194,7 +194,7 @@ auto lowered(const simulation_particle_step& step) -> std::expected<Lowered, sch
                     const auto cells = cuts(held, {2.0 * double{extent.x}, 2.0 * double{extent.y}, design.flat != 0U ? 0.0 : 2.0 * double{extent.z}});
                     auto& before = grid ? made.frame.cells : made.outlined;
                     const auto count = std::ranges::fold_left(cells, 1.0, std::multiplies{});
-                    return within("sources", count, 1.0, 0x1p26 - before, number + 1U).transform([&] {
+                    return within("sources", count, 1.0, simulation_particle_capacity_limit - before, number + 1U).transform([&] {
                         lattice = {.row = static_cast<std::uint32_t>(first), .first = before};
                         std::ranges::transform(cells, std::begin(lattice.cells), [](double along) static { return static_cast<std::uint32_t>(along); });
                         made.tables.push_back({.rows = std::move(alone), .table = {.lattice = lattice, .source = number}, .gridded = grid});
@@ -263,7 +263,7 @@ auto tabled(Plan& plan, const Lowered& design, bool gridded) -> Resource {
     const auto cells = gridded ? design.frame.cells : design.outlined;
     const auto role = gridded ? simulation_particles_role_moments : simulation_particles_role_weights;
     const auto made = [&](Plan& apart) {
-        const auto held = apart.result(role, counts(cells));
+        const auto held = apart.scratch(counts(cells));
         const Bound_pictures bound{apart, simulation_particles_role_pictures, design.pictures};
         auto own = design.tables | std::views::filter([gridded](const Tabled& source) { return source.gridded == gridded; });
         std::ranges::for_each(own, [&](const Tabled& source) {
@@ -274,13 +274,13 @@ auto tabled(Plan& plan, const Lowered& design, bool gridded) -> Resource {
             apart.update(
                 {.function = gridded ? "simulation_grid_moments" : "simulation_source_weights", .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_x}, held, bound.reads({}, table, source.rows));
         });
-        return gridded ? held : scheduling::summed(apart, held, cells);
+        return apart.delivered(role, gridded ? held : scheduling::summed(apart, held, cells));
     };
     return cells > 0U ? plan.prepared(role, counts(cells), made) : plan.scratch(buffer<std::uint32_t>(1U, true));
 }
 
 auto planned(const simulation_particle_step& step, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(bounded(step.domain), within("capacity", step.capacity, 1.0, 0x1p26)).and_then([&] { return lowered(step); }).transform([&](const Lowered& made) {
+    return every(bounded(step.domain), within("capacity", step.capacity, 1U, simulation_particle_capacity_limit)).and_then([&] { return lowered(step); }).transform([&](const Lowered& made) {
         Plan plan{request, simulation_particles_role_store};
         const auto particles = buffer<simulation_particle>(step.capacity);
         const auto places = counts(step.capacity);

@@ -78,7 +78,14 @@ extension HandDrawing {
             try graph.encode(MipPyramid.passes(of: photograph, into: Array(repeating: nil, count: shadeLevel) + [shade]))
         }.completion()
         try RenderingError.checkCancellation()
-        let photographed = Shade(texels: try shade.rgba32FloatTexels(), extent: small, scale: SIMD2<Float>(size) / SIMD2<Float>(small), light: light)
+        let texels = try shade.rgba32FloatTexels()
+        let pixel = SIMD2<Float>(size) / SIMD2<Float>(small)
+        let last = SIMD2<Float>(small &- 1)
+        @Sendable func darkness(at place: SIMD2<Float>) -> Float {
+            let cell = (place / pixel).clamped(lowerBound: .zero, upperBound: last)
+            let texel = texels[Int(cell.y) * small.x + Int(cell.x)]
+            return min(max(1 - simd_dot(light, SIMD3(texel.x, texel.y, texel.z)), 0), 1)
+        }
         return try await layers.indices.concurrentMap { [self] index async throws(RenderingError) in
             let (layer, rows) = (layers[index], solved[index])
             let scale = SIMD2<Float>(size) / SIMD2(Float(rows.stripes.width), Float(rows.stripes.height))
@@ -87,21 +94,8 @@ extension HandDrawing {
             try RenderingError.checkCancellation()
             let drawn = try VectorPenLine.drawn(paths.map(\.path), by: hand)
             return try drawn.map { line throws(RenderingError) in
-                try VectorLine(line, width: width, color: color, medium: medium) { place in simd_smoothstep(layer.onset, layer.full, photographed.darkness(at: place)) }
+                try VectorLine(line, width: width, color: color, medium: medium) { place in simd_smoothstep(layer.onset, layer.full, darkness(at: place)) }
             }
         }.flatMap(\.self)
-    }
-}
-
-private struct Shade: Sendable {
-    let texels: [SIMD4<Float>]
-    let extent: SIMD2<Int>
-    let scale: SIMD2<Float>
-    let light: SIMD3<Float>
-
-    func darkness(at place: SIMD2<Float>) -> Float {
-        let cell = (place / scale).clamped(lowerBound: .zero, upperBound: SIMD2<Float>(extent &- 1))
-        let texel = texels[Int(cell.y) * extent.x + Int(cell.x)]
-        return min(max(1 - simd_dot(light, SIMD3(texel.x, texel.y, texel.z)), 0), 1)
     }
 }

@@ -83,12 +83,12 @@ extension SimulationSpace.Grid {
         _ fields: [(role: Role, field: Field?, format: MTLPixelFormat)], at step: SimulationStep? = nil, showing content: FieldPicture? = nil, of textures: EffectTextures, in frame: EffectFrame,
         into graph: inout PassGraph
     ) throws(RenderingError) -> [Role: Pass.Plan.Resource?] {
-        let followed = fields.compactMap { role, field, format in field.map { field in (role: role, field: field, format: format) } }
+        let followed = fields.lazy.compactMap { role, field, format in field.map { field in (role: role, field: field, format: format) } }
         let targets = try followed.map { followed throws(RenderingError) in
             (role: followed.role, target: FieldTarget(followed.field, into: try graph.texture(.volume(followed.format, of: cells), label: "Effects.Simulation.Field")))
         }
         try graph.write(targets.map(\.target), over: FieldBox(size), at: step, showing: content, of: textures, in: frame)
-        return Dictionary(uniqueKeysWithValues: targets.map { role, target in (role, .texture(target.texture)) })
+        return Dictionary(uniqueKeysWithValues: targets.lazy.map { role, target in (role, .texture(target.texture)) })
     }
 
     func field(_ texture: any MTLTexture, lanes: Range<Int>, unit: parameter_unit, scale: Float = 1, offset: Float = 0, weight: Int? = nil, isStaggered: Bool = false) -> Field {
@@ -128,13 +128,12 @@ extension MTLTextureDescriptor {
 
 extension EffectTextures {
     func inked(
-        by colors: [EffectColor], opacity: CGFloat = 1, in frame: EffectFrame, label: String, into graph: inout PassGraph,
-        _ pigment: (_ inks: [SIMD4<Float>], inout PassGraph) throws(RenderingError) -> Field
+        opacity: CGFloat = 1, in frame: EffectFrame, label: String, into graph: inout PassGraph, _ pigment: (_ ink: (EffectColor) -> Field, inout PassGraph) throws(RenderingError) -> Field
     ) throws(RenderingError) {
         let space = frame.context.working(for: destination)
         try lit(in: space.displayEncoding, of: frame, label: label, into: &graph) { light, picture, graph throws(RenderingError) in
-            let ink = try pigment(colors.map { color in frame.context.light(color.opacity(opacity), in: space) }, &graph)
-            try graph.write([FieldTarget(ink.covering(light), into: picture)], over: FieldBox(SIMD2(1, 1)), of: self, in: frame)
+            let paint = try pigment({ color in .value(frame.context.light(color.opacity(opacity), in: space)) }, &graph)
+            try graph.write([FieldTarget(paint.covering(light), into: picture)], over: FieldBox(SIMD2(1, 1)), of: self, in: frame)
         }
     }
 

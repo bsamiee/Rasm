@@ -1,3 +1,4 @@
+public import Accessibility
 public import Color
 public import Foundation
 internal import MemberwiseInit
@@ -48,6 +49,7 @@ public enum ControlProminence: Hashable, CaseIterable, Sendable {
     public var feedback: ControlFeedback = ControlFeedback()
     public var indicator: Indicator? = Indicator()
     public var failureSymbol: String? = "exclamationmark.triangle"
+    public var failureAnnouncementPriority: AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute.Value? = .high
 }
 
 @MemberwiseInit(.public) public struct ButtonMetrics: Equatable, Sendable {
@@ -128,9 +130,9 @@ public struct SurfaceButtonStyle<Outline: Shape>: ButtonStyle {
             case (nil, true, .standard): .control()
             }
         let wash: SurfaceStyle.Tier? =
-            switch (resting, isEnabled, configuration.isPressed, isHovered) {
-            case (nil, true, true, _), (.wash?, true, true, _): presentation.feedback.pressed
-            case (nil, true, false, true), (.wash?, true, false, true): presentation.feedback.hovered
+            switch (isEnabled, configuration.isPressed, isHovered) {
+            case (true, true, _): presentation.feedback.pressed
+            case (true, false, true): presentation.feedback.hovered
             default: nil
             }
         let foreground: SolvedColorScheme.Role =
@@ -151,31 +153,17 @@ extension SurfaceButtonStyle where Outline == ConcentricRectangle {
     }
 }
 
-struct ActionIconLabel: View {
-    let systemImage: String
-    let title: Text
-
-    @Environment(\.buttonMetrics.minimumDimension) private var target
+@MemberwiseInit(optionalsDefaultNil: true) struct IconButton: View {
+    @Init(label: "_") let title: Text
+    let icon: SymbolSource
+    let role: ButtonRole?
+    let action: @MainActor () -> Void
+    @Init(.ignore) @Environment(\.buttonMetrics.minimumDimension) private var target
 
     var body: some View {
-        Label {
-            title
-        } icon: {
-            SystemSymbol(systemImage).resolved.image.accessibilityHidden(true)
-        }.labelStyle(.iconOnly).accessibilityLabel(title).frame(minWidth: target, minHeight: target).contentShape(.interaction, Rectangle())
+        Button(role: role, action: action) { title.labeled(with: icon).labelStyle(.iconOnly).accessibilityLabel(title).frame(minWidth: target, minHeight: target).contentShape(.interaction, .rect) }
+            .buttonStyle(.plain).help(title)
     }
-}
-
-struct IconButton: View {
-    private let title: Text
-    private let systemImage: String
-    private let role: ButtonRole?
-    private let action: () -> Void
-
-    init(_ title: Text, systemImage: String, role: ButtonRole? = nil, action: @escaping () -> Void) { (self.title, self.systemImage, self.role, self.action) = (title, systemImage, role, action) }
-    init(_ title: LocalizedStringResource, systemImage: String, role: ButtonRole? = nil, action: @escaping () -> Void) { self.init(Text(title), systemImage: systemImage, role: role, action: action) }
-
-    var body: some View { Button(role: role, action: action) { ActionIconLabel(systemImage: systemImage, title: title) }.buttonStyle(.plain).help(title) }
 }
 
 private struct SquareControlLayout: Layout {

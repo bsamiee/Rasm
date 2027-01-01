@@ -7,31 +7,26 @@ internal import Synchronization
 
 package final class SubmissionWaits: Sendable {
     struct Lookup: Hashable, Sendable {
-        private let source: ObjectIdentifier?
+        private let source: (any AnyObject & Sendable)?
         private let type: ObjectIdentifier
         private let key: any Hashable & Sendable
 
-        init<Key: Hashable & Sendable, Value>(_ key: Key, from source: AnyObject? = nil, as _: Value.Type) {
-            (self.source, type, self.key) = (source.map(ObjectIdentifier.init), ObjectIdentifier((Key, Value).self), key)
+        init<Key: Hashable & Sendable, Value>(_ key: Key, from source: (any AnyObject & Sendable)? = nil, as _: Value.Type) {
+            (self.source, type, self.key) = (source, ObjectIdentifier((Key, Value).self), key)
         }
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.source == rhs.source && lhs.type == rhs.type && AnyHashable(lhs.key) == AnyHashable(rhs.key) }
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.source === rhs.source && lhs.type == rhs.type && AnyHashable(lhs.key) == AnyHashable(rhs.key) }
 
         func hash(into hasher: inout Hasher) {
-            hasher.combine(source)
+            hasher.combine(source.map(ObjectIdentifier.init))
             hasher.combine(type)
             hasher.combine(AnyHashable(key))
         }
     }
 
-    private struct Wait: Sendable {
-        let refusal: RenderingError?
-        let find: @Sendable () async throws(RenderingError) -> any Sendable
-    }
-
     private struct State {
         var found: [Lookup: any Sendable] = [:]
-        var waits: [Lookup: Wait] = [:]
+        var waits: [Lookup: (refusal: RenderingError?, find: @Sendable () async throws(RenderingError) -> any Sendable)] = [:]
     }
 
     @TaskLocal package static var current: SubmissionWaits?
@@ -48,7 +43,7 @@ package final class SubmissionWaits: Sendable {
 
     // --- [LOOKUPS]
 
-    func found<Value: Sendable>(_ lookup: Lookup, as _: Value.Type) -> Value? { state.withLock { held in held.found[lookup] as? Value } }
+    func found<Value: Sendable>(_ lookup: @autoclosure () -> Lookup, as _: Value.Type) -> Value? { state.withLock { held in held.found.isEmpty ? nil : held.found[lookup()] as? Value } }
 
     package func value<Value: Sendable>(for key: some Hashable & Sendable, _ find: @escaping @Sendable () async throws(RenderingError) -> Value) throws(RenderingError) -> Value {
         try value(Lookup(key, as: Value.self), requiring: .requiredInput, find)
@@ -62,7 +57,7 @@ package final class SubmissionWaits: Sendable {
         state.withLock { held in
             let found = held.found[lookup] as? Value
             let refusal = requirement.map(RenderingError.unmet) ?? held.waits[lookup]?.refusal
-            held.waits[lookup] = found == nil ? Wait(refusal: refusal) { () async throws(RenderingError) in try await find() } : nil
+            held.waits[lookup] = found == nil ? (refusal, { () async throws(RenderingError) in try await find() }) : nil
             return found
         }
     }
@@ -116,16 +111,16 @@ package final class SubmissionWaits: Sendable {
                 return try await body(waits)
             }
         }
-        func retry(_ outcome: Result<Value, RenderingError>) async throws(RenderingError) -> Bool {
+        func retry(_ outcome: Result<Value, RenderingError>) async throws(RenderingError) -> Result<Value, RenderingError>? {
             switch outcome {
             case .failure(let error) where waits.blocks(error):
                 try await waits.arrive()
-                return true
-            case .failure, .success: return false
+                return await attempt()
+            case .success, .failure: return nil
             }
         }
         var outcome = await attempt()
-        while try await retry(outcome) { outcome = await attempt() }
+        while let next = try await retry(outcome) { outcome = next }
         return try outcome.get()
     }
 }

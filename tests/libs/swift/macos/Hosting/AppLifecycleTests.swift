@@ -1,6 +1,7 @@
 internal import AppKit
 internal import CasePathsCore
 internal import CustomDump
+internal import Encoding
 internal import Files
 internal import Foundation
 internal import InMemoryLogging
@@ -18,61 +19,48 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
     (nil, nil, nil), (nil, .seconds(25), .seconds(25)), (20, nil, .seconds(20)), (20, .seconds(25), .seconds(20)), (30, .seconds(25), .seconds(25))
 ]
 
-@MainActor private func lifecycle(registering helpers: [LaunchdService]? = nil, _ services: @escaping @MainActor () throws(any Error) -> [any Service]) -> AppLifecycle {
-    var lifecycle = AppLifecycle(scopes: [AppLifecycleTests.self], observability: .inherited, services: services)
-    lifecycle.updates = nil
-    lifecycle.shutdownSignals = []
-    lifecycle.loginItems = helpers.map { helpers -> @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] in { _ in helpers } }
-    lifecycle.operations = .init(discover: { [] }, register: { _ throws(HostingError) in throw .activationRefused(.regular) })
-    return lifecycle
-}
-
-@MainActor private func failure(of lifecycle: AppLifecycle) async -> HostingError? {
-    do throws(HostingError) {
-        try await lifecycle.run()
-        return nil
-    } catch { return error }
-}
-
-@MainActor private func installs(_ identity: AppIdentity) async -> [HostingError?] {
-    func installation() async -> HostingError? {
-        var lifecycle = AppLifecycle(scopes: [AppLifecycleTests.self], observability: .process(identity: identity, watchdog: nil)) { throw Refusal("services") }
-        lifecycle.updates = nil
-        lifecycle.loginItems = nil
-        return await failure(of: lifecycle)
+extension AppLifecycle {
+    fileprivate init(
+        observability: Observability = .inherited, selecting items: (@MainActor ([LaunchdService]) throws -> [LaunchdService])? = nil, _ services: @escaping @MainActor () throws -> [any Service]
+    ) {
+        self.init(scopes: [AppLifecycleTests.self], observability: observability, services: services)
+        updates = nil
+        shutdownSignals = []
+        loginItems = items
+        operations = .init(discover: { [] }, register: { _ throws(HostingError) in throw .activationRefused(.regular) })
     }
-    return [await installation(), await installation()]
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct AppLifecycleTests {
+    private let logger = Logger(label: "test") { _ in InMemoryLogHandler() }
 
     // --- [SERVICES]
 
     @Test @MainActor func aRefusedSelectionBuildsNoService() async {
-        var refusing = lifecycle {
-            Issue.record("Services were built")
-            return []
-        }
-        refusing.loginItems = { _ in throw Refusal("selection") }
-        let refusal = await failure(of: refusing)?[case: \.source] as? Refusal
+        let refusing = AppLifecycle(
+            selecting: { _ in throw Refusal("selection") },
+            {
+                Issue.record("Services were built")
+                return []
+            })
+        let refusal = await HostingError.failure(of: refusing.run)?[case: \.source] as? Refusal
         expectNoDifference(refusal, Refusal("selection"))
     }
 
     @Test(arguments: [true, false]) @MainActor func aFailedRegistrationEndsOnlyAProgramWithNoOtherWork(hasWork: Bool) async {
-        let worked = Recorded<String>()
-        let running = lifecycle(registering: [.loginItem(identifier: "com.example.helper")]) { hasWork ? [ClosureService { worked.append("worked") }] : [] }
-        let ended = await failure(of: running)?.is(\.activationRefused)
-        expectNoDifference(ended, hasWork ? nil : true)
-        expectNoDifference(worked.elements, hasWork ? ["worked"] : [])
+        await confirmation(expectedCount: hasWork ? 1 : 0) { worked in
+            let running = AppLifecycle(selecting: { _ in [.loginItem(identifier: "com.example.helper")] }, { hasWork ? [ClosureService { worked() }] : [] })
+            let ended = await HostingError.failure(of: running.run)?.is(\.activationRefused)
+            expectNoDifference(ended, hasWork ? nil : true)
+        }
     }
 
     @Test(arguments: [nil, Refusal("worker")]) @MainActor func servicesCloseInReverseOnceOneEnds(refusal: Refusal?) async throws {
         let log = Recorded<String>()
-        let (drains, drain) = AsyncStream<Void>.makeStream()
-        let (releases, release) = AsyncStream<Void>.makeStream()
-        let running = lifecycle {
+        let (drains, drain) = Call<Void, Void>.held()
+        let running = AppLifecycle {
             [
                 ClosureService {
                     try await gracefulShutdown()
@@ -80,17 +68,16 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
                 },
                 ClosureService {
                     try await gracefulShutdown()
-                    drain.yield()
-                    _ = await releases.first { @Sendable _ in true }
+                    try await drain(())
                     log.append("client")
-                }, ClosureService { try (refusal.map(Result<Void, Refusal>.failure) ?? .success(())).get() }
+                }, ClosureService { try refusal?.raise() }
             ]
         }
-        let run = Task { @MainActor in await failure(of: running) }
-        _ = await drains.first { @Sendable _ in true }
+        async let run = HostingError.failure { () async throws(HostingError) in try await running.run() }
+        let pending = try await drains.requireFirst()
         expectNoDifference(log.elements, [])
-        release.yield()
-        let ended = await run.value
+        pending.answer()
+        let ended = await run
         expectNoDifference(log.elements, ["client", "listener"])
         expectNoDifference(ended?[case: \.source] as? Refusal, refusal)
     }
@@ -100,9 +87,9 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
         let own = try ProcessInstance.current().executable().url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
         let jobs = [("helper", "/usr/bin/true", 5)] + (executable.map { seconds in [("current", own, seconds)] } ?? [])
         try jobs.forEach { label, program, seconds in try declare(label, "<key>Program</key><string>\(program)</string><key>ExitTimeOut</key><integer>\(seconds)</integer>", in: root) }
-        var limited = lifecycle { [] }
+        var limited = AppLifecycle { [] }
         limited.shutdownLimit = explicit
-        let configuration = try limited.configuration(companions: [], primary: [], declared: LaunchdService.declared(in: root), logger: Logger(label: "test") { _ in InMemoryLogHandler() })
+        let configuration = try limited.configuration(companions: [], primary: [], declared: LaunchdService.declared(in: root), logger: logger)
         expectNoDifference(configuration.maximumGracefulShutdownDuration, limit)
     }
 
@@ -111,7 +98,7 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
     @Test @MainActor func aQuitBeforeAnyServiceRunsEndsAtOnce() {
         let delegate = AppLifecycle.Delegate(preparing: {}, launch: { _ in })
         expectNoDifference(delegate.shouldTerminate(), .terminateNow)
-        #expect(!delegate.attach(ServiceGroup(services: [], logger: Logger(label: "test") { _ in InMemoryLogHandler() })))
+        #expect(!delegate.attach(ServiceGroup(services: [], logger: logger)))
     }
 
     @Test @MainActor func everyLaterQuitWaitsForTheServicesAndGetsOneReply() async throws {
@@ -122,7 +109,7 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
                     start.yield()
                     try await gracefulShutdown()
                 }
-            ], logger: Logger(label: "test") { _ in InMemoryLogHandler() })
+            ], logger: logger)
         let (launches, launch) = AsyncStream<Void>.makeStream()
         let launched = Recorded<Void>()
         let delegate = AppLifecycle.Delegate(
@@ -138,13 +125,13 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
         host.applicationDidFinishLaunching?(notice)
         _ = await launches.first { @Sendable _ in true }
         #expect(delegate.attach(group))
-        let running = Task { try await group.run() }
+        async let running: Void = group.run()
         _ = await starts.first { @Sendable _ in true }
         #expect(delegate.shouldHandleReopen { true })
         #expect(!delegate.shouldHandleReopen { false })
         expectNoDifference([delegate.shouldTerminate(), delegate.shouldTerminate()], [.terminateLater, .terminateLater])
         #expect(!delegate.shouldHandleReopen { true })
-        try await running.value
+        try await running
         var answers: [String] = []
         let answer = { delegate.finish(terminate: { answers.append("terminate") }, reply: { answers.append("reply") }) }
         answer()
@@ -160,8 +147,14 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
         let folder = try TemporaryFolder.current.url
         await #expect(processExitsWith: .success) { [folder = folder as URL] in
             let configuration = AppIdentity.Configuration(identifier: "com.example.observed", defaultLogsDirectory: folder, defaultStateDirectory: folder)
-            let failures = await installs(AppIdentity(configuration: configuration, preferences: [:], environment: [:]))
-            expectNoDifference(failures.map { $0?.is(\.observabilityInstalled) }, [false, true])
+            let identity = AppIdentity(configuration: configuration, preferences: [:], environment: [:])
+            @MainActor func install() async -> HostingError? {
+                let lifecycle = AppLifecycle(observability: .process(identity: identity, watchdog: nil)) { throw Refusal("services") }
+                return await HostingError.failure(of: lifecycle.run)
+            }
+            let (initial, repeated) = await (install(), install())
+            expectNoDifference(initial?[case: \.source] as? Refusal, Refusal("services"))
+            #expect(repeated?.is(\.observabilityInstalled) == true)
         }
     }
 }

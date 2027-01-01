@@ -22,6 +22,7 @@ public final class ServerConnection: Sendable {
 
         public var windowCacheCapacity: Int = 256
         public var menuSearchDepth: Int = 4
+        public var consecutiveUnknownCursors: Int = 8
         public var hiddenWindowSearch: HiddenWindowSearch = .init()
     }
 
@@ -208,9 +209,9 @@ public final class ServerConnection: Sendable {
 }
 
 final class OwnedConnection: Sendable {
-    private let current: Mutex<(id: Int32, release: @Sendable () -> Void)?>
+    private let current: Mutex<(id: Int32, release: @Sendable (Int32) -> Void)?>
 
-    init(id: Int32, release: @escaping @Sendable (Int32) -> Void) { current = Mutex((id, { release(id) })) }
+    init(id: Int32, release: @escaping @Sendable (Int32) -> Void) { current = Mutex((id, release)) }
 
     deinit { close() }
 
@@ -220,5 +221,10 @@ final class OwnedConnection: Sendable {
         try current.withLock { held throws(WindowServerError) in try operation(WindowServerError.require(held?.id, or: .notOpen)) }
     }
 
-    func close() { current.withLock { $0.take() }?.release() }
+    func close() {
+        switch current.withLock({ $0.take() }) {
+        case let held?: held.release(held.id)
+        case nil: return
+        }
+    }
 }

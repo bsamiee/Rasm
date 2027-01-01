@@ -30,11 +30,12 @@ struct PlacedOutline: Codable, FieldDesign {
 
     func field(over extent: SIMD2<Float>) -> Field {
         let sides = extent / max(extent.min(), .leastNormalMagnitude)
-        let half = isFitted ? half * sides : half
+        let origin = (center - 0.5) * sides
+        let strip = SIMD2(abs(origin.x) + sides.x / 2 + half.y, half.y)
+        let half = isFitted ? half * sides : half.x == 0 ? strip : half
         let rounding = isRound ? 2 : min(corner / max(half.min(), .leastNormalMagnitude), 1)
         let outline = field_instruction(operation: isRound ? .ellipse : .box, frame: .identity, first: SIMD4(half.x, half.y, rounding, isRound ? 0 : 1), second: .zero)
-        let origin = (center - 0.5) * sides
-        return .shape([field_figure(shape: outline, carried: 0)], at: field_placement(basis: .side, origin: .init(x: origin.x, y: origin.y, z: 0), turn: .init()))
+        return .shape([field_figure(shape: outline, carried: 0)], at: .init(.side, origin: origin))
     }
 }
 
@@ -50,49 +51,47 @@ extension Following {
 
     var authoredColors: [EffectColor] { field.authoredColors }
 
-    public static func linear(start: UnitPoint, end: UnitPoint) -> Self { Self(.ramp(from: SIMD3(start.vector, 0), to: SIMD3(end.vector, 0)), lane: .y) }
+    public static func linear(start: UnitPoint, end: UnitPoint, response: FieldResponse = .init()) -> Self {
+        Self(.ramp(from: SIMD3(start.vector, 0), to: SIMD3(end.vector, 0)), lane: .y, response: response)
+    }
 
-    public static func focal(center: UnitPoint = .center, extent: CGFloat = 0.15, aspect: CGFloat = 1, feather: CGFloat = 0.25, power: CGFloat = 2) -> Self {
-        let (radius, across, widest) = (Float(max(extent, 0)), Float(max(aspect, 0)), Float(1 << 10))
+    public static func focal(center: UnitPoint = .center, extent: CGFloat = 0.15, aspect: CGFloat = 1, feather: CGFloat = 0.25, power: CGFloat = 2, segments: Int? = nil) -> Self {
+        let (radius, across) = (Float(max(extent, 0)), Float(max(aspect, 0)))
         let isRound = radius > 0 && across > 0
-        let outline = PlacedOutline(center: center.vector, half: SIMD2(isRound ? radius / across : widest, radius), corner: 0, isRound: isRound, isFitted: false)
-        return Self(Field(outline), at: .steps(from: 0, to: Float(max(feather, 0))) { share in pow(share, Float(max(1, power))) })
+        let outline = PlacedOutline(center: center.vector, half: SIMD2(isRound ? radius / across : 0, radius), corner: 0, isRound: isRound, isFitted: false)
+        let exponent = Float(max(1, power))
+        return Self(Field(outline), at: .steps(to: Float(max(feather, 0)), segments: segments) { share in pow(share, exponent) })
     }
 
-    public static func roundedRectangle(center: UnitPoint = .center, halfExtent: CGSize, radius: CGFloat = 0, feather: CGFloat = 0) -> Self {
-        let edge = 0.5 * Float(max(feather, 0))
-        let half = SIMD2(Float(max(halfExtent.width, 0)), Float(max(halfExtent.height, 0)))
+    public static func roundedRectangle(center: UnitPoint = .center, halfExtent: CGSize, radius: CGFloat = 0, feather: CGFloat = 0, segments: Int? = nil) -> Self {
+        let half = pointwiseMax(halfExtent.extent, .zero)
         let outline = PlacedOutline(center: center.vector, half: half, corner: Float(max(radius, 0)), isRound: false, isFitted: true)
-        return Self(Field(outline), at: .steps(from: -edge, to: edge) { share in 1 - share.eased })
+        return Self(Field(outline), at: .edge(feather: Float(max(feather, 0)), segments: segments))
     }
 
-    public static func clouds(scale: CGFloat = 0.3, octaves: Int = 3, drift: CGVector = .zero, seed: UInt32 = 0) -> Self {
-        let wavelength = Float(max(scale, 0.01))
-        var noise = field_noise()
-        noise.place.basis = .side
-        noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
+    public static func clouds(scale: CGFloat = 0.3, octaves: Octaves = .init(), drift: CGVector = .zero, seed: UInt32 = 0, levels: ClosedRange<Float> = -0.57...0.57, segments: Int? = nil) -> Self {
+        var noise = octaves.perlin(SIMD2(repeating: max(Float(scale), .leastNormalMagnitude)), at: .init(.side), seed: .init(seed: seed, stream: Self.stream))
         noise.drift = .init(x: Float(drift.dx), y: Float(drift.dy), z: 0)
-        noise.seed = shading_random_seed(seed: seed, stream: Self.stream).hashed
-        noise.basis = .perlin
-        noise.octaves = shading_octaves(detail: Float(max(1, octaves) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
-        return Self(Field(noise), at: .steps(from: -0.57, to: 0.57, \.eased))
+        return Self(Field(noise), at: .steps(from: levels.lowerBound, to: levels.upperBound, segments: segments, \.eased))
     }
 
-    public static func clusters(spacing: CGFloat = 0.34, size: CGFloat = 0.075, share: CGFloat = 0.6, seed: UInt32 = 0) -> Self {
-        let cell = Double(max(spacing, 0.02))
-        let spots = Scatter(spacing: cell, size: Varying(min(Double(size), 0.5 * cell)), density: Varying(Double(share)), seed: seed, sizes: .power(exponent: 2, within: 1...2))
-        return Self(spots.covered(at: field_placement(basis: .side, origin: .init(), turn: .init()), softness: 1, stream: Self.stream))
+    public static func clusters(
+        spacing: CGFloat = 0.34, size: CGFloat = 0.075, share: CGFloat = 0.6, seed: UInt32 = 0, sizes: Scatter.Spread = .power(exponent: 2, within: 1...2), softness: Float = 1
+    ) -> Self {
+        let cell = max(Double(spacing), Double(Float.ulpOfOne))
+        let largest = sizes.record.most
+        let radius = largest.isFinite && largest > 0 ? min(Double(size), cell / Double(largest)) : Double(size)
+        let spots = Scatter(spacing: cell, size: Varying(radius), density: Varying(Double(share)), seed: seed, sizes: sizes)
+        return Self(spots.covered(at: .init(.side), softness: softness, stream: Self.stream))
     }
 
-    public static func light(_ range: ClosedRange<Float>, softness: Float = 0.1) -> Self {
-        let fade = max(softness, 1e-4)
-        let (low, high) = (range.lowerBound > 0 ? range.lowerBound : -.infinity, range.upperBound < 1 ? range.upperBound : .infinity)
-        let ends: [[FieldResponse.Knot]] = [.steps(from: low - fade, to: low, \.self), .steps(from: high, to: high + fade, \.self)]
-        let levels = ends.joined().map(\.at).filter(\.isFinite).sorted()
-        let knots = levels.map { level in
-            let (risen, left): (Float, Float) = (1 + (level - low) / fade, 1 + (high - level) / fade)
-            return FieldResponse.Knot(shading_srgb_decoded(level), risen.eased * left.eased)
-        }
+    public static func light(_ range: ClosedRange<Float>, softness: Float = 0.1, segments: Int? = nil) -> Self {
+        let (low, high, fade) = (range.lowerBound, range.upperBound, max(softness, 0))
+        let both = low > 0 && high < 1
+        let count = both ? segments.map { min($0, (Int(field_rows_limit) - 1) / 2) } : segments
+        let rising: [FieldResponse.Knot] = low > 0 ? .steps(from: low - fade, to: low, segments: count, placing: shading_srgb_decoded, \.eased) : []
+        let falling: [FieldResponse.Knot] = high < 1 ? .steps(from: high, to: high + fade, segments: count, placing: shading_srgb_decoded) { share in (1 - share).eased } : []
+        let knots = rising + falling
         return Self(.picture(.content, sampling: .nearest), at: knots.isEmpty ? [.init(0, 1)] : knots, lane: .luminance)
     }
 
@@ -101,8 +100,8 @@ extension Following {
         return Self(.picture(picture, fit: fit, across: past, down: past), lane: lane ?? picture.covering)
     }
 
-    public static func distances(_ picture: FieldPicture, feather: Float = 1, fit: shading_picture_fit = .stretched, lane: field_lane = .x) -> Self {
-        Self(.picture(picture, fit: fit), at: .steps(from: -0.5 * feather, to: 0.5 * feather) { share in 1 - share.eased }, lane: lane)
+    public static func distances(_ picture: FieldPicture, feather: Float = 1, fit: shading_picture_fit = .stretched, lane: field_lane = .x, segments: Int? = nil) -> Self {
+        Self(.picture(picture, fit: fit), at: .edge(feather: feather, segments: segments), lane: lane)
     }
 
     public static func image(_ image: Image, fit: shading_picture_fit = .stretched) -> Self { .picture(.image(image), fit: fit) }
@@ -117,15 +116,12 @@ extension Varying {
     var drivers: EffectDriver { value == 0 ? [] : follows?.field.drivers ?? [] }
 }
 
-// --- [KNOTS]
+extension field_placement { init(_ basis: field_basis, origin: SIMD2<Float> = .zero) { self.init(basis: basis, origin: .init(x: origin.x, y: origin.y, z: 0), turn: .init()) } }
 
 extension [FieldResponse.Knot] {
-    static func steps(from start: Float, to end: Float, _ value: (Float) -> Float) -> Self {
-        let steps = end > start ? 8 : 1
-        return (0...steps).map { step in
-            let share = Float(step) / Float(steps)
-            return .init(start + (end - start) * share, value(share))
-        }
+    fileprivate static func edge(feather: Float, segments: Int?) -> Self {
+        let half = feather / 2
+        return .steps(from: -half, to: half, segments: segments) { share in 1 - share.eased }
     }
 }
 

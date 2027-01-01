@@ -34,37 +34,53 @@ public actor ThemeStore {
         let ordered: [ThemeDocument.Resolved]
         fileprivate let contents: [URL: Revision]
 
-        public init(reading directory: URL) throws(InterfaceError) { try self.init(reading: directory, reusing: nil) }
+        public init(reading directory: URL, maximumDocumentBytes: Int = ThemeDocument.maximumDocumentBytes) throws(InterfaceError) {
+            try self.init(reading: directory, maximumDocumentBytes: max(0, maximumDocumentBytes), reusing: nil)
+        }
 
-        fileprivate init(reading directory: URL, reusing previous: Self?) throws(InterfaceError) {
+        fileprivate init(reading directory: URL, maximumDocumentBytes: Int, reusing previous: Self?) throws(InterfaceError) {
             let listed = try InterfaceError.filing(directory) { try FileError.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) } }
-            let names = (listed ?? []).lazy.filter { file in !file.lastPathComponent.hasPrefix(".") && UTType(filenameExtension: file.pathExtension)?.conforms(to: .json) == true }.map(
-                \.lastPathComponent
-            ).sorted()
-            let known = Dictionary(uniqueKeysWithValues: (previous?.entries ?? [:]).values.map { ($0.file, $0) })
-            let documents = names.map { name in
+            let files = (listed ?? []).lazy.filter { file in !file.lastPathComponent.hasPrefix(".") && UTType(filenameExtension: file.pathExtension)?.conforms(to: .json) == true }
+            let documents = files.map(\.lastPathComponent).sorted().map { name in
                 let file = directory.appending(component: name)
-                let data = Result { () throws(InterfaceError) in try ThemeDocument.data(at: file) }
+                let data = Result { () throws(InterfaceError) in try ThemeDocument.data(at: file, maximumBytes: maximumDocumentBytes) }
+                let revision = data.success.map(Revision.data) ?? .unreadable(try? file.status(followingLinks: false))
+                return (file: file, data: data, revision: revision)
+            }
+            let revisions = Dictionary(uniqueKeysWithValues: documents.lazy.map { ($0.file, $0.revision) })
+            switch previous {
+            case let previous? where previous.issues.isEmpty && previous.contents == revisions:
+                self = previous
+                return
+            default: ()
+            }
+            let known = Dictionary(uniqueKeysWithValues: (previous?.entries ?? [:]).values.lazy.map { ($0.file, $0) })
+            let decoded = documents.map { file, data, _ in
                 let entry = data.flatMap { contents in
                     known[file].flatMap { $0.contents == contents ? .success($0) : nil }
-                        ?? Result { () throws(InterfaceError) in Entry(document: try ThemeDocument(contents, from: file), file: file, contents: contents) }
+                        ?? Result { () throws(InterfaceError) in Entry(document: try InterfaceError.decoded(ThemeDocument.self, from: contents, at: file), file: file, contents: contents) }
                 }
-                let revision = data.success.map(Revision.data) ?? .unreadable(try? file.status(followingLinks: false))
-                return (file: file, entry: entry, revision: revision)
+                return (file: file, entry: entry)
             }
-            let saved = Dictionary(grouping: documents.compactMap(\.entry.success), by: \.document.id)
+            let saved = Dictionary(grouping: decoded.compactMap(\.entry.success), by: \.document.id)
             let entries = saved.compactMapValues { matches in matches.count == 1 ? matches.first : nil }
             var memo: [UUID: Result<ThemeDocument.Resolved, InterfaceError>] = [:]
-            let resolutions = saved.mapKeyedValues { id, _ in entries[id]?.document.resolve(lookingUp: { id in entries[id]?.document }, memo: &memo) ?? .failure(.duplicateDocument(id)) }
+            let resolutions = saved.mapKeyedValues { id, _ in
+                entries[id]?.document.resolve(lookingUp: { id in entries[id]?.document }, memo: &memo).map { theme in
+                    var theme = theme
+                    theme.maximumDocumentBytes = maximumDocumentBytes
+                    return theme
+                } ?? .failure(.duplicateDocument(id))
+            }
             self.entries = entries
             self.resolutions = resolutions
             themes = resolutions.compactMapValues(\.success)
             ordered = themes.values.sorted(using: [KeyPathComparator(\ThemeDocument.Resolved.document.name, comparator: .localizedStandard), KeyPathComparator(\.document.id.uuidString)])
-            issues = documents.compactMap { file, entry, _ in
+            issues = decoded.compactMap { file, entry in
                 let failure = entry.failure ?? entry.success.flatMap { resolutions[$0.document.id]?.failure }
                 return failure.map { Issue(file: file, error: $0) }
             }
-            contents = Dictionary(uniqueKeysWithValues: documents.map { ($0.file, $0.revision) })
+            contents = revisions
         }
 
         public func copy(of document: ThemeDocument) -> ThemeDocument {
@@ -88,6 +104,7 @@ public actor ThemeStore {
     private static let logger = Logger(label: String(reflecting: ThemeStore.self))
 
     public let directory: URL
+    public let maximumDocumentBytes: Int
 
     private let versionLimit: Int
     private let watcherLatency: Duration
@@ -97,10 +114,11 @@ public actor ThemeStore {
     private var published: Catalog?
 
     public init(
-        directory: URL, versionLimit: Int = 20, watcherLatency: Duration = .milliseconds(150),
+        directory: URL, maximumDocumentBytes: Int = ThemeDocument.maximumDocumentBytes, versionLimit: Int = 20, watcherLatency: Duration = .milliseconds(150),
         discard: @escaping @Sendable (URL) throws(FileError) -> Void = { file throws(FileError) in _ = try file.trash() }
     ) {
         self.directory = directory.resolvingSymlinksInPath()
+        self.maximumDocumentBytes = max(0, maximumDocumentBytes)
         self.versionLimit = max(0, versionLimit)
         self.watcherLatency = max(.zero, watcherLatency)
         self.discard = discard
@@ -114,7 +132,7 @@ public actor ThemeStore {
     @discardableResult public func read() throws(InterfaceError) -> Catalog { try read(at: directory) }
 
     private func read(at directory: URL) throws(InterfaceError) -> Catalog {
-        let catalog = try Catalog(reading: directory, reusing: published)
+        let catalog = try Catalog(reading: directory, maximumDocumentBytes: maximumDocumentBytes, reusing: published)
         switch exchange(&published, with: catalog)?.contents {
         case catalog.contents: ()
         case .some, nil: broadcast.yield(catalog)
@@ -124,7 +142,7 @@ public actor ThemeStore {
 
     public func versions(of entry: Entry) -> [(date: Date?, document: ThemeDocument)] {
         Self.versions(of: entry.file).compactMap { version in
-            Result { () throws(InterfaceError) in try ThemeDocument(contentsOf: version.url) }.success.map { document in (date: version.modificationDate, document: document) }
+            (try? ThemeDocument(contentsOf: version.url, maximumBytes: maximumDocumentBytes)).map { document in (date: version.modificationDate, document: document) }
         }
     }
 
@@ -173,7 +191,7 @@ public actor ThemeStore {
 
     @discardableResult public func add(contentsOf files: [URL]) throws(InterfaceError) -> [Entry] {
         try files.mapCollectingErrors { file throws(InterfaceError) in
-            let document = try [file].withSecurityScope { () throws(InterfaceError) in try ThemeDocument(contentsOf: file) }
+            let document = try [file].withSecurityScope { () throws(InterfaceError) in try ThemeDocument(contentsOf: file, maximumBytes: maximumDocumentBytes) }
             return try add(document)
         }
     }
@@ -207,8 +225,8 @@ public actor ThemeStore {
         _ = try document.resolve { id in catalog.entries[id]?.document }
         let data =
             switch contents {
-            case let bytes?: bytes
-            case nil: try document.encoded()
+            case let bytes?: try document.bounded(bytes, maximumBytes: maximumDocumentBytes)
+            case nil: try document.encoded(maximumBytes: maximumDocumentBytes)
             }
         let isStored = catalog.contents.keys.contains(file)
         try InterfaceError.filing(file) { try isStored ? replace(file, with: data) : data.write(to: file, options: .withoutOverwriting) }

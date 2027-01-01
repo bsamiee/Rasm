@@ -217,7 +217,7 @@ inline auto Unit_rows::bond_listed(const Laid_panel& part, const uint count, con
             const float2 extent = level ? face : face.yx;
             const bool homes = turned && metal::any(grid.tile.period > 0.0F);
             const float2 center = 0.5F * (whole.xy + whole.zw);
-            const Unit_place home = homes ? with<&Unit_place::address>(unit, set.at(float3(grid.tile.homed(center), 0.0F)).address) : unit;
+            const Unit_place home = homes ? with<&Unit_place::address>(unit, set.address(grid.tile.homed(center))) : unit;
             const Unit_draw drawn = laid.drawn(home, wall, object, instance, grid, placed(center));
             const float2 along = level ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
             const float4 splay = level ? unit.splay : unit.splay.zwyx;
@@ -317,6 +317,8 @@ inline auto Unit_rows::outlines_listed(const Unit_module& grid) const -> void {
     const Surface_location seen{float3(grid.tile.stated * middle, 0.0F), float3(0.0F), float3(0.0F)};
     const Unit_layout<Unit_distortion> layout{seen, seen, grid, laid, int2(0, 1), start, {}, wall, 0.0F, object, instance};
     const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
+    const float2 half_cell = layout.spanned(grid.tile.stated, 0.5F * frame.cell);
+    const auto room = [&](const material_tile_outline& row) { return half_cell + (row.inside - 1U < laid.bond.divisions.count ? metal::length(laid.sides(row.size).xy) : row.ring * grid.pitch.x); };
     const auto listed = [&](const Unit_place& place, const Unit_frame frame_of, const uint own, const uint all, const auto corner) {
         const float2 middle_of = start + grid.tile.laid * frame_of.middle;
         const auto written = [&] {
@@ -368,20 +370,18 @@ inline auto Unit_rows::outlines_listed(const Unit_module& grid) const -> void {
                 const float3 corner = edge(next);
                 return float3(start + grid.tile.laid * corner.xy, corner.z);
             };
-            const float2 span = layout.spanned(unit.copy.axes, unit.half_box) + 0.5F * frame.cell + metal::length(laid.sides(unit.outline.row.size).xy);
-            const bool near = metal::all(metal::abs(grid.tile.laid * framed.middle - middle) <= span);
+            const bool near = metal::all(metal::abs(framed.middle - seen.point.xy) <= unit.half_box + room(unit.outline.row));
             near ? bond_listed(layout.panel(unit), count, rim) : void();
         };
         !solid ? void() : unit.outline.row.inside - 1U < laid.bond.divisions.count ? divided() : unit.outline.row.ring > 0.0F ? ringed() : listed(unit.unit(0U), framed, count, count, edge);
         return held + 1U;
     };
-    const float reach = fold(Steps<field_rows_limit>(laid.bond.sizes.count), 0.0F, [&](const uint index, const float held) { return metal::max(held, metal::length(laid.sides(index + 1U).xy)); });
     const auto fitted = [&](const uint held, const Unit_place& place, const Unit_frame frame_of, const Fitted_stone& stone, const material_vacancy vacancy) {
         const auto edge = inset_corners([&](const uint index) { return stone.corner(index); }, stone.sides, laid.joint);
         vacancy == material_vacancy_none ? listed(place, frame_of, stone.sides, stone.sides, edge) : void();
         return held + 1U;
     };
-    material_interlocking(laid.bond.tiling) ? layout.stones(layout.spanned(grid.tile.stated, 0.5F * frame.cell), 0U, fitted) : layout.outlines(middle, metal::length(frame.cell) + reach, 0U, visited);
+    material_interlocking(laid.bond.tiling) ? layout.stones(half_cell, 0U, fitted) : layout.outlines(middle, room, 0U, visited);
 }
 
 inline auto Unit_rows::zones_listed(const Unit_module& grid) const -> void {
@@ -512,8 +512,9 @@ MATERIAL_LOSS(material_lost_units);
         bool rounds;
     };
 
+    const Pattern_period period(float2(site.tile), site.stretch);
     material_units laid = stated;
-    laid.fit = laid.fitted(Pattern_period(float2(site.tile), site.stretch));
+    laid.fit = laid.fitted(period);
     stated.fit = laid.fit;
     const material_unit_object wall = laid.owner(site.object);
     const bool3 ended = float3(wall.high) > float3(wall.low);
@@ -538,9 +539,13 @@ MATERIAL_LOSS(material_lost_units);
     const bool aslant = laid.angle != 0.0F || !coursed;
     const bool loose = wall.edges.count > 0U || laid.zones.count + wall.zones.count > 0U || (aslant && metal::any(ended.xy)) || (!coursed && outlines.rounds);
     const material_unit_listing listing = !laid.divided() ? material_unit_listing_undivided : loose ? material_unit_listing_loose : material_unit_listing_whole;
+    const auto turned = [&] {
+        const metal::float2x2 axes = metal::transpose(laid.module(period).tile.stated);
+        return 1.0F / metal::max(metal::abs(axes[0]) / pitch.x, metal::abs(axes[1]) / pitch.y);
+    };
     measure = material_unit_measure{
         listing,
-        float3(outlines.square, laid.sides().z),
+        float3(laid.angle != 0.0F && laid.fit.pitch.x > 0.0F ? turned() : outlines.square, laid.sides().z),
         largest,
         metal::select(float3(-INFINITY, -INFINITY, 0.0F), float3(wall.low), ended),
         metal::select(float3(INFINITY), float3(wall.high), ended),

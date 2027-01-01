@@ -112,7 +112,7 @@ struct LoginSessionTests {
                     return Activity(recordedIn: seen)
                 })
         }
-        let timer = try #require(await pauses.first { _ in true })
+        let timer = try await pauses.requireFirst()
         _ = await activations.first { _ in true }
         isCancelled ? waking.cancel() : timer.answer()
         await #expect(throws: failure) { try await waking.value }

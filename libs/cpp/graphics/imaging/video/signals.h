@@ -223,7 +223,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_video_drive : u
 typedef struct SUBJECT(tone) imaging_video_link {
     imaging_video_patch patch MEANING("Bend of the signal before it leaves");
     imaging_video_channel channel MEANING("Wires or air it crosses");
-    imaging_video_tape tape MEANING("Tape it is copied to at their end, played into the wires of the next link, or of this one where it is the last");
+    imaging_video_tape tape UNUSED_WHEN_ZERO MEANING("Tape it is copied to at their end, played into the wires of the next link, or of this one where it is the last");
     imaging_video_drive drive MEANING("Picture that drives the patch and the tape");
     uint32_t copies PARAMETER(parameter_unit_one, 0U, imaging_video_copy_limit, "Times the signal goes through the link, each on the result of the one before. 0 leaves the link out");
 } imaging_video_link;

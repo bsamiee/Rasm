@@ -161,9 +161,8 @@ extension LogEntry {
         case let instance?:
             let records = AsyncThrowingChannel<String, any Error>()
             async let _ = stream(log, untilExitOf: instance, to: records)
-            let result = await Result { () async throws(ProcessError) in try await consume(records, from: source, body) }
-            records.finish()
-            try result.get()
+            defer { records.finish() }
+            try await consume(records, from: source, body)
         }
     }
 
@@ -211,35 +210,23 @@ extension LogEntry.Source {
         }
     }
 
-    private var executable: URL? {
-        get throws(ProcessError) {
-            switch self {
-            case .process(let instance): do { return try instance.executable().url } catch .noSuchFileOrDirectory { return nil } catch { throw .system(error) }
-            case .executable(let url): return try ProcessError.catching { try FileError.ifPresent(url, url.canonical) }
-            case .subsystem: return nil
-            }
-        }
-    }
-
     fileprivate func predicate(_ filter: LogEntry.Filter) throws(ProcessError) -> NSPredicate {
-        let executable: URL? =
-            switch (self, filter) {
-            case (.process, .matching): nil
-            default: try self.executable
-            }
-        let subsystem = { (identifier: String) in
-            NSPredicate(format: "%K == %@ OR %K BEGINSWITH %@", #keyPath(OSLogEntryLog.subsystem), identifier, #keyPath(OSLogEntryLog.subsystem), identifier + ".")
+        let own: NSPredicate
+        let executable: URL?
+        switch self {
+        case .process(let instance):
+            own = NSPredicate(format: "%K == %d", #keyPath(OSLogEntryLog.processIdentifier), instance.pid)
+            do throws(Errno) { executable = filter == .notable ? try instance.executable().url : nil } catch .noSuchFileOrDirectory { executable = nil } catch { throw .system(error) }
+        case .executable(let url):
+            executable = try ProcessError.catching { try FileError.ifPresent(url, url.canonical) }
+            own = NSPredicate(format: "processImagePath == %@", (executable ?? url).path(percentEncoded: false))
+        case .subsystem(let identifier):
+            executable = nil
+            own = Self.subsystem(named: identifier)
         }
-        let own: NSPredicate =
-            switch self {
-            case .process(let instance): NSPredicate(format: "%K == %d", #keyPath(OSLogEntryLog.processIdentifier), instance.pid)
-            case .executable(let url): NSPredicate(format: "processImagePath == %@", (executable ?? url).path(percentEncoded: false))
-            case .subsystem(let identifier): subsystem(identifier)
-            }
         let wanted: [NSPredicate] =
             switch filter {
-            case .notable:
-                [NSCompoundPredicate(orPredicateWithSubpredicates: [Self.levels([.error, .fault])] + (executable.map { executable in Self.code(around: executable, subsystem: subsystem) } ?? []))]
+            case .notable: [NSCompoundPredicate(orPredicateWithSubpredicates: [Self.levels([.error, .fault])] + (executable.map(Self.code(around:)) ?? []))]
             case .matching(let levels, let text):
                 (levels == Set(LogEntry.Level.allCases) ? [] : [Self.levels(levels)])
                     + [text].compacted().map { text in NSPredicate(format: "%K CONTAINS[c] %@", #keyPath(OSLogEntry.composedMessage), text) }
@@ -263,13 +250,17 @@ extension LogEntry.Source {
             orPredicateWithSubpredicates: LogEntry.Level.allCases.filter(levels.contains).map { level in NSPredicate(format: "logType == %@", NSNumber(value: level.codes.type.rawValue)) })
     }
 
-    private static func code(around executable: URL, subsystem: (String) -> NSPredicate) -> [NSPredicate] {
+    private static func subsystem(named identifier: String) -> NSPredicate {
+        NSPredicate(format: "%K == %@ OR %K BEGINSWITH %@", #keyPath(OSLogEntryLog.subsystem), identifier, #keyPath(OSLogEntryLog.subsystem), identifier + ".")
+    }
+
+    private static func code(around executable: URL) -> [NSPredicate] {
         let folders = sequence(first: executable) { url in url.pathComponents.count > 1 ? url.deletingLastPathComponent() : nil }
         let resolved = executable.resolvingSymlinksInPath()
         let bundle = folders.lazy.compactMap(Bundle.init(url:)).first { bundle in bundle.executableURL?.resolvingSymlinksInPath() == resolved }
         let root = (bundle?.bundleURL ?? executable).path(percentEncoded: false)
         let sender = NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root, root.hasSuffix("/") ? root : root + "/")
-        return [sender] + [bundle?.bundleIdentifier].compacted().map(subsystem)
+        return [sender] + [bundle?.bundleIdentifier].compacted().map(subsystem(named:))
     }
 }
 

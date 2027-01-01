@@ -61,10 +61,7 @@ extension Permission: Hashable {
 }
 
 extension Permission.Status {
-    init(preflighting service: String?) {
-        let answer: tcc_access_preflight_result? = service.flatMap { name in if #_hasSymbol(TCCAccessPreflight) { TCCAccessPreflight(name as CFString, nil) } else { nil } }
-        self.init(preflight: answer)
-    }
+    init(preflighting service: String?) { self.init(preflight: service.flatMap { TCCAccessPreflight?($0 as CFString, nil) }) }
 
     init(preflight access: tcc_access_preflight_result?) {
         self =
@@ -139,13 +136,12 @@ extension Permission {
 
     public static let accessibility = accessibility(of: [])
 
-    public static let postEvent = Self(
-        "postEvent", .post_event, title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility",
-        status: { _ in Status(IOHIDCheckAccess(kIOHIDRequestTypePostEvent)) }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypePostEvent) })
+    public static let postEvent = input("postEvent", .post_event, kIOHIDRequestTypePostEvent, title: .init("Accessibility", bundle: .module), pane: "Privacy_Accessibility")
+    public static let listenEvent = input("listenEvent", .listen_event, kIOHIDRequestTypeListenEvent, title: .init("Input Monitoring", bundle: .module), pane: "Privacy_ListenEvent")
 
-    public static let listenEvent = Self(
-        "listenEvent", .listen_event, title: LocalizedStringResource("Input Monitoring", bundle: .module), pane: "Privacy_ListenEvent",
-        status: { _ in Status(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)) }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) })
+    private static func input(_ id: String, _ service: tcc_service_identifier, _ event: IOHIDRequestType, title: LocalizedStringResource, pane: String) -> Self {
+        Self(id, service, title: title, pane: pane, status: { _ in Status(IOHIDCheckAccess(event)) }, request: { _ = IOHIDRequestAccess(event) })
+    }
 
     public static func accessibility(of applications: [String]) -> Self {
         let targets = Set(applications).sorted()
@@ -184,13 +180,12 @@ extension Permission {
         "screenCapture", .screen_capture, title: LocalizedStringResource("Screen & System Audio Recording", bundle: .module), pane: "Privacy_ScreenCapture",
         status: { service in Status(screenCapture: CGPreflightScreenCaptureAccess(), stored: Status(preflighting: service)) }, request: { _ = CGRequestScreenCaptureAccess() })
 
-    public static let camera = Self(
-        "camera", .camera, title: LocalizedStringResource("Camera", bundle: .module), pane: "Privacy_Camera", status: { _ in Status(AVCaptureDevice.authorizationStatus(for: .video)) },
-        request: { _ = await AVCaptureDevice.requestAccess(for: .video) })
+    public static let camera = capture("camera", .camera, .video, title: .init("Camera", bundle: .module), pane: "Privacy_Camera")
+    public static let microphone = capture("microphone", .microphone, .audio, title: .init("Microphone", bundle: .module), pane: "Privacy_Microphone")
 
-    public static let microphone = Self(
-        "microphone", .microphone, title: LocalizedStringResource("Microphone", bundle: .module), pane: "Privacy_Microphone", status: { _ in Status(AVCaptureDevice.authorizationStatus(for: .audio)) },
-        request: { _ = await AVCaptureDevice.requestAccess(for: .audio) })
+    private static func capture(_ id: String, _ service: tcc_service_identifier, _ media: AVMediaType, title: LocalizedStringResource, pane: String) -> Self {
+        Self(id, service, title: title, pane: pane, status: { _ in Status(AVCaptureDevice.authorizationStatus(for: media)) }, request: { _ = await AVCaptureDevice.requestAccess(for: media) })
+    }
 
     // --- [APPLICATIONS]
 
@@ -236,16 +231,14 @@ extension Permission {
 
     // --- [STATUS]
 
-    public var isRestricted: Bool { service.map { service in if #_hasSymbol(TCCAccessRestricted) { TCCAccessRestricted(service as CFString) } else { false } } ?? false }
+    public var isRestricted: Bool { service.flatMap { TCCAccessRestricted?($0 as CFString) } == true }
     public var missing: PrivacyError? { missing(when: status()) }
 
     public func status(for process: audit_token_t? = nil) -> Status { status(for: process, restricted: isRestricted) }
 
     func status(
-        for process: audit_token_t?,
-        preflight: (String, audit_token_t) -> tcc_access_preflight_result? = { name, token in
-            if #_hasSymbol(TCCAccessPreflightWithAuditToken) { TCCAccessPreflightWithAuditToken(name as CFString, token, nil) } else { nil }
-        }, restricted: @autoclosure () -> Bool
+        for process: audit_token_t?, preflight: (String, audit_token_t) -> tcc_access_preflight_result? = { service, token in TCCAccessPreflightWithAuditToken?(service as CFString, token, nil) },
+        restricted: @autoclosure () -> Bool
     ) -> Status {
         let decision: Status =
             switch (process, service) {
@@ -260,10 +253,8 @@ extension Permission {
 
     package func missing(when status: Status) -> PrivacyError? { missing(when: status, to: Self.responsibleName()) }
 
-    func missing(to name: @autoclosure () -> String?) -> PrivacyError? { missing(when: status(), to: name()) }
-
-    private func missing(when status: Status, to name: @autoclosure () -> String?) -> PrivacyError? {
-        switch status {
+    func missing(when reading: Status? = nil, to name: @autoclosure () -> String?) -> PrivacyError? {
+        switch reading ?? status() {
         case .granted: nil
         case .denied: .denied(self, to: name())
         case .notDetermined: .notDetermined(self, to: name())
@@ -286,8 +277,7 @@ extension Permission {
     ) throws(PrivacyError) -> (changes: Changes, unobserved: Set<Self>) {
         let names = Dictionary(uniqueKeysWithValues: Set(permissions.lazy.compactMap(\.service)).compactMap { service in name(service).map { name in (service, name) } })
         let unobserved = permissions.filter { permission in permission.service.flatMap { service in names[service] } == nil }
-        let refused = requiringAll ? unobserved.first : nil
-        try refused.map(PrivacyError.notificationUnavailable)?.raise()
+        try (requiringAll ? unobserved.first : nil).map(PrivacyError.notificationUnavailable)?.raise()
         let changes = try PrivacyError.catching(
             readings(Set(names.values)) { Dictionary(uniqueKeysWithValues: permissions.lazy.map { permission in (permission, permission.status(for: nil, restricted: restricted(permission))) }) },
             as: PrivacyError.host)
@@ -321,8 +311,8 @@ extension Permission {
         let turn = !Task.isCancelled && ordered.contains(where: \.isRequestable) && (forResponsibleProcess || responsiblePID() == caller) ? prompting : nil
         _ = try? await turn?.withLock {
             await withTaskExecutorPreference(promptQueue) {
-                await ordered.async.forEach { permission in
-                    let ask = permission.isRequestable && permission.status() == .notDetermined && !Task.isCancelled ? permission.ask : nil
+                await ordered.lazy.filter(\.isRequestable).async.forEach { permission in
+                    let ask = permission.status() == .notDetermined && !Task.isCancelled ? permission.ask : nil
                     await ask?()
                 }
             }

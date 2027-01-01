@@ -1085,7 +1085,7 @@ auto same_topology(const Form& held, const material_shape& shape, const Placed_s
         const auto parts = borrowed(mesh.parts, mesh.triangle_count);
         const auto sorted = borrowed(static_cast<const std::uint32_t*>(order.contents), mesh.triangle_count);
         const auto grouped = borrowed(static_cast<const std::uint32_t*>(objects.contents), parts.size());
-        auto slots = held.sections | std::views::transform([](const Section& section) static { return std::views::repeat(section.surface, section.triangles); }) | std::views::join;
+        const auto slots = held.sections | std::views::transform([](const Section& section) static { return std::views::repeat(section.surface, section.triangles); });
         const auto matches = [&](const auto& row) {
             const auto index = static_cast<std::size_t>(std::get<0>(row));
             const auto triangle = sorted.empty() ? static_cast<std::uint32_t>(index) : sorted[index];
@@ -1093,7 +1093,7 @@ auto same_topology(const Form& held, const material_shape& shape, const Placed_s
         };
         return same(positions, borrowed(mesh.positions, mesh.vertex_count), floats) && same(indices, borrowed(mesh.triangles, corners), std::identity{})
                && same(normals, borrowed(mesh.normals, corners), floats) && same(coordinates, borrowed(mesh.coordinates, corners), floats)
-               && ((sorted.empty() && parts.empty()) || std::ranges::all_of(std::views::enumerate(slots), matches));
+               && ((sorted.empty() && parts.empty()) || std::ranges::all_of(slots | std::views::join | std::views::enumerate, matches));
     };
     const auto fibers = [&] {
         return same(held.columns[0], borrowed(shape.points, shape.point_count), floats) && same(held.columns[1], borrowed(shape.segments, shape.segment_count), std::identity{});

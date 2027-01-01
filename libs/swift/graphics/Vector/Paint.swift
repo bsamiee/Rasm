@@ -7,7 +7,7 @@ public import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct VectorPaint: Sendable {
+@MemberwiseInit(.public) public struct VectorPaint: Sendable {
     @MemberwiseInit(.public) public struct Gradient: Sendable {
         public var stops: [vector_stop]
         public var across: shading_texture_wrap = .clamp
@@ -25,17 +25,10 @@ public struct VectorPaint: Sendable {
         case image(any MTLTexture, across: shading_texture_wrap = .transparent_black, down: shading_texture_wrap = .transparent_black)
     }
 
-    public var tint: SIMD4<Float>
-    public var style: Style
-    public var frame: packed_float3x2
-    public var laterInks: [VectorPaint]
-
-    public init(_ style: Style, tint: SIMD4<Float> = .one, frame: packed_float3x2 = .identity, laterInks: [VectorPaint] = []) {
-        self.tint = tint
-        self.style = style
-        self.frame = frame
-        self.laterInks = laterInks
-    }
+    @Init(label: "_") public var style: Style
+    public var tint: SIMD4<Float> = .one
+    public var frame: packed_float3x2 = .identity
+    public var laterInks: [VectorPaint] = []
 
     public init(_ tint: SIMD4<Float> = .one, image: (any MTLTexture)? = nil, laterInks: [VectorPaint] = []) { self.init(image.map { .image($0) } ?? .solid, tint: tint, laterInks: laterInks) }
 

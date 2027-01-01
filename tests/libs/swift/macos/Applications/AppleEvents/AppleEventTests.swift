@@ -112,7 +112,7 @@ private func reply(_ parameters: [(Int, NSAppleEventDescriptor)]) -> NSAppleEven
                 _ = release.wait()
             }
         }
-        let timer = try #require(await pauses.first { _ in true })
+        let timer = try await pauses.requireFirst()
         try await sent.value()
         isCancelled ? sending.cancel() : timer.answer()
         await #expect(throws: ApplicationError.unanswered(AppleEventStatus(OSStatus(status)))) { try await sending.value }

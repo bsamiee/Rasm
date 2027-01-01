@@ -42,10 +42,10 @@ private enum Request: Decodable, Sendable {
 }
 
 private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ holding: AsyncStream<Void>) async throws -> Value) async throws -> Value {
-    let (client, server) = (LineTransport(), LineTransport())
+    let (client, server) = (AsyncStream<Data>.makeStream(), AsyncStream<Data>.makeStream())
     let (holding, handler) = AsyncStream<Void>.makeStream()
-    let connection = Connection(to: .messages(server.written, write: client.write), options: .init(clock: HeldClock.stopped))
-    let service = Server(on: .messages(client.written, write: server.write)) { (request: Request) async throws -> Server.Response in
+    let connection = Connection(to: .messages(server.stream, write: client.continuation.write), options: .init(clock: HeldClock.stopped))
+    let service = Server(on: .messages(client.stream, write: server.continuation.write)) { (request: Request) async throws -> Server.Response in
         switch request {
         case .echo(let date): return .value(date)
         case .fail(let limit): throw JSONRPCError.overflow(limit: limit)
@@ -58,11 +58,11 @@ private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ ho
     }
     async let requests: Void = connection.run()
     async let answers: Void = {
-        defer { server.finishWriting() }
+        defer { server.continuation.finish() }
         try await service.run()
     }()
     let outcome = await Result { try await body(connection, holding) }
-    client.finishWriting()
+    client.continuation.finish()
     try await answers
     try await requests
     return try outcome.get()
@@ -71,9 +71,11 @@ private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ ho
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ExchangeTests {
+    private let date = Date(timeIntervalSince1970: 1_798_000_000.25)
+    private let echo = RemoteMethod<Date, Date>("echo")
+
     @Test func aDateArrivesAsItWasSent() async throws {
-        let date = Date(timeIntervalSince1970: 1_798_000_000.25)
-        let echoed = try await exchanging { connection, _ in try await connection.request(RemoteMethod<Date, Date>("echo"), date) }
+        let echoed = try await exchanging { connection, _ in try await connection.request(echo, date) }
         expectNoDifference(echoed, date)
     }
 
@@ -90,7 +92,6 @@ private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ ho
     }
 
     @Test func aCancelledRequestCancelsItsHandlerWhateverMethodItsReaderFellBackFrom() async throws {
-        let fixed = Date(timeIntervalSince1970: 1_798_000_000.25)
         try await exchanging { connection, holding in
             var handler = holding.makeAsyncIterator()
             let request = Task { await Result { () async throws(JSONRPCError) in try await connection.request(RemoteMethod<Never, Int>("fallback")) } }
@@ -98,10 +99,11 @@ private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ ho
                 request.cancel()
                 _ = await request.value
             }
-            try #require(await handler.next() != nil)
-            try await connection.request(RemoteMethod<Date, Date>("echo"), fixed)
+            try await handler.requireNext()
+            try await connection.request(echo, date)
             request.cancel()
-            #expect(await handler.next() == nil)
+            let end: Void? = await handler.next(isolation: #isolation)
+            #expect(end == nil)
             let failure = await request.value.failure
             #expect(failure?.is(\.cancelled) == true)
         }

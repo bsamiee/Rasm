@@ -19,9 +19,10 @@ public import QuartzCore
     private let releaseWindow: (Int32, CGWindowID) -> Void
 
     public init(
-        frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, tags: WindowTags = [.floating, .ignoreEvents],
+        frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat? = nil, ignoreForScreenCapture: Bool = true, tags: WindowTags = [.floating, .ignoreEvents],
         colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
     ) throws(WindowServerError) {
+        let backingScale = backingScale ?? frame.displayScale ?? CGFloat(Display.ID.main.scale)
         try WindowServerError.require(backingScale.isFinite && backingScale > 0, .invalidValue(.number(backingScale)))
         let connection = try ServerTransport.connectionID(connectionID)
         let (create, release) =

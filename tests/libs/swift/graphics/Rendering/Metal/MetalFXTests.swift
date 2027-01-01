@@ -186,7 +186,9 @@ private func meanDifference(_ first: [Float], _ second: [Float]) throws -> Float
         }
         let moments = shown.enumerated().reduce(SIMD2<Float>.zero) { sum, pixel in sum + SIMD2(Float(pixel.offset % side), 1) * pixel.element }
         let center = moments.x / moments.y
-        #expect((32.5...38.5).contains(center), "The square stands at \(center) four frames after the reset, and at 31.5 and 39.5 in the two frames around it")
+        let last = Float((squares.count - 1) * step) + Float(edge - 1) / 2
+        let previous = last - Float(step)
+        #expect(((previous + 1)...(last - 1)).contains(center), "The square stands at \(center) between frames centered at \(previous) and \(last)")
     }
 
     // --- [SPATIAL_SCALER]
@@ -195,9 +197,10 @@ private func meanDifference(_ first: [Float], _ second: [Float]) throws -> Float
         let device = try GPU.current.device
         let flat = SIMD4<UInt8>(51, 153, 204, 255)
         let source = try device.texture(.rgba8, 32, 32) { _, _ in flat }
-        let (input, output) = (try device.output(.rgba8, 32, 32, storage: .private), try device.output(.rgba8, 64, 64, storage: .private))
-        let picture = try device.output(.rgba8, 64, 64)
+        let input = try device.output(.rgba8, source.width, source.height, storage: .private)
+        let output = try device.output(.rgba8, source.width * 2, source.height * 2, storage: .private)
+        let picture = try device.output(.rgba8, output.width, output.height)
         _ = try await Renderer.shared(for: device).run([.copy(from: source, to: input), .upscale(input, to: output), .copy(from: output, to: picture)])
-        try picture.raster(.rgba8).expect(matches: Raster(width: 64, height: 64) { _, _ in flat }, within: 3)
+        try picture.raster(.rgba8).expect(matches: Raster(width: output.width, height: output.height) { _, _ in flat }, within: 3)
     }
 }

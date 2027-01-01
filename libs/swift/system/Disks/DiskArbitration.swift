@@ -25,13 +25,13 @@ extension Disk {
     }
 
     struct Connections: Sendable {
-        private var disks: IdentifiedArrayOf<Disk> = []
+        fileprivate private(set) var disks: IdentifiedArrayOf<Disk> = []
         private var isListed = false
 
         mutating func apply(_ change: Change, mounted: Set<Disk.ID>? = nil) -> [Disk]? {
             let isChanged =
                 switch change {
-                case .appeared(let disk), .changed(let disk, _): disks[id: disk.id] != disk && disks.updateOrAppend(disk) != disk
+                case .appeared(let disk), .changed(let disk, _): disks.updateOrAppend(disk) != disk
                 case .disappeared(let id?): disks.remove(id: id) != nil
                 case .disappeared(nil): mounted.map { mounted in retain(mounted) } ?? false
                 case .listed: !exchange(&isListed, with: true)
@@ -125,7 +125,11 @@ extension Disk.Arbitration {
         return Disk(node: node(handle), &fields)
     }
 
-    func appeared(_ handle: Handle) -> Disk.Change { disk(handle).map(Disk.Change.appeared) ?? .unreadable(Disk.ID(node: node(handle), mountedAt: nil)) }
+    func appeared(_ handle: Handle) -> Disk.Change {
+        let node = node(handle)
+        var fields = Disk.Fields(values: description(handle) ?? [:])
+        return Disk(node: node, &fields).map(Disk.Change.appeared) ?? .unreadable(Disk.ID(node: node, mountedAt: nil))
+    }
 
     func changed(_ handle: Handle, keys: [String]?, isObserved: Bool) -> Disk.Change {
         let node = node(handle)
@@ -226,27 +230,32 @@ extension Disk {
     static func connected<Native, Handle>(
         observing observe: (@Sendable (Change) -> Void)?, through arbitration: Arbitration<Native, Handle>, mounted: @escaping @Sendable () -> [URL]?
     ) throws(DiskError) -> AsyncStream<[Disk]> {
-        let connections = Mutex(Connections())
-        let (lists, list) = AsyncStream<[Disk]>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let (opening, first) = AsyncStream<[Disk]>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let pending = Mutex((connections: Connections(), opening: [Disk]?.none, changed: false))
+        let (wakes, wake) = AsyncStream<Void>.makeStream()
         let receive = { @Sendable (change: Change) in
-            let (volumes, reported): (Set<ID>?, [Change]) =
+            let volumes: Set<ID>? =
                 switch change {
                 case .disappeared(nil):
-                    mounted().flatMap { urls -> (Set<ID>?, [Change])? in
+                    mounted().flatMap { urls in
                         let ids = urls.compactMap { url in ID(node: nil, mountedAt: url) }
-                        return ids.count == urls.count ? (Set(ids), [change]) : nil
-                    } ?? (nil, [change, .enumerationFailed])
-                case .appeared, .changed, .disappeared, .listed, .unreadable, .enumerationFailed: (nil, [change])
+                        return ids.count == urls.count ? Set(ids) : nil
+                    }
+                default: nil
                 }
-            reported.forEach { change in observe?(change) }
-            switch (change, connections.withLock({ connections in connections.apply(change, mounted: volumes) })) {
-            case (.listed, let disks?):
-                first.yield(disks)
-                first.finish()
-            case (_, let disks?): list.yield(disks)
-            case (_, nil): break
+            observe?(change)
+            switch (change, volumes) {
+            case (.disappeared(nil), nil): observe?(.enumerationFailed)
+            default: break
             }
+            pending.withLock { state -> AsyncStream<Void>.Continuation? in
+                switch (change, state.connections.apply(change, mounted: volumes)) {
+                case (.listed, let first?):
+                    state.opening = first
+                    return wake
+                case (_, .some): return exchange(&state.changed, with: true) ? nil : wake
+                case (_, nil): return nil
+                }
+            }?.yield()
         }
         let registration = observers.register((isObserved: observe != nil, receive: receive))
         let queue = DispatchSerialQueue(label: String(reflecting: Change.self))
@@ -258,26 +267,28 @@ extension Disk {
                 }
             }
         }.get()
-        list.onTermination = { _ in session?.close() }
+        wake.onTermination = { _ in session?.close() }
         let turns = AsyncLock()
         return AsyncStream(
             unfolding: {
-                try? await turns.withLock {
-                    switch await opening.first(where: { _ in true }) {
-                    case let disks?: disks
-                    case nil: await lists.first { _ in true }
+                try? await turns.withLock { () async -> [Disk]? in
+                    await wakes.first(where: { _ in true }).map { _ in
+                        pending.withLock { state in
+                            switch state.opening.take() {
+                            case let opening?: return opening
+                            case nil:
+                                state.changed = false
+                                return state.connections.disks.elements
+                            }
+                        }
                     }
                 }
-            },
-            onCancel: {
-                first.finish()
-                list.finish()
-            })
+            }, onCancel: { wake.finish() })
     }
 
     static func report(in context: UnsafeMutableRawPointer?, _ read: (Bool) -> Change) {
         let observer = unsafe observers[context]
-        observer?.receive(read(observer?.isObserved == true))
+        observer.map { $0.receive(read($0.isObserved)) }
     }
 
     // --- [ARBITRATION]
@@ -370,31 +381,30 @@ extension Disk {
     }
 
     fileprivate static func media(named name: String) throws(Errno) -> [[String: Any]] {
-        func properties(of entry: io_registry_entry_t) -> [String: Any]? {
+        func properties(of entry: io_registry_entry_t) throws(Errno) -> [String: Any] {
             var copied: Unmanaged<CFMutableDictionary>?
-            return unsafe IORegistryEntryCreateCFProperties(entry, &copied, kCFAllocatorDefault, 0) == KERN_SUCCESS ? copied?.takeRetainedValue() as? [String: Any] : nil
+            let status = unsafe IORegistryEntryCreateCFProperties(entry, &copied, kCFAllocatorDefault, 0)
+            let properties = unsafe copied?.takeRetainedValue()
+            try Errno.require(status == KERN_SUCCESS, status == kIOReturnNoMemory ? .noMemory : .ioError)
+            return try Errno.require(properties as? [String: Any], or: .ioError)
         }
         let matching = try unsafe Errno.require(IOBSDNameMatching(kIOMainPortDefault, 0, name), or: .noMemory)
         let root = IOServiceGetMatchingService(kIOMainPortDefault, matching)
         try Errno.require(root != IO_OBJECT_NULL, .noSuchAddressOrDevice)
         defer { _ = IOObjectRelease(root) }
         try unsafe Errno.require(IOObjectConformsTo(root, kIOMediaClass) != 0, .noSuchAddressOrDevice)
-        let primary = try Errno.require(properties(of: root), or: .ioError)
+        let primary = try properties(of: root)
         var iterator: io_iterator_t = IO_OBJECT_NULL
         let status = unsafe IORegistryEntryCreateIterator(root, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &iterator)
         try Errno.require(status == KERN_SUCCESS, status == kIOReturnNoMemory ? .noMemory : .ioError)
         defer { _ = IOObjectRelease(iterator) }
         let children = sequence(state: iterator) { iterator in IOIteratorNext(iterator) }.lazy.prefix { entry in entry != IO_OBJECT_NULL }
-        var media = [primary]
-        try children.forEach { entry throws(Errno) in
+        let media = try children.map { entry throws(Errno) -> [String: Any]? in
             defer { _ = IOObjectRelease(entry) }
-            switch unsafe IOObjectConformsTo(entry, kIOMediaClass) {
-            case 0: break
-            default: media.append(try Errno.require(properties(of: entry), or: .ioError))
-            }
+            return try unsafe IOObjectConformsTo(entry, kIOMediaClass) == 0 ? nil : properties(of: entry)
         }
         try Errno.require(IOIteratorIsValid(iterator) != 0, .ioError)
-        return media
+        return [primary] + media.compactMap(\.self)
     }
 
     // --- [SYSTEM]

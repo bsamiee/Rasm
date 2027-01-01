@@ -105,7 +105,7 @@ internal import Synchronization
                 switch picture {
                 case let picture?:
                     return try await RenderingError.placed(at: place) { () async throws(RenderingError) in
-                        try await .texture(library.requiredPictures.binding(of: MaterialPicture(picture)).texture, holds: picture.holds)
+                        try await .texture(library.requiredPictures.texture(of: MaterialPicture(picture)), holds: picture.holds)
                     }
                 case nil: return nil
                 }

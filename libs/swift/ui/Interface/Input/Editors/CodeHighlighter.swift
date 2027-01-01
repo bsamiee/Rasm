@@ -138,12 +138,6 @@ private actor HighlightScript {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension [CodeSyntaxSpan] {
-    func following(_ edit: EditorSourceEdit, documentLength: Int) -> Self {
-        compactMap { span in edit.following(span.range, documentLength: documentLength).map { range in CodeSyntaxSpan(range: range, role: span.role) } }
-    }
-}
-
 extension SyntaxRole {
     fileprivate init?(scope: String) {
         switch scope {

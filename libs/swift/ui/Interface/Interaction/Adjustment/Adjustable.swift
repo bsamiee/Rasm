@@ -20,8 +20,8 @@ struct Adjusting: ViewModifier {
 
     private struct Grip {
         let session: EditSession<SIMD2<Double>>
-        var hold: Adjustment.Hold
-        var wheel: EventModifiers?
+        let hold: Adjustment.Hold
+        let wheel: EventModifiers?
     }
 
     private enum Hand {
@@ -70,7 +70,7 @@ struct Adjusting: ViewModifier {
     private var isAvailable: Bool { isEnabled && parts.contains { $0.admitted.canMove } }
 
     func body(content: Content) -> some View {
-        let axes = Set(parts.map(\.axis))
+        let axes = Set(parts.lazy.map(\.axis))
         let style: PointerStyle? =
             switch pointer {
             case .position: nil
@@ -81,7 +81,7 @@ struct Adjusting: ViewModifier {
         let subject = Subject(isAvailable: isAvailable, scales: parts.map(\.admitted), revision: session.revision, value: SIMD2(value.x.bitPattern, value.y.bitPattern))
         let escape: (() -> Void)? = hand == nil && awaited == nil ? nil : { cancel() }
         let held = content.contentShape(.interaction, .rect).onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }.pointerStyle(isAvailable ? style : nil).pointerDrag(
-            isEnabled: isAvailable && receivesPointer, shouldBegin: admit, onClick: pointer.isPositional ? click : nil, onTransition: drag
+            theme.adjustment.drag, isEnabled: isAvailable && receivesPointer, shouldBegin: admit, onClick: pointer.isPositional ? click : nil, onTransition: drag
         ).onRoutedWheel(scroll)
         let felt = held.sensoryFeedback(trigger: touch) { old, new -> SensoryFeedback? in motionPolicy.permitsCrossfade && new.isFelt(after: old) ? .alignment : nil }
         return felt.task(id: awaited?.press.id) { [awaited] in
@@ -112,13 +112,14 @@ struct Adjusting: ViewModifier {
         return session.claim().map { Grip(session: $0, hold: hold, wheel: wheel) }
     }
 
-    private func advance(_ grip: Grip, to moved: (hold: Adjustment.Hold, values: SIMD2<Double>), isLanding: Bool = false) {
+    private func advance(_ grip: Grip, to moved: (hold: Adjustment.Hold, values: SIMD2<Double>), isLanding: Bool = false, ending: Bool = false) {
         hand = .grip(Grip(session: grip.session, hold: moved.hold, wheel: grip.wheel))
         (Edit.matches(moved.values, grip.session.value) ? nil : grip.session)?.set(moved.values)
         let accepted = grip.session.value
         touch = Touch(marks: moved.hold.parts.map { feedback.mark(at: accepted[$0], on: parts[$0].admitted) }, isLanding: isLanding)
         (isLanding ? moved.hold.parts : []).forEach(onHold)
         moved.hold.parts.forEach { onCursor?($0, moved.hold.cursor[$0]) }
+        (ending && grip.session.isCurrent(for: session) ? release : nil)?(false)
     }
 
     private func release(reverting: Bool = false) {
@@ -156,26 +157,24 @@ struct Adjusting: ViewModifier {
         switch (hand, transition.phase, transition.sample) {
         case (.press(let press)?, .active, let sample?) where matches(press) && adjustment.runsAlong(sample.translation):
             grab(press.hold).map { grip in advance(grip, to: adjustment.move(grip.hold, by: sample.translation, modifiers: sample.modifiers, values: grip.session.value), isLanding: true) }
-        case (.grip(let grip)?, .active, let sample?) where grip.wheel == nil: advance(grip, to: move(grip, with: sample))
-        case (.grip(let grip)?, .ended, let sample?) where grip.wheel == nil:
-            advance(grip, to: move(grip, with: sample))
-            release()
+        case (.grip(let grip)?, .active, let sample?) where grip.wheel == nil, (.grip(let grip)?, .ended, let sample?) where grip.wheel == nil:
+            advance(grip, to: adjustment.move(grip.hold, by: sample.delta, modifiers: sample.modifiers, values: grip.session.value), ending: transition.phase == .ended)
         case (.press?, .cancelled, _), (.press?, .ended, _): hand = nil
         case (.grip(let grip)?, .cancelled, _) where grip.wheel == nil: cancel()
         default: ()
         }
     }
 
-    private func move(_ grip: Grip, with sample: Drag.Sample) -> (hold: Adjustment.Hold, values: SIMD2<Double>) {
-        adjustment.move(grip.hold, by: sample.delta, modifiers: sample.modifiers, values: grip.session.value)
-    }
-
     // --- [ACTIVATION]
 
-    private func click(_: Contact) {
-        switch hand.take() {
-        case .press(let press)? where matches(press):
-            switch theme.adjustment.activation(for: press.contact, isRepeat: press.isRepeat, canEdit: onEdit != nil, canReset: onReset != nil, doubleClickInterval: NSEvent.doubleClickInterval) {
+    private func click(_ contact: Contact) {
+        switch hand {
+        case .press(let press)? where press.contact == contact:
+            hand = nil
+            let action =
+                matches(press)
+                ? theme.adjustment.activation(for: contact, isRepeat: press.isRepeat, canEdit: onEdit != nil, canReset: onReset != nil, doubleClickInterval: NSEvent.doubleClickInterval) : nil
+            switch action {
             case .reset: onReset?()
             case .edit: onEdit?(press.part)
             case .place: place(press)
@@ -197,7 +196,7 @@ struct Adjusting: ViewModifier {
         switch awaited?.press.id {
         case let id? where id == press.id && !Task.isCancelled && matches(press):
             awaited = nil
-            let next = adjustment.step(press.part, toward: press.contact.start, factor: theme.adjustment.factor(for: press.contact.modifiers), values: press.values)
+            let next = adjustment.step(press.part, toward: press.contact.start, factor: theme.adjustment.response(to: press.contact.modifiers).factor, values: press.values)
             (Edit.matches(next, press.values) ? nil : session)?.set(next)
         default: ()
         }
@@ -211,8 +210,8 @@ struct Adjusting: ViewModifier {
             return begin(event, at: location, modifiers: EventModifiers(appKitFlags: onset.modifiers))
         case (.packet(let event, _, _, nil), .grip(let grip)?) where event.timing.stage != .impulse && grip.wheel != nil && matches(grip):
             let stage = event.timing.stage.traits
-            advance(grip, to: stage.moves ? adjustment.scroll(grip.hold, by: event, modifiers: grip.wheel ?? [], values: grip.session.value) : (grip.hold, grip.session.value))
-            settle(after: stage)
+            let moved = stage.moves ? adjustment.scroll(grip.hold, by: event, modifiers: grip.wheel ?? [], values: grip.session.value) : (grip.hold, grip.session.value)
+            advance(grip, to: moved, ending: stage.ends)
             return true
         case (.interrupted, .grip(let grip)?) where grip.wheel != nil:
             release()
@@ -227,16 +226,8 @@ struct Adjusting: ViewModifier {
         let moved = adjustment.scroll(hold, by: event, modifiers: modifiers, values: values)
         let isWanted = isAvailable && theme.adjustment.respondsToScroll && stage.begins && event.hasMotion && adjustment.runsAlong(CGSize(width: event.delta.dx, height: event.delta.dy))
         let grip = isWanted && !session.isActive && !Edit.matches(moved.hold.cursor, values) ? grab(hold, wheel: modifiers) : nil
-        grip.map { advance($0, to: moved, isLanding: true) }
-        settle(after: stage)
+        grip.map { advance($0, to: moved, isLanding: true, ending: stage.ends) }
         return grip != nil
-    }
-
-    private func settle(after stage: (begins: Bool, moves: Bool, ends: Bool)) {
-        switch hand {
-        case .grip(let grip)? where stage.ends && grip.wheel != nil: release()
-        default: ()
-        }
     }
 }
 
@@ -249,17 +240,16 @@ struct AdjustingByKey: ViewModifier {
 
     @Environment(\.theme) private var theme
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.isEnabled) private var isEnabled
 
     func body(content: Content) -> some View {
-        content.onFieldKey(RovingDelta.keys) { press in
-            let isAdmitted = isEnabled && !session.isActive && press.modifiers.isDisjoint(with: [.command, .control])
-            let key = isAdmitted ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
-            let adjustment = Adjustment(parts, pointer: pointer, theme: theme, size: .zero, layoutDirection: layoutDirection)
-            let proposal = key.flatMap { key in adjustment.press(key, factor: theme.adjustment.factor(for: press.modifiers), only: part, values: session.value, reversedAxes: reversedAxes) }
-            proposal.map { session.set($0) }
-            return proposal != nil
-        }
+        content.modifier(
+            RovingMoveModifier(excluding: [.command, .control]) { key, modifiers in
+                let adjustment = Adjustment(parts, pointer: pointer, theme: theme, size: .zero, layoutDirection: layoutDirection)
+                let factor = adjustment.metrics.response(to: modifiers).factor
+                let proposal = session.isActive ? nil : adjustment.press(key, factor: factor, only: part, values: session.value, reversedAxes: reversedAxes)
+                proposal.map { session.set($0) }
+                return proposal != nil
+            })
     }
 }
 

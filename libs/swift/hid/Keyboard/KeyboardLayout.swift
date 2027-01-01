@@ -67,6 +67,8 @@ public struct KeyboardLayout: Equatable, Sendable {
     }
 
     fileprivate struct Map: Hashable, Sendable {
+        static let adbKeys: Range<CGKeyCode> = 0..<128
+
         let words: [UInt32]
         let byteCount: Int
         let keyboardType: CGEventSourceKeyboardType
@@ -99,9 +101,7 @@ public struct KeyboardLayout: Equatable, Sendable {
 
         func legend(for key: CGKeyCode, _ state: UInt32) -> String? { read(key, state, action: kUCKeyActionDisplay, options: kUCKeyTranslateNoDeadKeysMask)?.text }
 
-        func legends(for keys: Range<CGKeyCode>, _ state: UInt32) -> [CGKeyCode: String] {
-            Dictionary(uniqueKeysWithValues: keys.compactMap { key in legend(for: key, state).map { text in (key, text) } })
-        }
+        func legends(_ state: UInt32) -> [CGKeyCode: String] { Dictionary(uniqueKeysWithValues: Self.adbKeys.compactMap { key in legend(for: key, state).map { text in (key, text) } }) }
     }
 
     private final class Index: Sendable {
@@ -110,9 +110,8 @@ public struct KeyboardLayout: Equatable, Sendable {
         let composed = Mutex(BoundedCache<UInt32, OrderedDictionary<Translation, [Stroke]>>())
     }
 
-    @MainActor private static var cache = BoundedCache<Map, Self>(capacity: 16)
+    @MainActor private static var lastCandidates: [Self] = []
 
-    private static let keys: Range<CGKeyCode> = 0..<128
     private static let columns = [Modifier.shift, .option].combinations(ofCount: 0...).map { held in CGEventFlags(held.map(\.key.flag)) }
     private static let command = CGEventFlags.maskCommand.layoutState
 
@@ -158,7 +157,7 @@ public struct KeyboardLayout: Equatable, Sendable {
     }
 
     private func moves(in state: UInt32) -> [CGKeyCode: CGKeyCode] {
-        let (plain, commanded) = (map.legends(for: Self.keys, 0), map.legends(for: Self.keys, Self.command))
+        let (plain, commanded) = (map.legends(0), map.legends(Self.command))
         let typing = Dictionary(grouping: plain, by: \.value)
         return commanded.compactMapKeyedValues { key, text -> CGKeyCode? in
             switch (typing[text], map.read(key, Self.command)) {
@@ -202,7 +201,7 @@ public struct KeyboardLayout: Equatable, Sendable {
     }
 
     private func inputs(in layer: UInt32) -> [(code: CGKeyCode, flags: CGEventFlags, key: CGKeyCode, state: UInt32)] {
-        product(Self.columns, Self.keys).map { flags, code in
+        product(Self.columns, Map.adbKeys).map { flags, code in
             let (key, state) = input(for: code, layer | flags.layoutState)
             return (code, flags, key, state)
         }
@@ -238,27 +237,24 @@ public struct KeyboardLayout: Equatable, Sendable {
     }
 
     @MainActor public static func candidates(from source: Source, keyboardType: CGEventSourceKeyboardType? = nil) -> (primary: Self?, layouts: [Self]) {
-        let resolve = resolver(keyboardType)
-        let primary = source.inputs.compactMap(resolve)
-        let fallback = source == .selectedOrASCII ? Source.asciiCapable.inputs.compactMap(resolve) : []
-        return (primary.first, Array(chain(primary, fallback).uniqued(on: \.map)))
-    }
-
-    public static func inputSourceChanges(from source: Source = .selected, keyboardType: CGEventSourceKeyboardType? = nil) -> some AsyncSequence<Self?, Never> & Sendable {
-        inputSourceNotifications.readings { @MainActor in current(from: source, keyboardType: keyboardType) }
-    }
-
-    @MainActor private static func resolver(_ keyboardType: CGEventSourceKeyboardType?) -> (TISInputSource) -> Self? {
         let type = keyboardType ?? CGEventSourceKeyboardType(LMGetKbdType())
-        let selected = InputSource.current
-        return { input in
+        let (selected, previous) = (InputSource.current, lastCandidates)
+        func resolve(_ input: TISInputSource) -> Self? {
             (input[property: kTISPropertyUnicodeKeyLayoutData] as? Data).map { data in
                 let map = Map(data: data, keyboardType: type)
-                var layout = cache.value(forKey: map) { Self(map) }
+                var layout = previous.first { $0.map == map } ?? Self(map)
                 (layout.source, layout.selectedSource) = (input.identity, selected)
                 return layout
             }
         }
+        let primary = source.inputs.compactMap(resolve)
+        let fallback = source == .selectedOrASCII ? Source.asciiCapable.inputs.compactMap(resolve) : []
+        lastCandidates = Array(chain(primary, fallback).uniqued(on: \.map))
+        return (primary.first, lastCandidates)
+    }
+
+    public static func inputSourceChanges(from source: Source = .selected, keyboardType: CGEventSourceKeyboardType? = nil) -> some AsyncSequence<Self?, Never> & Sendable {
+        inputSourceNotifications.readings { @MainActor in current(from: source, keyboardType: keyboardType) }
     }
 }
 

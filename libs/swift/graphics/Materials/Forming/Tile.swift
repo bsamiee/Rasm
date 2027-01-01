@@ -63,7 +63,7 @@ extension MaterialProgram {
         try RenderingError.require(cells <= Float(most), .outside(1...Double(most)), stating: "The tile takes \(cells) cells a side, and this GPU takes \(most)")
         let side = Int(cells)
         let rows = MaterialMaps.highlights.reduce(MaterialMaps.surface | material_property.slope.rows) { mask, pair in mask | pair.variance.rows | pair.covariance.rows }
-        let maps = try await MaterialBake(self, over: domain(spanning: meters, texels: SIMD2(repeating: side))).maps(of: rows, storage: .shared)
+        let maps = try await baked(over: domain(spanning: meters, texels: SIMD2(repeating: side)), rowMask: rows, storage: .shared)
         let measured = library.channels.values.filter { channel in channel.unit == .meter }
         let lengths = Set(measured.flatMap(\.components))
         let lanes = try maps.tileLanes(scaling: lengths, by: points)

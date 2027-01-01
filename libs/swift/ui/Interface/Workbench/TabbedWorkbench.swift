@@ -68,7 +68,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics.tab) private var metrics
-    @Environment(\.workbenchRetainedTabs) private var retention
+    @Environment(\.workbenchConfiguration) private var configuration
 
     @State private var window = WorkbenchWindow<WorkbenchTab<Document>.ID, Document>()
     @State private var mounts = WorkbenchTabMounts<WorkbenchTab<Document>.ID, Document>()
@@ -106,7 +106,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     public var body: some View {
         let tabs = layout.orderedTabs
         let documents = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0.document) })
-        let selected = layout.window.activePane.flatMap { layout.groups[$0]?.selected?.id }
+        let selected = layout.activeTab?.id
         let declared = ForEach(tabs) { tab in
             content(tab).environment(\.commandScopeDepth, tab.id == selected ? commandScopeDepth.map { $0 + 2 } : nil).containerValue(\.workbenchTabID, tab.id.rawValue)
         }
@@ -128,7 +128,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         return Workbench(state, panes: layout.orderedPanes + layout.groups.keys) { pane in groupView(pane, entries: entries, panels: panels) }.allowsSplit(permitsSplit).hosting(
             WorkbenchTabHosting(
                 undo: history.canUndo ? { @MainActor in restore { $0.undo() } } : nil, redo: history.canRedo ? { @MainActor in restore { $0.redo() } } : nil,
-                update: { [window, mounts, retention] in
+                update: { [window, mounts, retention = configuration.retainedTabs] in
                     mounts.retain(documents, visible: visible, detachedLimit: retention)
                     window.adopt(documents, panels: panels)
                 }))
@@ -150,13 +150,12 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                     isEnabled: drag.isUnderway, validate: { tab, edge in layout.owner(of: tab) != nil && edge.map { newPane != nil && permitsSplit(pane, $0) } ?? true },
                     perform: { tab, edge in
                         switch (edge, newPane) {
-                        case (let placement?, let newPane?): move(tab, to: .split(newPane(), beside: pane, placement: placement))
+                        case (let placement?, let newPane?): move(tab, to: .split(newPane(), beside: pane, placement: placement, ratio: configuration.splitRatio))
                         case (.some, nil), (nil, _): move(tab, to: .group(pane))
                         }
                     }))
-        }.workbenchPane(WorkbenchPaneDescriptor(title: title(pane), size: group.selected.flatMap { panels[$0.id]?.size })).commands(LocalizedStringResource.tabs, placement: .after(.saveItem)) {
-            active ? commands(in: pane, group: group, panels: panels) : []
-        }
+        }.workbenchPane(WorkbenchPaneDescriptor(title: title(pane), size: group.selected.flatMap { panels[$0.id]?.size })).commands(LocalizedStringResource.tabs, placement: configuration.tabCommands)
+        { active ? commands(in: pane, group: group, panels: panels) : [] }
     }
 
     private func tabBar(
@@ -173,7 +172,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                     centers.wrappedValue[tab.id] = center
                 }.onDisappear { centers.wrappedValue[tab.id] = nil }.reorderItem(tab.id)
             }.reorderable()
-            openTab.map { open in IconButton(LocalizedStringResource.newTab, systemImage: "plus") { open(pane) } }
+            openTab.map { open in IconButton(Text(.newTab), icon: .system("plus")) { open(pane) } }
         }
         let row = ZStack(alignment: .leading) {
             Color.clear.frame(height: 0).containerRelativeFrame(.horizontal) { width, _ in max(0, width - 2 * padding) }
@@ -217,7 +216,8 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     ) -> some View {
         let panel = panels[tab.id] ?? WorkbenchPaneDescriptor(describing: tab.document)
         let closeTitle = panel.closeTitle
-        let pinned = tab.isPinned(in: panels)
+        let pinned = panel.isPinned
+        let isClosing = window.isClosing(tab.id)
         let isFocused = focusedTabControl == .tab(tab.id)
         let isCloseFocused = focusedTabControl == .close(tab.id)
         let isTabActive = isSelected && isActivePane && appearsActive
@@ -229,20 +229,19 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let (trailing, onClose): (CGFloat, (@MainActor () -> Void)?) = pinned ? (inset, nil) : (closeSpace, closes)
         let selection = theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity)
         let (traits, fill): (AccessibilityTraits, SwiftUI::Color) = isSelected ? (.isSelected, selection) : ([], .clear)
-        let label = HStack(spacing: metrics.labelSpacing?.nonnegativeFinite ?? theme.spacing.xs) {
-            WorkbenchPaneLabel(panel: panel, spacing: metrics.labelSpacing, isPreview: tab.kind == .preview)
-            pinned ? Image(systemName: "pin.fill").accessibilityLabel(Text(.pinned)) : nil
-        }.padding(.leading, inset).padding(.trailing, trailing).padding(.vertical, metrics.verticalPadding?.nonnegativeFinite ?? theme.spacing.xs).contentShape(tabShape)
+        let label = WorkbenchPaneLabel(panel: panel, spacing: metrics.labelSpacing, isPreview: tab.kind == .preview).padding(.leading, inset).padding(.trailing, trailing).padding(
+            .vertical, metrics.verticalPadding?.nonnegativeFinite ?? theme.spacing.xs
+        ).contentShape(tabShape)
         let button = Button {
             select(tab.id, in: pane)
         } label: {
             label
         }.buttonStyle(.plain).focused($focusedTabControl, equals: .tab(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: tabShape).simultaneousGesture(
             TapGesture(count: 2).onEnded { layout = layout.settingKind(.regular, of: tab.id, in: pane) }, isEnabled: tab.kind == .preview
-        ).accessibilityAddTraits(traits).accessibilityActions { onClose.map { Button(closeTitle, action: $0) } }
+        ).accessibilityAddTraits(traits).accessibilityActions { (isClosing ? nil : onClose).map { Button(closeTitle, action: $0) } }
         let closeButton = onClose.map { action in
             Button(action: action) { Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)).frame(width: closeWidth).frame(maxHeight: .infinity).contentShape(.rect) }.buttonStyle(.plain)
-                .focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: isCloseFocused, tier: .pill).disabled(window.isClosing(tab.id))
+                .focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: isCloseFocused, tier: .pill).disabled(isClosing)
         }
         return button.modifier(TabCloseOverlay(isEngaged: isSelected || isFocused || isCloseFocused, close: closeButton)).font(theme.typography.caption).foregroundStyle(
             isTabActive ? theme.colors.primary : theme.colors.secondary
@@ -256,7 +255,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let following = group.closable(besides: tab.id, toward: layoutDirection == .rightToLeft ? .back : .forward, panels: panels).map(\.id)
         let panes = layout.window.tree.leaves.filter { $0 != pane }
         let placements = newPane == nil ? [] : Edge.sides.filter { permitsSplit(pane, $0) }
-        onClose.map { Button(LocalizedStringResource.closeTab, action: $0) }
+        onClose.map { Button(LocalizedStringResource.closeTab, action: $0).disabled(window.isClosing(tab.id)) }
         others.isEmpty ? nil : Button(LocalizedStringResource.closeOtherTabs) { window.requestClose(others, closing) }
         following.isEmpty ? nil : Button(LocalizedStringResource.closeTabsToTheRight) { window.requestClose(following, closing) }
         Divider()
@@ -266,7 +265,11 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             ? nil
             : Menu(LocalizedStringResource.moveTab) {
                 ForEach(panes, id: \.self) { target in Button(title(target)) { move(tab.id, to: .group(target)) } }
-                newPane.map { newPane in ForEach(placements, id: \.self) { placement in Button(placement.titles.split) { move(tab.id, to: .split(newPane(), beside: pane, placement: placement)) } } }
+                newPane.map { newPane in
+                    ForEach(placements, id: \.self) { placement in
+                        Button(placement.titles.split) { move(tab.id, to: .split(newPane(), beside: pane, placement: placement, ratio: configuration.splitRatio)) }
+                    }
+                }
             }
     }
 
@@ -298,52 +301,38 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         show(next, focusing: ids.contains { focusedTabControl == .tab($0) } ? nil : ids.last)
     }
 
-    private func commands(in pane: Pane, group: WorkbenchTabGroup<Document>, panels: [WorkbenchTab<Document>.ID: WorkbenchPaneDescriptor]) -> [Command] {
-        let (ids, selected) = (group.ids, group.selected)
-        let position = selected.flatMap { tab in ids.firstIndex(of: tab.id) }
-        let target = Target(pane: pane, occurrence: selected.flatMap { tab in window.occurrence(of: tab.id) })
-        let moving: [Command] = [
-            Command("interface.workbench.tabs.move-backward", LocalizedStringResource.moveTabBackward, isEnabled: position.map { $0 > 0 } ?? false) { shift(by: -1, in: pane) },
-            Command("interface.workbench.tabs.move-forward", LocalizedStringResource.moveTabForward, isEnabled: position.map { $0 < ids.count - 1 } ?? false) { shift(by: 1, in: pane) }
-        ]
-        let stepping: [Command] = [
-            Command("interface.workbench.tabs.back", LocalizedStringResource.goBackInTabs, isEnabled: group.stepping(.back) != nil) { step(.back, in: pane) },
-            Command("interface.workbench.tabs.forward", LocalizedStringResource.goForwardInTabs, isEnabled: group.stepping(.forward) != nil) { step(.forward, in: pane) }
-        ]
-        let selecting = selectionCommands(in: pane, isEnabled: ids.count > 1)
-        let selection: [Command] = closingCommands(for: selected, in: group, panels: panels) + moving + stepping + selecting
-        return selection.map { command in command.targeting(target) } + openingCommands(in: pane)
+    @CommandBuilder private func commands(in pane: Pane, group: WorkbenchTabGroup<Document>, panels: [WorkbenchTab<Document>.ID: WorkbenchPaneDescriptor]) -> [Command] {
+        let target = Target(pane: pane, occurrence: group.selected.flatMap { window.occurrence(of: $0.id) })
+        selectionCommands(in: pane, group: group, panels: panels).map { $0.targeting(target) }
+        Command("interface.workbench.tabs.reopen", LocalizedStringResource.reopenClosedTab, shortcuts: [.key("t", modifiers: [.command, .shift])], isEnabled: !layout.closed.isEmpty) {
+            show(layout.reopening(ratio: configuration.splitRatio, allowsSplit: permitsSplit))
+        }.targeting(layout.closed.last?.occurrence)
+        openTab.map { open in Command("interface.workbench.tabs.new", LocalizedStringResource.newTab, icon: .system("plus"), shortcuts: [.key("t")]) { open(pane) }.targeting(pane) }
     }
 
-    private func closingCommands(for selected: WorkbenchTab<Document>?, in group: WorkbenchTabGroup<Document>, panels: [WorkbenchTab<Document>.ID: WorkbenchPaneDescriptor]) -> [Command] {
+    @CommandBuilder private func selectionCommands(in pane: Pane, group: WorkbenchTabGroup<Document>, panels: [WorkbenchTab<Document>.ID: WorkbenchPaneDescriptor]) -> [Command] {
+        let selected = group.selected
         let others = selected.map { tab in group.closable(besides: tab.id, panels: panels).map(\.id) } ?? []
         let isClosable = selected.map { tab in !tab.isPinned(in: panels) && !window.isClosing(tab.id) } ?? false
-        let closeTab = Command("interface.workbench.tabs.close", LocalizedStringResource.closeTab, systemImage: "xmark", shortcuts: [.key("w")], isEnabled: isClosable) {
+        let close = Command("interface.workbench.tabs.close", LocalizedStringResource.closeTab, icon: .system("xmark"), shortcuts: [.key("w")], isEnabled: isClosable) {
             await window.close(selected?.id, closing)
         }
-        let closeOthers = Command(
-            "interface.workbench.tabs.close-others", LocalizedStringResource.closeOtherTabs, shortcuts: [.key("w", modifiers: [.command, .option])], alternate: .init(of: closeTab.id),
+        close
+        Command(
+            "interface.workbench.tabs.close-others", LocalizedStringResource.closeOtherTabs, shortcuts: [.key("w", modifiers: [.command, .option])], alternate: .init(of: close.id),
             isEnabled: !others.isEmpty
         ) { await window.close(others.compactMap(window.occurrence), closing) }
-        return [closeTab, closeOthers]
-    }
-
-    private func selectionCommands(in pane: Pane, isEnabled: Bool) -> [Command] {
-        let reversed = PhysicalShortcut(SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.control, .shift]))
-        let stated: [CommandShortcut?] = [.key(.tab, modifiers: [.control, .shift]), reversed.map(CommandShortcut.physical)]
-        let backward = stated.compactMap(\.self)
-        return [
-            Command("interface.workbench.tabs.previous", LocalizedStringResource.previousTab, shortcuts: backward, isEnabled: isEnabled) { selectNeighbor(backward: true, in: pane) },
-            Command("interface.workbench.tabs.next", LocalizedStringResource.nextTab, shortcuts: [.key(.tab, modifiers: .control)], isEnabled: isEnabled) { selectNeighbor(backward: false, in: pane) }
-        ]
-    }
-
-    private func openingCommands(in pane: Pane) -> [Command] {
-        let reopen = Command("interface.workbench.tabs.reopen", LocalizedStringResource.reopenClosedTab, shortcuts: [.key("t", modifiers: [.command, .shift])], isEnabled: !layout.closed.isEmpty) {
-            show(layout.reopening(allowsSplit: permitsSplit))
+        let count = group.ids.count
+        Command("interface.workbench.tabs.move-backward", LocalizedStringResource.moveTabBackward, isEnabled: group.shift(.back) != nil) { shift(.back, in: pane) }
+        Command("interface.workbench.tabs.move-forward", LocalizedStringResource.moveTabForward, isEnabled: group.shift(.forward) != nil) { shift(.forward, in: pane) }
+        Command("interface.workbench.tabs.back", LocalizedStringResource.goBackInTabs, isEnabled: group.stepping(.back) != nil) { show(layout.stepping(.back, in: pane, allowsSplit: permitsSplit)) }
+        Command("interface.workbench.tabs.forward", LocalizedStringResource.goForwardInTabs, isEnabled: group.stepping(.forward) != nil) {
+            show(layout.stepping(.forward, in: pane, allowsSplit: permitsSplit))
         }
-        let open = openTab.map { open in Command("interface.workbench.tabs.new", LocalizedStringResource.newTab, systemImage: "plus", shortcuts: [.key("t")]) { open(pane) } }
-        return [reopen.targeting(layout.closed.last?.occurrence)] + (open.map { command in [command.targeting(pane)] } ?? [])
+        let reversed = PhysicalShortcut(SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.control, .shift]))
+        let backward: [CommandShortcut] = [.key(.tab, modifiers: [.control, .shift])] + (reversed.map { [.physical($0)] } ?? [])
+        Command("interface.workbench.tabs.previous", LocalizedStringResource.previousTab, shortcuts: backward, isEnabled: count > 1) { selectNeighbor(backward: true, in: pane) }
+        Command("interface.workbench.tabs.next", LocalizedStringResource.nextTab, shortcuts: [.key(.tab, modifiers: .control)], isEnabled: count > 1) { selectNeighbor(backward: false, in: pane) }
     }
 
     // --- [LAYOUT]
@@ -366,20 +355,16 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         select(FocusTrap.nextTarget(in: group?.ids ?? [], current: group?.selected?.id, backward: backward), in: pane)
     }
 
-    private func shift(by offset: Int, in pane: Pane) {
-        let tabs = layout.groups[pane]?.ids ?? []
-        let selected = layout.groups[pane]?.selected?.id
-        let remaining = tabs.filter { $0 != selected }
-        switch (selected, tabs.firstIndex { $0 == selected }.map { $0 + offset }) {
-        case (let id?, let place?) where 0...remaining.count ~= place: move(id, to: .group(pane, before: remaining.dropFirst(place).first))
-        case (_, _): ()
+    private func shift(_ direction: NavigationDirection, in pane: Pane) {
+        switch layout.groups[pane]?.shift(direction) {
+        case let target?: move(target.tab, to: .group(pane, before: target.before))
+        case nil: ()
         }
     }
 
-    private func step(_ direction: NavigationDirection, in pane: Pane) { show(layout.stepping(direction, in: pane, allowsSplit: permitsSplit)) }
     private func move(_ id: WorkbenchTab<Document>.ID, to target: WorkbenchTabLayout<Pane, Document>.Destination) { show(layout.moving(id, to: target, allowsSplit: permitsSplit), focusing: id) }
     private func restore(_ step: (inout History<WorkbenchTabLayout<Pane, Document>.Arrangement>) -> Bool) { show(step(&history) ? layout.restoring(history.current) : nil) }
-    private func show(_ next: WorkbenchTabLayout<Pane, Document>?) { show(next, focusing: next.flatMap { layout in layout.window.activePane.flatMap { layout.groups[$0]?.selected?.id } }) }
+    private func show(_ next: WorkbenchTabLayout<Pane, Document>?) { show(next, focusing: next?.activeTab?.id) }
 
     private func show(_ next: WorkbenchTabLayout<Pane, Document>?, focusing tab: WorkbenchTab<Document>.ID?) {
         switch next {
@@ -394,7 +379,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         switch layout.owner(of: id)?.pane {
         case let owner?:
             let next = layout.closing(id, in: owner, remembering: closedTabLimit)
-            let wasActive = layout.window.activePane == owner && layout.groups[owner]?.selected?.id == id
+            let wasActive = layout.activeTab?.id == id
             $layout.commit(next)
             mounts.requestFocus(wasActive && layout.owner(of: id) == nil ? layout.groups[owner]?.selected?.id : nil)
         case nil: ()
@@ -430,6 +415,7 @@ private final class WorkbenchTabMount: NSHostingView<HostedContent<Subview>> {
             replaced?.mount.slot?.detach()
             let mount = WorkbenchTabMount(rootView: HostedContent(slot.content, environment: environment))
             mount.sizingOptions = []
+            mount.sceneBridgingOptions = []
             mount.autoresizingMask = [.width, .height]
             hosts[slot.id] = Entry(document: slot.document, mount: mount)
             prune(keeping: slot.id)
@@ -563,9 +549,9 @@ private struct WorkbenchTabSlot<ID: Hashable & Sendable, Document: Hashable>: NS
     func makeNSView(context _: Context) -> WorkbenchTabSlotView { WorkbenchTabSlotView() }
 
     func updateNSView(_ view: WorkbenchTabSlotView, context: Context) {
-        let options = context.environment.workbenchSceneBridging
+        let options = context.environment.workbenchConfiguration.sceneBridging
         var environment = context.environment
-        environment.workbenchSceneBridging = []
+        environment.workbenchConfiguration.sceneBridging = []
         view.onDetach = { [weak mounts] in mounts?.prune() }
         let host = mounts.host(self, environment: environment, transaction: context.transaction)
         let onFocus: @MainActor () -> Void = { [weak mounts, id] in mounts?.resolveFocus(id) }
@@ -579,7 +565,3 @@ private struct WorkbenchTabSlot<ID: Hashable & Sendable, Document: Hashable>: NS
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
-
-extension EnvironmentValues { @Entry fileprivate var workbenchRetainedTabs = 6 }
-
-extension View { public func workbenchRetainedTabs(_ count: Int) -> some View { environment(\.workbenchRetainedTabs, count) } }

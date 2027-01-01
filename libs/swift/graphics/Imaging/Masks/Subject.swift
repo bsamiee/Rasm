@@ -70,7 +70,7 @@ extension Renderer {
         let drawing = reading + working * (scene == nil ? 1 : 2)
         let room = memory.bytes - output
         let tiled = size.max() > limit || width * height > min(PictureWindows.atOnce, room / drawing)
-        let coarse = ((size &- 1) &>> SIMD2(repeating: halvings)) &+ 1
+        let coarse = PictureWindows.halved(size, by: halvings)
         let standing = try tiled ? memory.admit(width: coarse.x, height: coarse.y, bytesPerPixel: ForegroundWindows.bytesPerPixel) : 0
         func windows(gathering: Bool) throws(RenderingError) -> [PictureWindows.Window] {
             let reach = try foreground.reach(size: size, halved: halvings, gathering: gathering, beforeScene: scene != nil, keepingCoverage: false)
@@ -89,7 +89,7 @@ extension Renderer {
             : ForegroundWindows(size: size, halved: halvings, keepingCoverage: false) { extent, format throws(RenderingError) in
                 try queue.makeTexture(width: extent.x, height: extent.y, pixelFormat: format)
             }
-        let whole = try size.max() <= device.maximumTexture2DExtent ? queue.makeTexture(width: size.x, height: size.y) : nil
+        let whole = try size.max() <= limit ? queue.makeTexture(width: size.x, height: size.y) : nil
         let mask = matte.image().placed(in: picture.bounds, fit: .stretched)
         let backdrop = scene?.image().placed(in: picture.bounds, fit: .covering)
         func area(_ region: MTLRegion) -> CGRect {

@@ -1,5 +1,4 @@
 internal import Encoding
-internal import Foundation
 internal import Instrumentation
 internal import Metrics
 internal import OTelSemanticConventions

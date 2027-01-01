@@ -39,20 +39,22 @@ struct ChartSpeech: AXChartDescriptorRepresentable {
         AXNumericDataAxisDescriptor(title: title, range: range.widened, gridlinePositions: [], valueDescriptionProvider: text)
     }
 
+    static func categories(_ names: [String], in locale: Locale) -> [String] {
+        Set(names).count == names.count ? names : names.enumerated().map { index, name in numbered(name, at: index, in: locale) }
+    }
+
     static func numbered(_ name: String, at index: Int, in locale: Locale) -> String {
         LocalizedStringResource("\((index + 1).formatted(.number.locale(locale))): \(name)", bundle: .module).resolved(in: locale)
     }
 }
 
-struct ChartDescription {
-    let title: LocalizedStringResource
-    let summary: LocalizedStringResource?
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ChartData {
-    func speech(as text: SeriesText<Position>, style: SeriesPlotStyle, columns: Int, range: ClosedRange<Double>, description: ChartDescription?, direction: LayoutDirection) -> ChartSpeech {
+    func speech(
+        as text: SeriesText<Position>, style: SeriesPlotStyle, columns: Int, range: ClosedRange<Double>, description: (title: LocalizedStringResource, summary: LocalizedStringResource?)?,
+        direction: LayoutDirection
+    ) -> ChartSpeech {
         let (locale, extremes) = (text.locale, extremes)
         let summary =
             description?.summary
@@ -76,8 +78,7 @@ extension ChartData {
             positionAxis: style.positionAxis,
             content: {
                 let (positions, spoken) = spoken(as: text, style: style, columns: columns)
-                let placed = series.reduce(0) { count, item in count + item.positioned }
-                let missing = placed - series.reduce(0) { count, item in count + item.drawable.count }
+                let (placed, missing) = series.reduce((0, 0)) { totals, item in (totals.0 + item.positioned, totals.1 + item.positioned - item.drawable.count) }
                 let omitted = placed - spoken.reduce(0) { count, item in count + item.dataPoints.count }
                 let parts: [String?] = [
                     summary?.resolved(in: locale), method?.resolved(in: locale), counted(LocalizedStringResource("Missing observations", bundle: .module), missing),
@@ -92,7 +93,7 @@ extension ChartData {
         let isBanded = isBanded(on: style.positionAxis)
         let start = Self.isDated ? offsetRange?.lowerBound ?? 0 : 0
         let names = isBanded ? supplied.map(text.position) : []
-        let categories = Set(names).count == names.count ? names : names.enumerated().map { index, name in ChartSpeech.numbered(name, at: index, in: text.locale) }
+        let categories = ChartSpeech.categories(names, in: text.locale)
         let title = text.positions.title.resolved(in: text.locale)
         let numbers = (isBanded ? nil : offsetRange).map { ends in
             ChartSpeech.numbers(title, over: ends.lowerBound - start...ends.upperBound - start) { offset in position(at: start + offset).map(text.position) ?? text.value(offset) }
@@ -105,19 +106,15 @@ extension ChartData {
         }
         let spoken = series.indices.compactMap { index -> AXDataSeriesDescriptor? in
             let item = series[index]
-            let kept = overview(of: index, columns: columns).map { ordinal in item.occurrences[ordinal] }
+            let kept = overview(of: index, columns: columns).lazy.map { ordinal in item.occurrences[ordinal] }
             let isContinuous = style.lineOptions != nil && kept.adjacentPairs().allSatisfy { former, next in former.value == nil || next.value == nil || former.run == next.run }
-            let points = kept.compactMap(point)
+            let points: [AXDataPoint] = kept.compactMap(point)
             return points.isEmpty ? nil : AXDataSeriesDescriptor(name: item.name, isContinuous: isContinuous, dataPoints: points)
         }
         return (numbers ?? AXCategoricalDataAxisDescriptor(title: title, categoryOrder: categories), spoken)
     }
 }
 
-extension EnvironmentValues { @Entry var chartDescription: ChartDescription? }
+extension EnvironmentValues { @Entry var chartDescription: (title: LocalizedStringResource, summary: LocalizedStringResource?)? }
 
-extension View {
-    public func chartDescription(_ title: LocalizedStringResource, summary: LocalizedStringResource? = nil) -> some View {
-        environment(\.chartDescription, ChartDescription(title: title, summary: summary))
-    }
-}
+extension View { public func chartDescription(_ title: LocalizedStringResource, summary: LocalizedStringResource? = nil) -> some View { environment(\.chartDescription, (title, summary)) } }

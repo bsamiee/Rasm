@@ -1,19 +1,8 @@
 internal import Concurrency
-internal import Synchronization
 internal import TestSupport
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-private final class EntryClock: Clock {
-    let minimumResolution = Duration.zero
-    let deadline = ContinuousClock().systemEpoch.advanced(by: .seconds(10))
-    private let isAdmitting = Atomic(true)
-
-    var now: ContinuousClock.Instant { isAdmitting.exchange(false, ordering: .relaxed) ? deadline.advanced(by: .seconds(-1)) : deadline }
-
-    func sleep(until _: ContinuousClock.Instant, tolerance _: Duration?) async throws { try await Task.waitForCancellation() }
-}
 
 private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended: Deferred<Int, Never>) -> @Sendable () async throws(Refusal) -> Int {
     { () async throws(Refusal) in
@@ -120,11 +109,12 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
     }
 
     @Test func startsNoWorkWhoseTimePassedWhileItWasScheduled() async {
-        let clock = EntryClock()
-        let starts = Atomic(0)
-        let value: Void? = await Task.withDeadline(at: clock.deadline, clock: clock) { starts.add(1, ordering: .relaxed) }
+        let tick = Duration.seconds(1)
+        let origin = ContinuousClock().systemEpoch
+        let clock = HeldClock(now: origin, readStep: tick)
+        let deadline = origin.advanced(by: tick)
+        let value: Void? = await confirmation(expectedCount: 0) { started in await Task.withDeadline(at: deadline, clock: clock) { started() } }
         #expect(value == nil)
-        #expect(starts.load(ordering: .relaxed) == 0)
     }
 
     @Test func aFailedSleepWithdrawsFromTheRace() async {
@@ -167,14 +157,13 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
 
     @Test(arguments: [Duration.zero, .seconds(-1)]) func startsNoWorkWithoutTimeForIt(remaining: Duration) async {
         let clock = HeldClock.stopped
-        let starts = Atomic(0)
-        let work = { @Sendable in starts.add(1, ordering: .relaxed).newValue }
         let instant = clock.now.advanced(by: remaining)
-        let absolute = await Task.withDeadline(at: instant, clock: clock, work)
-        let relative = await Task.withDeadline(in: remaining, clock: clock, work)
-        #expect(absolute == nil)
-        #expect(relative == nil)
-        #expect(starts.load(ordering: .relaxed) == 0)
+        await confirmation(expectedCount: 0) { started in
+            let absolute: Void? = await Task.withDeadline(at: instant, clock: clock) { started() }
+            let relative: Void? = await Task.withDeadline(in: remaining, clock: clock) { started() }
+            #expect(absolute == nil)
+            #expect(relative == nil)
+        }
     }
 
     // --- [CANCELLATION]

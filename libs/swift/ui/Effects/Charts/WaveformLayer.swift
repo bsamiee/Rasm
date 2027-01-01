@@ -51,18 +51,20 @@ extension WaveformLayer {
             let drawn = try bars(over: window, in: buckets, on: pointer.frame, pixel: pointer.pixelSize, in: pointer.context)
             let touched = try await drawn.concurrentMap { bar, frame async throws(RenderingError) in try await bar.hit(by: pointer.holding(frame), isClipped: true) }
             let place = pointer.geometry.values(right: Float(pointer.place.x), down: Float(pointer.place.y)).x
-            let row = touched.reversed().firstNonNil(\.self).flatMap { hit in
-                let bucket = unsafe buckets.contents().load(fromByteOffset: (window.shown.lowerBound + hit.row) * MemoryLayout<chart_bucket>.stride, as: chart_bucket.self)
-                let edge = window.plan.first + Float(window.shown.lowerBound + hit.row)
+            let row = try touched.reversed().firstNonNil(\.self).flatMap { hit throws(RenderingError) -> Int? in
+                let slot = window.shown.lowerBound + hit.row
+                let bucket = try unsafe buckets.withRows(of: chart_bucket.self, offset: slot * MemoryLayout<chart_bucket>.stride, count: 1) { $0[0] }
+                let edge = window.plan.first + Float(slot)
                 return [bucket.first, bucket.least, bucket.most, bucket.last].filter { sample in
                     let position = pointer.geometry.across.coordinate(of: sample.across) / window.plan.size
                     return sample.up.isFinite && Int(sample.row) < window.rows.range.count && (edge..<(edge + 1)).contains(position)
                 }.min { one, other in (abs(one.across - place), other.row) < (abs(other.across - place), one.row) }.map { sample in Int(sample.row) }
             }
-            let value = try await window.rows.up.reader(using: pointer.ring)
-            return row.flatMap { row in
-                let at = Double(window.rows.range.lowerBound + row)
-                return value(row, 0).map { value in ChartHit(row: window.rows.range.lowerBound + row, across: at...at, up: value...value, value: value) }
+            switch row {
+            case nil: return nil
+            case let row?:
+                let at = window.rows.range.lowerBound + row
+                return try await ChartHit(row: at, across: Double(at), up: window.rows.up.reader(using: pointer.ring)(row, 0))
             }
         case nil: return nil
         }

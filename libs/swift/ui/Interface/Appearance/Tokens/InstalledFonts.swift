@@ -8,14 +8,9 @@ private import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class InstalledFonts: Observable, Sendable {
-    private struct Listing: Hashable {
-        let isFixedPitch: Bool
-        let locale: Locale
-    }
-
     private final class Known: Sendable {
-        let pitches = Mutex(BoundedCache<String, Bool?>(capacity: 512))
-        let names = Mutex(BoundedCache<Listing, [String]>(capacity: 16))
+        let pitches = Mutex(BoundedCache<String, Bool?>(capacity: Typography.Role.allCases.count))
+        @MainActor var names: [Bool: (locale: Locale, sorted: [String])] = [:]
     }
 
     static let shared = InstalledFonts()
@@ -37,11 +32,15 @@ final class InstalledFonts: Observable, Sendable {
     func isFixedPitch(_ name: String) -> Bool? { known.pitches.value(forKey: name) { NSFont(name: name, size: 0)?.isFixedPitch } }
 
     @MainActor func names(for role: Typography.Role, in locale: Locale) -> [String] {
-        let listing = Listing(isFixedPitch: role == .code, locale: locale)
-        return known.names.value(forKey: listing) {
+        let (fonts, fixed) = (known, role == .code)
+        switch fonts.names[fixed] {
+        case (locale, let sorted)?: return sorted
+        default:
             let manager = NSFontManager.shared
-            let installed = listing.isFixedPitch ? manager.availableFontNames(with: .fixedPitchFontMask) ?? [] : manager.availableFonts
-            return installed.sorted(using: String.Comparator(options: [.caseInsensitive, .numeric, .widthInsensitive], locale: locale))
+            let installed = fixed ? manager.availableFontNames(with: .fixedPitchFontMask) ?? [] : manager.availableFonts
+            let sorted = installed.sorted(using: String.Comparator(options: [.caseInsensitive, .numeric, .widthInsensitive], locale: locale))
+            fonts.names[fixed] = (locale, sorted)
+            return sorted
         }
     }
 

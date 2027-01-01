@@ -21,6 +21,10 @@
 
 #include <glaze/core/meta.hpp>
 
+#ifdef __OBJC__
+#import <Foundation/NSProcessInfo.h>
+#endif
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
@@ -403,7 +407,12 @@ extern "C" auto material_library_open(METAL_OBJECT(MTL4CommandQueue) _Nullable q
     material_library* _Nullable* _Nonnull library,
     void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answer(error, [&] {
-        auto stated = Opening::of(data::outcomes::borrowed(opening), {}, materials_interface_digest);
+#ifdef __OBJC__
+        const bool validation = scheduling::shader_validation(NSProcessInfo.processInfo);
+#else
+        constexpr bool validation = false;
+#endif
+        auto stated = Opening::of(data::outcomes::borrowed(opening), {}, validation, materials_interface_digest);
         stated.kept = stated.kept.value_or(0U);
         auto catalog = std::make_shared<Catalog>();
         return opened(*catalog, id<MTL4CommandQueue>{queue}, data::outcomes::borrowed(shaders, count), std::move(stated)).transform([&](std::shared_ptr<scheduling::Queue> held) {

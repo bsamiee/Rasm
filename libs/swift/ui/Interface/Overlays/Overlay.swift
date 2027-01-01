@@ -1,5 +1,6 @@
 public import CasePaths
 public import Color
+public import Desktop
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -24,7 +25,7 @@ public enum DismissReason: Hashable, Sendable {
     }
 }
 
-public struct Overlay: Sendable {
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct Overlay: Sendable {
     public var lane: Lane
     public var placement: Placement = .window(.center)
     public var maxWidth: Extent?
@@ -34,15 +35,13 @@ public struct Overlay: Sendable {
     public var delay: Duration = .zero
     public var debounce: Debounce?
     public var timeout: Duration?
+    public var pausesTimeoutFor: AccessibilityTechnologies?
     public var requiresReplaced: Bool = true
     public var handoff: Handoff = .ownTransitions
 
     public var interaction: Interaction = .nonmodal()
     public var allowsInteractiveDismissal: Bool = true
-    public var requiresTwoStageEscape: Bool = false
-    public var escapeHint: LocalizedStringResource = .pressEscapeAgainToDismiss
-    public var escapeHintAlignment: Alignment = .bottom
-    public var escapeHintSurface: SurfaceStyle.Tier? = .panel
+    public var escapeHint: EscapeHint?
     public var swipe: Swipe?
     public var dismissingTaps: Int?
     public var shouldClose: (@MainActor @Sendable (DismissReason) async -> Bool)?
@@ -51,23 +50,23 @@ public struct Overlay: Sendable {
     public var animation: Animation?
     public var announcement: AttributedString?
 
-    public init(lane: Lane) { self.lane = lane }
+    var observesTimeout: Bool { timeout != nil && pausesTimeoutFor?.isEmpty == false }
 
     public init(_ base: Self, _ change: (inout Self) -> Void) {
         self = base
         change(&self)
     }
 
-    public static let dialog = Self(Self(lane: .dialog)) { ($0.interaction, $0.transition) = (.modal(Backdrop(dismissesOnTap: false)), { AnyTransition(GrowTransition.growing()) }) }
-    public static let palette = Self(Self(lane: .palette)) { ($0.placement, $0.interaction) = (.window(.top), .modal()) }
-    public static let drawer = Self(Self(lane: .drawer)) { ($0.placement, $0.interaction) = (.window(.bottom), .modal()) }
-    public static let toast = Self(Self(lane: .toast)) { $0.placement = .window(.bottomTrailing) }
-    public static let banner = Self(Self(lane: .banner)) { $0.placement = .window(.top) }
-    public static let hud = Self(Self(lane: .hud)) { ($0.placement, $0.interaction) = (.panel(.hud, at: .screen(.top, inset: CGSize(width: 0, height: 12))), .passive) }
-    public static let floating = Self(Self(lane: .floating)) { $0.placement = .panel(.launcher, at: .screen()) }
-    public static let notch = Self(Self(lane: .notch)) { $0.placement = .panel(.notch, at: .notch()) }
-    public static let peek = Self(Self(lane: .notch)) { ($0.placement, $0.timeout) = (.inline, .seconds(3)) }
-    public static let tooltip = Self(Self(lane: .tooltip)) { ($0.placement, $0.interaction) = (.panel(.tooltip, at: .cursor()), .passive) }
+    public static let dialog = Self(lane: .dialog, interaction: .modal(Backdrop(dismissesOnTap: false)), transition: { AnyTransition(GrowTransition.growing()) })
+    public static let palette = Self(lane: .palette, placement: .window(.top), interaction: .modal())
+    public static let drawer = Self(lane: .drawer, placement: .window(.bottom), interaction: .modal())
+    public static let toast = Self(lane: .toast, placement: .window(.bottomTrailing))
+    public static let banner = Self(lane: .banner, placement: .window(.top))
+    public static let hud = Self(lane: .hud, placement: .panel(.hud, at: .screen(.top, inset: CGSize(width: 0, height: 12))), interaction: .passive)
+    public static let floating = Self(lane: .floating, placement: .panel(.launcher, at: .screen()))
+    public static let notch = Self(lane: .notch, placement: .panel(.notch, at: .notch()))
+    public static let peek = Self(lane: .notch, placement: .inline, timeout: .seconds(3))
+    public static let tooltip = Self(lane: .tooltip, placement: .panel(.tooltip, at: .cursor()), interaction: .passive)
 }
 
 // --- [PLACEMENT]
@@ -140,7 +139,7 @@ extension Overlay {
         public static let notch = Self(id: "notch", band: .notch, arrival: .replacesWeaker)
         public static let tooltip = Self(id: "tooltip", band: .tooltip, arrival: .replacesOldest)
 
-        public let id: String
+        public let id: Tagged<Lane, String>
         public var band: Band = .modal
         public var capacity: Int = 1
         public var order: Order = .priority
@@ -201,20 +200,33 @@ extension Overlay {
         public var allowsWindowDrag: Bool = true
     }
 
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct EscapeHint: Sendable {
+        @Init(label: "_") public var title: LocalizedStringResource?
+        public var alignment: Alignment = .bottom
+        public var role: Typography.Role = .caption
+        public var surface: SurfaceStyle.Tier? = .panel
+        public var corners: CornerRadii.Tier = .pill
+        public var padding: EdgeInsets?
+        public var inset: CGFloat?
+
+        var message: LocalizedStringResource { title ?? .pressEscapeAgainToDismiss }
+    }
+
     @MemberwiseInit(.public) public struct Swipe: Equatable, Sendable {
         @Init(label: "toward") public var edges: Edge.Set
         public var distance: CGFloat = 44
         public var minimumDistance: CGFloat = 4
         public var dominance: CGFloat = 1.15
+        public var rubberBand: RubberBand = .standard
         public var rebound: Motion.Timing = .snappy
 
         public func dismisses(at translation: CGSize, layoutDirection: LayoutDirection = .leftToRight) -> Bool {
-            let travel: [(Edge.Set, CGFloat)] = Edge.allCases.map { edge in
-                let normal = edge.physical(in: layoutDirection).outwardNormal
-                return (Edge.Set(edge), translation.width * normal.dx + translation.height * normal.dy)
+            let vector = CGVector(dx: translation.width, dy: translation.height)
+            let travel = Edge.allCases.reduce((along: -CGFloat.infinity, across: CGFloat.zero)) { travel, edge in
+                let projection = edge.physical(in: layoutDirection).outward(vector)
+                return edges.contains(Edge.Set(edge)) ? (max(travel.along, projection), travel.across) : (travel.along, max(travel.across, projection))
             }
-            let astray = travel.map { edge, length in edges.contains(edge) ? 0 : length }.max() ?? 0
-            return travel.contains { edge, length in edges.contains(edge) && length >= max(distance, astray * dominance) }
+            return travel.along >= max(distance, travel.across * dominance)
         }
     }
 }

@@ -182,8 +182,7 @@ struct JSONDocumentTests {
     }
 
     @Test(arguments: [#"{"accessToken":"a","refresh_token":1}"#, #"{"access_token":"a","accessToken":"b"}"#, #"{"access_token":"a"}"#]) func refusesAStrategyThatRenamesAField(text: String) throws {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let decoder = JSONDecoder(keyDecodingStrategy: .convertFromSnakeCase)
         #expect(throws: DecodingError.self) { try decoded(JSONDocument<Token>.self, text, using: decoder) }
         expectNoDifference(try decoded(JSONDocument<Token>.self, #"{"accessToken":"a","theme":"dark"}"#, using: decoder).unknown, ["theme": .string("dark")])
     }
@@ -219,8 +218,7 @@ struct JSONValueTests {
             ("340282366920938463463374607431768211455", .unsignedInteger(.max))
         ] as [(String, JSONValue)]) func readsAndWritesEachKind(text: String, value: JSONValue) throws
     {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let decoder = JSONDecoder(keyDecodingStrategy: .convertFromSnakeCase)
         expectNoDifference(try decoded(JSONValue.self, text, using: decoder), value)
         expectNoDifference(try json(value), text)
     }
@@ -243,8 +241,9 @@ struct JSONValueTests {
     }
 
     @Test(arguments: [0, 5, -7, Int128(Int64.max), Int128(UInt64.max)]) func writesSignedIntegersIntoPropertyLists(value: Int128) throws {
-        let written = try PropertyListEncoder().encode(["value": JSONValue.integer(value)])
-        expectNoDifference(try PropertyListDecoder().decode([String: JSONValue].self, from: written), ["value": .integer(value)])
+        let fields = ["value": JSONValue.integer(value)]
+        let written = try PropertyListEncoder().encode(fields)
+        expectNoDifference(try PropertyListDecoder().decode([String: JSONValue].self, from: written), fields)
     }
 
     @Test func writesUnsignedIntegersIntoPropertyLists() throws {
@@ -263,14 +262,15 @@ struct JSONValueTests {
         let decoder = JSONDecoder(keyDecodingStrategy: .convertFromSnakeCase)
         decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
         decoder.userInfo[markerKey] = "decode-marker"
+        let invalid = #"{"field_name":"bad"}"#
+        let original = try #require(throws: DecodingError.self) { try decoded(ConfiguredModel.self, invalid, using: decoder) }
         expectNoDifference(try tree.decoded(as: ConfiguredModel.self, using: decoder), ConfiguredModel(fieldName: .infinity))
 
-        let badTree = JSONValue.object(["field_name": .string("bad")])
+        let badTree = try decoded(JSONValue.self, invalid)
         let failure = #expect(throws: CodingError.self) { try badTree.decoded(as: ConfiguredModel.self, using: decoder) }
-        switch failure?.originalError as? DecodingError {
-        case .typeMismatch(_, let context), .dataCorrupted(let context): expectNoDifference(context.codingPath.map(\.stringValue), ["field_name"])
-        default: Issue.record("Expected a coding path failure, found \(String(describing: failure))")
-        }
+        let expected = CodingError.decoding(original).reason
+        expectNoDifference(failure?.reason, expected)
+        expectNoDifference((failure?.originalError as? DecodingError).map { CodingError.decoding($0).reason }, expected)
 
         let sourceFailure = #expect(throws: CodingError.self) { try JSONValue(encoding: FailingModel(failure: CodingError.prettyPrinted)) }
         #expect(sourceFailure?.source != nil)
@@ -280,10 +280,11 @@ struct JSONValueTests {
 
     @Test(arguments: [("[", "]"), (#"{"entry":"#, "}")]) func refusesTheLevelPastOneHundredTwentyEight(open: String, close: String) throws {
         func nested(_ levels: Int) -> String { String(repeating: open, count: levels) + "0" + String(repeating: close, count: levels) }
-        _ = try decoded(JSONValue.self, nested(128))
-        let failure = #expect(throws: DecodingError.self) { try decoded(JSONValue.self, nested(129)) }
+        let limit = 128
+        _ = try decoded(JSONValue.self, nested(limit))
+        let failure = #expect(throws: DecodingError.self) { try decoded(JSONValue.self, nested(limit + 1)) }
         switch failure {
-        case .dataCorrupted(let context): expectNoDifference(context.codingPath.count, 128)
+        case .dataCorrupted(let context): expectNoDifference(context.codingPath.count, limit)
         default: Issue.record("Expected corrupted data, found \(String(describing: failure))")
         }
     }
@@ -310,7 +311,7 @@ struct JSONLineTests {
 
         let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
         expectNoDifference(try decoded(Token.self, #"{"access_token":"a"}"#, using: decoder), Token(accessToken: "a"))
-        let floatEncoder = JSONEncoder(outputFormatting: [], nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"))
+        let floatEncoder = JSONEncoder(nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"))
         expectNoDifference(try json([Double.infinity], using: floatEncoder), #"["inf"]"#)
 
         let failure = #expect(throws: CodingError.self) { try JSONEncoder(outputFormatting: .prettyPrinted).encodeLine([1]) }

@@ -159,12 +159,12 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         let file = folder.appending(component: "Worker.ips")
         try Data("{\"bug_type\":\"309\"}\n{".utf8).write(to: file)
         var reads = CrashReport.written(since: .distantPast, in: folder).makeAsyncIterator()
-        let unfinished = try await reads.next(isolation: #isolation)
-        expectNoDifference(unfinished?.failure?[case: \.decoding]?.1?.lastComponent?.string, "Worker.ips")
+        let unfinished = try await reads.requireNext()
+        expectNoDifference(unfinished.failure?[case: \.decoding]?.1?.lastComponent?.string, "Worker.ips")
         try CrashReportFixture.write(to: file, pid: 42, captured: spellings[0].captured)
-        let whole = try await reads.next(isolation: #isolation)?.get().pid
+        let whole = try await reads.requireNext().get().pid
         try CrashReportFixture.write(to: folder.appending(component: "Other.ips"), pid: 43, captured: spellings[0].captured)
-        let next = try await reads.next(isolation: #isolation)?.get().pid
+        let next = try await reads.requireNext().get().pid
         expectNoDifference([whole, next], [42, 43])
     }
 

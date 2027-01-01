@@ -195,6 +195,12 @@ struct Interchange: Decodable {
         let unit: UInt32
         let least: Float?
         let most: Float?
+
+        var resolved: material_property {
+            get throws(RenderingError) {
+                try RenderingError.require(material_property(rawValue: property), or: .refused(.init(.unknown, at: "channels.\(name)", stating: "\(name) has no property \(property)")))
+            }
+        }
     }
 
     struct Weighed: Decodable, Equatable {
@@ -291,14 +297,7 @@ extension [Listing] {
 
     func channels() throws(RenderingError) -> OrderedDictionary<String, MaterialLibrary.Channel> {
         let named = try merged("channels", ordered: { listed in (listed.channels ?? []).map { channel in (key: channel.name, value: channel) } })
-        let channels = try named.elements.map { name, channel throws(RenderingError) in
-            try channel.sources.forEach { source throws(RenderingError) in
-                let place = "channels.\(name)"
-                let input = try RenderingError.require(named[source], or: .refused(.init(.unknown, at: place, stating: "\(place) reads \(source), which no channel states")))
-                try RenderingError.require(!input.derived, .invalid, at: place, stating: "\(place) needs a stored channel as its source")
-            }
-            return (name, try MaterialLibrary.Channel(channel))
-        }
+        let channels = try named.elements.map { name, channel throws(RenderingError) in (name, try MaterialLibrary.Channel(channel, in: named)) }
         return OrderedDictionary(uniqueKeysWithValues: channels)
     }
 
@@ -320,21 +319,25 @@ extension OrderedDictionary<String, MaterialLibrary.Channel> {
     }
 
     func settled<Stated: Equatable>(_ rows: [(key: String, value: Stated)], in section: String) throws(RenderingError) -> [material_property: Stated] {
-        let named = try rows.map { row throws(RenderingError) in (name: row.key, property: try channel(row.key).property, stated: row.value) }
-        let settled = Dictionary(named.map { row in (row.property, row.stated) }) { first, _ in first }
-        try named.forEach { row throws(RenderingError) in
-            try RenderingError.require(settled[row.property] == row.stated, .repeated, at: "\(section).\(row.name)", stating: "\(section) states different values for \(row.name)")
-        }
-        return settled
+        let named = try rows.map { row throws(RenderingError) in (try channel(row.key).property, row) }
+        return try Dictionary(named) { first, next throws(RenderingError) in
+            try RenderingError.require(first.value == next.value, .repeated, at: "\(section).\(next.key)", stating: "\(section) states different values for \(next.key)")
+            return first
+        }.mapValues(\.value)
     }
 }
 
 extension MaterialLibrary.Channel {
-    fileprivate init(_ listed: Interchange.Channel) throws(RenderingError) {
+    fileprivate init(_ listed: Interchange.Channel, in channels: OrderedDictionary<String, Interchange.Channel>) throws(RenderingError) {
         let (least, most) = (listed.least ?? -.greatestFiniteMagnitude, listed.most ?? .greatestFiniteMagnitude)
         let place = "channels.\(listed.name)"
+        sources = try listed.sources.map { source throws(RenderingError) in
+            let input = try RenderingError.require(channels[source], or: .refused(.init(.unknown, at: place, stating: "\(place) reads \(source), which no channel states")))
+            try RenderingError.require(!input.derived, .invalid, at: place, stating: "\(place) needs a stored channel as its source")
+            return try input.resolved
+        }
         unit = try parameter_unit(listed.unit, at: place)
-        property = try RenderingError.require(material_property(rawValue: listed.property), or: .refused(.init(.unknown, at: place, stating: "\(listed.name) has no property \(listed.property)")))
+        property = try listed.resolved
         let stored = Int(property.rawValue) < Int(material_texel_rows) * SIMD4<Float>.scalarCount
         try RenderingError.require(
             listed.lanes == Int(property.lanes) && property.lanes > 0 && listed.derived != stored, .invalid, at: place, stating: "\(listed.name) disagrees with the texel layout")

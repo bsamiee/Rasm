@@ -12,21 +12,15 @@ internal import WindowServer
 
 @testable internal import WindowControl
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let leftHalf = CGRect(x: 0, y: 40, width: 960, height: 1_040)
-private let rightHalf = CGRect(x: 960, y: 40, width: 960, height: 1_040)
-private let topLeft = CGRect(x: 0, y: 40, width: 960, height: 520)
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WorkspacePlacementTests {
-    private static let layoutID = WorkspaceLayoutSnapshot.ID(DesktopFixtures.secondaryUUID)
+    private static let layoutID = WorkspaceLayoutSnapshot.ID(secondaryDisplay.uuid)
 
     // --- [PLACEMENT]
 
     @Test func aCaptureStoresTheZonesAWindowFills() {
-        var state = DesktopFixtures.zoned([DesktopFixtures.makeWindow(id: 50, frame: leftHalf)], columns: 4)
+        var state = DesktopState.zoned([WindowSnapshot(50, frame: leftHalf)], columns: 4)
         let stored = state.run(.workspace(.capture(name: "Coding", id: Self.layoutID))).compactMap { effect in effect[case: \.persistWorkspaceLayout] }
         expectNoDifference(stored.map { layout in layout.apps.map(\.zoneIndices) }, [[[0, 1]]])
     }
@@ -34,7 +28,7 @@ struct WorkspacePlacementTests {
     @Test(arguments: [([2, 3], rightHalf), ([], topLeft), ([3, 4], topLeft)] as [([Int], CGRect)]) func aLayoutPutsAWindowInItsZonesOrWhereTheyAreGoneAtItsShareOfTheDisplay(
         zones: [Int], expected: CGRect
     ) {
-        let app = WorkspaceAppSnapshot(bundleID: "com.example.Editor", displayUUID: DesktopFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 0.5), zoneIndices: zones)
+        let app = WorkspaceAppSnapshot(bundleID: "com.example.Editor", displayUUID: primaryDisplay.uuid, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 0.5), zoneIndices: zones)
         expectNoDifference(applying([app]).state.windows[50]?.frame, expected)
     }
 
@@ -43,13 +37,13 @@ struct WorkspacePlacementTests {
             as [(WorkspaceLaunchTarget?, WorkspaceLaunchTarget)]) func aLayoutOpensOnlyTheAppsWithoutAWindow(target: WorkspaceLaunchTarget?, expected: WorkspaceLaunchTarget)
     {
         let apps = ["com.example.Editor", "com.example.Docs"].map { bundleID in
-            WorkspaceAppSnapshot(bundleID: bundleID, displayUUID: DesktopFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 1, height: 1), launchTarget: target)
+            WorkspaceAppSnapshot(bundleID: bundleID, displayUUID: primaryDisplay.uuid, normalizedFrame: CGRect(x: 0, y: 0, width: 1, height: 1), launchTarget: target)
         }
         expectNoDifference(applying(apps).effects.filter { effect in effect.is(\.launchTarget) }, [.launchTarget(target: expected, bundleID: "com.example.Docs")])
     }
 
     @Test(arguments: [(false, [1, 0, 0]), (true, [0, 1, 0])] as [(Bool, [Int])]) func aWindowThatWentElsewhereIsGivenUpAtOnce(isOvertaken: Bool, counts: [Int]) throws {
-        let app = WorkspaceAppSnapshot(bundleID: "com.example.Editor", displayUUID: DesktopFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 0.5))
+        let app = WorkspaceAppSnapshot(bundleID: "com.example.Editor", displayUUID: primaryDisplay.uuid, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 0.5))
         let applied = applying([app])
         var state = applied.state
         let written = isOvertaken ? state.run(.place(.half(.right))) : applied.effects
@@ -60,7 +54,7 @@ struct WorkspacePlacementTests {
     }
 
     private func applying(_ apps: [WorkspaceAppSnapshot]) -> (effects: [DesktopEffect], state: DesktopState) {
-        var state = DesktopFixtures.zoned([DesktopFixtures.makeWindow(id: 50, frame: leftHalf)], columns: 4)
+        var state = DesktopState.zoned([WindowSnapshot(50, frame: leftHalf)], columns: 4)
         state.run(.workspace(.save(layout: WorkspaceLayoutSnapshot(id: Self.layoutID, name: "Coding", displays: state.displays, apps: apps))))
         return (state.run(.workspace(.apply(id: Self.layoutID))), state)
     }
@@ -69,8 +63,7 @@ struct WorkspacePlacementTests {
 
     @Test(.temporaryFolder) func aLayoutIsStoredUntilItIsDeleted() async throws {
         let store = LayoutPersistence.file(directory: try TemporaryFolder.current.path)
-        let layout = Self.layout(
-            WorkspaceAppSnapshot(bundleID: "com.example.Studio", displayUUID: DesktopFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1), zoneIndices: [1]))
+        let layout = Self.layout(WorkspaceAppSnapshot(bundleID: "com.example.Studio", displayUUID: primaryDisplay.uuid, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1), zoneIndices: [1]))
         try await store.save(layout)
         let stored = try await store.loadAll()
         try await store.delete(layout.id)

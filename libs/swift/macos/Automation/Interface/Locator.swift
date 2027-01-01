@@ -46,7 +46,7 @@ public struct Locator: Codable, Hashable, Sendable {
         private let names: [(words: [Substring], owner: URL)]
 
         init(_ names: [(name: String, owner: URL)]) {
-            self.names = names.map { name, owner in (name.comparableWords, owner) }.filter { name in !name.words.isEmpty }.sorted { first, second in first.words.count > second.words.count }
+            self.names = names.compactMap { name, owner in name.comparable.words.nonEmpty.map { (words: $0, owner: owner) } }.sorted { lhs, rhs in lhs.words.count > rhs.words.count }
         }
 
         init(documents: some Sequence<URL>, account: [(name: String, owner: URL)]) {
@@ -59,10 +59,7 @@ public struct Locator: Codable, Hashable, Sendable {
             return [home.lastPathComponent, user.username, user.fullName].map { name in (name, home) }
         }
 
-        func owner(in text: String) -> URL? {
-            let shown = text.comparableWords
-            return names.first { name in shown.contains(name.words) }?.owner
-        }
+        fileprivate func owner(in words: [Substring]) -> URL? { names.first { words.contains($0.words) }?.owner }
     }
 
     struct Step: Codable, Hashable, Sendable {
@@ -78,8 +75,8 @@ public struct Locator: Codable, Hashable, Sendable {
             static func document(at url: URL) -> Self { .document(type: (UTType(filenameExtension: url.pathExtension, conformingTo: .item) ?? .item).identifier, url: url) }
 
             static func label(folding text: String, withholding names: PrivateNames = PrivateNames([])) -> Self? {
-                let folded = text.comparable.filter { character in !character.isWhitespace }
-                return folded.first.map { _ in names.owner(in: text).map(document(at:)) ?? .label(value: folded) }
+                let normalized = text.comparable
+                return normalized.filter { !$0.isWhitespace }.nonEmpty.map { names.owner(in: normalized.words).map(document(at:)) ?? .label(value: $0) }
             }
         }
 
@@ -119,13 +116,12 @@ public struct Locator: Codable, Hashable, Sendable {
         }
 
         static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])], reserved: Set<Self> = []) -> [Self] {
-            let unique = Key.allCasePaths.reduce([Int: Self]()) { resolved, path in
-                let open: [Self: Int?] = Dictionary(
-                    siblings.indices.lazy.filter { resolved[$0] == nil }.compactMap { index in
-                        siblings[index].keys.first { $0.case == path }.map { (Self(role: .element(siblings[index].role), key: $0), Int?.some(index)) }
-                    }.filter { !reserved.contains($0.0) }
-                ) { _, _ in nil }
-                return resolved.merging(open.compactMap { step, index in index.map { ($0, step) } }) { first, _ in first }
+            let candidates = siblings.enumerated().lazy.flatMap { index, sibling in sibling.keys.lazy.map { key in (step: Self(role: .element(sibling.role), key: key), index: index) } }
+            let groups = Dictionary(grouping: candidates, by: \.step.key.case)
+            let unique = Key.allCasePaths.compactMap { groups[$0] }.reduce([Int: Self]()) { resolved, group in
+                let available = group.lazy.uniqued(on: \.index).filter { resolved[$0.index] == nil && !reserved.contains($0.step) }
+                let open = Dictionary(omittingRepeatedKeysIn: available.map { ($0.step, $0.index) })
+                return resolved.merging(open.lazy.map { ($0.value, $0.key) }) { first, _ in first }
             }
             let walks = siblings.indices.lazy.reductions((reference: Self?.none, offsets: [NSAccessibility.Role: Int]())) { walk, index in
                 switch unique[index] {
@@ -175,7 +171,7 @@ public struct Locator: Codable, Hashable, Sendable {
     func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
 
     func nearest(in containers: some Sequence<Container>) -> Container? {
-        containers.filter { container in steps.starts(with: container.locator.steps) }.max { first, second in first.locator.steps.count < second.locator.steps.count }
+        containers.lazy.filter { container in steps.starts(with: container.locator.steps) }.max { first, second in first.locator.steps.count < second.locator.steps.count }
     }
 
     public func text() throws(AutomationError) -> String { try AutomationError.catching { String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self) } }
@@ -186,5 +182,5 @@ public struct Locator: Codable, Hashable, Sendable {
 
 extension String {
     fileprivate var comparable: String { folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
-    fileprivate var comparableWords: [Substring] { comparable.split { character in !character.isLetter && !character.isNumber } }
+    fileprivate var words: [Substring] { split { character in !character.isLetter && !character.isNumber } }
 }

@@ -12,7 +12,6 @@ internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,8 +33,9 @@ internal import Synchronization
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let grout = joints.resolved(in: frame.context)
         let placed = placed(in: grout.displayP3, over: frame)
-        let isGrid = placed.arrangement == .lattice && laid.isEmpty && placed.cuts.scatter == 0 && placed.cuts.wander == 0
-        return EffectDraw(placed, palette: [grout], reach: frame.reach(of: placed.held.size, proportion: placed.held.proportion), refusal: isGrid ? nil : .textureInputs)
+        let isGrid = placed.arrangement == .lattice && laid.isEmpty && guides.pictures.isEmpty && placed.cuts.scatter == 0 && placed.cuts.wander == 0
+        let held = placed.held
+        return EffectDraw(placed, palette: [grout], reach: frame.reach(of: held.size, proportion: held.proportion), refusal: isGrid ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -57,8 +57,7 @@ internal import Synchronization
             let key = ComputeEffectSession.Identity(input.pixelFormat, placed.size, placed.proportion)
             return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) {
                 step, led, own, shown, stream throws(RenderingError) in
-                var set = placed
-                set.course = guides.course(work.course, at: step)
+                let set = placed.with { set in set.course = guides.course(work.course, at: step) }
                 return set.plan(of: input, led: led, reading: own ?? laid.mapValues { _ in input }, into: shown, on: stream, step: stream.map { _ in step.index })
             }
         }
@@ -103,7 +102,7 @@ internal import Synchronization
         }
     }
 
-    fileprivate struct Sheet: Hashable, Sendable {
+    struct Sheet: Hashable, Sendable {
         struct Drawn: Sendable {
             let image: CGImage
             let count: Int
@@ -118,14 +117,11 @@ internal import Synchronization
 
         private static let widest = 1 << 14
 
-        private static let known = Mutex(
-            BoundedCache<Self, Drawn?>(capacity: 16, costLimit: 128 << 20) { _, drawn in (drawn.map { drawn in drawn.image.bytesPerRow * drawn.image.height } ?? 0, false) })
-
         let glyphs: Glyphs
         let side: Int
         let aspect: Float
 
-        var drawn: Drawn? { Self.known.value(forKey: self) { draw() } }
+        func drawn(in frame: EffectFrame) -> Drawn? { frame.budget.caches.sheets.value(forKey: self) { draw() } }
     }
 
     public var page: imaging_glyph_page = .terminal
@@ -143,7 +139,7 @@ internal import Synchronization
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (inks, sheet) = (self.inks.map { color in color.resolved(in: frame.context) }, sheet(over: frame))
-        let drawn = sheet.drawn
+        let drawn = sheet.drawn(in: frame)
         var placed = placed(in: inks, space: .extendedLinearDisplayP3, side: sheet.side, count: drawn?.count ?? 0, weights: drawn?.weights ?? 0, over: frame)
         let pixels = frame.pixels
         placed.texels = imaging_glyph_grid(placed.held, UInt32(clamping: max(1, pixels.x)), UInt32(clamping: max(1, pixels.y)))
@@ -161,7 +157,7 @@ internal import Synchronization
         let working = frame.context.working(for: source)
         let held = try textures.session.resources(of: Sheet.self, for: .init(sheet), in: graph) {
             allocator throws(RenderingError) -> (characters: any MTLTexture, text: [imaging_glyph_role: any MTLTexture], count: Int, weights: Int) in
-            let drawn = try RenderingError.require(sheet.drawn, or: .unmet(.requiredInput))
+            let drawn = try RenderingError.require(sheet.drawn(in: frame), or: .unmet(.requiredInput))
             let characters = try FieldPicture.image(drawn.image).texture(on: allocator.device)
             let letters = sheet.glyphs.reading.map { letter in SIMD4<Float>(Float(letter), 0, 0, 0) }
             let text: [imaging_glyph_role: any MTLTexture] = try letters.isEmpty ? [:] : [.text: ImageColorTable(letters, on: allocator.device).texture]
@@ -183,12 +179,11 @@ internal import Synchronization
         }
         try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
             let key = ComputeEffectSession.Identity(input.pixelFormat, set.size, set.aspect)
-            let standing = laid.mapValues { _ in input }.merging(held.text) { _, text in text }
             return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) {
                 step, led, own, shown, stream throws(RenderingError) in
-                var page = set
-                page.course = guides.course(set.course, at: step)
-                return page.plan(of: input, from: held.characters, led: led, reading: own ?? standing, into: shown, on: stream, step: stream.map { _ in step.index })
+                let page = set.with { page in page.course = guides.course(set.course, at: step) }
+                let reading = own ?? laid.mapValues { _ in input }.merging(held.text) { _, text in text }
+                return page.plan(of: input, from: held.characters, led: led, reading: reading, into: shown, on: stream, step: stream.map { _ in step.index })
             }
         }
     }
@@ -219,13 +214,14 @@ extension GlyphMosaic.Glyphs: Codable {
 
     public init(from decoder: any Decoder) throws(any Error) {
         let stated = try decoder.container(keyedBy: CodingKeys.self)
-        let drawn = try stated.decodeIfPresent([String].self, forKey: .shapes)
-        let shapes = drawn?.compactMap { text in Path(text) }
-        switch shapes {
-        case let shapes? where shapes.count == drawn?.count: self = .shapes(shapes)
-        case .some:
-            throw DecodingError.dataCorruptedError(
-                forKey: .shapes, in: stated, debugDescription: "One of these shapes is no path. A path states the points of a step before its letter: 0 0 m 10 0 l h")
+        switch try stated.decodeIfPresent([String].self, forKey: .shapes) {
+        case let shapes?:
+            self = .shapes(
+                try shapes.map { text in
+                    try DecodingError.require(
+                        Path(text),
+                        or: .dataCorruptedError(forKey: .shapes, in: stated, debugDescription: "One of these shapes is no path. A path states the points of a step before its letter: 0 0 m 10 0 l h"))
+                })
         case nil:
             self = .text(
                 try stated.decode([String].self, forKey: .text), fonts: try stated.decodeIfPresent([String].self, forKey: .fonts) ?? [],

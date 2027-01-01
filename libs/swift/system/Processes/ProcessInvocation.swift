@@ -27,17 +27,9 @@ extension ProcessInstance {
                     count = written
                 }
             }
-            let area: [UInt8]?
-            do throws(Errno) {
-                let bytes = try load(capacity)
-                area = bytes.count == capacity && capacity < limit ? nil : bytes
-            } catch where error == .noMemory && capacity < limit { area = nil }
-            let bytes =
-                switch area {
-                case let bytes?: bytes
-                case nil: try load(limit)
-                }
-            return try Self.parseInvocation(from: bytes)
+            let first = Result { () throws(Errno) in try load(capacity) }
+            let retry = capacity < limit && (first.failure == .noMemory || first.success?.count == capacity)
+            return try Self.parseInvocation(from: retry ? load(limit) : first.get())
         }
     }
 

@@ -5,10 +5,6 @@
 #include "fields.h"
 #include "grids.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constant uint walls_followed [[function_constant(simulation_constant_followed)]];
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void simulation_walls(metal::texture3d<float, metal::access::write> faces [[texture(0)]],
@@ -34,9 +30,7 @@ constant uint walls_followed [[function_constant(simulation_constant_followed)]]
     const Met open{float4(0.0F), float3(0.0F), float3(0.0F), float3(0.0F), 0.0F};
     const Met met = fold_chain<simulation_most_bodies>(rows, standing.bodies, open, [&](const device uchar* const row, const Met held) {
         const simulation_body stated = row_record<simulation_body>(row);
-        const auto taken = [&](const float3 point) {
-            return walls_followed != 0U ? row_followed(row, stated, stated.shape, cell_site(grid, point, standing.time, standing.interval)) : Followed_row<simulation_body>{stated, float4(1.0F)};
-        };
+        const auto taken = [&](const float3 point) { return row_followed(row, stated, stated.shape, cell_site(grid, point, standing.time, standing.interval)); };
         const auto within = [&](const float3 point, const float reach) {
             const auto [body, followed] = taken(point);
             return occupied(body.openness > 0.0F ? body.shape : resolved_shape(body.shape, grid), point, reach, followed);

@@ -151,32 +151,29 @@ extension CGImage {
         }
     }
 
-    private func contrasts(in regions: some Sequence<CGRect>, pixels: RawSpan, weights: SIMD4<Float>) -> [Float] {
-        pixels.withUnsafeBytes { source in
-            let bytes = unsafe source.bindMemory(to: UInt8.self).baseAddress.unsafelyUnwrapped
-            return withUnsafeTemporaryAllocation(of: Float.self, capacity: width * 4) { rgba in
-                withUnsafeTemporaryAllocation(of: Float.self, capacity: width) { luma in
-                    withUnsafeBytes(of: weights) { kernel in
-                        let floats = unsafe rgba.baseAddress.unsafelyUnwrapped
-                        let outputs = unsafe luma.baseAddress.unsafelyUnwrapped
-                        let coefficients = unsafe kernel.bindMemory(to: Float.self).baseAddress.unsafelyUnwrapped
-                        return regions.map { region in
-                            switch region {
-                            case let region where region.hasFinitePixels:
-                                let columns = Int(region.width)
-                                let firstByte = Int(region.minX) &* 4
-                                let rows = (height - Int(region.maxY))..<(height - Int(region.minY))
-                                let values = unsafe UnsafeBufferPointer(start: outputs, count: columns)
-                                let extrema = rows.reduce((low: Float.infinity, high: -Float.infinity)) { extrema, row in
-                                    let input = unsafe bytes + (row &* bytesPerRow &+ firstByte)
-                                    unsafe vDSP_vfltu8(input, 1, floats, 1, vDSP_Length(columns &* 4))
-                                    unsafe vDSP_desamp(floats, 4, coefficients, outputs, vDSP_Length(columns), 4)
-                                    return unsafe (min(extrema.low, vDSP.minimum(values)), max(extrema.high, vDSP.maximum(values)))
-                                }
-                                return extrema.high - extrema.low
-                            default: return 0
-                            }
+    private func contrasts(in regions: [CGRect], pixels: RawSpan, weights: SIMD4<Float>) -> [Float] {
+        let kernel = weights.indices.map { lane in weights[lane] }
+        let widest = Int(regions.lazy.filter(\.hasFinitePixels).map(\.width).max() ?? 0)
+        return pixels.withUnsafeBytes { source in
+            let bytes = unsafe source.bindMemory(to: UInt8.self)
+            return withUnsafeTemporaryAllocation(of: Float.self, capacity: widest * (kernel.count + 1)) { scratch in
+                regions.map { region in
+                    switch region {
+                    case let region where region.hasFinitePixels:
+                        let columns = Int(region.width)
+                        let count = columns * kernel.count
+                        var rgba = unsafe UnsafeMutableBufferPointer(rebasing: scratch.prefix(count))
+                        var luma = unsafe UnsafeMutableBufferPointer(rebasing: scratch.suffix(columns))
+                        let firstByte = Int(region.minX) * kernel.count
+                        let rows = (height - Int(region.maxY))..<(height - Int(region.minY))
+                        let extrema = rows.reduce((low: Float.infinity, high: -Float.infinity)) { extrema, row in
+                            let start = row * bytesPerRow + firstByte
+                            unsafe vDSP.convertElements(of: bytes[start..<(start + count)], to: &rgba)
+                            unsafe vDSP.downsample(rgba, decimationFactor: kernel.count, filter: kernel, result: &luma)
+                            return unsafe (min(extrema.low, vDSP.minimum(luma)), max(extrema.high, vDSP.maximum(luma)))
                         }
+                        return extrema.high - extrema.low
+                    default: return 0
                     }
                 }
             }

@@ -14,6 +14,7 @@ import { Array, Config, Duration, Effect, FileSystem, Function, Glob, Option, Re
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import { runDeveloperTool } from '#/run-developer-tool';
+import { Xcconfig } from '#/xcconfig';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,10 +42,9 @@ const LITERAL_PATH = /"(?<path>(?:[^\n"\/\\]+\/)+[^\n"\/\\]+|[^\s"\/\\]+\.\w+)"/
 const STANDARD_FLAG = /^--?std=/v;
 const TOOLS_RELEASE = /^\u{FEFF}?\/\/\s*swift-tools-version:\s*(?<major>\d+)\.(?<minor>\d+)/v;
 
-const SDK = 'macosx';
 const SELECTED_DEVELOPER_FOLDER = '/var/db/xcode_select_link';
 const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
-const PLATFORMS = Option.toArray(NxWorkspace.platform(SDK));
+const PLATFORMS = Option.toArray(NxWorkspace.platform(Xcconfig.sdk));
 const IS_SUPPORTED = PLATFORMS.some((system) => system === platform);
 const TIME_LIMIT = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_SWIFT_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
 
@@ -127,7 +127,7 @@ const inspectToolchain = Effect.gen(function* () {
     const developer = Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink(SELECTED_DEVELOPER_FOLDER), read(['xcode-select', '--print-path'])]).pipe(Effect.tap(fs.access));
     const swift = Effect.promise(() => which('swift', { nothrow: true })).pipe(Effect.flatMap(Effect.fromNullishOr));
     const release = Effect.map(developer, (developerFolder) => join(developerFolder, '..', 'version.plist'));
-    const { markers, frontend } = IS_SUPPORTED ? { markers: [release], frontend: ['xcrun', '--sdk', SDK, 'swift-frontend'] as const } : { markers: Array.empty<typeof release>(), frontend: ['swift-frontend'] as const };
+    const { markers, frontend } = IS_SUPPORTED ? { markers: [release], frontend: ['xcrun', '--sdk', Xcconfig.sdk, 'swift-frontend'] as const } : { markers: Array.empty<typeof release>(), frontend: ['swift-frontend'] as const };
     const toolchainPaths = yield* Effect.all([...markers, swift], UNBOUNDED).pipe(Effect.orElseSucceed(Array.empty<string>));
     const targetInfo = yield* Effect.option(toolchainPaths.length === 0 ? Effect.fail(undefined) : Effect.flatMap(read([...frontend, '-print-target-info']), decodeTargetInfo));
     const installedPaths = Array.dedupe([...toolchainPaths, ...Option.toArray(targetInfo).map(({ paths }) => join(paths.runtimeResourcePath, '..', '..', 'bin', 'swift'))]);
@@ -181,26 +181,29 @@ const nativeModules = (includes: Includes, folders: readonly string[], targets: 
         return { files: selected.flatMap(children), links: selected.flatMap(links).filter(directory) };
     });
     const visible = Includes.byPath((folder) => files(folder).filter((path) => !/(?:^|\/)\./v.test(posix.relative(folder, path))));
-    const inventory = Includes.byPath((folder) => {
-        const sources = visible(folder);
-        const manifests = sources.filter((file) => posix.basename(file) === CMakeLists.filename);
-        const file = posix.join(folder, CMakeLists.filename);
-        const cmake = manifests.includes(file);
-        const declared = cmake ? new CMakeLists({ file, text: readFileSync(absolute(file), 'utf-8') }).sources : undefined;
-        const paths = (names: readonly string[]) => Array.dedupe(names.map((name) => includes.resolve(folder, name)));
-        const explicit = paths(declared?.files ?? []);
-        const bases = paths(declared?.bases ?? []);
-        const globs = new Set(paths((declared?.recursive ?? []).filter((path) => posix.basename(path) === '*.metal').map(posix.dirname)));
-        const nested = new Set((cmake ? manifests : []).filter((path) => path !== file).map(posix.dirname));
-        const retained = Includes.byPath((dir) => {
-            const parents = NxWorkspace.ancestorsOrSelf(dir);
-            const local = !parents.some((path) => nested.has(path));
-            const recursive = parents.some((path) => globs.has(path));
-            return (path: string) => local || (recursive && shader(path)) || explicit.includes(path);
+    const inventory = Includes.byPath((shared) => {
+        const roots = new Map([['${native_include_root}', absolute(shared)]]);
+        return Includes.byPath((folder) => {
+            const sources = visible(folder);
+            const manifests = sources.filter((file) => posix.basename(file) === CMakeLists.filename);
+            const file = posix.join(folder, CMakeLists.filename);
+            const cmake = manifests.includes(file);
+            const declared = cmake ? new CMakeLists({ file, text: readFileSync(absolute(file), 'utf-8') }).sources(roots) : undefined;
+            const paths = (names: readonly string[]) => Array.dedupe(names.map((name) => includes.resolve(folder, name)));
+            const explicit = paths(declared?.files ?? []);
+            const bases = paths(declared?.bases ?? []);
+            const globs = new Set(paths((declared?.recursive ?? []).filter((path) => posix.basename(path) === '*.metal').map(posix.dirname)));
+            const nested = new Set((cmake ? manifests : []).filter((path) => path !== file).map(posix.dirname));
+            const retained = Includes.byPath((dir) => {
+                const parents = NxWorkspace.ancestorsOrSelf(dir);
+                const local = !parents.some((path) => nested.has(path));
+                const recursive = parents.some((path) => globs.has(path));
+                return (path: string) => local || (recursive && shader(path)) || explicit.includes(path);
+            });
+            const candidates = Array.dedupe([...sources, ...explicit.filter(present)].filter(shaderInput));
+            const members = nested.size === 0 ? candidates : candidates.filter((path) => retained(posix.dirname(path))(path));
+            return { cmake, manifests, explicit, bases, members, candidates };
         });
-        const candidates = Array.dedupe([...sources, ...explicit.filter(present)].filter(shaderInput));
-        const members = nested.size === 0 ? candidates : candidates.filter((path) => retained(posix.dirname(path))(path));
-        return { cmake, manifests, explicit, bases, members, candidates };
     });
     return { real, absolute, physical, present, directory, children, files, visible, listing, links, trace, moduleMap, inventory, translationUnits, contains, scoped, missing, cIncludes };
 };
@@ -402,7 +405,7 @@ const open = Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot }: Record.R
                         ...implementations.map((entry) => `!${NxWorkspace.fileset(entry)}`),
                         ...headerInputs(searchPaths),
                         ...reads.map(Struct.get('input')),
-                        ...(shaders.length > 0 ? [{ runtime: `xcrun --sdk ${SDK} metal --version | head -n 1` }] : []),
+                        ...(shaders.length > 0 ? [{ runtime: `xcrun --sdk ${Xcconfig.sdk} metal --version | head -n 1` }] : []),
                         ...pkgConfig.map(quoteShellArg).map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags --libs ${library}` })),
                     ],
                 };
@@ -474,6 +477,7 @@ const open = Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot }: Record.R
                 .map((plugin) => {
                     const packageRoot = owner(plugin).folder;
                     const shared = nativeRoot(plugin);
+                    const inventory = native.inventory(shared);
                     const recursive = dependenciesOf(target);
                     const imported = recursive.filter((module) => module.moduleType === 'SwiftTarget' && module.conditions.has('METAL_SHADER_LIBRARY'));
                     const inherited = new Set(imported.flatMap(direct).filter(nativeModule));
@@ -483,22 +487,22 @@ const open = Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot }: Record.R
                     const declaredUnits = declared.filter(shader);
                     const localSources = localMetal.flatMap(native.visible);
                     const localUnits = [...localSources.filter(shader), ...declaredUnits];
-                    const units = native.translationUnits([...localUnits, ...linked.flatMap((module) => native.inventory(module.path).members)]);
+                    const units = native.translationUnits([...localUnits, ...linked.flatMap((module) => inventory(module.path).members)]);
                     const generates = plugins.slice(0, plugins.indexOf(plugin)).some(({ name }) => !GENERATORS.has(name));
                     const active = units.length > 0 || generates;
                     const selected = active ? [...linked, ...inherited] : linked;
                     const roots = new Set([...selected, ...(active ? selected.flatMap(dependenciesOf).filter(nativeModule) : [])]);
                     const owned = [...roots].map((module) => {
-                        const inventory = native.inventory(module.path);
+                        const collection = inventory(module.path);
                         const maps = active ? Array.dedupe([module.path, ...Array.fromNullishOr(module.headerRoot)]).map(native.moduleMap) : [];
                         const excluded = new Set(maps.flatMap(Struct.get('excluded')));
                         const seeds = active
-                            ? inventory.members
+                            ? collection.members
                                   .filter((file) => extname(file) === '.h')
                                   .map(native.real)
                                   .filter((file) => !excluded.has(file))
                             : [];
-                        return { ...inventory, module, maps, seeds };
+                        return { ...collection, module, maps, seeds };
                     });
 
                     // --- [SEARCH_ORDER]
@@ -509,7 +513,12 @@ const open = Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot }: Record.R
                     const clang = [...roots].filter(({ moduleType }) => moduleType === 'ClangTarget');
                     const bases = owned.flatMap(Struct.get('bases'));
                     const search = [...clang.flatMap(Struct.get('headerSearchPaths')), ...bases.filter(native.directory), ...[shared].filter(native.directory)];
-                    const remaining = recursive.filter((module) => !roots.has(module)).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot));
+                    const imports = swift
+                        .filter((module) => metal(module).length > 0)
+                        .flatMap(direct)
+                        .filter(nativeModule);
+                    const support = new Set([...imports, ...imports.flatMap(dependenciesOf)]).difference(roots);
+                    const remaining = recursive.filter((module) => support.has(module)).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot));
                     const includePaths = Array.dedupe([...localMetal, ...parents, ...headerRoots, ...swift.flatMap(metal), ...search, ...remaining]);
                     const configs = Array.dedupe([local.folder, packageRoot].map((folder) => posix.join(folder, PLUGIN_PATHS.policy)));
                     const policy = configs.find(native.present);
@@ -563,8 +572,7 @@ const SwiftPackage = {
     paths: PLUGIN_PATHS,
     platforms: PLATFORMS,
     isSupported: IS_SUPPORTED,
-    sdk: SDK,
-    toolchainInputs: [{ runtime: `xcrun --sdk ${SDK} swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk ${SDK} --show-sdk-build-version && uname -sm` }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }],
+    toolchainInputs: [{ runtime: `xcrun --sdk ${Xcconfig.sdk} swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk ${Xcconfig.sdk} --show-sdk-build-version && uname -sm` }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }],
     buildCaching: (dynamicManifest: boolean) => [BUILD_CACHING.flag, ...manifestCache(dynamicManifest), ...(dynamicManifest ? ['--disable-build-manifest-caching'] : [])],
     clang: { languages: CLANG_LANGUAGES, extensions: CLANG_EXTENSIONS, compilerFlags },
     home: { variable: 'HOME', links: ['Library/Caches/org.swift.swiftpm'], copies: ['Library/org.swift.swiftpm/configuration/*.json'] },

@@ -31,16 +31,20 @@ public struct StatusItemGlyph<Artwork: View>: View {
     private let hasStatusDot: Bool
     private let lines: [String]
     private let sparkline: [Double]
+    private let sparklineValue: Text?
     private let artwork: Artwork
 
     @Environment(\.theme.statusItem) private var metrics
     @Environment(\.displayScale) private var displayScale
 
-    public init(badge: StatusItemBadge? = nil, hasStatusDot: Bool = false, lines: [String] = [], sparkline: [Double] = [], @ContentBuilder artwork: () -> Artwork = { EmptyView() }) {
+    public init(
+        badge: StatusItemBadge? = nil, hasStatusDot: Bool = false, lines: [String] = [], sparkline: [Double] = [], sparklineValue: Text? = nil, @ContentBuilder artwork: () -> Artwork = { EmptyView() }
+    ) {
         self.badge = badge
         self.hasStatusDot = hasStatusDot
         self.lines = lines
         self.sparkline = sparkline
+        self.sparklineValue = sparklineValue
         self.artwork = artwork()
     }
 
@@ -49,7 +53,7 @@ public struct StatusItemGlyph<Artwork: View>: View {
         ZStack {
             artwork.padding(metrics.artworkInset)
             StatusItemSparkline(values: sparkline, metrics: metrics, scale: displayScale).padding(.horizontal, metrics.sparklineInset.width).padding(.vertical, metrics.sparklineInset.height)
-                .accessibilityElement().accessibilityValue(reading).accessibilityHidden(sparkline.isEmpty)
+                .accessibilityElement().accessibilityValue(sparklineValue ?? reading).accessibilityHidden(sparkline.isEmpty)
             VStack(spacing: 0) {
                 ForEach(lines.enumerated(), id: \.offset) { _, line in
                     Text(verbatim: line).font(.system(size: metrics.lineFontSize, weight: .semibold).monospacedDigit()).lineLimit(1).frame(maxHeight: .infinity)
@@ -89,7 +93,7 @@ struct StatusItemSparkline: Shape {
         let pixel = 1 / scale
         let capacity = (frame.width / max(metrics.sparklineMinimumColumnWidth.positiveFinite ?? 0, 2 * pixel)).rounded(.down)
         let shown = frame.isEmpty ? [] : values.suffix(Int(min(max(1, capacity), CGFloat(values.count))))
-        let edges = (0...shown.count).map { index in (frame.minX + frame.width * CGFloat(index) / CGFloat(max(1, shown.count))).pixelAligned(scale: scale) }
+        let edges = (0...shown.count).lazy.map { index in (frame.minX + frame.width * CGFloat(index) / CGFloat(max(1, shown.count))).pixelAligned(scale: scale) }
         return zip(shown, edges.adjacentPairs()).map { value, slot in
             let room = slot.1 - slot.0
             let width = min(room, max(pixel, (room * metrics.sparklineColumnFraction).pixelAligned(scale: scale)))

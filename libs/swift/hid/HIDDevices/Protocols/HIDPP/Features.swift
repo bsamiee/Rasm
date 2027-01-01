@@ -59,9 +59,8 @@ extension HIDPP {
 
     struct Directory: Sendable {
         let version: Version
-        var byID: [UInt16: Feature] = [:]
-        var byIndex: [UInt8: Feature] = [:]
-        var absent: Set<UInt16> = []
+        var indices: [UInt16: UInt8] = [:]
+        private(set) var byIndex: [UInt8: Feature] = [:]
         var wheel = Wheel.Layout.vertical
         var thumbwheel: Thumbwheel?
         var battery: Battery.Capabilities?
@@ -70,18 +69,17 @@ extension HIDPP {
         var profileRevision = 0
 
         mutating func record(_ feature: Feature) throws(DeviceError) -> Feature {
-            let sameID = byID[feature.id]
-            let versionsAgree = sameID?.version == nil || feature.version == nil || sameID?.version == feature.version
-            let matchesID = sameID.map { $0.index == feature.index && $0.flags == feature.flags } ?? true
-            let matchesIndex = byIndex[feature.index].map { $0.id == feature.id } ?? true
-            try DeviceError.require((feature.index == 0) == (feature.id == 0) && !absent.contains(feature.id) && versionsAgree && matchesID && matchesIndex, .conflict)
-            let entry = feature.version == nil ? sameID ?? feature : feature
-            (byID[entry.id], byIndex[entry.index]) = (entry, entry)
+            let known = byIndex[feature.index] ?? feature
+            let compatible = known.version == nil || feature.version == nil || known.version == feature.version
+            let same = known.id == feature.id && known.flags == feature.flags && (indices[feature.id] ?? feature.index) == feature.index
+            try DeviceError.require(feature.id != 0 && feature.index != 0 && compatible && same, .conflict)
+            let entry = feature.version == nil ? known : feature
+            (indices[entry.id], byIndex[entry.index]) = (entry.index, entry)
             return entry
         }
 
         func decode(_ report: HIDReport) -> Event.Kind? {
-            let (feature, isLong) = (report[3] & 15 == 0 ? byIndex[report[2]] : nil, report.wireBytes.count == 20)
+            let (feature, isLong) = (report[3] & 15 == 0 ? byIndex[report[2]] : nil, report.wireBytes.count == Frame.long.length)
             let revision = feature?.revision ?? 0
             return switch (feature?.id ?? 0, report[3] >> 4) {
             case (0x1D4B, 0): .wireless(status: report[4], request: report[5], reason: report[6])
@@ -103,7 +101,9 @@ extension HIDPP {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DeviceError {
-    var legacyRefusal: (address: UInt8, code: UInt8)? { if case .refused(let report) = stage, report.id?.rawValue == 0x10, report[2] == 0x8F { (report[1], report[5]) } else { nil } }
+    var legacyRefusal: (address: UInt8, code: UInt8)? {
+        if case .refused(let report) = stage, report.id?.rawValue == HIDPP.Frame.short.rawValue, report[2] == 0x8F { (report[1], report[5]) } else { nil }
+    }
 }
 
 extension HIDPP.Device {
@@ -171,20 +171,23 @@ extension HIDConnection.Turn {
         let subject = subject ?? target
         let table = try directory(subject) { $0 }
         try DeviceError.require(!table.version.isLegacy, .unsupportedRoute)
-        return switch id {
-        case 0: .root(subject)
-        case _ where table.byID[id] != nil || table.absent.contains(id): table.byID[id]
-        default: try await lookup(id, on: subject)
+        return switch (id, table.indices[id]) {
+        case (0, _): .root(subject)
+        case (_, let index?): table.byIndex[index]
+        case (_, nil): try await lookup(id, on: subject)
         }
     }
 
     func lookup(_ id: UInt16, on subject: HIDConnection.Target) async throws(DeviceError) -> HIDPP.Feature? {
         let answer = try await query(.root(subject), 0, id.bytesBE)
-        let entry = answer[0] == 0 ? nil : HIDPP.Feature(target: subject, id: id, index: answer[0], flags: answer[1], version: answer[2])
         return try directory(subject) { table throws(DeviceError) in
-            try DeviceError.require(entry != nil || table.byID[id] == nil, .conflict)
-            table.absent.formUnion(entry == nil ? [id] : [])
-            return try entry.map { feature throws(DeviceError) in try table.record(feature) }
+            switch answer[0] {
+            case 0:
+                try DeviceError.require(table.indices[id, default: 0] == 0, .conflict)
+                table.indices[id] = 0
+                return nil
+            case let index: return try table.record(.init(target: subject, id: id, index: index, flags: answer[1], version: answer[2]))
+            }
         }
     }
 
@@ -204,17 +207,17 @@ extension HIDConnection.Turn {
 
     // --- [REQUESTS]
 
-    func query(_ id: UInt16, _ function: UInt8 = 0, isLong: Bool = false) async throws(DeviceError) -> HIDPP.Reading { try await query(require(id), function, isLong: isLong) }
+    func query(_ id: UInt16, _ function: UInt8 = 0, minimum: HIDPP.Frame = .short) async throws(DeviceError) -> HIDPP.Reading { try await query(require(id), function, minimum: minimum) }
 
-    func settings(_ feature: HIDPP.Feature, isLong: Bool = false) async throws(DeviceError) -> (capabilities: HIDPP.Reading, reading: HIDPP.Reading) {
-        let capabilities = try await query(feature, 0, isLong: isLong)
+    func settings(_ feature: HIDPP.Feature, minimum: HIDPP.Frame = .short) async throws(DeviceError) -> (capabilities: HIDPP.Reading, reading: HIDPP.Reading) {
+        let capabilities = try await query(feature, 0, minimum: minimum)
         return (capabilities, try await query(feature, 1))
     }
 
-    func query(_ feature: HIDPP.Feature, _ function: UInt8, _ arguments: [UInt8] = [], isLong: Bool = false) async throws(DeviceError) -> HIDPP.Reading {
+    func query(_ feature: HIDPP.Feature, _ function: UInt8, _ arguments: [UInt8] = [], minimum: HIDPP.Frame = .short) async throws(DeviceError) -> HIDPP.Reading {
         let sent = try await issue(.init(feature: feature, function: function, arguments: arguments))
         let report = try DeviceError.require(sent.report, or: .unanswered)
-        try DeviceError.require(!isLong || report.wireBytes.count == 20, .malformed(report.wireBytes, offset: report.wireBytes.count))
+        try DeviceError.require(report.wireBytes.count >= minimum.length, .malformed(report.wireBytes, offset: report.wireBytes.count))
         return HIDPP.Reading(feature: feature, report: report, receivedAt: sent.event?.receivedAt ?? connection.watch.now())
     }
 

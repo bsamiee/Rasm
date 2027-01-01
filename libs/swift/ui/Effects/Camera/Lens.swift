@@ -9,12 +9,12 @@ public import SwiftUI
 extension imaging_lens_pupil {
     public init(
         blades: Int, rotation: Angle = .zero, roundness: Float = 0.35, obstruction: Float = 0, squeeze: Float = 1, skew: Angle = .zero, play: Float = 0, seed: UInt32 = 0, axialColor: Float = 0,
-        spherical: Float = 0, coma: Float = 0, astigmatism: Float = 0, barrel: Float = 0, swirl: Angle = .zero
+        spherical: Float = 0, coma: Float = 0, astigmatism: Float = 0, barrel: Float = 0, barrelRadius: Float = 1, swirl: Angle = .zero
     ) {
         let iris = imaging_iris(
             blades: Int32(clamping: blades), rotation: Float(rotation.radians), roundness: roundness, obstruction: obstruction, squeeze: squeeze, circumradius: 0, skew: Float(skew.radians),
             play: play, seed: seed)
-        self.init(iris: iris, axial_color: axialColor, spherical: spherical, coma: coma, astigmatism: astigmatism, barrel: barrel, barrel_radius: 1, swirl: Float(swirl.radians))
+        self.init(iris: iris, axial_color: axialColor, spherical: spherical, coma: coma, astigmatism: astigmatism, barrel: barrel, barrel_radius: barrelRadius, swirl: Float(swirl.radians))
     }
 
     func closed() -> Self {

@@ -67,7 +67,7 @@ extension PassResourceUsage {
         self.init(resource: texture, access: access, storageRegions: StorageIdentity.regions(of: texture, subresources: region))
     }
 
-    func staged(in stages: MTLStages) -> Self { Self(resource: resource, access: access.staged(in: stages), storageRegions: storageRegions) }
+    package func staged(in stages: MTLStages) -> Self { Self(resource: resource, access: access.staged(in: stages), storageRegions: storageRegions) }
 
     static func validate(_ usages: [Self], stages: MTLStages) throws(RenderingError) {
         try RenderingError.require(usages.allSatisfy { usage in stages.isSuperset(of: usage.access.stages) }, .encoderStages(stages))
@@ -75,8 +75,12 @@ extension PassResourceUsage {
 
     static func validateTextureBindings(_ usages: [Self]) throws(RenderingError) {
         let conflicts = usages.indices.contains { index in
-            usages[index].resource is any MTLTexture && !usages[index].access.writes.isEmpty
-                && usages.indices.contains { other in other != index && StorageIdentity.overlaps(usages[index].storageRegions, usages[other].storageRegions) }
+            let written = usages[index]
+            return !written.access.writes.isEmpty
+                && usages.indices.contains { other in
+                    let peer = usages[other]
+                    return other != index && (written.resource is any MTLTexture || peer.resource is any MTLTexture) && StorageIdentity.overlaps(written.storageRegions, peer.storageRegions)
+                }
         }
         try RenderingError.require(!conflicts, .disjointStorage)
     }

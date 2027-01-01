@@ -1,6 +1,8 @@
+public import CasePaths
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum OpenEnum<Known: RawRepresentable>: RawRepresentable {
+@CasePathable @dynamicMemberLookup public enum OpenEnum<Known: RawRepresentable & SendableMetatype>: RawRepresentable {
     case known(Known)
     case unknown(Known.RawValue)
 

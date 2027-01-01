@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Containers
 public import CoreGraphics
 internal import EffectsLayout
@@ -75,13 +76,13 @@ internal import simd
     }
 
     @TaggedCodable(tag: "kind") public enum Placement: Hashable, Sendable {
-        case distant(toward: SIMD3<Float>, radius: Angle)
+        case distant(toward: SIMD3<Float>, radius: Angle = .radians(0.28))
         case near(_ shape: LayerLamp.Shape, at: LayerPosition, height: EffectLength, facing: SIMD3<Float> = SIMD3(0, 0, -1), turn: Angle = .zero)
 
         public static func sun(toward direction: SIMD3<Float>) -> Self { .distant(toward: direction, radius: .radians(0.00465)) }
     }
 
-    public static let key = Self(placement: .distant(toward: SIMD3(-0.42, -0.41, 0.81), radius: .radians(0.28)), intensity: 2.4)
+    public static let key = Self(placement: .distant(toward: SIMD3(-0.42, -0.41, 0.81)), intensity: 2.4)
     public static let fill = Self(placement: .distant(toward: SIMD3(0.52, 0.22, 0.82), radius: .radians(0.56)), intensity: 0.7)
 
     public var placement: Placement
@@ -98,7 +99,7 @@ internal import simd
         }
     }
 
-    func record(in frame: EffectFrame) -> shading_light {
+    fileprivate func record(in frame: EffectFrame) -> (lamp: shading_light, light: SIMD4<Float>) {
         let (light, gain) = (color.sRGB(in: frame.context), max(intensity, 0))
         var lamp = shading_light()
         switch placement {
@@ -109,17 +110,18 @@ internal import simd
             let (form, half, covered) = shape.extent(in: frame, seenFrom: distance)
             let hint: SIMD3<Float> = abs(axis.x) < 0.99 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0)
             let level = simd_normalize(hint - simd_dot(hint, axis) * axis)
-            let across = turn.direction.x * level + turn.direction.y * simd_cross(axis, level)
+            let direction = turn.direction
+            let across = direction.x * level + direction.y * simd_cross(axis, level)
             (lamp.shape, lamp.center) = (form, packed_float3(x: Float(place.x), y: -Float(place.y), z: distance))
             (lamp.across, lamp.up) = (packed_float3(across * half.x), packed_float3(simd_cross(axis, across) * half.y))
             lamp.radiance = light.shone(by: covered > 0 ? gain / covered : 0)
         }
         lamp.focus = focus
-        return lamp
+        return (lamp, light)
     }
 
     func seen(from size: CGSize, in context: EffectContext) -> (direction: SIMD4<Float>, color: SIMD4<Float>) {
-        let (lamp, light) = (record(in: EffectFrame(size: size, context: context)), color.sRGB(in: context))
+        let (lamp, light) = record(in: EffectFrame(size: size, context: context))
         let isDistant = lamp.shape == shading_light_shape.distant
         let middle: SIMD3<Float> = isDistant ? .zero : SIMD3(Float(size.width) / 2, -Float(size.height) / 2, 0)
         let offset: SIMD3<Float> = SIMD3<Float>(lamp.center) - middle
@@ -129,13 +131,13 @@ internal import simd
         return (SIMD4(toward, radius), gain * SIMD4(light.x, light.y, light.z, 0))
     }
 
-    fileprivate func moved(to place: LayerPosition) -> Self {
-        with { lamp in
+    fileprivate consuming func moved(_ transform: (LayerPosition) -> LayerPosition) -> Self {
+        placement =
             switch placement {
-            case .distant: break
-            case .near(let shape, _, let height, let facing, let turn): lamp.placement = .near(shape, at: place, height: height, facing: facing, turn: turn)
+            case .distant: placement
+            case .near(let shape, let place, let height, let facing, let turn): .near(shape, at: transform(place), height: height, facing: facing, turn: turn)
             }
-        }
+        return self
     }
 
     fileprivate static func upright(_ direction: SIMD3<Float>) -> SIMD3<Float> {
@@ -175,8 +177,40 @@ extension LayerLamp: SharedPart {
     public var room: LayerRoom = LayerRoom()
     public var white: Float = 100
 
-    var drivers: EffectDriver { EffectDriver(lamps.map(\.drivers)) }
+    var drivers: EffectDriver { EffectDriver(lamps.lazy.map(\.drivers)) }
     var colors: [EffectColor] { lamps.map(\.color) + [room.sky, room.horizon, room.strip] }
+
+    public var azimuth: Angle? {
+        lamps.firstNonNil { lamp in
+            switch lamp.placement {
+            case .distant(let toward, _) where toward.isFinite && SIMD2(toward.x, toward.y) != .zero: .radians(atan2(Double(toward.y), Double(toward.x)))
+            case .distant, .near: nil
+            }
+        }
+    }
+
+    public consuming func adjusted(azimuth target: Angle? = nil, intensityScale: Float = 1) -> Self {
+        let delta: Angle? = target.flatMap { target in azimuth.flatMap { source in target != source && target.radians.isFinite ? target - source : nil } }
+        let rotation = delta.map { angle in
+            let axis = angle.direction
+            return simd_float2x2(axis, SIMD2(-axis.y, axis.x))
+        }
+        lamps =
+            rotation == nil && intensityScale == 1
+            ? lamps
+            : lamps.map { source in
+                source.with { lamp in
+                    lamp.intensity *= intensityScale
+                    lamp.placement =
+                        switch (rotation, source.placement) {
+                        case (let turn?, .distant(let toward, let radius)): .distant(toward: SIMD3(turn * SIMD2(toward.x, toward.y), toward.z), radius: radius)
+                        case (nil, _), (_, .near): source.placement
+                        }
+                }
+            }
+        room.intensity *= intensityScale
+        return self
+    }
 
     public static func falling(_ light: SIMD3<Float>, from placement: LayerLamp.Placement, room: SIMD3<Float> = .zero) -> Self {
         let ground = shading_light_studio.photographic.ground
@@ -192,20 +226,16 @@ extension LayerLamp: SharedPart {
 
     func records(in frame: EffectFrame, over stage: CGSize? = nil, from origin: CGPoint) -> (light: effect_layer_light, lamps: [shading_light]) {
         let scene = EffectFrame(size: stage ?? frame.bounds.size, context: frame.context)
-        let lit: [shading_light] = lamps.lazy.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps) + 1).map { lamp in lamp.record(in: scene) }
+        let lit: [shading_light] = lamps.lazy.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps) + 1).map { lamp in lamp.record(in: scene).lamp }
         let light = effect_layer_light(
             room: room.record(in: frame.context), surroundings: SIMD2(room.surroundings.unitClamped, Float(scene.points(room.reach))), origin: SIMD2(Float(origin.x), Float(origin.y)), white: white,
             lamps: 0)
         return (light, lit)
     }
 
-    fileprivate func placed(in size: CGSize, following interaction: SurfaceInteraction) -> Self {
-        with { scene in scene.lamps = lamps.map { lamp in lamp.position.map { place in lamp.moved(to: .at(place.point(in: size, following: interaction))) } ?? lamp } }
-    }
-
     fileprivate func lamp(nearest point: CGPoint, within reach: CGFloat, in size: CGSize) -> Int? {
         let away = lamps.enumerated().lazy.compactMap { index, lamp -> (index: Int, distance: CGFloat)? in
-            lamp.position.map { position in position.point(in: size, following: .idle) }.map { place in (index, hypot(place.x - point.x, place.y - point.y)) }
+            (lamp.position?.point(in: size, following: .idle)).map { place in (index, hypot(place.x - point.x, place.y - point.y)) }
         }
         return away.filter { lamp in lamp.distance <= reach }.min { left, right in left.distance < right.distance }?.index
     }
@@ -248,7 +278,8 @@ private struct SurfaceLighting: ViewModifier {
 
     func body(content: Content) -> some View {
         let scene = lighting
-        let placed = scene.placed(in: size, following: reducesHighlights ? .idle : interaction)
+        let pointer = reducesHighlights ? .idle : interaction
+        let placed = scene.with { $0.lamps = scene.lamps.map { lamp in lamp.moved { .at($0.point(in: size, following: pointer)) } } }
         func nearest(_ point: CGPoint) -> Int? { reach.flatMap { distance in placed.lamp(nearest: point, within: distance, in: size) } }
         return content.onGeometryChange(for: CGSize.self, of: \.size) { next in size = next }.coordinateSpace(.named(space)).environment(
             \.sceneLighting, SceneLighting(lighting: placed, size: size, space: space)
@@ -258,7 +289,7 @@ private struct SurfaceLighting: ViewModifier {
                 let next = transition.sample.flatMap { drag in
                     let started = grab ?? Grab(lamp: nearest(drag.startLocation).map { index in (index, scene.lamps[index]) })
                     let place = LayerPosition.fixed(UnitPoint(x: drag.location.x / size.width, y: drag.location.y / size.height))
-                    return started.lamp.flatMap { index, last in lighting.lamps.indices.contains(index) && lighting.lamps[index] == last ? (index: index, last: last.moved(to: place)) : nil }
+                    return started.lamp.flatMap { index, last in lighting.lamps.indices.contains(index) && lighting.lamps[index] == last ? (index: index, last: last.moved { _ in place }) : nil }
                 }
                 grab = transition.phase == .active ? Grab(lamp: next) : nil
                 next.map { index, lamp in lighting.lamps[index] = lamp }

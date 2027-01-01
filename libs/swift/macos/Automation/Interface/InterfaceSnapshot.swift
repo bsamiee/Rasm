@@ -68,8 +68,7 @@ public struct InterfaceSnapshot: Encodable, Sendable {
         _ container: Container, in open: OrderedDictionary<Int, Container>, build: String?, opener: (control: Control, container: Int)?, opened: Date, at: Date, locator: (Int) -> Locator
     ) throws(AutomationError) {
         let visible = container.controls.filter { $0.kind != .row && $0.kind != .label }
-        let addressed = try visible.map { control throws(AutomationError) in (try control.locator.text(), Optional(control)) }
-        let keyed = Dictionary(addressed) { _, _ in nil }.compactMapValues(\.self)
+        let keyed = Dictionary(omittingRepeatedKeysIn: try visible.map { control throws(AutomationError) in (try control.locator.text(), control) })
         let held: [URL] = open.values.compactMap(\.document)
         self.build = build
         self.container = container.locator

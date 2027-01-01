@@ -2,7 +2,6 @@ public import AccessibilityControl
 internal import Algorithms
 public import AppKit
 internal import Applications
-internal import CasePathsCore
 internal import Desktop
 public import Encoding
 internal import MemberwiseInit
@@ -68,25 +67,26 @@ extension InterfaceQuery {
         public var maxNodes: Int? = nil
         public var maxArrayCount: Int? = nil
         public var arrayOffsets: [String: Int]? = nil
-        public var details: ElementSnapshotRequest.Details? = nil
+        public var details: Set<ElementSnapshotRequest.Detail>? = nil
         public var includingAllAttributes = false
         public var checkingSettable: [String]? = nil
         public var xml: XML? = nil
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let names = try fields.decodeIfPresent(Set<String>.self, forKey: .details)
+            var names = try fields.decodeIfPresent(Set<String>.self, forKey: .details)
+            let includingAllAttributes = names?.remove(CodingKeys.allAttributes) != nil
+            let details = try names.map { values in Set(try values.map { try ElementSnapshotRequest.Detail(rawValue: $0).required() }) }
             try self.init(
                 attributes: fields.decode(forKey: .attributes), relationships: fields.decode(forKey: .relationships), excludedAttributes: fields.decode(forKey: .excludedAttributes),
                 excludedRoles: fields.decode(forKey: .excludedRoles), maxDepth: fields.decode(forKey: .maxDepth), maxNodes: fields.decode(forKey: .maxNodes),
-                maxArrayCount: fields.decode(forKey: .maxArrayCount), arrayOffsets: fields.decode(forKey: .arrayOffsets),
-                details: names.map { try ElementSnapshotRequest.Details(named: $0.subtracting([CodingKeys.allAttributes])) }, includingAllAttributes: names?.contains(CodingKeys.allAttributes) == true,
+                maxArrayCount: fields.decode(forKey: .maxArrayCount), arrayOffsets: fields.decode(forKey: .arrayOffsets), details: details, includingAllAttributes: includingAllAttributes,
                 checkingSettable: fields.decode(forKey: .checkingSettable), xml: fields.decode(forKey: .xml))
         }
 
         fileprivate func hierarchyRequest(for root: Root, policy: SessionPolicy) throws(AutomationError) -> Hierarchy<Element>.Request {
             let identity: [NSAccessibility.Attribute] = [.role, .subrole, .identifier, .title, .description]
-            let defaults: (attributes: [NSAccessibility.Attribute], details: ElementSnapshotRequest.Details) =
+            let defaults: (attributes: [NSAccessibility.Attribute], details: Set<ElementSnapshotRequest.Detail>) =
                 switch root {
                 case .point: (identity + [.help, .position, .size, .enabled, .focused], [.actionDescriptions])
                 default: (identity, [])
@@ -136,38 +136,17 @@ extension InterfaceQuery {
     }
 }
 
-private struct ProjectedNode {
-    let node: Hierarchy<Element>.Node
-    let positions: Set<Int>
-    let fields: [InterfaceQuery.Results.Field<Element>]
-    let metadata: ElementMetadata?
-    let frame: CGRect?
-
-    init(_ node: Hierarchy<Element>.Node, request: Hierarchy<Element>.Request) {
-        let withheld = InterfaceQuery.Results.Observation<Element>(withholding: node.snapshot.isProtected)
-        let admitted = node.fields.indices.filter { index in
-            let name = node.fields[index].name
-            return !request.excludingAttributes.contains(name) && (!request.requiredAttributes.contains(name) || request.element.attributes?.contains(name) != false)
-        }
-        let projected = admitted.map { InterfaceQuery.Results.Field<Element>(node.fields[$0], limit: request.bounds.items, withheld: withheld) }
-        (self.node, positions, fields) = (node, Set(admitted), projected)
-        metadata = withheld == nil ? node.metadata : nil
-        let origin = projected.first { $0.name == .position }?.observation.value?.geometry.point
-        let size = projected.first { $0.name == .size }?.observation.value?.geometry.size
-        frame = origin.flatMap { point in size.map { CGRect(origin: point, size: $0) } }.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
-    }
-
-    var references: [Element] { fields.compactMap { $0.observation.value }.flatMap(\.references) }
-
-    static func canExpand(_ node: Hierarchy<Element>.Node) -> Bool { node.snapshot.canDisclose }
-
-    func bindReferences(_ references: [Element: ElementReference]) -> InterfaceQuery.Inspection.Result.Node? {
-        references[node.id].map { reference in
-            let (attributes, edges) = fields.partitioned { node.relationships.contains($0.name) }
-            let match = InterfaceQuery.Results.Match(reference: reference, attributes: attributes.map { $0.bind(references) }, metadata: metadata)
+extension InterfaceQuery.Match {
+    fileprivate func bindReferences(_ references: [Element: ElementReference], inspecting node: Hierarchy<Element>.Node) -> InterfaceQuery.Inspection.Result.Node? {
+        references[target].map { reference in
+            let origin = attributes.first { $0.name == .position }?.observation.value?.geometry.point
+            let size = attributes.first { $0.name == .size }?.observation.value?.geometry.size
+            let frame = origin.flatMap { point in size.map { CGRect(origin: point, size: $0) } }.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
+            let (values, edges) = attributes.partitioned { node.relationships.contains($0.name) }
+            let match = InterfaceQuery.Results.Match(reference: reference, attributes: values.map { $0.bind(references) }, metadata: metadata)
             return .init(
                 reference: reference, depth: node.depth, source: node.source, frame: frame, attributes: match.attributes, edges: edges.map { $0.bind(references) }, actions: match.actions,
-                parameterizedAttributes: match.parameterizedAttributes, limits: node.limits, error: node.error.map { EncodedError(AutomationError($0)) }, attributeNames: match.attributeNames,
+                parameterizedAttributes: match.parameterizedAttributes, limits: limits, error: node.error.map { EncodedError(AutomationError($0)) }, attributeNames: match.attributeNames,
                 writability: match.writability)
         }
     }
@@ -192,11 +171,9 @@ extension InterfaceQuery.Results.Match {
                     }
                 }.mapError(AutomationError.init))
         }
-        writability =
-            switch metadata?.writability {
-            case let answers? where !answers.isEmpty: Dictionary(uniqueKeysWithValues: answers.map { name, result in (name.rawValue, EncodedResult(result.mapError(AutomationError.init))) })
-            default: nil
-            }
+        writability = metadata?.writability.nonEmpty.map { answers in
+            Dictionary(uniqueKeysWithValues: answers.map { name, result in (name.rawValue, EncodedResult(result.mapError(AutomationError.init))) })
+        }
     }
 }
 
@@ -208,24 +185,28 @@ extension ApplicationSession {
         let asked = accessibility.currentInstant()
         let scope = instance.process
         let graph = try await AutomationError.catching {
-            try await root.bound(to: accessibility).hierarchy(request, allowing: { SessionElement($0)?.isCurrent(in: scope) == true }, expanding: ProjectedNode.canExpand)
+            try await root.bound(to: accessibility).hierarchy(request, allowing: { SessionElement($0)?.isCurrent(in: scope) == true }, expanding: { $0.snapshot.canDisclose })
         }
         try requireCurrent(source, target: root, since: asked)
-        let projected = graph.nodes.map { ProjectedNode($0, request: request) }
-        let identities = OrderedSet([graph.root]).union(projected.map(\.node.id)).union(projected.flatMap(\.references))
+        let hidden = request.excludingAttributes.union(request.element.attributes.map { Set(request.requiredAttributes).subtracting($0) } ?? [])
+        let projected = graph.nodes.map { node in
+            let withheld = InterfaceQuery.Results.Observation<Element>(withholding: node.snapshot.isProtected)
+            let fields = node.fields.compactMap { field in hidden.contains(field.name) ? nil : InterfaceQuery.Results.Field(field, limit: request.bounds.items, withheld: withheld) }
+            return InterfaceQuery.Match(target: node.id, attributes: fields, metadata: withheld == nil ? node.metadata : nil, limits: node.limits)
+        }
+        let identities = OrderedSet([graph.root]).union(projected.lazy.map(\.target)).union(projected.lazy.flatMap(\.references))
         let (references, cuts) = bind(identities)
         let reference = try AutomationError.require(references[graph.root], or: .system(.noSuchProcess))
         let xml = try inspection.xml.map { selection throws(AutomationError) in
-            let visible = projected.keyed(by: \.node.id).mapValues(\.positions)
             var output = ""
             try AutomationError.catching {
                 try graph.writeXML(
                     to: &output, content: selection.content, prettyPrinted: false, including: { references[$0] != nil },
-                    includingField: { element, position in visible[element]?.contains(position) == true })
+                    includingField: { element, position in graph[element].map { !hidden.contains($0.fields[position].name) } == true })
             }
             return output
         }
-        let nodes = projected.compactMap { $0.bindReferences(references) }
+        let nodes = zip(graph.nodes, projected).compactMap { node, match in match.bindReferences(references, inspecting: node) }
         let limits = OrderedSet(graph.limits).union(cuts)
         let result = InterfaceQuery.Inspection.Result(root: reference, nodes: nodes, unbound: identities.count - references.count, xml: xml)
         return .init(matches: [], visited: graph.visited, limits: limits.elements, inspection: result)

@@ -13,55 +13,45 @@ internal import SwiftUI
 
 struct MaterialResponse: View {
     struct Draft: Equatable {
-        fileprivate(set) var knots: OrderedDictionary<Int, [Double]>
+        let lanes: Range<Int>
+        fileprivate(set) var knots: OrderedDictionary<Int, FieldResponse.Knot>
         fileprivate(set) var blend: field_blend
         fileprivate(set) var measure: field_measure
 
         fileprivate var ordered: [Int] = []
         fileprivate var next = 0
-        private let valid: Bool
 
         init(_ response: FieldResponse, over lanes: Range<Int>) {
-            let fits = lanes.lowerBound >= 0 && lanes.upperBound <= SIMD4<Float>.scalarCount && !lanes.isEmpty
-            valid = fits
-            let rows = response.knots.enumerated().map { index, knot in
-                let values = fits ? lanes.map { lane in Double(knot.value[lane - lanes.lowerBound]) } : []
-                return (index, [Double(knot.at)] + values)
-            }
-            knots = OrderedDictionary(uniqueKeysWithValues: rows)
-            (blend, measure, next) = (response.blend, response.measure, rows.count)
-            sort()
+            self.lanes = lanes.lowerBound >= 0 && lanes.upperBound <= SIMD4<Float>.scalarCount ? lanes : 0..<0
+            let count = self.lanes.count
+            let unused = SIMD4<Int32>(0, 1, 2, 3) .>= Int32(count)
+            knots = OrderedDictionary(
+                uniqueKeysWithValues: response.knots.lazy.enumerated().map { index, knot in
+                    let value = count == 1 ? SIMD4(repeating: knot.value.x) : knot.value.replacing(with: 0, where: unused)
+                    return (index, FieldResponse.Knot(knot.at, value))
+                })
+            (blend, measure, next) = (response.blend, response.measure, response.knots.count)
+            ordered = sorted
         }
 
-        var response: FieldResponse {
-            let entries = ordered.compactMap { key in knots[key].flatMap { row in FieldResponse.Knot(at: Float(row[0]), numbers: row.dropFirst()) } }
-            return FieldResponse(knots: entries, blend: blend, measure: measure)
-        }
+        var response: FieldResponse { FieldResponse(knots: ordered.compactMap { key in knots[key] }, blend: blend, measure: measure) }
 
-        var isFinite: Bool { valid && knots.values.allSatisfy { row in row.allSatisfy { number in Float(number).isFinite } } }
+        var isFinite: Bool { !lanes.isEmpty && knots.values.allSatisfy { knot in knot.at.isFinite && knot.value.indices.allSatisfy { index in knot.value[index].isFinite } } }
 
-        private mutating func sort() { ordered = knots.elements.sorted { one, other in Float(one.value[0]) < Float(other.value[0]) }.map(\.key) }
+        private var sorted: [Int] { knots.elements.sorted { one, other in one.value.at < other.value.at }.map(\.key) }
 
-        consuming func stored() -> Self {
-            knots = knots.mapValues { row in row.map { number in Double(Float(number)) } }
-            return self
-        }
-
-        fileprivate consuming func inserting(_ row: [Double], after selected: Int?) -> Self {
+        fileprivate consuming func inserting(_ row: FieldResponse.Knot, after selected: Int?) -> Self {
             let index = selected.flatMap { key in knots.index(forKey: key) }.map { index in index + 1 } ?? knots.count
             knots.updateValue(row, forKey: next, insertingAt: index)
             next += 1
-            sort()
+            ordered = sorted
             return self
         }
 
-        fileprivate consuming func storing(_ row: [Double]?, at key: Int) -> Self {
-            let previous = knots[key]
+        fileprivate consuming func storing(_ row: FieldResponse.Knot?, at key: Int) -> Self {
+            let previous = knots[key]?.at
             knots[key] = row
-            switch (previous, row) {
-            case (let old?, let new?) where Float(old[0]) == Float(new[0]): ()
-            default: sort()
-            }
+            ordered = previous == row?.at ? ordered : sorted
             return self
         }
 
@@ -72,14 +62,20 @@ struct MaterialResponse: View {
     }
 
     private final class Plot {
-        private var source: (knots: OrderedDictionary<Int, [Double]>, parameter: RecordParameter, lanes: Range<Int>, data: ChartData<Double>)?
+        private var source: (draft: Draft, parameter: RecordParameter, data: ChartData<Double>)?
 
-        func series(for draft: Draft, parameter: RecordParameter, lanes: Range<Int>, build: () -> ChartData<Double>) -> ChartData<Double> {
+        func series(for draft: Draft, parameter: MaterialLibrary.Parameter) -> ChartData<Double> {
             switch source {
-            case let held? where held.knots == draft.knots && held.parameter == parameter && held.lanes == lanes: return held.data
+            case let held? where held.draft.lanes == draft.lanes && held.draft.knots == draft.knots && held.parameter == parameter.listed: return held.data
             default:
-                let data = build()
-                source = (draft.knots, parameter, lanes, data)
+                let symbols = ChartSeriesStyle.Symbol.allCases
+                let data = ChartData<Double>(
+                    draft.lanes.enumerated().map { index, lane in
+                        let samples = draft.ordered.compactMap { key in draft.knots[key].map { knot in ChartSeries<Double>.Sample(Double(knot.at), parameter.listed.shown(Double(knot.value[index]))) }
+                        }
+                        return ChartSeries(parameter.laneTitle(lane), samples: samples, id: lane, style: ChartSeriesStyle(symbol: symbols[lane % symbols.count]))
+                    })
+                source = (draft, parameter.listed, data)
                 return data
             }
         }
@@ -106,16 +102,19 @@ struct MaterialResponse: View {
 
     private let place: String
     private let parameter: MaterialLibrary.Parameter
-    private let lanes: Range<Int>
+    private var lanes: Range<Int> { draft.lanes }
     private let fallback: [Double]
     private let output: NumericScale
     private let editing: MaterialEditing
 
-    init(_ response: FieldResponse, at place: String, of parameter: MaterialLibrary.Parameter, over lanes: Range<Int>, falling fallback: [Double], editing: MaterialEditing) {
-        let current = response.knots.first.map { knot in Double(knot.value.x) } ?? fallback.first ?? parameter.listed.usual.lowerBound
+    init(_ response: FieldResponse, at place: String, of parameter: MaterialLibrary.Parameter, over lanes: Range<Int>, falling values: [Double]? = nil, editing: MaterialEditing) {
+        let (usual, limits) = (parameter.listed.usual.lowerBound, parameter.listed.limits)
+        let start = usual.isFinite ? usual : min(max(0, limits.lowerBound), limits.upperBound)
+        let current = response.knots.first.map { knot in Double(knot.value.x) } ?? values?.first ?? start
+        fallback = values ?? Array(repeating: start, count: lanes.count)
         output = parameter.scale(at: current, keeping: Float.significandBitCount + 1)
         _draft = Edited(editing.draft(of: response, at: place, over: lanes))
-        (self.place, self.parameter, self.lanes, self.fallback, self.editing) = (place, parameter, lanes, fallback, editing)
+        (self.place, self.parameter, self.editing) = (place, parameter, editing)
     }
 
     var body: some View {
@@ -161,38 +160,32 @@ struct MaterialResponse: View {
         }
     }
 
-    private var insertion: [Double]? {
+    private var insertion: FieldResponse.Knot? {
         let selected = active.flatMap { active in draft.knots[active.knot] } ?? draft.ordered.last.flatMap { key in draft.knots[key] }
         let start = Float(input.span?.lowerBound ?? 0)
         let x =
-            selected.map { row in
-                let old = Float(row[0])
-                let step = Float(row[0] + NumericScale().increment)
-                return step.isFinite && step > old ? step : old.nextUp.isFinite ? old.nextUp : old
+            selected.map { knot in
+                let step = Float(Double(knot.at) + NumericScale().increment)
+                return step.isFinite && step > knot.at ? step : knot.at.nextUp.isFinite ? knot.at.nextUp : knot.at
             } ?? (start.isFinite ? start : 0)
         let listed = parameter.listed
-        let answers = selected.map { row in Array(row.dropFirst()) } ?? fallback
+        let answers = selected.map { knot in (0..<lanes.count).map { index in Double(knot.value[index]) } } ?? fallback
         let values = answers.compactMap { number in
             [number, listed.usual.lowerBound, listed.usual.upperBound, listed.stored(output.nearestStop(to: listed.shown(0)))].lazy.compactMap { value in listed.ordinate(value, on: output) }.first
         }
-        return x.isFinite && values.count == lanes.count ? [Double(x)] + values : nil
+        return x.isFinite && values.count == lanes.count ? FieldResponse.Knot(at: x, numbers: values) : nil
     }
 
     // --- [AXES]
 
     private var input: ChartDimension<Double> {
         let label = unit.map { code in LocalizedStringResource(String.LocalizationValue(code)) } ?? LocalizedStringResource("Field value", bundle: .module)
-        var dimension = ChartDimension<Double>(draft.measure == .value ? label : LocalizedStringResource("Share", bundle: .module))
-        dimension.span = draft.measure == .value ? parameter.input?.span : 0...1
-        return dimension
+        return draft.measure == .value ? ChartDimension(label, span: parameter.input?.span) : ChartDimension(LocalizedStringResource("Share", bundle: .module), span: 0...1)
     }
 
     private var unit: String? { draft.measure == .value ? parameter.input?.code : nil }
 
-    private func title(of lane: Int) -> LocalizedStringResource {
-        let title: String = parameter.lanes > 1 ? "\(parameter.listed.title) \(lane + 1)" : parameter.listed.title
-        return LocalizedStringResource(String.LocalizationValue(title))
-    }
+    private func title(of lane: Int) -> LocalizedStringResource { LocalizedStringResource(String.LocalizationValue(parameter.laneTitle(lane))) }
 
     private func field(_ title: LocalizedStringResource, _ handle: Handle, _ part: WritableKeyPath<SIMD2<Double>, Double>, on scale: NumericScale, in unit: String?) -> some View {
         let isOrdinate = part == \SIMD2<Double>.y
@@ -202,16 +195,8 @@ struct MaterialResponse: View {
     }
 
     private func chart(of keys: [Int]) -> some View {
-        let symbols = ChartSeriesStyle.Symbol.allCases
-        let data = plot.series(for: draft, parameter: parameter.listed, lanes: lanes) {
-            ChartData<Double>(
-                lanes.map { lane in
-                    let index = lane - lanes.lowerBound + 1
-                    let samples = keys.compactMap { key in draft.knots[key].map { row in ChartSeries<Double>.Sample(row[0], parameter.listed.shown(row[index])) } }
-                    return ChartSeries(String(localized: title(of: lane)), samples: samples, id: lane, style: ChartSeriesStyle(symbol: symbols[lane % symbols.count]))
-                })
-        }
-        let handles = keys.flatMap { key in lanes.indices.map { lane in Handle(knot: key, lane: lane) } }
+        let data = plot.series(for: draft, parameter: parameter)
+        let handles = keys.flatMap { [lanes] key in lanes.map { lane in Handle(knot: key, lane: lane) } }
         let across = AdjustableAxis(input.title, on: NumericScale(), unit: unit.map { unit in Text(verbatim: unit) })
         let label = [parameter.title.isEmpty ? String(localized: "Control value", bundle: .module) : parameter.title, parameter.listed.symbol].filter { text in !text.isEmpty }.formatted()
         return SeriesChart(
@@ -226,7 +211,7 @@ struct MaterialResponse: View {
             }
         ).onChange(of: draft) { _, current in
             clicked = nil
-            func retained(_ handle: Handle) -> Handle? { current.knots[handle.knot] == nil ? nil : handle }
+            func retained(_ handle: Handle) -> Handle? { current.lanes.contains(handle.lane) && current.knots[handle.knot] != nil ? handle : nil }
             active = active.flatMap(retained)
             hovered = hovered.flatMap(retained)
             pinned = current.knots.isEmpty ? nil : pinned
@@ -237,17 +222,21 @@ struct MaterialResponse: View {
 
     private func point(_ handle: Handle) -> EditSession<SIMD2<Double>> {
         let listed = parameter.listed
-        let index = handle.lane - lanes.lowerBound + 1
-        func read(_ draft: Draft) -> SIMD2<Double>? { draft.knots[handle.knot].flatMap { row in row.indices.contains(index) ? SIMD2(row[0], listed.shown(row[index])) : nil } }
+        let index = handle.lane - lanes.lowerBound
+        func read(_ draft: Draft) -> SIMD2<Double>? {
+            draft.lanes.contains(handle.lane) ? draft.knots[handle.knot].map { knot in SIMD2(Double(knot.at), listed.shown(Double(knot.value[index]))) } : nil
+        }
         let start = read(draft) ?? .zero
         return $draft.map(
             { draft in read(draft) ?? start },
             { next, draft in
                 switch (read(draft), draft.knots[handle.knot]) {
-                case (let now?, var row?) where Float(next.x).isFinite:
-                    let value = next.y != now.y ? listed.stored(next.y) : row[index]
-                    (row[0], row[index]) = (next.x, value)
-                    return Float(value).isFinite && (listed.kind != .choice || Float(exactly: value) != nil) ? draft.storing(row, at: handle.knot) : draft
+                case (let now?, var knot?) where Float(next.x).isFinite:
+                    let value = next.y != now.y ? listed.stored(next.y) : Double(knot.value[index])
+                    knot.at = Float(next.x)
+                    knot.value[index] = Float(value)
+                    let next = draft.lanes.count == 1 ? FieldResponse.Knot(knot.at, knot.value.x) : knot
+                    return Float(value).isFinite && (listed.kind != .choice || Float(exactly: value) != nil) ? draft.storing(next, at: handle.knot) : draft
                 default: return draft
                 }
             })
@@ -273,9 +262,7 @@ extension FieldResponse.Knot {
     init?(at position: Float, numbers: some Collection<Double>) {
         switch numbers.count {
         case 1: self.init(position, Float(numbers[numbers.startIndex]))
-        case 2...4:
-            let values = numbers.map { number in Float(number) }
-            self.init(position, SIMD4(values[0], values[1], values.count > 2 ? values[2] : 0, values.count > 3 ? values[3] : 0))
+        case 2...SIMD4<Float>.scalarCount: self.init(position, SIMD4(numbers.map { Float($0) } + repeatElement(0, count: SIMD4<Float>.scalarCount - numbers.count)))
         default: return nil
         }
     }
@@ -290,6 +277,8 @@ extension RecordParameter {
 }
 
 extension MaterialLibrary.Parameter {
+    func laneTitle(_ lane: Int) -> String { lanes > 1 ? "\(listed.title) \(lane + 1)" : listed.title }
+
     private var significantBits: Int {
         switch scalar {
         case .float16: Float16.significandBitCount + 1

@@ -1,4 +1,3 @@
-internal import CoreGraphics
 internal import CustomDump
 internal import ImagingLayout
 internal import Interface
@@ -9,20 +8,14 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectFlashesTests {
-    enum Flash: String, CaseIterable, Codable { case lightning, glitch, limited }
-
-    @Test(arguments: Flash.allCases) func anEffectWithoutFlashesAsksForNoFramesAndKeepsItsPlace(_ flash: Flash) {
-        let source: any InlineSurfaceEffect =
-            switch flash {
-            case .lightning: Lightning()
-            case .glitch: BlockGlitch()
-            case .limited: Lightning().limited(mix: 0.5)
-            }
-        let effect = EffectChain.buildExpression(source)
+    @Test(arguments: [Lightning(), BlockGlitch(), Lightning().limited(mix: 0.5)] as [any InlineSurfaceEffect]) func anEffectWithoutFlashesAsksForNoFramesAndKeepsItsPlace(
+        _ source: any InlineSurfaceEffect
+    ) {
+        let effect = EffectChain { source }
         let steady = effect.withoutFlashes
         #expect(effect.drivers.contains(.clock))
         #expect(!steady.drivers.contains(.clock))
-        let places = [steady, effect].map { chain in EffectResolution(chain, in: EffectFrame(size: CGSize(width: 100, height: 100))).passes.map(\.id) }
+        let places = [steady, effect].map { chain in EffectResolution(chain, in: EffectFrame(size: .square(100))).passes.map(\.id) }
         expectNoDifference(places[0], places[1])
     }
 

@@ -8,7 +8,6 @@ internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
 internal import IdentifiedCollections
-internal import OrderedCollections
 internal import Processes
 internal import System
 internal import WindowServer

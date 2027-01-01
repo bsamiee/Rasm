@@ -56,7 +56,7 @@ struct WorkbenchZoneDrop<Item: Sendable>: ViewModifier {
                 @unknown default: nil
                 }
             $preview.commit(next)
-        }.dropConfiguration { session in DropConfiguration(operation: admitted(session) == nil ? .cancel : .move) }.overlay { preview.map { highlight($0.edge) } }
+        }.dropConfiguration { session in DropConfiguration(operation: admitted(session) == nil ? .cancel : .move) }.overlay { (isEnabled ? preview : nil).map { highlight($0.edge) } }
     }
 
     private func admitted(_ session: DropSession) -> Drop? {
@@ -70,8 +70,7 @@ struct WorkbenchZoneDrop<Item: Sendable>: ViewModifier {
     }
 
     private func highlight(_ edge: Edge?) -> some View {
-        let isAcross = edge.map(\.isHorizontal)
-        let (width, height): (CGFloat, CGFloat) = (isAcross == true ? metrics.band : 1, isAcross == false ? metrics.band : 1)
+        let (width, height) = edge?.oriented(metrics.band, 1) ?? (1, 1)
         return theme.surfaceShape(.control).fill(theme.colors.accent.swiftUIColor.opacity(metrics.opacity(or: theme.controls.subtleOpacity))).scaleEffect(
             x: width, y: height, anchor: edge?.unitPoint ?? .center
         ).allowsHitTesting(false).accessibilityHidden(true)
@@ -95,13 +94,10 @@ extension Edge {
     }
 
     static func nearest(to point: CGPoint, in bounds: CGRect, band: CGFloat = WorkbenchMetrics.standard.dropZone.band) -> Self? {
-        switch (bounds.contains(point), (point.x - bounds.minX) / bounds.width, (point.y - bounds.minY) / bounds.height) {
-        case (true, ..<band, _): .leading
-        case (true, (1 - band)..., _): .trailing
-        case (true, _, ..<band): .top
-        case (true, _, (1 - band)...): .bottom
-        case (_, _, _): nil
-        }
+        let x = (point.x - bounds.midX) / bounds.width
+        let y = (point.y - bounds.midY) / bounds.height
+        let edge: Edge = abs(x) >= abs(y) ? (x < 0 ? .leading : .trailing) : (y < 0 ? .top : .bottom)
+        return bounds.contains(point) && band > 0 && max(abs(x), abs(y)) >= 0.5 - band ? edge : nil
     }
 }
 

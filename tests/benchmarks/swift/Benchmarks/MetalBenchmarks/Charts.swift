@@ -8,23 +8,18 @@ internal import Imaging
 internal import Rendering
 internal import ShadingLayout
 internal import SwiftUI
-internal import Synchronization
 internal import Vector
 internal import VectorLayout
 internal import simd
+
+private import struct os.OSAllocatedUnfairLock
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 let heat: [SIMD4<Float>] = [SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]
 
 private let linear = EffectContext(destination: .extendedLinearSRGB)
-private let unit = ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1))
-
-private final class CommittedRing: Sendable {
-    let ring: Mutex<PictureRing>
-
-    init(_ ring: PictureRing) { self.ring = Mutex(ring) }
-}
+private let unit = ChartAxis(from: 0, to: 1)
 
 private func scattered(_ count: Int, on device: any MTLDevice) throws(RenderingError) -> ChartRows {
     var random = SeededGenerator(seed: UInt64(count))
@@ -101,7 +96,7 @@ extension Workload {
                 return [.recorded("SeriesLayer") { graph throws(RenderingError) in try shown.encode([layer], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph) }]
             }
         }
-        chalk.shows(moving: [.timed, .instructions], light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1) { stage, picture, step in
+        chalk.plotted.shows(moving: [.timed, .instructions]) { stage, picture, step in
             func visible(_ picture: Raster<SIMD4<Float16>>, after number: Int) -> Bool {
                 let start = Double(batch * number)
                 let nearest = ((start + Double(samples) / 2) / period - 0.25).rounded()
@@ -166,13 +161,15 @@ extension Workload {
         }.shows(moving: [.timed, .instructions])
         let spans: KeyValuePairs<String, Double> = ["cells": 1, "marks": 0.002]
         spans.map { name, span in
-            chart("10-million-as-\(name)", in: ChartFrame(across: ChartAxis(from: 0.3, to: 0.3 + span), up: ChartAxis(from: 0.3, to: 0.3 + span))) { stage in
+            let axis = ChartAxis(from: 0.3, to: 0.3 + span)
+            return chart("10-million-as-\(name)", in: ChartFrame(across: axis, up: axis)) { stage in
                 var rows = try scattered(10_000_000, on: stage.device)
                 (rows.radius, rows.color) = (.number(2), .color(.light(SIMD4(0.2, 0.78, 1, 1))))
                 return MarkLayer(rows, cells: ChartCells(colors: ColorScale(0...4_000, colors: heat)), crowding: chart_crowding(handover: SIMD2(8, 64), thinning: 0))
             }
         }
-        chart("treemap-of-1024") { stage in try treemap(1_024, on: stage.device) }
+        let leaves = 1_024
+        chart("treemap-of-\(leaves)") { stage in try treemap(leaves, on: stage.device) }
         Self(RadialGauge.self, "24-ticks-and-a-glow") { stage in
             let gauge = RadialGauge(
                 0.35, width: 0.12, ramp: [.light(SIMD4(0, 1, 1, 1)), .light(SIMD4(0, 0, 1, 1)), .light(SIMD4(0.2, 0, 0.2, 1))], track: .light(SIMD4(0.2, 0.2, 0.2, 0.3)),
@@ -183,31 +180,32 @@ extension Workload {
 
         // --- [PICTURES]
 
-        chart("128-cells") { stage in
+        let cells = 128
+        chart("\(cells)-cells") { stage in
             var colors = ColorScale(0...1, colors: heat)
             (colors.scale, colors.smoothing) = (colors.scale.banded(into: 8), 0.3)
-            let field = try await stage.waves(SIMD2(128, 128))
+            let field = try await stage.waves(SIMD2(repeating: cells))
             return PictureLayer(ChartPicture(field, across: 0...1, up: 0...1), colors: colors, edge: chart_edge(corners: SIMD4(repeating: 2), gap: SIMD2(1, 1), least: .zero))
         }
         let (width, bins, interval) = (256, 512, 8)
         let history = { @Sendable (width: Int) in
             Self(PictureRing.self, "\(bins)-bins-a-column") { stage in
                 let columns = try [Float(-80), 0].map { level throws(RenderingError) in try ChartColumn([Float](repeating: level, count: bins), on: stage.device) }
-                let committed = CommittedRing(try PictureRing(columns: width, rows: bins, on: stage.device))
+                let committed = OSAllocatedUnfairLock(initialState: try PictureRing(columns: width, rows: bins, on: stage.device))
                 let session = ComputeEffectSession(device: stage.device)
                 let frame = ChartFrame(across: ChartAxis(from: 0, to: Double(width)), up: ChartAxis(from: 1, to: Double(bins), transfer: .logarithmic))
                 let colors = ColorScale(-80...0, colors: heat)
                 return { step, graph throws(RenderingError) in
                     let column = columns[step.isMultiple(of: interval) ? 1 : 0]
-                    let (next, pass) = try committed.ring.withLock { ring throws(RenderingError) in try ring.appending(column) }
+                    let (next, pass) = try committed.withLock { $0 }.appending(column)
                     try graph.encode(pass)
-                    graph.onSubmission(of: next.texture) { committed.ring.withLock { ring in ring = next } }
+                    graph.onSubmission(of: next.texture) { committed.withLock { $0 = next } }
                     let picture = ChartPicture(next.texture, across: 0...Double(width), up: -0.5...(Double(bins) - 0.5), columns: next.columns, revision: next.revision)
                     try frame.encode([PictureLayer(picture, colors: colors)], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph)
                 }
             }
         }
-        history(width).shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1) { stage, picture, step in
+        history(width).plotted.shows { stage, picture, step in
             func ordered(_ picture: Raster<SIMD4<Float16>>, _ steps: ClosedRange<Int>) -> Bool {
                 steps.allSatisfy { number in
                     let x = (2 * (number - steps.lowerBound) + 1) * picture.width / (2 * steps.count)
@@ -232,23 +230,23 @@ extension Workload {
             let observed = try await [shows((interval - 1)...interval), shows(interval...(interval + 1))]
             return refused && ordered(picture, max(0, step + 1 - width)...step) && observed.allSatisfy { $0 }
         }
-        chart("8-points-apart") { stage in
-            let flow = FlowField(ChartPicture(try await stage.vortex(), across: 0...1, up: 0...1), second: .down)
-            return TrailLayer(flow, time: 0.5, speed: 0.1, spacing: 8, colors: ColorScale(0...1, colors: heat))
-        }
-        chart("32-steps") { stage in
-            let flow = FlowField(ChartPicture(try await stage.vortex(), across: 0...1, up: 0...1), second: .down)
-            return StreakLayer(flow, colors: ColorScale(0...1, colors: heat), length: 18, grain: 4, steps: 32)
-        }
-        Self(ScaledColors(ColorScale(0...1, colors: heat)), "by-light").shows(light: 0.3...2.5, detail: 0.2...4, changed: 0.8...1)
+        let flow = { @Sendable (stage: Stage) async throws(any Error) in FlowField(ChartPicture(try await stage.vortex(), across: 0...1, up: 0...1), second: .down) }
+        let colors = ColorScale(0...1, colors: heat)
+        chart("8-points-apart") { stage in try await TrailLayer(flow(stage), time: 0.5, speed: 0.1, spacing: 8, colors: colors) }
+        chart("32-steps") { stage in try await StreakLayer(flow(stage), colors: colors, length: 18, grain: 4, steps: 32) }
+        Self(ScaledColors(colors), "by-light").shows(light: 0.3...2.5, detail: 0.2...4, changed: 0.8...1)
         Self("by-distance") { stage in ScaledColors(ColorScale(0.02...0.52, colors: heat), reading: .distance(to: .texture(stage.photograph(at: 1)), by: .init(reach: 2))) }.shows(
             light: 0.1...3, detail: 1e-3...5, changed: 0.8...1)
     }
 
-    private static func chart<Layer: ChartLayer>(_ regime: String, in frame: ChartFrame = unit, _ layer: @escaping @Sendable (Stage) async throws(any Error) -> Layer) -> Self {
+    private static func chart<Layer: ChartLayer>(
+        _ regime: String, in frame: ChartFrame = ChartFrame(across: unit, up: unit), _ layer: @escaping @Sendable (Stage) async throws(any Error) -> Layer
+    ) -> Self {
         Self(Layer.self, regime) { stage in
             let (layer, session) = (try await layer(stage), ComputeEffectSession(device: stage.device))
             return { _, graph throws(RenderingError) in try frame.encode([layer], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph) }
-        }.shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
+        }.plotted
     }
+
+    private var plotted: Self { shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1) }
 }

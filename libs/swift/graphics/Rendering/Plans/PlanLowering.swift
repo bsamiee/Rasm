@@ -23,7 +23,7 @@ struct PlanContent: Hashable, Sendable {
         unsafe (kind, levels, bytes) = (stated.kind, max(Int(stated.levels), 1), Int(clamping: stated.bytes))
         format = unsafe MTLPixelFormat(rawValue: UInt(stated.format.rawValue)) ?? .invalid
         let extent = unsafe SIMD3(stated.extent.0, stated.extent.1, stated.extent.2)
-        self.extent = SIMD3(Int(extent.x), Int(extent.y), Int(extent.z))
+        self.extent = SIMD3(clamping: extent)
         try RenderingError.require(unsafe stated.region_count == 0 || stated.regions != nil, .region)
         boxes = unsafe listed(stated.regions, stated.region_count).map { box in [SIMD3(box.origin.0, box.origin.1, box.origin.2), SIMD3(box.extent.0, box.extent.1, box.extent.2)] }
         let isInside = boxes.allSatisfy { (box: [SIMD3<UInt32>]) -> Bool in
@@ -110,7 +110,7 @@ struct PlanContent: Hashable, Sendable {
     struct State: Hashable, Sendable {
         let role: UInt32
         let identity: UInt64
-        fileprivate(set) var content: PlanContent
+        let content: PlanContent
 
         func serves(_ next: Self) -> Bool { role == next.role && identity == next.identity && content.serves(next.content) }
     }
@@ -118,17 +118,16 @@ struct PlanContent: Hashable, Sendable {
     let source: scheduling_source
     let pair: UInt32
     let isZeroed: Bool
-    private(set) var state: State
+    let state: State
 
     subscript<Value>(dynamicMember path: KeyPath<State, Value>) -> Value { state[keyPath: path] }
 
     @unsafe static func resources(of plan: scheduling_plan, writing: [UInt32: Pass.Plan.Resource] = [:]) throws(RenderingError) -> [Self] {
         try unsafe listed(plan.resources, plan.resource_count).map { stated throws(RenderingError) in
-            let state = try unsafe State(role: stated.role, identity: stated.identity, content: PlanContent(stated))
-            var resource = unsafe Self(source: stated.source, pair: stated.pair, isZeroed: stated.zeroed != 0, state: state)
-            let isOpen = resource.source == .next && resource.content.format == .invalid
-            resource.state.content.format = isOpen ? writing[resource.role]?.format ?? .invalid : resource.content.format
-            return resource
+            var content = try unsafe PlanContent(stated)
+            content.format = unsafe stated.source == .next && content.format == .invalid ? writing[stated.role]?.format ?? .invalid : content.format
+            let state = unsafe State(role: stated.role, identity: stated.identity, content: content)
+            return unsafe Self(source: stated.source, pair: stated.pair, isZeroed: stated.zeroed != 0, state: state)
         }
     }
 }
@@ -181,8 +180,7 @@ final class VolumePages: Sendable {
 // --- [INTERVALS]
 
 private struct PlanTouches {
-    var read: Set<Int> = []
-    var written: Set<Int> = []
+    var arguments: [Int: scheduling_access]
     let targets: [scheduling_target]
     let hasDepth: Bool
 
@@ -191,28 +189,24 @@ private struct PlanTouches {
         let depth = unsafe draw?.depthTarget
         targets = unsafe Array(listed(draw?.targets, draw?.target_count ?? 0)) + [depth].compactMap(\.self)
         hasDepth = depth != nil
-        unsafe listed(step.arguments, step.argument_count).lazy.filter { argument in unsafe argument.resource != 0 }.forEach { argument in
-            let index = unsafe Int(argument.resource) - 1
-            switch unsafe argument.access {
-            case .read: read.insert(index)
-            case .written: written.insert(index)
-            case .updated:
-                read.insert(index)
-                written.insert(index)
-            }
-        }
-        read.formUnion(unsafe step.counted > 0 ? [Int(step.counted) - 1] : [])
+        let counted: [(Int, scheduling_access)] = unsafe step.counted == 0 ? [] : [(Int(step.counted) - 1, .read)]
+        arguments = unsafe Dictionary(
+            chain(
+                listed(step.arguments, step.argument_count).lazy.compactMap { argument -> (Int, scheduling_access)? in
+                    unsafe argument.resource == 0 ? nil : (Int(argument.resource) - 1, argument.access)
+                }, counted)
+        ) { first, second in first == second ? first : .updated }
     }
 
     func accepts(_ next: Self) -> Bool {
         func follows(_ target: scheduling_target, _ prior: scheduling_target) -> Bool {
             target.resource == prior.resource && (target.resource == 0 || target.access != .written && max(target.level, 1) == max(prior.level, 1) && max(target.plane, 1) == max(prior.plane, 1))
         }
-        return !targets.isEmpty && hasDepth == next.hasDepth && next.targets.elementsEqual(targets, by: follows) && written.isDisjoint(with: next.read) && written.isDisjoint(with: next.written)
-            && read.isDisjoint(with: next.written)
+        return !targets.isEmpty && hasDepth == next.hasDepth && next.targets.elementsEqual(targets, by: follows)
+            && next.arguments.allSatisfy { index, access in arguments[index].map { previous in previous == .read && access == .read } ?? true }
             && targets.allSatisfy { target in
                 let index = Int(target.resource) - 1
-                return !read.contains(index) && !written.contains(index) && !next.read.contains(index) && !next.written.contains(index)
+                return arguments[index] == nil && next.arguments[index] == nil
             }
     }
 }
@@ -228,7 +222,7 @@ struct PlanIntervals: Sendable {
         let first: Int
         var last: Int
         let firstStep: Int
-        var firstWrite: Int?
+        var isWritten = false
         var usage: MTLTextureUsage = []
         var needsContent = false
         var readsGiven = false
@@ -250,28 +244,24 @@ struct PlanIntervals: Sendable {
             switch groups.indices.last {
             case let index? where active?.accepts(next) == true:
                 groups[index].steps = groups[index].steps.lowerBound..<(step + 1)
-                active?.read.formUnion(next.read)
-                active?.written.formUnion(next.written)
+                active?.arguments.merge(next.arguments) { prior, _ in prior }
             default:
                 groups.append(Group(steps: step..<(step + 1)))
                 active = next
             }
             let group = groups.count - 1
-            func touch(_ index: Int, reading: Bool, writing: Bool, target: Bool) {
-                let resource = resources[index]
+            func touch(_ index: Int, _ access: scheduling_access, target: Bool) {
+                let (resource, reading, writing) = (resources[index], access != .written, access != .read)
                 var use = uses[index] ?? Use(first: group, last: group, firstStep: step)
                 use.last = group
-                use.firstWrite = use.firstWrite ?? (writing ? step : nil)
+                use.isWritten = use.isWritten || writing
                 use.usage.formUnion(target ? .renderTarget : (reading ? MTLTextureUsage.shaderRead : []).union(writing ? .shaderWrite : []))
                 use.needsContent = use.needsContent || (reading && use.firstStep == step && !resource.isZeroed)
                 uses[index] = use
                 writes[resource.role] = writes[resource.role] ?? (resource.source == .caller && writing ? step : nil)
             }
-            next.read.forEach { index in touch(index, reading: true, writing: next.written.contains(index), target: false) }
-            next.written.subtracting(next.read).forEach { index in touch(index, reading: false, writing: true, target: false) }
-            next.targets.lazy.filter { target in target.resource > 0 }.forEach { target in
-                touch(Int(target.resource) - 1, reading: target.access != .written, writing: target.access != .read, target: true)
-            }
+            next.arguments.forEach { index, access in touch(index, access, target: false) }
+            next.targets.lazy.filter { target in target.resource > 0 }.forEach { target in touch(Int(target.resource) - 1, target.access, target: true) }
         }
         uses.indices.forEach { index in
             uses[index].map { use in
@@ -321,7 +311,10 @@ private struct PlanLowering {
         stream = try plan.stream.map { stream throws(RenderingError) in try changes.bound(stream) }
     }
 
-    var pairs: [UInt32: Pass.Plan.Stream.Pair] { stream?.pairs.mapValues { pair in pair.standing(at: plan.step) } ?? [:] }
+    var pairs: [UInt32: Pass.Plan.Stream.Pair] {
+        let pairs = stream?.pairs ?? [:]
+        return plan.step.map { step in pairs.mapValues { pair in pair.standing(at: step) } } ?? pairs
+    }
 
     mutating func lower(
         _ decoded: DecodedPlan, filling filled: [UInt32: Pass.Plan.Resource] = [:], in pool: inout TransientPool
@@ -331,47 +324,45 @@ private struct PlanLowering {
         var borrowed: [any MTLResource] = []
         defer { borrowed.forEach { resource in pool.giveBack(resource) } }
         let (preparing, prepared) = try prepare(decoded, borrowing: &borrowed, in: &pool)
-        let bindings = try resources.enumerated().map { index, resource throws(RenderingError) -> (place: Pass.Plan.Resource?, copies: [Pass]) in
-            let binding: (place: Pass.Plan.Resource?, copies: [Pass]) =
+        let bindings = try resources.enumerated().map { index, resource throws(RenderingError) in
+            let binding: (place: Pass.Plan.Resource?, copy: Pass?) =
                 switch (intervals.uses[index], resource.source) {
-                case (nil, _): (nil, [])
-                case (_, .prepared): (prepared[index], [])
-                case (_, .previous): (try RenderingError.require(earlier[resource.pair]?.content(serving: resource, on: pool.device), or: .unmet(.requiredInput)), [])
+                case (nil, _): (nil, nil)
+                case (_, .prepared): (prepared[index], nil)
+                case (_, .previous): (try RenderingError.require(earlier[resource.pair]?.content(serving: resource, on: pool.device), or: .unmet(.requiredInput)), nil)
                 case (let use?, .next) where stream != nil: try advanced(resource, as: use, from: earlier[resource.pair] ?? Pass.Plan.Stream.Pair().standing(at: plan.step), on: pool.device)
                 case (let use?, .next) where plan.making.contains(resource.role) || plan.writing[resource.role] != nil: try bound(resource, as: use, filling: filled, in: &pool)
                 case (let use?, .caller): try bound(resource, as: use, filling: filled, in: &pool)
-                case (let use?, .scratch), (let use?, .next): (try scratch(resource, as: use, on: pool.device), [])
+                case (let use?, .scratch), (let use?, .next): (try scratch(resource, as: use, on: pool.device), nil)
                 }
             try binding.place.map { place throws(RenderingError) in try resource.content.require(place, on: pool.device, usage: decoded.usage(of: index) ?? []) }
             return binding
         }
         var places = bindings.map(\.place)
-        let isLent = places.map { place in place == nil }
         var lent: [Int: any MTLResource] = [:]
         defer { lent.values.forEach { resource in pool.giveBack(resource) } }
-        let passes = try intervals.groups.map { group throws(RenderingError) -> [Pass] in
-            let (entering, ending) = (group.entering, group.leaving.filter { index in isLent[index] })
-            try entering.filter { index in isLent[index] }.forEach { index throws(RenderingError) in
+        let passes = try intervals.groups.map { group throws(RenderingError) in
+            try group.entering.filter { index in places[index] == nil }.forEach { index throws(RenderingError) in
                 let made = try pool.lend(resources[index].content, usage: decoded.usage(of: index) ?? [], storage: intervals.uses[index]?.storage ?? .private)
                 (places[index], lent[index]) = (made, made.allocation)
             }
-            let clears = try entering.filter { index in resources[index].isZeroed }.map { index throws(RenderingError) in
+            let clears = try group.entering.filter { index in resources[index].isZeroed }.map { index throws(RenderingError) in
                 try places[index]?.placement.map { place in Pass.fill(place.buffer, range: place.bytes.prefix(resources[index].content.bytes), value: 0) }
-            }.compactMap(\.self)
-            let pass = try unsafe pass(running: steps[group.steps], in: places, ending: ending, from: &pool)
-            ending.compactMap { index in lent.removeValue(forKey: index) }.forEach { resource in pool.giveBack(resource) }
-            return clears + [pass]
+            }
+            let ending = group.leaving.filter { index in lent[index] != nil }
+            let command = try unsafe pass(running: steps[group.steps], in: places, ending: ending, from: &pool)
+            ending.forEach { index in lent.removeValue(forKey: index).map { resource in pool.giveBack(resource) } }
+            return clears.compactMap(\.self) + [command]
         }
-        let settled = zip(resources, places).compactMap { resource, place in place.map { place in (resource: resource, place: place) } }
+        let settled = zip(resources, bindings).compactMap { resource, binding in binding.place.map { place in (resource: resource, place: place) } }
         let supplied = Dictionary(settled.filter { entry in entry.resource.source == .caller }.map { entry in (entry.resource.role, entry.place) }) { first, _ in first }
-        let kept = try settled.filter { entry in entry.resource.source == .next && supplied[entry.resource.role] == nil }.map {
-            resource, place throws(RenderingError) -> (role: UInt32, target: Pass.Plan.Resource, copies: [Pass]) in
+        let kept = try settled.filter { entry in entry.resource.source == .next && supplied[entry.resource.role] == nil }.map { resource, place throws(RenderingError) in
             let given = stream == nil ? nil : plan.writing[resource.role]
             let target = try given.map { given throws(RenderingError) in try destination(given, for: resource, usage: .shaderWrite, on: pool.device) } ?? place
-            return (resource.role, target, try place.copies(to: target, bytes: resource.content.bytes))
+            return (role: resource.role, target: target, copy: try place.copy(to: target, bytes: resource.content.bytes))
         }
-        let ordered: [[Pass]] = [preparing, bindings.flatMap(\.copies), passes.flatMap(\.self), kept.flatMap(\.copies)]
-        return (ordered.flatMap(\.self), supplied.merging(kept.map { entry in (entry.role, entry.target) }) { _, last in last })
+        let ordered = [[preparing, bindings.compactMap(\.copy)], passes, [kept.compactMap(\.copy)]]
+        return (Array(ordered.joined().joined()), supplied.merging(kept.map { entry in (entry.role, entry.target) }) { _, last in last })
     }
 
     private func scratch(_ resource: PlanResource, as use: PlanIntervals.Use, on device: any MTLDevice) throws(RenderingError) -> Pass.Plan.Resource? {
@@ -381,30 +372,28 @@ private struct PlanLowering {
 
     private mutating func advanced(
         _ resource: PlanResource, as use: PlanIntervals.Use, from pair: Pass.Plan.Stream.Pair, on device: any MTLDevice
-    ) throws(RenderingError) -> (place: Pass.Plan.Resource?, copies: [Pass]) {
-        let previous = try use.firstWrite == nil || use.needsContent ? RenderingError.require(pair.content(serving: resource, on: device), or: .unmet(.requiredInput)) : nil
-        let next = try use.firstWrite == nil ? nil : stream?.advance(resource, from: pair, on: device)
-        let copies = try previous.flatMap { previous in next.map { next in (previous, next) } }.map { previous, next throws(RenderingError) in
-            try previous.copies(to: next, bytes: resource.content.bytes)
-        }
-        return (next ?? previous, copies ?? [])
+    ) throws(RenderingError) -> (place: Pass.Plan.Resource?, copy: Pass?) {
+        let previous = try !use.isWritten || use.needsContent ? RenderingError.require(pair.content(serving: resource, on: device), or: .unmet(.requiredInput)) : nil
+        let next = try use.isWritten ? stream?.advance(resource, from: pair, on: device) : nil
+        let copy = try next.flatMap { next throws(RenderingError) in try previous?.copy(to: next, bytes: resource.content.bytes) }
+        return (next ?? previous, copy)
     }
 
     private mutating func bound(
         _ resource: PlanResource, as use: PlanIntervals.Use, filling filled: [UInt32: Pass.Plan.Resource], in pool: inout TransientPool
-    ) throws(RenderingError) -> (place: Pass.Plan.Resource?, copies: [Pass]) {
+    ) throws(RenderingError) -> (place: Pass.Plan.Resource?, copy: Pass?) {
         let (role, usage) = (resource.role, use.usage(of: resource.content.format))
         let written = filled[role] ?? plan.writing[role]
         let read = use.readsGiven ? plan.reading[role] ?? plan.writing[role] : written
-        switch (use.needsContent, use.firstWrite, written) {
-        case (false, nil, _) where !resource.isZeroed: throw .unmet(.requiredInput)
-        case (false, _, _): return (try destination(written, for: resource, usage: usage, on: pool.device), [])
+        switch (use.needsContent, use.isWritten, written) {
+        case (false, false, _) where !resource.isZeroed: throw .unmet(.requiredInput)
+        case (false, _, _): return (try destination(written, for: resource, usage: usage, on: pool.device), nil)
         case (true, _, .destination?): throw .unmet(.requiredInput)
-        case (true, nil, _): return (try input(read, for: role, in: &pool), [])
-        case (true, .some, _):
+        case (true, false, _): return (try input(read, for: role, in: &pool), nil)
+        case (true, true, _):
             let before = try input(read, for: role, in: &pool)
             let target = try written == nil && uploads[role] == nil ? before : destination(written, for: resource, usage: usage, on: pool.device)
-            return (target, try before.copies(to: target, bytes: resource.content.bytes))
+            return (target, try before.copy(to: target, bytes: resource.content.bytes))
         }
     }
 
@@ -451,35 +440,38 @@ private struct PlanLowering {
             let key =
                 reusable && known.count == inputs.count
                 ? PreparedResources.Key(bundles: library.bundles, pipelines: library.injected.map(ObjectIdentifier.init), shape: shape, outputs: outputs, inputs: known) : nil
-            let ready = key.flatMap { key in changes.prepared[key]?.current(for: key) ?? history.prepared.value(for: key) }?.resources
-            let made = try (ready == nil ? outputs : []).map { output throws(RenderingError) -> (UInt32, Pass.Plan.Resource) in
-                let (content, usage) = (output.state.content, MTLTextureUsage(rawValue: output.usage))
-                let lends = key == nil && !content.isSparse
-                let place = try lends ? pool.lend(content, usage: usage, storage: .private) : content.made(on: pool.device, usage: usage, options: .storageModePrivate)
-                (lends ? place.allocation : nil).map { allocation in borrowed.append(allocation) }
-                return (output.state.role, place)
+            let ready = key.flatMap { key in changes.prepared[key]?.current(for: key) ?? history.prepared.value(for: key) }
+            let (passes, filled) = try ready.map { cached in ([Pass](), cached.resources) }.value { () throws(RenderingError) in
+                let made = try outputs.map { output throws(RenderingError) -> (UInt32, Pass.Plan.Resource) in
+                    let (content, usage) = (output.state.content, MTLTextureUsage(rawValue: output.usage))
+                    let lends = key == nil && !content.isSparse
+                    let place = try lends ? pool.lend(content, usage: usage, storage: .private) : content.made(on: pool.device, usage: usage, options: .storageModePrivate)
+                    (lends ? place.allocation : nil).map { allocation in borrowed.append(allocation) }
+                    return (output.state.role, place)
+                }
+                let filled = Dictionary(uniqueKeysWithValues: made)
+                let passes = try lower(child, filling: filled, in: &pool).passes
+                key.map { key in changes.prepared[key] = PreparedResources.Outputs(filled, for: key, in: plan, library: library) }
+                return (passes, filled)
             }
-            let filled = ready ?? Dictionary(uniqueKeysWithValues: made)
-            let passes = try ready == nil ? lower(child, filling: filled, in: &pool).passes : []
-            (ready == nil ? key : nil).map { key in changes.prepared[key] = PreparedResources.Outputs(filled, for: key, in: plan, library: library) }
-            let bound = places.compactMap { index in filled[resources[index].role].map { place in (index, place) } }
-            return (passes, bound)
+            return (passes, places.compactMap { index in filled[resources[index].role].map { place in (index, place) } })
         }
         return (prepared.flatMap(\.passes), Dictionary(uniqueKeysWithValues: prepared.flatMap(\.places)))
     }
 
     private func inputs(of decoded: DecodedPlan) throws(RenderingError) -> [PreparedResources.Key.Input?] {
-        let own = try decoded.resources.indices.filter { index in decoded.intervals.uses[index] != nil }.map { index throws(RenderingError) -> [PreparedResources.Key.Input?] in
-            let resource = decoded.resources[index]
+        let sources = zip(decoded.resources, decoded.intervals.uses).filter { resource, use in
             switch resource.source {
-            case .next, .previous: return [nil]
-            case .caller where decoded.intervals.uses[index]?.readsGiven == true:
-                return try [PreparedResources.Key.Input(resource, reading: plan.reading[resource.role] ?? plan.writing[resource.role])]
-            case .caller, .scratch, .prepared: return []
+            case .next, .previous: use != nil
+            case .caller: use?.readsGiven == true
+            case .scratch, .prepared: false
             }
         }
+        let own = try sources.map { resource, _ throws(RenderingError) in
+            try resource.source == .caller ? PreparedResources.Key.Input(resource, reading: plan.reading[resource.role] ?? plan.writing[resource.role]) : nil
+        }
         let nested = try decoded.preparations.map { group throws(RenderingError) in try inputs(of: group.child) }
-        return own.flatMap(\.self) + nested.flatMap(\.self)
+        return own + nested.joined()
     }
 
     @unsafe private func pass(
@@ -552,6 +544,7 @@ private struct PlanLowering {
         let handles = try unsafe stated.filter { argument in unsafe argument.kind == .handle }.map { handle throws(RenderingError) in
             unsafe (slot: handle.slot, offset: Int(clamping: handle.offset), access: ResourceAccess(handle.access, stages: stages), texture: try texture(handle))
         }
+        let references = Dictionary(grouping: handles, by: \.slot)
         let bindings = try unsafe stated.map { argument throws(RenderingError) -> (Pass.Binding, Pass.Argument)? in
             let (slot, size) = unsafe (Int(argument.slot), Int(clamping: argument.size))
             switch unsafe argument.kind {
@@ -564,7 +557,7 @@ private struct PlanLowering {
             case .handle: return nil
             case .record:
                 let bytes = unsafe Array(UnsafeRawBufferPointer(start: argument.bytes, count: argument.bytes == nil ? 0 : size))
-                let named = handles.filter { handle in unsafe handle.slot == argument.slot }
+                let named = unsafe references[argument.slot] ?? []
                 try RenderingError.require(named.allSatisfy { handle in handle.offset <= bytes.count - MemoryLayout<MTLResourceID>.size }, .region)
                 let record = named.reduce(into: bytes) { record, handle in
                     withUnsafeBytes(of: handle.texture?.gpuResourceID ?? MTLResourceID()) { id in unsafe record.replaceSubrange(handle.offset..<(handle.offset + id.count), with: id) }
@@ -635,16 +628,16 @@ extension TransientPool {
 }
 
 extension Pass.Plan.Resource {
-    fileprivate func copies(to target: Self, bytes: Int) throws(RenderingError) -> [Pass] {
+    fileprivate func copy(to target: Self, bytes: Int) throws(RenderingError) -> Pass? {
         switch try (placement, target.placement) {
         case (let source?, let target?):
             try RenderingError.require(bytes <= source.bytes.count && bytes <= target.bytes.count, .matchingExtent)
             let (start, offset) = (source.bytes.lowerBound, target.bytes.lowerBound)
-            return source.buffer === target.buffer && start == offset || bytes == 0 ? [] : [.copy(from: source.buffer, to: target.buffer, size: bytes, sourceOffset: start, targetOffset: offset)]
+            return source.buffer === target.buffer && start == offset || bytes == 0 ? nil : .copy(from: source.buffer, to: target.buffer, size: bytes, sourceOffset: start, targetOffset: offset)
         case (nil, nil):
             let source = try RenderingError.require(texture, or: .unmet(.matchingExtent))
             let target = try RenderingError.require(target.texture, or: .unmet(.matchingExtent))
-            return source === target ? [] : [.copy(from: source, to: target)]
+            return source === target ? nil : .copy(from: source, to: target)
         default: throw .unmet(.matchingExtent)
         }
     }

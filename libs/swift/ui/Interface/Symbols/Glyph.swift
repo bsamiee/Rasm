@@ -57,3 +57,15 @@ private struct LoadedArtwork<Drawing: View>: View {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    func labeled(with icon: SymbolSource?) -> some View {
+        Label {
+            self
+        } icon: {
+            icon.map { Glyph($0) }
+        }
+    }
+}

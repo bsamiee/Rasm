@@ -88,26 +88,24 @@ let benchmarks: @Sendable () -> Void = {
                 return (read: await read, kept: kept)
             }
         ) { messages, answer in
-            let complete = answer.read.count == active && answer.read.allSatisfy { $0.ordered && $0.count == messages.count && $0.sum == 523_776 }
-            let bounded =
-                switch (newest, answer.kept) {
-                case (nil, nil): true
-                case (let limit?, let kept?):
-                    kept.elementsEqual(messages.suffix(limit).enumerated()) { message, expected in
-                        message.element == expected.element && message.missed == (expected.offset == 0 ? messages.count - limit : 0)
-                    }
-                default: false
-                }
-            return complete && bounded
+            let total = messages.reduce(0, +)
+            let complete = answer.read.count == active && answer.read.allSatisfy { $0.ordered && $0.count == messages.count && $0.sum == total }
+            switch (newest, answer.kept) {
+            case (nil, nil): return complete
+            case (let limit?, let kept?):
+                let suffix = messages.suffix(limit)
+                return complete && kept.elementsEqual(suffix.indices) { message, index in message.element == messages[index] && message.missed == (index == suffix.startIndex ? suffix.startIndex : 0) }
+            default: return false
+            }
         }.register()
     }
 
     [1, 64].forEach { count in
         BenchmarkCase(
-            "answer-requests", "socket", count, "concurrent", moves: [.timed], input: { count in try await Socket(concurrent: count) },
+            "answer-requests", "socket", count, "concurrent", moves: [.timed], input: { try await Socket(concurrent: $0) },
             run: .asynchronous { socket in
                 try await socket.requests.concurrentMap(maxConcurrent: socket.requests.count) { request async throws(JSONRPCError) in try await socket.connection.request(add, request) }
             }
-        ) { _, sums in sums.elementsEqual(1_000..<(1_000 + count)) }.register { socket in try await socket.close() }
+        ) { socket, sums in sums.elementsEqual(socket.requests) { sum, request in sum == request.left + request.right } }.register { socket in try await socket.close() }
     }
 }

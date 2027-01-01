@@ -27,8 +27,6 @@ public import SwiftUI
         }
     }
 
-    public static let standard = Self()
-
     public var color: Color?
     public var lineWidth: CGFloat?
     public var dash: [CGFloat]?
@@ -93,6 +91,45 @@ public import SwiftUI
         }
     }
 
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Inspection: Hashable, Sendable {
+        public var showsHover: Bool = true
+        public var pinsOnTap: Bool = true
+        public var showsCallout: Bool = true
+        public var calloutAnchor: UnitPoint?
+        public var calloutInset: CGFloat?
+        public var surface: SurfaceStyle.Tier = .panel
+        public var color: AdaptiveColor?
+        public var ringColor: AdaptiveColor?
+        public var handleDrag: Drag.Configuration = Drag.Configuration()
+        public var handleColor: AdaptiveColor?
+        public var handleCornerRadius: CGFloat?
+        public var handlePadding: CGFloat?
+        public var lineWidth: CGFloat?
+        public var markSize: CGFloat = 9
+        public var ringWidth: CGFloat = 2
+    }
+
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Marks: Hashable, Sendable {
+        public var curveSegmentLength: Double = 2
+        public var maximumCurveSegments: Int = 64
+        public var lineWidth: CGFloat = 2
+        public var seriesDashPatterns: [[CGFloat]] = [[], [6, 4], [2, 3], [8, 3, 2, 3]]
+        public var areaFillOpacity: Double = 0.2
+        public var maximumVisibleMarks: Int?
+        public var defaultMarkBudget: Int = 256
+        public var guideLineWidth: CGFloat = 1
+        public var guideDashPattern: [CGFloat]?
+        public var symbolSize: CGFloat = 7
+        public var barFillRatio: CGFloat = 0.8
+
+        var margin: CGFloat { max(0, symbolSize, lineWidth) }
+
+        func columns(for series: Int, across pixels: CGFloat?) -> Int {
+            let drawn = pixels.flatMap { Int(exactly: $0.rounded(.up)) }.flatMap { $0 > 0 ? $0 : nil }
+            return max(1, min((Int.max / 4) - 1, maximumVisibleMarks.map { $0 / max(1, series) / 4 } ?? drawn ?? defaultMarkBudget / 4))
+        }
+    }
+
     public var xAxis: Visibility = .visible
     public var yAxis: Visibility = .visible
     public var legend: Visibility = .automatic
@@ -104,30 +141,9 @@ public import SwiftUI
     public var histogramColor: AdaptiveColor?
     public var labels: Labels = Labels()
     public var emptySymbol: String?
-    public var showsHover: Bool = true
-    public var pinsOnTap: Bool = true
-    public var showsCallout: Bool = true
-    public var inspectionSurface: SurfaceStyle.Tier = .panel
-    public var inspectionColor: AdaptiveColor?
-    public var ringColor: AdaptiveColor?
-    public var handleColor: AdaptiveColor?
-    public var handleCornerRadius: CGFloat?
-    public var handlePadding: CGFloat?
-    public var inspectionLineWidth: CGFloat?
-    public var curveSegmentLength: Double = 2
-    public var maximumCurveSegments: Int = 64
-    public var lineWidth: CGFloat = 2
-    public var seriesDashPatterns: [[CGFloat]] = [[], [6, 4], [2, 3], [8, 3, 2, 3]]
-    public var areaFillOpacity: Double = 0.2
-    public var maximumVisibleMarks: Int?
-    public var defaultMarkBudget: Int = 256
+    public var inspection: Inspection = Inspection()
+    public var marks: Marks = Marks()
     public var maximumScrollWidth: CGFloat = 100_000
-    public var guideLineWidth: CGFloat = 1
-    public var guideDashPattern: [CGFloat]?
-    public var inspectionMarkSize: CGFloat = 9
-    public var inspectionRingWidth: CGFloat = 2
-    public var symbolSize: CGFloat = 7
-    public var barFillRatio: CGFloat = 0.8
     public var legendIndicatorSize: CGFloat?
     public var heatmap: Heatmap = Heatmap()
     public var export: Export? = Export()
@@ -151,19 +167,16 @@ public import SwiftUI
 
     @MainActor func empty(symbol: String) -> some View { ContentUnavailableView(labels.emptyTitle ?? LocalizedStringResource("No Chart Data", bundle: .module), systemImage: emptySymbol ?? symbol) }
 
-    func columns(for series: Int, across pixels: CGFloat?) -> Int {
-        let drawn = pixels.flatMap { Int(exactly: $0.rounded(.up)) }.flatMap { $0 > 0 ? $0 : nil }
-        return max(1, min((Int.max / 4) - 1, maximumVisibleMarks.map { $0 / max(1, series) / 4 } ?? drawn ?? defaultMarkBudget / 4))
-    }
 }
 
-struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
+struct ChartAppearance<Series: Hashable, Category: Plottable & Hashable>: ViewModifier {
     @Environment(\.chartStyle) private var chartStyle
     @Environment(\.theme) private var theme
     @Environment(\.resolvedPalette) private var palette
     @Environment(\.hairlineWidth) private var hairline
 
     let series: [Series]
+    let category: (Series) -> Category
     var overrides: [Series: Color] = [:]
     var labels: OrderedDictionary<Series, String>?
     var symbols: [Series: ChartSeriesStyle.Symbol] = [:]
@@ -172,13 +185,17 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
 
     func body(content: Content) -> some View {
         let styles = palette.chartColors(for: series, overrides: overrides)
-        return yAxis(xAxis(legend(colored(content, styles: styles), styles: styles))).background(chartStyle.background ?? theme.colors.canvas)
+        let chart = colored(content, styles: styles).foregroundStyle(styles[0])
+        return yAxis(xAxis(legend(chart, styles: styles))).background(chartStyle.background ?? theme.colors.canvas)
     }
 
     @ContentBuilder private func colored(_ content: Content, styles: [AdaptiveColor]) -> some View {
         switch series {
-        case []: content.chartForegroundStyleScale(range: styles).foregroundStyle(styles[0])
-        default: content.chartForegroundStyleScale(domain: series, range: styles, type: .category).foregroundStyle(styles[0])
+        case []: content.chartForegroundStyleScale(range: styles)
+        case _ where Category.PrimitivePlottable.self == String.self: content.chartForegroundStyleScale(domain: series.map(category), range: styles)
+        default:
+            let colors = Dictionary(uniqueKeysWithValues: zip(series.lazy.map(category), styles))
+            content.chartForegroundStyleScale(mapping: { (key: Category) in colors[key] ?? styles[0] })
         }
     }
 
@@ -255,15 +272,17 @@ private struct SeriesAppearance<Position: Plottable & Sendable>: ViewModifier wh
     private var positionLabel: ((AxisValue) -> String?)? {
         let title = LocalizedStringResource("Value", bundle: .module)
         let text = SeriesText<Position>(positions: positions ?? .init(title), values: values ?? .init(title), domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied)
-        let placed: (AxisValue) -> String? = { tick in tick.as(Double.self).flatMap { place in data.position(at: place).flatMap { key in data.offset(of: key) == place ? text.position(key) : nil } } }
-        let keyed: (AxisValue) -> String? = { tick in tick.as(Position.PrimitivePlottable.self).map { key in text.position(key) } }
-        return ChartData<Position>.isNumeric && positionAxis == .horizontal ? placed : positions?.text == nil ? nil : keyed
+        func placed(_ place: Double) -> String? { data.position(at: place).flatMap { key in key is any BinaryInteger && place != place.rounded() ? nil : text.position(key) } }
+        return switch (positionAxis, ChartData<Position>.isCategorical, ChartData<Position>.isNumeric) {
+        case (.vertical, false, _): { (tick: AxisValue) in tick.as(ChartBand.self).flatMap(data.position(in:)).map(text.position) }
+        case (.horizontal, _, true): { (tick: AxisValue) in tick.as(Double.self).flatMap(placed) }
+        default: positions?.text == nil ? nil : { (tick: AxisValue) in tick.as(Position.PrimitivePlottable.self).map(text.position) }
+        }
     }
-
-    private var valueLabel: ((AxisValue) -> String?)? { values?.text.map { text in { tick in tick.as(Double.self).map { value in text(value, locale) } } } }
 
     func body(content: Content) -> some View {
         let names = data.names
+        let valueLabel = values?.axisLabel(in: locale)
         let showsLegend =
             switch legend {
             case .automatic: names.count > 1
@@ -272,8 +291,9 @@ private struct SeriesAppearance<Position: Plottable & Sendable>: ViewModifier wh
             }
         return content.modifier(
             ChartAppearance(
-                series: data.series.map(\.id), overrides: data.statedColors, labels: showsLegend ? names : [:], symbols: data.symbols(differentiatesWithoutColor: differentiatesWithoutColor),
-                xLabel: positionAxis == .vertical ? valueLabel : positionLabel, yLabel: positionAxis == .vertical ? positionLabel : valueLabel))
+                series: data.series.map(\.id), category: ChartBand.init, overrides: data.statedColors, labels: showsLegend ? names : [:],
+                symbols: data.symbols(differentiatesWithoutColor: differentiatesWithoutColor), xLabel: positionAxis == .vertical ? valueLabel : positionLabel,
+                yLabel: positionAxis == .vertical ? positionLabel : valueLabel))
     }
 }
 
@@ -292,7 +312,7 @@ extension View {
     public func chartStyle(_ change: @escaping (inout ChartStyle) -> Void) -> some View { transformEnvironment(\.chartStyle, transform: change) }
 
     public func chartAppearance<Series: Plottable & Hashable>(series: [Series], colors: [Series: Color] = [:]) -> some View {
-        modifier(ChartAppearance(series: Array(series.uniqued()), overrides: colors))
+        modifier(ChartAppearance(series: Array(series.uniqued()), category: { $0 }, overrides: colors))
     }
 
     public func chartAppearance<Position: Plottable & Sendable>(

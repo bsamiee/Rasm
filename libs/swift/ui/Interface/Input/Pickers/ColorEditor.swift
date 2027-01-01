@@ -5,6 +5,7 @@ internal import ColorUI
 public import CoreFoundation
 public import Foundation
 internal import MemberwiseInit
+public import OrderedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,6 +18,7 @@ public import SwiftUI
     public var thumbBorder: CGFloat = 2
     public var thumbShadowRadius: CGFloat = 2
     public var titleWidth: CGFloat? = nil
+    public var controlCorners: CornerRadii.Tier = .control
     public var swatchSize: CGFloat = 24
     public var selectedBorder: CGFloat = 2
     public var checkerboardTile: CGFloat = 5
@@ -29,7 +31,7 @@ public import SwiftUI
 @MemberwiseInit(.public) public struct ColorOptions: Equatable, Sendable {
     public var supportsOpacity: Bool = true
     public var swatches: [ColorSwatch] = []
-    public var gamuts: [Gamut] = [.displayP3, .sRGB]
+    public var gamuts: OrderedSet<Gamut> = [.displayP3, .sRGB]
     public var hexGamut: Gamut? = .sRGB
     public var surface: SurfaceStyle.Tier? = .panel
     public var corners: CornerRadii.Tier = .card
@@ -106,7 +108,7 @@ public struct ColorField: View {
                 Button {
                     opening = $color.claim()
                 } label: {
-                    ColorChip(color: color).frame(width: theme.colorEditor.swatchSize, height: theme.colorEditor.swatchSize)
+                    ColorChip(color: color)
                 }.buttonStyle(.plain).accessibilityLabel(Text("Edit \(Text(title))", bundle: .module)).popover(isPresented: isShown) {
                     held.map { hold in ColorPanel(title: Text(title), color: Edited(nestedIn: hold), options: options).padding(theme.spacing.md).onExitCommand { hold.end(reverting: true) } }
                 }
@@ -217,7 +219,7 @@ struct ColorPanel: View {
             }
             Spacer(minLength: 0)
             options.backdrop.flatMap { backdrop in color.contrast(against: backdrop).map { ratio in contrastBadge(ratio, against: backdrop) } }
-            IconButton(LocalizedStringResource.sampleScreenColor, systemImage: "eyedropper") { request = UUID() }.disabled(request != nil).task(id: request) {
+            IconButton(Text(.sampleScreenColor), icon: .system("eyedropper")) { request = UUID() }.disabled(request != nil).task(id: request) {
                 let attempt = request
                 let picked = attempt == nil ? nil : await NSColorSampler().sample()
                 let isCurrent = !Task.isCancelled && attempt != nil && attempt == request
@@ -246,7 +248,7 @@ struct ColorPanel: View {
     }
 
     private var plane: some View {
-        let shape = theme.surfaceShape(.control)
+        let shape = theme.surfaceShape(theme.colorEditor.controlCorners)
         let width = density(theme.colorEditor.planeColumns, extent.width)
         let height = density(theme.colorEditor.planeRows, extent.height)
         let (columns, rows) = height <= Int.max / MemoryLayout<SwiftUI.Color>.stride / width ? (width, height) : (2, 2)

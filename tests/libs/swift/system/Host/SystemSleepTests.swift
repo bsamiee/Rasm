@@ -47,7 +47,7 @@ private final class PowerManagement: Sendable {
                 }, deregister: { _ in self.event.yield(.deregistered) }, destroy: { _ in self.event.yield(.destroyed) }, close: { _ in self.event.yield(.closed) }))
     }
 
-    func send(_ messages: io_system_power_message...) {
+    func send(_ messages: [SystemPowerMessage]) {
         messages.enumerated().forEach { id, message in unsafe SystemSleep.receive(message.rawValue, id, in: UnsafeMutableRawPointer(bitPattern: context.withLock(\.self))) }
     }
 
@@ -90,17 +90,19 @@ private struct Assertions: Sendable {
     ) async throws {
         let system = PowerManagement()
         let changes = try system.changes(acknowledgment)
-        system.send(.can_sleep, .will_not_sleep, .will_sleep, .will_power_on, .has_powered_on)
+        let sent: [SystemPowerMessage] = [.canSleep, .willNotSleep, .willSleep, .willPowerOn, .hasPoweredOn]
+        system.send(sent)
         let events = await system.ended()
-        let messages = await Array(changes.prefix(5).map(\.message))
-        #expect((events, messages) == (Array([.answered(.allow, 0), .answered(.allow, 2)].prefix(answered)), [.canSleep, .willNotSleep, .willSleep, .willPowerOn, .hasPoweredOn]))
+        let messages = await Array(changes.prefix(sent.count).map(\.message))
+        expectNoDifference(events, Array([PowerManagement.Event.answered(.allow, 0), .answered(.allow, 2)].prefix(answered)))
+        expectNoDifference(messages, sent)
     }
 
     @Test func aChangeTakesOneAnswerAndOnlyIdleSleepAVeto() async throws {
         let system = PowerManagement()
         var changes = try system.changes(.manual).makeAsyncIterator()
-        system.send(.can_sleep, .will_sleep)
-        let (idle, forced) = (try #require(await changes.next()), try #require(await changes.next()))
+        system.send([.canSleep, .willSleep])
+        let (idle, forced) = try await (changes.requireNext(), changes.requireNext())
         try idle.vetoIdleSleep()
         try idle.vetoIdleSleep()
         #expect(throws: HostError.unsupported(.powerManagement)) { try idle.allow() }
@@ -113,8 +115,8 @@ private struct Assertions: Sendable {
     @Test func aRefusedAnswerIsNotSentAgain() async throws {
         let system = PowerManagement(answering: kIOReturnNotPrivileged)
         var changes = try system.changes(.automatic).makeAsyncIterator()
-        system.send(.can_sleep)
-        let change = try #require(await changes.next())
+        system.send([.canSleep])
+        let change = try await changes.requireNext()
         #expect(throws: HostError.mach(.powerManagement, MachStatus(kIOReturnNotPrivileged))) { try change.allow() }
         let events = await system.ended()
         expectNoDifference(events, [.answered(.allow, 0)])
@@ -123,7 +125,7 @@ private struct Assertions: Sendable {
     @Test func aChangeNobodyKeepsIsAllowed() async throws {
         let system = PowerManagement()
         let changes = try system.changes(.manual, bufferingNewest: 1)
-        system.send(.can_sleep, .can_sleep)
+        system.send([.canSleep, .canSleep])
         let events = await system.ended()
         expectNoDifference(events, [.answered(.allow, 0)])
         extendLifetime(changes)
@@ -134,7 +136,7 @@ private struct Assertions: Sendable {
         var events = system.events.makeAsyncIterator()
         var change: SystemSleep.PowerChange? = try await {
             var changes = try system.changes(.manual).makeAsyncIterator()
-            system.send(.can_sleep)
+            system.send([.canSleep])
             return await changes.next()
         }()
         let retired = [await events.next(), await events.next()]

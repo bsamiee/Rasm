@@ -133,8 +133,8 @@ extension MaterialDesign.Step {
     ) -> MaterialDesign.Drawing {
         let (wide, marks) = (max(1, columns.value.whole), squares.value.rows.map { row in row.first?.value.whole ?? 0 })
         let high = max(1, (marks.count + wide - 1) / wide)
-        let list = letters.place.dropFirst(self.place.count + 1)
-        let names = letters.value.rows.indices.map { index in entries.first { entry in entry.place == "\(list)[\(index)]" }?.name }
+        let named = self.names(in: String(letters.place.dropFirst(self.place.count + 1)))
+        let names = letters.value.rows.indices.map { index in named[index, default: nil] }
         let (threading, treadling) = (line(wide, true), line(high, false))
         let raised = letters.value.rows.enumerated().filter { _, row in threading != nil && (row.first?.value.whole ?? 0) > 0 }.map { index, _ in index + 1 }
         return MaterialDesign.Drawing(

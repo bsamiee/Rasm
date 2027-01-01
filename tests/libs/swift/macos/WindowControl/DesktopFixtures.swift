@@ -13,61 +13,55 @@ internal import WindowServer
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-enum DesktopFixtures {
-    static let primaryUUID = UUID(uuidString: "11111111-1111-1111-1111-111111111111") ?? UUID()
-    static let secondaryUUID = UUID(uuidString: "22222222-2222-2222-2222-222222222222") ?? UUID()
+let primaryDisplay = Display(
+    configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1_920, height: 1_080), uuid: UUID(uuidString: "11111111-1111-1111-1111-111111111111"), scale: 2, diagonalInches: 27, isMain: true),
+    usableBounds: CGRect(x: 0, y: 40, width: 1_920, height: 1_040))
 
-    static let primaryDisplay = Display(
-        configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1_920, height: 1_080), uuid: primaryUUID, scale: 2, diagonalInches: 27, isMain: true),
-        usableBounds: CGRect(x: 0, y: 40, width: 1_920, height: 1_040))
+let secondaryDisplay = Display(
+    configuration: .init(id: 2, bounds: CGRect(x: 1_920, y: 0, width: 1_440, height: 900), uuid: UUID(uuidString: "22222222-2222-2222-2222-222222222222"), scale: 2, diagonalInches: 24),
+    usableBounds: CGRect(x: 1_920, y: 40, width: 1_440, height: 860))
 
-    static let secondaryDisplay = Display(
-        configuration: .init(id: 2, bounds: CGRect(x: 1_920, y: 0, width: 1_440, height: 900), uuid: secondaryUUID, scale: 2, diagonalInches: 24, isMain: false),
-        usableBounds: CGRect(x: 1_920, y: 40, width: 1_440, height: 860))
+let connectedDisplays = [primaryDisplay, secondaryDisplay]
+let primarySurface = ZoneSurfaceKey(displayUUID: primaryDisplay.uuid, spaceID: 10)
+let secondarySurface = ZoneSurfaceKey(displayUUID: secondaryDisplay.uuid, spaceID: 20)
 
-    static let displays = [primaryDisplay, secondaryDisplay]
-    static let surface = ZoneSurfaceKey(displayUUID: primaryUUID, spaceID: 10)
+let usableScreen = primaryDisplay.usableBounds
+let (leftHalf, rightHalf) = usableScreen.divided(atDistance: usableScreen.width / 2, from: .minXEdge)
+let (topHalf, bottomHalf) = usableScreen.divided(atDistance: usableScreen.height / 2, from: .minYEdge)
+let (topLeft, bottomLeft) = leftHalf.divided(atDistance: leftHalf.height / 2, from: .minYEdge)
+let (topRight, bottomRight) = rightHalf.divided(atDistance: rightHalf.height / 2, from: .minYEdge)
+let standing = CGRect(x: 200, y: 180, width: 700, height: 500)
+let quarters = [topLeft, topRight, bottomLeft, bottomRight].enumerated().map { index, frame in WindowSnapshot(.init(rawValue: CGWindowID(index + 1)), frame: frame) }
 
-    static func makeWindow(
-        id: WindowSnapshot.ID, pid: pid_t = 100, bundleID: String = "com.example.Editor", appName: String = "Editor", title: String = "Document",
-        frame: CGRect = CGRect(x: 100, y: 100, width: 800, height: 600), displayID: Display.ID = 1, spaceID: Tagged<Space, UInt64> = 10, isSticky: Bool = false, opacity: Float = 1, mruRank: Int = 1,
-        ownerConnection: Int32? = 8
-    ) -> WindowSnapshot {
-        WindowSnapshot(
-            id: id, instance: instanceID(for: id), pid: pid, bundleID: bundleID, appName: appName, title: title, frame: frame, displayID: displayID, spaceID: spaceID, cornerRadii: .uniform(16),
-            isSticky: isSticky, opacity: opacity, mruRank: mruRank, process: ProcessInstance(pid: pid, started: 100), ownerConnection: ownerConnection)
-    }
-
-    private static func instanceID(for id: WindowSnapshot.ID) -> UUID {
-        let value = id.rawValue
-        return UUID(uuid: (0x57, 0x49, 0x4E, 0x44, 0, 0, 0x40, 0, 0x80, 0, 0, 0, UInt8((value >> 24) & 0xFF), UInt8((value >> 16) & 0xFF), UInt8((value >> 8) & 0xFF), UInt8(value & 0xFF)))
-    }
-
-    static func makeState(windows: [WindowSnapshot] = [], focusedWindowID: WindowSnapshot.ID? = nil, policy: DesktopPolicy = .standard) -> DesktopState {
-        DesktopState(
-            displays: displays, activeDisplayID: primaryDisplay.id, activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],
-            windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }), focusedWindowID: focusedWindowID ?? windows.first?.id, settings: WindowSettings(policy: policy))
-    }
-
-    static func zoned(_ windows: [WindowSnapshot] = [], columns: Int = 2, policy: DesktopPolicy = .standard) -> DesktopState {
-        var state = makeState(windows: windows, policy: policy)
-        state.run(.zones(.assign(layout: ZoneLayout(name: "Columns", kind: .columns(count: columns), spacing: 0, quickHotkey: 3), surface: surface)))
-        return state
-    }
-
+extension DesktopEvent {
     static func swipe(
         _ transition: TouchRecognizer.Transition, _ action: GestureBinding.Action = .stripViewport(fallback: nil), over target: WindowSnapshot? = nil, at x: CGFloat = 0.5, time: Duration = .zero,
-        session id: UUID = primaryUUID
+        session id: UUID = primaryDisplay.uuid
     ) -> DesktopEvent {
-        let origin = TrackpadGestureEvent.Origin(location: .zero, modifiers: [], target: target, display: primaryDisplay, surface: surface, region: .anywhere)
-        let session = TrackpadGestureEvent.Session(id: id, registrationID: secondaryUUID, decision: .binding(.swipe(direction: .left, fingerCount: 3), action, origin))
+        let (direction, fingers) = (Direction.left, 3)
+        let origin = TrackpadGestureEvent.Origin(location: .zero, modifiers: [], target: target, display: primaryDisplay, surface: primarySurface, region: .anywhere)
+        let session = TrackpadGestureEvent.Session(id: id, registrationID: secondaryDisplay.uuid, decision: .binding(.swipe(direction: direction, fingerCount: fingers), action, origin))
         return .input(
             .trackpadGesture(
-                TrackpadGestureEvent(deviceID: 1, kind: .swipe(direction: .left, fingerCount: 3), transition: transition, session: session, centroid: CGPoint(x: x, y: 0.5), timestamp: time)))
+                TrackpadGestureEvent(deviceID: 1, kind: .swipe(direction: direction, fingerCount: fingers), transition: transition, session: session, centroid: CGPoint(x: x, y: 0.5), timestamp: time))
+        )
     }
 }
 
 extension DesktopState {
+    init(_ windows: [WindowSnapshot], focusedWindowID: WindowSnapshot.ID? = nil, policy: DesktopPolicy = .standard) {
+        self.init(
+            displays: connectedDisplays, activeDisplayID: primaryDisplay.id,
+            activeSpaceByDisplay: [primarySurface.displayUUID: primarySurface.spaceID, secondarySurface.displayUUID: secondarySurface.spaceID],
+            windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }), focusedWindowID: focusedWindowID ?? windows.first?.id, settings: WindowSettings(policy: policy))
+    }
+
+    static func zoned(_ windows: [WindowSnapshot] = [], columns: Int = 2) -> Self {
+        var state = Self(windows)
+        state.run(.zones(.assign(layout: ZoneLayout(name: "Columns", kind: .columns(count: columns), spacing: 0, quickHotkey: 3), surface: primarySurface)))
+        return state
+    }
+
     var shown: [WindowSnapshot.ID: CGRect] { Dictionary(uniqueKeysWithValues: projectedWindows().map { window in (window.id, window.frame) }) }
 
     @discardableResult mutating func run(_ command: WindowCommand, on target: WindowTarget = .focused) -> [DesktopEffect] { reduce(.execute(command: command, target: target)) }
@@ -87,6 +81,18 @@ extension [DesktopEffect] {
 }
 
 extension WindowSnapshot {
+    init(
+        _ id: ID, pid: pid_t = 100, bundleID: String = "com.example.Editor", appName: String = "Editor", title: String = "Document", frame: CGRect = CGRect(x: 100, y: 100, width: 800, height: 600),
+        displayID: Display.ID = primaryDisplay.id, spaceID: Tagged<Space, UInt64> = primarySurface.spaceID, isSticky: Bool = false, opacity: Float = 1, mruRank: Int = 1, ownerConnection: Int32? = 8
+    ) {
+        let value = id.rawValue.bigEndian
+        let bytes = RawSpan(bytesOf: value)
+        let instance = UUID(uuid: (0x57, 0x49, 0x4E, 0x44, 0, 0, 0x40, 0, 0x80, 0, 0, 0, bytes[0], bytes[1], bytes[2], bytes[3]))
+        self.init(
+            id: id, instance: instance, pid: pid, bundleID: bundleID, appName: appName, title: title, frame: frame, displayID: displayID, spaceID: spaceID, cornerRadii: .uniform(16),
+            isSticky: isSticky, opacity: opacity, mruRank: mruRank, process: ProcessInstance(pid: pid, started: 100), ownerConnection: ownerConnection)
+    }
+
     func record(at bounds: CGRect? = nil, tags: WindowTags = [], spaces: [SpaceRecord.ID]? = nil) -> WindowRecord {
         WindowRecord(id: id.rawValue, ownerPID: pid, bounds: bounds ?? frame, ownerConnection: ownerConnection ?? 0, title: title, isOrderedIn: true, tags: tags, spaceIDs: spaces ?? [spaceID])
     }

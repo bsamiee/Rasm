@@ -8,7 +8,8 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GraphOverview: View {
-    @Environment(\.graphStyle) private var graphStyle
+    @Environment(\.graphStyle.overview) private var style
+    @Environment(\.canvasStyle.transformInputKinds) private var inputs
     @Environment(\.resolvedPalette) private var palette
     @Environment(\.theme.radii.control) private var cornerRadius
     @Environment(\.hairlineWidth) private var hairline
@@ -37,7 +38,6 @@ public struct GraphOverview: View {
     }
 
     public var body: some View {
-        let style = graphStyle.overview
         let size = style.size
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let overview = CanvasViewport().resized(to: size, backingScale: 1)
@@ -50,19 +50,20 @@ public struct GraphOverview: View {
 
         ZStack(alignment: .topLeading) {
             projection.map { fitted in
-                GraphMap(plain: layers.plain, highlighted: layers.highlighted, transform: fitted.worldToViewport, colors: [palette[.border].swiftUIColor, palette[.accent].swiftUIColor]).equatable()
-                    .overlay {
+                GraphMap(plain: layers.plain, highlighted: layers.highlighted, transform: fitted.worldToViewport, colors: [palette[style.node].swiftUIColor, palette[style.highlight].swiftUIColor])
+                    .equatable().overlay {
                         Path(placed.bounds).applying(placed.viewportToWorld.concatenating(fitted.worldToViewport)).stroke(
-                            palette[.primary].swiftUIColor, lineWidth: style.viewportLineWidth ?? hairline)
+                            palette[style.viewport].swiftUIColor, lineWidth: style.viewportLineWidth ?? hairline)
                     }
             }
         }.environment(\.layoutDirection, .leftToRight).frame(width: size.width, height: size.height, alignment: .topLeading).background(
             style.fill.map { palette[$0].swiftUIColor } ?? .clear, in: shape
-        ).clipShape(shape).hairlineBorder(palette[.border].swiftUIColor, in: shape).contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged(pan).onEnded(pan), isEnabled: pans)
-            .accessibilityElement(children: .ignore).accessibilityLabel(Text("Graph Overview", bundle: .module)).accessibilityScrollAction { edge in
-                let (direction, size) = (edge.outwardNormal, viewport.viewportSize)
-                $viewport.commit(pans ? viewport.translated(by: CGSize(width: -direction.dx * size.width, height: -direction.dy * size.height)).constrained(to: extent.region) : viewport)
-            }
+        ).clipShape(shape).hairlineBorder(palette[.border].swiftUIColor, in: shape).contentShape(Rectangle()).gesture(
+            DragGesture(minimumDistance: 0, inputKinds: inputs).onChanged(pan).onEnded(pan), isEnabled: pans && !inputs.isEmpty
+        ).accessibilityElement(children: .ignore).accessibilityLabel(Text("Graph Overview", bundle: .module)).accessibilityScrollAction { edge in
+            let (direction, size) = (edge.outwardNormal, viewport.viewportSize)
+            $viewport.commit(pans ? viewport.translated(by: CGSize(width: -direction.dx * size.width, height: -direction.dy * size.height)).constrained(to: extent.region) : viewport)
+        }
     }
 }
 

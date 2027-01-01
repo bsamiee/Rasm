@@ -944,6 +944,7 @@
       }
     },
     "Close-up": {
+      "extractionState": "manual",
       "comment": "View of the middle of a material at about a fifth of its width.",
       "localizations": {
         "de": {
@@ -1062,6 +1063,7 @@
       }
     },
     "Contact sheet": {
+      "extractionState": "manual",
       "comment": "Four views of a material side by side.",
       "localizations": {
         "de": {
@@ -1239,6 +1241,7 @@
       }
     },
     "Corner": {
+      "extractionState": "manual",
       "comment": "View of a material from above a front corner.",
       "localizations": {
         "de": {
@@ -1843,6 +1846,7 @@
       }
     },
     "Face": {
+      "extractionState": "manual",
       "comment": "View of a material straight on.",
       "localizations": {
         "de": {
@@ -2256,6 +2260,7 @@
       }
     },
     "Grazing": {
+      "extractionState": "manual",
       "comment": "View of a material from low in front, where relief and shine show.",
       "localizations": {
         "de": {
@@ -6132,6 +6137,7 @@
       }
     },
     "View": {
+      "extractionState": "manual",
       "comment": "Label of the picker for the side a material is seen from.",
       "localizations": {
         "de": {

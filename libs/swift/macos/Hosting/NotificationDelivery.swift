@@ -92,15 +92,14 @@ public final class NotificationDelivery: NSObject, Sendable {
             try HostingError.checkCancellation()
             return try await withTaskCancellationShield { () async throws(HostingError) in
                 let before = displayed.withLock { displayed in displayed[prefix] ?? [] }
+                let submissions = (allowed ? requests : []).lazy.filter { request in request.trigger != nil || !before.contains(request.identifier) }
                 var failures: [(identifier: String, error: HostingError)] = []
-                await requests.lazy.filter { request in allowed && (request.trigger != nil || !before.contains(request.identifier)) }.async.forEach { request in
-                    do throws(HostingError) { try await HostingError.catching { try await center.add(request) } } catch { failures.append((request.identifier, error)) }
-                }
-                let immediate = Set(requests.lazy.filter { request in allowed && request.trigger == nil }.map { $0.identifier }).subtracting(failures.lazy.map { $0.identifier })
+                await submissions.async.forEach { request in do { try await center.add(request) } catch { failures.append((request.identifier, HostingError(error))) } }
+                let identifiers = Set(requests.lazy.map { $0.identifier })
+                let scheduled = Set(requests.lazy.filter { $0.trigger != nil }.map { $0.identifier })
+                let immediate = allowed ? identifiers.subtracting(scheduled).subtracting(failures.lazy.map { $0.identifier }) : []
                 displayed.withLock { displayed in displayed[prefix] = immediate.isEmpty ? nil : immediate }
-                let pending = immediate.union(requests.lazy.filter { request in request.trigger != nil }.map { request in request.identifier })
-                withdraw(Self.stale(await center.pending(), keeping: pending, withPrefix: prefix), by: center.removePending)
-                let identifiers = Set(requests.lazy.map { request in request.identifier })
+                withdraw(Self.stale(await center.pending(), keeping: scheduled.union(immediate), withPrefix: prefix), by: center.removePending)
                 await withdrawDelivered(withPrefix: prefix, keeping: keep ?? { identifier, _ in identifiers.contains(identifier) })
                 try HostingError(failures.map { $0.error })?.raise()
                 return allowed
@@ -121,19 +120,14 @@ public final class NotificationDelivery: NSObject, Sendable {
 
     private func authorized() async throws(HostingError) -> Bool {
         switch configuration.asking {
-        case let options?: return try await HostingError.catching { try await center.requestAuthorization(options) }
-        case nil:
-            return switch await center.authorizationStatus() {
-            case .authorized, .provisional: true
-            case .denied, .notDetermined: false
-            @unknown default: false
-            }
+        case let options?: try await HostingError.catching { try await center.requestAuthorization(options) }
+        case nil: [UNAuthorizationStatus.authorized, .provisional].contains(await center.authorizationStatus())
         }
     }
 
     private func withdrawDelivered(withPrefix prefix: String, keeping keep: @Sendable (String, Date) -> Bool) async {
-        let obsolete = await center.delivered().filter { identifier, date in identifier.utf8.starts(with: prefix.utf8) && !keep(identifier, date) }
-        withdraw(obsolete.map { $0.identifier }, by: center.removeDelivered)
+        let obsolete = await center.delivered().compactMap { identifier, date in identifier.utf8.starts(with: prefix.utf8) && !keep(identifier, date) ? identifier : nil }
+        withdraw(obsolete, by: center.removeDelivered)
     }
 
     private func withdraw(_ identifiers: [String], by remove: ([String]) -> Void) {

@@ -146,37 +146,14 @@ auto is_title(const material_parameter& parameter) -> bool { return parameter.ki
 
 auto is_supplied(const material_parameter& parameter) -> bool { return (parameter.flags & material_parameter_flags_supplied) != 0U; }
 
-auto control_size(const material_parameter& parameter) -> std::size_t { return std::size_t{parameter.lanes} * parameter_scalar_size(parameter.scalar); }
-
-auto members(const Definition& definition) { return std::views::zip(definition.parameters, definition.parts); }
-
 auto slot_of(material_parameter_kind kind) -> decltype(Value::slot) {
-    switch (kind) {
-    case material_parameter_kind_number:
-    case material_parameter_kind_color:
-    case material_parameter_kind_choice:
-    case material_parameter_kind_entry:
-    case material_parameter_kind_surface:
-    case material_parameter_kind_word:
-    case material_parameter_kind_part:
-    case material_parameter_kind_rows:
-        return std::nullopt;
-    case material_parameter_kind_picture:
-        return Picture{};
-    case material_parameter_kind_guide:
-        return Guide{};
-    case material_parameter_kind_response:
-        return Response{};
-    case material_parameter_kind_field:
-        return Source{};
-    }
-    __builtin_verbose_trap("material_parameter_kind", "the kind is no enumerator");
+    return with_slot(kind, []<typename Slot, typename> static -> decltype(Value::slot) { return Slot{}; }, [] static { return decltype(Value::slot){}; });
 }
 
 auto blank(const Definition& definition) -> Record {
     return {
         .definition = &definition,
-        .values = members(definition) | std::views::transform([](const auto& row) static {
+        .values = std::views::zip(definition.parameters, definition.parts) | std::views::transform([](const auto& row) static {
             const auto& [parameter, part] = row;
             auto slot = slot_of(parameter.kind);
             const bool holds = part == nullptr && !slot;
@@ -679,17 +656,13 @@ auto read_response(Response& held,
 }
 
 auto traced(const std::string& path, const std::string& place, std::size_t most = std::numeric_limits<std::uint32_t>::max()) -> std::expected<std::vector<field_waypoint>, Refusal> {
-    const auto* const text = std::bit_cast<const std::uint8_t*>(path.data());
-    const auto reading = field_path_read(text, path.size(), nullptr, 0U);
-    const auto draw = [&] {
-        std::vector<field_waypoint> rows(reading.count);
-        field_path_read(text, path.size(), rows.data(), reading.count);
-        return rows;
-    };
+    const auto measured = field_path_read(path.data(), path.size(), nullptr, 0U);
+    std::vector<field_waypoint> rows(measured.stopped == 0U && measured.count <= most ? measured.count : 0U);
+    const auto reading = rows.empty() ? measured : field_path_read(path.data(), path.size(), rows.data(), measured.count);
     return reading.stopped != 0U
                ? refused(material_refusal_unfit, place, std::format("is no SVG path data from letter {} on, {}", reading.stopped, json_string(path.substr(reading.stopped - 1U, longest_offer))))
            : reading.count > most ? excess_rows(place, reading.count, most)
-                                  : std::expected<std::vector<field_waypoint>, Refusal>{draw()};
+                                  : std::expected<std::vector<field_waypoint>, Refusal>{std::move(rows)};
 }
 
 auto waypoints(std::span<const field_waypoint> rows) -> glz::generic {

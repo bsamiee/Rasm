@@ -41,9 +41,11 @@ struct OffscreenTests {
             #expect(window.isKeyWindow == false)
             #expect(window.isMainWindow == false)
             let picture = try Offscreen(scale: 1).raster(of: #require(window.contentView))
-            #expect(picture.width == 300)
-            #expect(picture.height == 200)
-            #expect(picture[150, 100] == SIMD4(255, 255, 255, 255))
+            #expect(picture.width == Int(size.width))
+            #expect(picture.height == Int(size.height))
+            let center = picture[picture.width / 2, picture.height / 2]
+            let white = SIMD4<UInt8>(repeating: .max)
+            #expect(center == white)
         }
     }
 }

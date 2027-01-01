@@ -113,7 +113,16 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     (.package(url: "https://github.com/pointfreeco/swift-clocks", from: "1.1.2"), ["Clocks"])
 ]
-let packageOf = Dictionary(uniqueKeysWithValues: catalog.flatMap { dependency, products in products.map { product in (product, dependency.identity) } })
+let products = Dictionary(
+    uniqueKeysWithValues: catalog.flatMap { dependency, products in
+        let package =
+            switch dependency.kind {
+            case .sourceControl(let name, let location, _), .fileSystem(let name, let location): name ?? URL(filePath: location).lastPathComponent.replacing(/\.git$/, with: "")
+            case .registry(let id, _): id
+            @unknown default: fatalError("Package.Dependency.Kind \(dependency.kind) states no package identity")
+            }
+        return products.map { ($0, Target.Dependency.product(name: $0, package: package)) }
+    })
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -129,21 +138,15 @@ struct Suite: ExpressibleByArrayLiteral {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Package.Dependency {
-    var identity: String {
-        switch kind {
-        case .sourceControl(_, let location, _), .fileSystem(_, let location): String(location.split(separator: "/").last ?? "")
-        case .registry(let id, _): id
-        @unknown default: fatalError("Package.Dependency.Kind \(kind) states no package identity")
-        }
-    }
-}
-
 func expressionScopes(_ limit: Int) -> SwiftSetting { .unsafeFlags(["-warn-long-expression-type-checking-scopes", "\(limit)"].flatMap { ["-Xfrontend", $0] }) }
 
-func dependency(_ name: String) -> Target.Dependency { packageOf[name].map { package in .product(name: name, package: package) } ?? .target(name: name) }
+func dependency(_ name: String) -> Target.Dependency { products[name] ?? .target(name: name) }
 
-func library(
+func buildTool(_ path: String, using dependencies: [Target.Dependency] = []) -> Target {
+    .plugin(name: URL(filePath: path).lastPathComponent, capability: .buildTool(), dependencies: dependencies, path: path)
+}
+
+@MainActor func library(
     _ path: String, name: String? = nil, _ dependencies: [String], exclude: [String] = [], resources: [Resource] = [], swift: [SwiftSetting] = librarySwiftSettings, linker: [LinkerSetting]? = nil,
     presets: [String] = [], interfaces: [String] = [], shaders: Bool = false
 ) throws -> Target {
@@ -153,8 +156,8 @@ func library(
     let metal = shaders ? contents.map(\.lastPathComponent).filter { $0 == "Metal" } : []
     let packageAccess = !path.hasPrefix("products/")
     let generators = [
-        ("InterfaceDigestPlugin", interfaces.map { "INTERFACE_DIGEST_\($0)" }), ("MetalShaderPlugin", shaders ? ["METAL_SHADER_LIBRARY"] : []),
-        ("PresetsPlugin", presets.map { "PRESETS_\($0)" } + (packageAccess && !presets.isEmpty ? ["PACKAGE_RECORDS"] : []))
+        (interfaceDigest.name, interfaces.map { "INTERFACE_DIGEST_\($0)" }), (metalShader.name, shaders ? ["METAL_SHADER_LIBRARY"] : []),
+        (presetsPlugin.name, presets.map { "PRESETS_\($0)" } + (packageAccess && !presets.isEmpty ? ["PACKAGE_RECORDS"] : []))
     ].filter { !$0.1.isEmpty }
     let conditions = generators.flatMap(\.1).map { SwiftSetting.define($0) }
     return .target(
@@ -162,7 +165,7 @@ func library(
         packageAccess: packageAccess, swiftSettings: swift + conditions + (accessor ? [] : [softDeprecations]), linkerSettings: linker, plugins: generators.map { .plugin(name: $0.0) })
 }
 
-func layouts() throws -> [Target] {
+@MainActor func layouts(importing external: Set<String>) throws -> [Target] {
     let files = try FileManager.default.subpathsOfDirectory(atPath: nativeDirectory.path(percentEncoded: false)).sorted()
     let suffix = "/module.modulemap"
     return try files.filter { $0.hasSuffix(suffix) }.map { map in
@@ -171,20 +174,22 @@ func layouts() throws -> [Target] {
         let declarations = try String(contentsOf: nativeDirectory.appending(path: map), encoding: .utf8)
         let name =
             switch declarations.firstMatch(of: /\bmodule\s+(\w+)/) {
-            case .some(let module): String(module.output.1)
+            case let module?: String(module.1)
             case nil: fatalError("Missing module in \(map)")
             }
-        let members = files.filter { $0.hasPrefix("\(folder)/") }.map { String($0.dropFirst(folder.count + 1)) }
+        let prefix = "\(folder)/"
+        let members = files.filter { $0.hasPrefix(prefix) && !$0.hasPrefix("\(prefix)processor/") }.map { String($0.dropFirst(prefix.count)) }
         let frameworks = declarations.matches(of: /\blink\s+framework\s+"([^"]+)"/).map { LinkerSetting.linkedFramework(String($0.output.1)) }
-        let excluded = members.filter { $0.hasPrefix("processor/") || $0.contains(/\.(?:cmake|in|jq|json|metal|sh|txt)$/) || ($0.hasSuffix(".mm") && frameworks.isEmpty) }
-        let sources = Set(members).subtracting(excluded).filter { $0.contains(/\.(?:c|cpp|m|mm)$/) }
+        let excluded = members.filter { $0 == "processor" || $0.contains(/\.(?:cmake|in|jq|json|metal|sh|txt)$/) || ($0.hasSuffix(".mm") && frameworks.isEmpty) }
+        let sources = Set(members).subtracting(excluded)
+        let c = sources.contains { $0.contains(/\.[cm]$/) }
+        let cxx = sources.contains { $0.contains(/\.(?:cc|cpp|cxx|mm)$/) }
         let dependencies = declarations.matches(of: /\buse\s+(\w+)/).map { Target.Dependency.target(name: String($0.output.1)) }
-        let settings = sources.contains { $0.contains(/\.[cm]$/) } ? cSettings + [.unsafeFlags([nativeInclude, "-fobjc-arc"])] : nil
-        return sources.isEmpty || ["MaterialsLayout", "Meshes"].contains(name)
+        return !(c || cxx) || external.contains(name)
             ? .systemLibrary(name: name, path: path)
             : .target(
-                name: name, dependencies: dependencies, path: path, exclude: excluded, publicHeadersPath: ".", cSettings: settings, cxxSettings: layoutSettings, linkerSettings: frameworks,
-                plugins: ["PresetsPlugin"])
+                name: name, dependencies: dependencies, path: path, exclude: excluded, publicHeadersPath: ".", cSettings: c ? cSettings + [.unsafeFlags([nativeInclude, "-fobjc-arc"])] : nil,
+                cxxSettings: layoutSettings, linkerSettings: cxx ? frameworks : frameworks + [.linkedLibrary("c++")], plugins: [.plugin(name: presetsPlugin.name)])
     }
 }
 
@@ -202,6 +207,14 @@ func suites(of subject: Target, at folder: String? = nil, _ suite: Suite) -> [Ta
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+let metalCompiler = Target.executableTarget(
+    name: "MetalCompiler", dependencies: ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler", swiftSettings: swiftSettings,
+    linkerSettings: linkerSettings)
+let interfaceDigest = buildTool("libs/swift/system/InterfaceDigestPlugin")
+let metalShader = buildTool("libs/swift/graphics/MetalShaderPlugin", using: [.target(name: metalCompiler.name)])
+let presetsPlugin = buildTool("libs/swift/graphics/PresetsPlugin")
+let plugins = [interfaceDigest, metalShader, presetsPlugin]
 
 let exported: [(target: Target, suite: Suite?)] = try [
 
@@ -225,7 +238,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
 
     // --- [DATA]
 
-    (library("libs/swift/data/Containers", ["Encoding", "CasePaths"]), ["CasePathsCore", "PropertyBased"]),
+    (library("libs/swift/data/Containers", ["Encoding", "CasePaths", "OrderedCollections"]), ["CasePathsCore", "PropertyBased"]),
 
     // --- [GRAPHICS]
 
@@ -267,25 +280,24 @@ let exported: [(target: Target, suite: Suite?)] = try [
     (
         library(
             "libs/swift/graphics/Vector",
-            ["Concurrency", "Containers", "Encoding", "Imaging", "ImagingLayout", "ParametersLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms", "MemberwiseInit"],
-            presets: ["VectorLayout"], shaders: true), Suite(["Rendering", "VectorLayout"], metal: ["Rendering", "VectorLayout"])
+            [
+                "Concurrency", "Containers", "Encoding", "Imaging", "ImagingLayout", "ParametersLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms", "MemberwiseInit",
+                "OrderedCollections"
+            ], presets: ["VectorLayout"], shaders: true), Suite(["Rendering", "VectorLayout"], metal: ["Rendering", "VectorLayout"])
     ),
 
     // --- [HID]
 
     (
-        library("libs/swift/hid/HIDDevices", ["Concurrency", "Encoding", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule", "MemberwiseInit", "Tagged"]),
+        library("libs/swift/hid/HIDDevices", ["Concurrency", "Encoding", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "DequeModule", "MemberwiseInit", "Tagged"]),
         ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePathsCore"]
     ),
     (
         library(
             "libs/swift/hid/Keyboard", ["Concurrency", "Containers", "Encoding", "HIDDevices", "Host", "Algorithms", "AsyncAlgorithms", "CasePaths", "MemberwiseInit", "OrderedCollections", "Tagged"]),
-        ["Encoding", "HIDDevices", "CasePathsCore", "Tagged"]
+        ["Encoding", "HIDDevices", "Algorithms", "AsyncAlgorithms", "CasePathsCore", "Tagged"]
     ), (library("libs/swift/hid/Pointer", ["CDarwin", "Concurrency", "Encoding", "HIDDevices", "Algorithms", "CasePaths", "MemberwiseInit"]), ["HIDDevices"]),
-    (
-        library("libs/swift/hid/Trackpad", ["Concurrency", "Encoding", "HIDDevices", "MacOSSPI", "Pointer", "Algorithms", "CasePaths", "DequeModule", "MemberwiseInit"]),
-        ["Concurrency", "MacOSSPI", "Pointer"]
-    ),
+    (library("libs/swift/hid/Trackpad", ["Concurrency", "Encoding", "HIDDevices", "MacOSSPI", "Pointer", "Algorithms", "CasePaths", "MemberwiseInit"]), ["Concurrency", "MacOSSPI", "Pointer"]),
 
     // --- [MACOS]
 
@@ -341,8 +353,8 @@ let exported: [(target: Target, suite: Suite?)] = try [
     (
         library("libs/swift/macos/Privacy", ["Concurrency", "Encoding", "Host", "MacOSSPI", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "Subprocess"]),
         ["Host", "MacOSSPI", "Processes", "AsyncAlgorithms", "CasePathsCore"]
-    ), (library("libs/swift/macos/PrivacyUI", ["Concurrency", "Encoding", "Interface", "Privacy", "Algorithms", "MemberwiseInit"]), ["Host", "Interface", "Privacy"]),
-    (library("libs/swift/macos/VisionRecognition", ["Encoding", "Algorithms", "CasePaths"]), ["Encoding"]),
+    ), (library("libs/swift/macos/PrivacyUI", ["Concurrency", "Interface", "Privacy", "Algorithms", "MemberwiseInit"]), ["Host", "Interface", "Privacy"]),
+    (library("libs/swift/macos/VisionRecognition", ["Encoding", "Algorithms", "CasePaths"]), ["Encoding", "CasePathsCore"]),
     (
         library(
             "libs/swift/macos/WindowControl",
@@ -354,7 +366,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
         Suite(
             [
                 "Concurrency", "Containers", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "HIDDevices", "Interface", "Keyboard", "Pointer", "Privacy", "Processes", "Rendering",
-                "ShadingLayout", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
+                "ShadingLayout", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePathsCore", "Clocks", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
             ], metal: ["Color", "Containers", "Desktop", "Effects", "Imaging", "Interface", "Rendering", "WindowServer", "Tagged"])
     ),
     (
@@ -375,7 +387,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
         library(
             "libs/swift/network/JSONRPC",
             [
-                "Concurrency", "Encoding", "Files", "Processes", "CasePaths", "CasePathsCore", "Instrumentation", "MemberwiseInit", "Metrics", "NIOCore", "NIOFoundationEssentialsCompat", "NIOPosix",
+                "Concurrency", "Encoding", "Files", "Processes", "CasePaths", "Instrumentation", "MemberwiseInit", "Metrics", "NIOCore", "NIOFoundationEssentialsCompat", "NIOPosix",
                 "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing"
             ]), ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePathsCore", "NIOCore", "NIOPosix", "NIOTestUtils", "Subprocess"]
     ),
@@ -383,7 +395,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
     // --- [SERIALIZATION]
 
     (
-        library("libs/swift/serialization/Encoding", ["EncodingMacros", "CasePaths", "MemberwiseInit"]),
+        library("libs/swift/serialization/Encoding", ["EncodingMacros", "Algorithms", "CasePaths", "MemberwiseInit"]),
         [
             "EncodingMacros", "CasePaths", "CasePathsCore", "PropertyBased", "SwiftDiagnostics", "SwiftIfConfig", "SwiftSyntax", "SwiftSyntaxMacroExpansion", "SwiftSyntaxMacrosGenericTestSupport",
             "SwiftSyntaxMacrosTestSupport"
@@ -392,7 +404,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
 
     // --- [SYSTEM]
 
-    (library("libs/swift/system/Concurrency", ["AsyncAlgorithms", "DequeModule"]), ["AsyncAlgorithms", "MemberwiseInit"]),
+    (.systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"), nil), (library("libs/swift/system/Concurrency", ["AsyncAlgorithms", "DequeModule"]), ["AsyncAlgorithms", "MemberwiseInit"]),
     (library("libs/swift/system/Disks", ["CDarwin", "Concurrency", "Encoding", "Processes", "CasePaths", "IdentifiedCollections", "MemberwiseInit"]), ["CDarwin", "Concurrency", "Processes"]),
     (
         library("libs/swift/system/Files", ["Concurrency", "Encoding", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit"]),
@@ -410,7 +422,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
 
     // --- [TEST_SUPPORT]
 
-    (library("tests/support/swift/Fixtures", ["MemberwiseInit"]), nil),
+    (library("tests/support/swift/Fixtures", ["Encoding", "MemberwiseInit"]), nil),
 
     // --- [TEXT]
 
@@ -460,7 +472,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
             "libs/swift/ui/Materials", name: "MaterialsUI",
             [
                 "Canvas", "Color", "ColorUI", "Concurrency", "Effects", "Encoding", "Files", "Imaging", "ImagingLayout", "Interface", "Materials", "MaterialsLayout", "ParametersLayout", "Rendering",
-                "ShadingLayout", "OrderedCollections"
+                "ShadingLayout", "MemberwiseInit", "OrderedCollections"
             ]), ["Rendering", "ShadingLayout"]
     ),
     (
@@ -476,18 +488,10 @@ let exported: [(target: Target, suite: Suite?)] = try [
     )
 ]
 
-let nativeTargets = try layouts()
-let nativeHeaders = Target.target(
-    name: "NativeHeaders", path: "libs/swift/graphics/NativeHeaders",
-    exclude: Set(nativeTargets.compactMap(\.path).map { $0.dropFirst(nativeRoot.count + 1).prefix { $0 != "/" } }).sorted().map { "include/\($0)" }, cSettings: [.unsafeFlags([cDialect])])
+let nativeTargets = try layouts(importing: ["MaterialsLayout", "Meshes"])
+let nativeHeaders = Target.target(name: "NativeHeaders", path: "libs/swift/graphics/NativeHeaders", exclude: ["include"], cSettings: [.unsafeFlags([cDialect])])
 
-let plugins: [Target] = [
-    .plugin(name: "InterfaceDigestPlugin", capability: .buildTool(), path: "libs/swift/system/InterfaceDigestPlugin"),
-    .plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin"),
-    .plugin(name: "PresetsPlugin", capability: .buildTool(), path: "libs/swift/graphics/PresetsPlugin")
-]
-
-let testSupport = try library("tests/support/swift/TestSupport", ["Concurrency", "Files", "Fixtures", "Host", "Processes", "MemberwiseInit", "Subprocess"], swift: suiteSwiftSettings)
+let testSupport = try library("tests/support/swift/TestSupport", ["Concurrency", "Encoding", "Files", "Fixtures", "Host", "Processes", "MemberwiseInit", "Subprocess"], swift: suiteSwiftSettings)
 
 let internalTargets: [Target] = [
 
@@ -495,14 +499,10 @@ let internalTargets: [Target] = [
 
     .macro(
         name: "EncodingMacros", dependencies: ["SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
-        path: "libs/swift/serialization/EncodingMacros", swiftSettings: swiftSettings, linkerSettings: linkerSettings),
-    .executableTarget(
-        name: "MetalCompiler", dependencies: ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler",
-        swiftSettings: swiftSettings, linkerSettings: linkerSettings),
+        path: "libs/swift/serialization/EncodingMacros", swiftSettings: swiftSettings, linkerSettings: linkerSettings), metalCompiler,
 
     // --- [NATIVE]
 
-    .systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"),
     .target(
         name: "MacOSSPI", path: "libs/swift/macos/MacOSSPI", cSettings: cSettings, cxxSettings: cxxSettings,
         linkerSettings: [
@@ -518,11 +518,10 @@ let internalTargets: [Target] = [
     testSupport
 ]
 
+let libraries = exported.map(\.target) + nativeTargets
 let package = Package(
     name: "Rasm", defaultLocalization: "en", platforms: [.macOS(.v27)],
-    products: (exported.map(\.target) + nativeTargets).map { .library(name: $0.name, targets: [$0.name] + ($0.type == .system ? [] : [nativeHeaders.name])) } + [
-        .library(name: nativeHeaders.name, targets: [nativeHeaders.name])
-    ] + plugins.map { .plugin(name: $0.name, targets: [$0.name]) }, dependencies: catalog.map(\.dependency),
-    targets: exported.map(\.target) + nativeTargets + [nativeHeaders] + plugins + internalTargets
-        + suites(of: testSupport, at: "tests/support/swift/TestSupportTests", Suite(["Concurrency", "Files"], metal: []))
+    products: libraries.map { .library(name: $0.name, targets: [$0.name] + ($0.type == .system ? [] : [nativeHeaders.name])) } + [.library(name: nativeHeaders.name, targets: [nativeHeaders.name])]
+        + plugins.map { .plugin(name: $0.name, targets: [$0.name]) }, dependencies: catalog.map(\.dependency),
+    targets: libraries + [nativeHeaders] + plugins + internalTargets + suites(of: testSupport, at: "tests/support/swift/TestSupportTests", Suite(["Concurrency", "Files"], metal: []))
         + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] })

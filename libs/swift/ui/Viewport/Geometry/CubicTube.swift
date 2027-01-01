@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
@@ -27,7 +28,7 @@ internal import simd
         }
 
         func standing(on side: SIMD3<Double>) -> Self {
-            let level = side - along * simd_dot(side, along)
+            let level = simd_cross(simd_cross(along, side), along)
             let axis = simd_abs(along)
             let spare = axis.x == axis.min() ? SIMD3<Double>(1, 0, 0) : axis.y == axis.min() ? SIMD3<Double>(0, 1, 0) : SIMD3<Double>(0, 0, 1)
             var station = self
@@ -35,12 +36,15 @@ internal import simd
             return station
         }
 
-        func append(on circle: [SIMD2<Double>], positions: inout OutputSpan<packed_float3>, normals: inout OutputSpan<packed_float3>) {
+        func append(on circle: [SIMD2<Double>], positions: inout OutputSpan<packed_float3>, normals: inout OutputSpan<packed_float3>) throws(RenderingError) {
             let (up, steepness) = (simd_cross(along, aside), max(0, 1 - lean * lean).squareRoot())
-            (radius > 0 ? circle : [.zero]).forEach { point in
+            try circle.prefix(radius > 0 ? circle.count : 1).forEach { point throws(RenderingError) in
                 let outward = aside * point.x + up * point.y
-                positions.append(packed_float3(SIMD3<Float>(middle + outward * radius)))
-                normals.append(packed_float3(SIMD3<Float>(simd_normalize(outward * steepness + along * lean))))
+                let position = SIMD3<Float>(middle + outward * radius)
+                let normal = SIMD3<Float>(simd_normalize(outward * steepness + along * lean))
+                try RenderingError.require(position.isFinite && normal.isFinite, .parameters)
+                positions.append(packed_float3(position))
+                normals.append(packed_float3(normal))
             }
         }
     }
@@ -50,12 +54,13 @@ internal import simd
     public var endHandle: SIMD4<Float>
     public var end: SIMD4<Float>
     public var color: SIMD4<Float> = .one
+    public var across: SIMD3<Float> = .zero
 }
 
 extension CubicTube {
-    fileprivate var controls: [SIMD4<Double>] { [start, startHandle, endHandle, end].map { control in SIMD4<Double>(control) } }
+    fileprivate var controls: [4 of SIMD4<Double>] { [SIMD4(start), SIMD4(startHandle), SIMD4(endHandle), SIMD4(end)] }
 
-    fileprivate var bends: (first: SIMD4<Double>, last: SIMD4<Double>) {
+    private var bends: (first: SIMD4<Double>, last: SIMD4<Double>) {
         let points = controls
         return (points[0] - 2 * points[1] + points[2], points[1] - 2 * points[2] + points[3])
     }
@@ -67,57 +72,68 @@ extension CubicTube {
         return min(limit, max(1, Int(exactly: wanted) ?? limit))
     }
 
-    fileprivate func stations(steps: Int, rounds: Int) -> [Station] {
+    fileprivate func stations(steps: Int, rounds: Int) -> some Sequence<Station> {
         let (points, bends) = (controls, bends)
-        let body = (0...steps).map { step -> Station in
+        func station(_ step: Int) -> Station {
             let share = Double(step) / Double(steps)
-            func mixed(_ row: [SIMD4<Double>]) -> [SIMD4<Double>] { row.adjacentPairs().map { one, other in simd_mix(one, other, SIMD4(repeating: share)) } }
-            let ends = mixed(mixed(points))
-            let slope: SIMD4<Double> = 3 * (ends[1] - ends[0])
-            let bend = simd_mix(bends.first, bends.last, SIMD4(repeating: share))
-            let ways = [slope, share < 0.5 ? bend : -bend, bends.last - bends.first].map { way in simd_make_double3(way) }
-            let along = ways.first { way in simd_length_squared(way) > 0 }.map { way in simd_normalize(way) } ?? SIMD3(0, 0, 1)
-            let middle = mixed(ends)[0]
+            func mix(_ left: SIMD4<Double>, _ right: SIMD4<Double>) -> SIMD4<Double> { simd_mix(left, right, SIMD4(repeating: share)) }
+            let bridge = mix(points[1], points[2])
+            let first = mix(mix(points[0], points[1]), bridge)
+            let last = mix(bridge, mix(points[2], points[3]))
+            let middle = mix(first, last)
+            let slope: SIMD4<Double> = 3 * (last - first)
+            let bend = mix(bends.first, bends.last)
+            let ways: [3 of SIMD3<Double>] = [simd_make_double3(slope), simd_make_double3(share < 0.5 ? bend : -bend), simd_make_double3(bends.last - bends.first)]
+            let along = ways.indices.first { index in ways[index] != .zero }.map { index in simd_normalize(ways[index]) } ?? SIMD3(0, 0, 1)
             return Station(middle: simd_make_double3(middle), radius: middle.w, along: along, lean: ways[0] == .zero ? 0 : -slope.w / simd_length(slope))
         }
-        func cap(_ station: Station, _ turns: ClosedRange<Int>) -> [Station] {
-            turns.map { turn in
-                let angle: Double = .pi / 2 * Double(turn) / Double(rounds)
-                return Station(
-                    middle: station.middle + station.along * (station.radius * sin(angle)), radius: abs(turn) == rounds ? 0 : station.radius * cos(angle), along: station.along, lean: sin(angle))
-            }
+        func cap(_ station: Station, _ turn: Int) -> Station {
+            let angle: Double = .pi / 2 * Double(turn) / Double(rounds)
+            return Station(
+                middle: station.middle + station.along * (station.radius * sin(angle)), radius: abs(turn) == rounds ? 0 : station.radius * cos(angle), along: station.along, lean: sin(angle))
         }
-        let stations = cap(body[0], -rounds...(-1)) + body + cap(body[steps], 1...rounds)
-        return Array(stations.dropFirst().reductions(stations[0].standing(on: .zero)) { held, station in station.turned(from: held) })
+        let (start, end) = (station(0), station(steps))
+        let head = ((1 - rounds)...0).lazy.map { turn in turn == 0 ? start : cap(start, turn) }
+        let body = (1..<steps).lazy.map(station)
+        let tail = (0...rounds).lazy.map { turn in turn == 0 ? end : cap(end, turn) }
+        return chain(head, chain(body, tail)).lazy.reductions(cap(start, -rounds).standing(on: SIMD3(across))) { held, station in station.turned(from: held) }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ViewportMesh {
-    public init(tubes: [CubicTube], sides: Int = 12, within tolerance: Float = 0.001, maximumSegments: Int = 256, from origin: SIMD3<Double> = .zero, on device: any MTLDevice) throws(RenderingError) {
-        let isDrawn = tubes.allSatisfy { tube in tube.controls.allSatisfy { control in control.w > 0 && control.isFinite } && SIMD4<Float16>(tube.color).isFinite }
+    public init(
+        tubes: [CubicTube], sides: Int = 12, capSegments: Int? = nil, within tolerance: Float = 0.001, maximumSegments: Int = 256, from origin: SIMD3<Double> = .zero, on device: any MTLDevice
+    ) throws(RenderingError) {
+        let isDrawn = tubes.allSatisfy { tube in
+            let controls = tube.controls
+            return controls.indices.allSatisfy { index in controls[index].w > 0 && controls[index].isFinite } && SIMD4<Float16>(tube.color).isFinite && tube.across.isFinite
+        }
         let faces = min(Int(UInt32.max / viewport_section_curve_vertices), device.maxBufferLength / MemoryLayout<UInt32>.stride / 3)
         let vertices = min(Int(viewport_turning) - 1, device.maxBufferLength / MemoryLayout<packed_float3>.stride)
         try RenderingError.require(!tubes.isEmpty && origin.isFinite && isDrawn && (3...faces / 4).contains(sides) && maximumSegments > 0 && tolerance > 0 && tolerance.isFinite, .parameters)
-        let rounds = max(sides / 4, 1)
+        let rounds = capSegments ?? max(sides / 4, 1)
+        try RenderingError.require((1...faces / 2).contains(rounds), .parameters)
         let poles = 2 * tubes.count
         let limit = min(faces / 2 / sides, (vertices - poles) / sides)
         try RenderingError.require(limit / (2 * rounds) >= tubes.count, .capacity(tubes.count, limit: max(0, limit / (2 * rounds))))
         let budget = limit - 2 * rounds + 1
         let steps = try tubes.map { tube throws(RenderingError) in try tube.steps(within: Double(tolerance), limit: maximumSegments, budget: budget) }
-        let rings = steps.map { steps in steps - 1 + 2 * rounds }
+        let rings = steps.lazy.map { steps in steps - 1 + 2 * rounds }
         let total = rings.reduce(0) { total, next in min(limit + 1, total + next) }
         try RenderingError.require(total <= limit, .capacity(total, limit: limit))
-        let angles: [Double] = (0..<sides).map { side in 2 * .pi * Double(side) / Double(sides) }
-        let circle = angles.map { angle in SIMD2(cos(angle), sin(angle)) }
+        let circle = (0..<sides).map { side in
+            let angle: Double = 2 * .pi * Double(side) / Double(sides)
+            return SIMD2(cos(angle), sin(angle))
+        }
         let (points, triangles) = (poles + sides * total, 2 * sides * total)
         let normals = try device.buffer(of: packed_float3.self, count: points, options: .storageModeShared, label: "Viewport.Normals")
         let positions = try device.buffer(writing: points, as: packed_float3.self, label: "Viewport.Positions") { positions throws(RenderingError) in
             try unsafe normals.initialize(as: packed_float3.self) { directions throws(RenderingError) in
-                zip(tubes, steps).forEach { tube, count in tube.stations(steps: count, rounds: rounds).forEach { station in station.append(on: circle, positions: &positions, normals: &directions) } }
-                let finite = positions.indices.allSatisfy { index in SIMD3<Float>(positions[index]).isFinite && SIMD3<Float>(directions[index]).isFinite }
-                try RenderingError.require(finite, .parameters)
+                try zip(tubes, steps).forEach { tube, count throws(RenderingError) in
+                    try tube.stations(steps: count, rounds: rounds).forEach { station throws(RenderingError) in try station.append(on: circle, positions: &positions, normals: &directions) }
+                }
             }
         }
         let counts = rings.map { rings in 2 + sides * rings }
@@ -149,11 +165,7 @@ extension ViewportMesh {
         let parts = try device.buffer(writing: triangles, as: UInt32.self, label: "Viewport.Parts") { output in
             rings.enumerated().forEach { index, rings in output.append(repeating: UInt32(index), count: 2 * sides * rings) }
         }
-        var body = viewport_body(positions: positions.gpuAddress)
-        (body.triangles, body.parts, body.normals, body.colors) = (corners.gpuAddress, parts.gpuAddress, normals.gpuAddress, colors?.gpuAddress ?? 0)
-        (body.fill, body.by_vertex) = (.solid, colors == nil ? .normals : [.normals, .colors])
-        try unsafe self.init(
-            body, vertices: points, triangles: triangles, materials: 0, largestSlot: 0, largestPart: UInt32(tubes.count - 1), origin: origin,
-            buffers: [positions, corners, parts, normals, colors].compactMap(\.self))
+        try self.init(
+            positions: positions, triangles: corners, normals: normals, colors: colors, parts: (parts, UInt32(tubes.count - 1)), byVertex: colors == nil ? .normals : [.normals, .colors], from: origin)
     }
 }

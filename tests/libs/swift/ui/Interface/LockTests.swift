@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
@@ -22,34 +23,27 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
     var operations: [Operation] = []
     var association: CGError = .success
     var available: Result<Bool, DesktopError> = .success(true)
-    var registrationFailure: DesktopError?
     var delta: (x: Int32, y: Int32) = (0, 0)
 
-    func driver(changes: AsyncStream<Void>? = nil) -> PointerLockDriver {
-        let invalidations: (@Sendable () throws(DesktopError) -> any AsyncSequence<Void, Never> & Sendable)? =
-            switch (registrationFailure, changes) {
-            case (let error?, _): { () throws(DesktopError) in throw error }
-            case (nil, let stream?): { stream }
-            case (nil, nil): nil
-            }
-        return PointerLockDriver(
+    func driver(changes: (@Sendable () throws(DesktopError) -> any AsyncSequence<Void, Never> & Sendable)? = nil) -> PointerLockDriver {
+        PointerLockDriver(
             events: .owner,
             associateCursor: { connected in
                 self.operations.append(.associate(connected))
                 return self.association
             }, hideCursor: { self.operations.append(.hide) }, unhideCursor: { self.operations.append(.unhide) }, readDelta: { exchange(&self.delta, with: (0, 0)) },
-            isSessionAvailable: { () throws(DesktopError) in try self.available.get() }, sessionInvalidations: invalidations)
+            isSessionAvailable: { () throws(DesktopError) in try self.available.get() }, sessionInvalidations: changes)
     }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct LockTests {
+    private let cursor = RecordedCursor()
 
     // --- [MOTION]
 
     @Test func aFrameHearsTheMotionSinceTheOneBeforeItAndNoneFromBeforeTheLock() {
-        let cursor = RecordedCursor()
         cursor.delta = (90, -30)
         var heard: [CGVector] = []
         let lock = PointerLock(driver: cursor.driver())
@@ -62,7 +56,7 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
         expectNoDifference(heard, [CGVector(dx: 3, dy: -2), CGVector(dx: 1, dy: 4)])
     }
 
-    @Test func movesBetweenTwoFramesArriveAsOne() throws {
+    @Test static func movesBetweenTwoFramesArriveAsOne() throws {
         var heard: [CGVector] = []
         let lock = PointerLock(driver: PointerLockDriver(events: .owner, associateCursor: { _ in .success }, hideCursor: {}, unhideCursor: {}))
         lock.lock(onDelta: { delta, _ in heard.append(delta) })
@@ -80,7 +74,6 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
     // --- [ENDS]
 
     @Test(arguments: [true, false, nil] as [Bool?]) func theCursorReturnsOnceHoweverALockEnds(pauses: Bool?) {
-        let cursor = RecordedCursor()
         var reasons: [PointerLockReleaseReason] = []
         var lock: PointerLock? = PointerLock(driver: cursor.driver())
         lock?.lock(onDelta: { _, _ in }, onRelease: { reasons.append($0) })
@@ -96,17 +89,16 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
     @Test(
         .timeLimit(.minutes(1)),
         arguments: [(.success(false), .sessionUnavailable), (.failure(failure), .sessionObservationFailed(failure))] as [(Result<Bool, DesktopError>, PointerLockReleaseReason)])
-    func aLoginSessionThatLeavesOrCannotBeReadEndsTheLock(available: Result<Bool, DesktopError>, reason: PointerLockReleaseReason) async {
-        let cursor = RecordedCursor()
+    func aLoginSessionThatLeavesOrCannotBeReadEndsTheLock(available: Result<Bool, DesktopError>, reason: PointerLockReleaseReason) async throws {
         let (invalidations, feed) = AsyncStream<Void>.makeStream()
-        let (reasons, report) = AsyncStream<PointerLockReleaseReason>.makeStream()
-        let lock = PointerLock(driver: cursor.driver(changes: invalidations))
-        lock.lock(onDelta: { _, _ in }, onRelease: { reason in report.yield(reason) })
+        let release = Deferred<PointerLockReleaseReason, Never>()
+        let lock = PointerLock(driver: cursor.driver { invalidations })
+        lock.lock(onDelta: { _, _ in }, onRelease: { release.resolve($0) })
         #expect(lock.isLocked)
         cursor.available = available
         feed.yield()
         feed.finish()
-        let released = await reasons.first { @Sendable _ in true }
+        let released = try await release.value()
         expectNoDifference(released, reason)
         #expect(!lock.isLocked)
         expectNoDifference(cursor.operations, [.associate(false), .hide, .associate(true), .unhide])
@@ -132,7 +124,7 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
     }
 
     private func expect(_ event: NSEvent, isConsumed: Bool, endsFor reason: PointerLockReleaseReason?, sourceLocation: SourceLocation = #Testing::sourceLocation) {
-        let lock = PointerLock(driver: RecordedCursor().driver())
+        let lock = PointerLock(driver: cursor.driver())
         lock.lock(onDelta: { _, _ in })
         #expect(lock.handleEvent(event) == isConsumed, sourceLocation: sourceLocation)
         #expect(lock.lastReleaseReason == reason, sourceLocation: sourceLocation)
@@ -150,16 +142,16 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
             available: Result<Bool, DesktopError>, registrationFailure: DesktopError?, association: CGError, activity: RenderActivity, reason: PointerLockReleaseReason
         )
     {
-        let cursor = RecordedCursor()
-        (cursor.available, cursor.registrationFailure, cursor.association) = (available, registrationFailure, association)
+        (cursor.available, cursor.association) = (available, association)
+        let driver = registrationFailure.map { error in cursor.driver { () throws(DesktopError) in throw error } } ?? cursor.driver()
         var reasons: [PointerLockReleaseReason] = []
-        let isLocked = PointerLock(driver: cursor.driver()).lock(activity: activity, onDelta: { _, _ in }, onRelease: { reasons.append($0) })
+        let isLocked = PointerLock(driver: driver).lock(activity: activity, onDelta: { _, _ in }, onRelease: { reasons.append($0) })
         #expect(!isLocked)
         expectNoDifference(reasons, [reason])
         #expect(!cursor.operations.contains(.hide))
     }
 
-    @Test func onlyTheLockThatHoldsTheCursorCanGiveItToAnother() {
+    @Test static func onlyTheLockThatHoldsTheCursorCanGiveItToAnother() {
         let coordinator = PointerCaptureCoordinator()
         let locks = (0..<2).map { _ in PointerLock(driver: RecordedCursor().driver()) }
         let claimed = locks.map { lock in coordinator.claim(lock) }

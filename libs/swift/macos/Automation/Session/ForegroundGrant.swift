@@ -11,7 +11,6 @@ internal import Foundation
 internal import Logging
 internal import MemberwiseInit
 internal import OrderedCollections
-internal import Processes
 internal import System
 internal import WindowServer
 

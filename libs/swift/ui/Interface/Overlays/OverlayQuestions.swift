@@ -37,13 +37,15 @@ private struct ChoiceCard<Item: Identifiable & Sendable, Row: View>: View {
             Text(title).textRole(.headline).accessibilityAddTraits(.isHeader).padding([.horizontal, .top], theme.spacing.sm)
             List(selection: $selection) {
                 ForEach(items) { item in
-                    row(item).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect).tag(item.id).simultaneousGesture(TapGesture().onEnded { choose(item) }).accessibilityAction {
+                    Button {
                         choose(item)
-                    }
+                    } label: {
+                        row(item).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                    }.buttonStyle(.plain).tag(item.id)
                 }
             }.contextMenu(forSelectionType: Item.ID.self) { _ in
             } primaryAction: { ids in
-                items.first { ids.contains($0.id) }.map { choose($0) }
+                items.first { ids.contains($0.id) }.map(choose.callAsFunction)
             }.accessibilityLabel(Text(title)).scrollContentBackground(.hidden).fittedScrollHeight(maxHeight: theme.panels.choiceMaxHeight)
         }.frame(minWidth: theme.panels.choiceWidth.lowerBound, maxWidth: theme.panels.choiceWidth.upperBound).surface(isOnGlass ? nil : surface, in: theme.surfaceShape(.panel))
     }
@@ -55,13 +57,13 @@ private struct HUDCard: View {
 
     let title: LocalizedStringResource
     let subtitle: LocalizedStringResource?
-    let systemImage: String?
+    let icon: SymbolSource?
     let tone: SolvedColorScheme.Role
     let surface: SurfaceStyle.Tier?
 
     var body: some View {
         HStack(spacing: theme.spacing.sm) {
-            systemImage.map { Image(systemName: $0).imageScale(.large).foregroundStyle(theme.colors[tone]).accessibilityHidden(true) }
+            icon.map { Glyph($0).imageScale(.large).foregroundStyle(theme.colors[tone]) }
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {
                 Text(title).textRole(.headline)
                 subtitle.map { Text($0).font(theme.typography.subheadline).foregroundStyle(.secondary) }
@@ -73,34 +75,28 @@ private struct HUDCard: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension OverlayController {
-    public func ask<Value: Sendable>(
-        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: NSAlert.Style = .warning, answers: [Overlay.Answer<Value>], on window: NSWindow? = nil
-    ) async -> Value? { await run(title, message: message, severity: severity, answers: answers, on: window) }
-
     public func confirm(
-        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, action: LocalizedStringResource? = nil, role: ButtonRole? = nil, cancel: LocalizedStringResource? = nil,
-        on window: NSWindow? = nil
+        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: NSAlert.Style = .warning, action: LocalizedStringResource? = nil, role: ButtonRole? = nil,
+        cancel: LocalizedStringResource? = nil, on window: NSWindow? = nil, configure: (NSAlert) -> Void = { _ in }
     ) async -> Bool {
-        let action = Overlay.Answer(action ?? LocalizedStringResource.confirm, role: role, value: true)
-        return await ask(title, message: message, answers: [action, .init(cancel ?? LocalizedStringResource.cancel, role: .cancel, value: false)], on: window) == true
+        let answers = [Overlay.Answer(action ?? .confirm, role: role, value: true), .init(cancel ?? .cancel, role: .cancel, value: false)]
+        return await ask(title, message: message, severity: severity, answers: answers, on: window, configure: configure) == true
     }
 
     public func prompt(
-        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, placeholder: LocalizedStringResource? = nil, text: String = "", action: LocalizedStringResource? = nil,
-        cancel: LocalizedStringResource? = nil, on window: NSWindow? = nil
+        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: NSAlert.Style = .informational, placeholder: LocalizedStringResource? = nil, text: String = "",
+        action: LocalizedStringResource? = nil, cancel: LocalizedStringResource? = nil, on window: NSWindow? = nil, configure: (NSTextField) -> Void = { _ in }
     ) async -> String? {
         let field = NSTextField(string: text)
-        let submits = await run(
-            title, message: message, severity: .informational,
-            answers: [Overlay.Answer(action ?? LocalizedStringResource("OK", bundle: .module), value: true), Overlay.Answer(cancel ?? LocalizedStringResource.cancel, role: .cancel, value: false)],
-            on: window
-        ) { alert in
+        let submits = await confirm(title, message: message, severity: severity, action: action ?? LocalizedStringResource("OK", bundle: .module), cancel: cancel, on: window) { alert in
+            let width = scope.theme.panels.promptWidth
             field.placeholderString = placeholder?.resolved(in: scope.locale)
             field.setAccessibilityLabel(alert.messageText)
-            field.frame.size.width = scope.theme.panels.promptWidth.lowerBound
+            field.frame.size.width = min(max(width.lowerBound, field.fittingSize.width), width.upperBound)
+            configure(field)
             (alert.accessoryView, alert.window.initialFirstResponder) = (field, field)
         }
-        return submits == true ? field.stringValue : nil
+        return submits ? field.stringValue : nil
     }
 
     public func choose<Item: Identifiable & Sendable, Row: View>(
@@ -112,17 +108,16 @@ extension OverlayController {
     }
 
     @discardableResult public func presentHUD(
-        _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, tone: SolvedColorScheme.Role = .primary, for duration: Duration = .seconds(1.5),
-        overlay: Overlay = .hud, surface: SurfaceStyle.Tier? = .panel
+        _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, icon: SymbolSource? = nil, tone: SolvedColorScheme.Role = .primary,
+        overlay: Overlay = Overlay(.hud) { ($0.timeout, $0.allowsInteractiveDismissal) = (.seconds(1.5), false) }, surface: SurfaceStyle.Tier? = .panel, announces: Bool = true
     ) -> Overlay.Presentation {
-        let shown = Overlay(overlay) { ($0.timeout, $0.interaction, $0.allowsInteractiveDismissal) = ($0.timeout ?? duration, .passive, false) }
-        return present(
-            shown, announcing: { locale in AttributedString([title, subtitle].compacted().map { $0.resolved(in: locale) }.joined(separator: "\n")) },
-            content: { HUDCard(title: title, subtitle: subtitle, systemImage: systemImage, tone: tone, surface: surface) })
+        let wording: @Sendable (Locale) -> AttributedString = { locale in AttributedString([title, subtitle].compacted().map { $0.resolved(in: locale) }.joined(separator: "\n")) }
+        return present(overlay, announcing: announces ? wording : nil) { HUDCard(title: title, subtitle: subtitle, icon: icon, tone: tone, surface: surface) }
     }
 
-    private func run<Value: Sendable>(
-        _ title: LocalizedStringResource, message: LocalizedStringResource?, severity: NSAlert.Style, answers: [Overlay.Answer<Value>], on window: NSWindow?, configure: (NSAlert) -> Void = { _ in }
+    public func ask<Value: Sendable>(
+        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: NSAlert.Style = .warning, answers: [Overlay.Answer<Value>], on window: NSWindow? = nil,
+        configure: (NSAlert) -> Void = { _ in }
     ) async -> Value? {
         let (offered, cancels) = answers.partitioned { $0.role == .cancel }
         let shown = offered + cancels
@@ -132,7 +127,11 @@ extension OverlayController {
             shown.forEach { answer in
                 let button = alert.addButton(withTitle: answer.title.resolved(in: locale))
                 button.hasDestructiveAction = answer.role == .destructive
-                button.keyEquivalent = answer.role == .cancel ? "\u{1b}" : answer.role == .destructive && button.keyEquivalent == "\r" ? "" : button.keyEquivalent
+                switch answer.role {
+                case .cancel: button.keyEquivalent = String(KeyEquivalent.escape.character)
+                case .destructive where button.keyEquivalent == String(KeyEquivalent.return.character): button.keyEquivalent = ""
+                default: ()
+                }
             }
             configure(alert)
             return alert

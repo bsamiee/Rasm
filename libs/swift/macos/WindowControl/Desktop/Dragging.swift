@@ -2,7 +2,6 @@ internal import CasePaths
 internal import Containers
 internal import CoreGraphics
 internal import Desktop
-internal import IdentifiedCollections
 internal import Pointer
 internal import Tagged
 internal import WindowServer
@@ -27,17 +26,12 @@ struct DragSession: Editable, Equatable, Sendable {
     var cursor: CGPoint
     var target: Target?
     fileprivate var constraints: [WindowSnapshot.ID: [LayoutAxis: ClosedRange<CGFloat>]] = [:]
-    fileprivate var resized: Set<WindowSnapshot.ID> = []
 
     var windowID: WindowSnapshot.ID { window.id }
     var followsNativeResize: Bool { !grip.isModifierDrag && grip.kind != .move }
 
     fileprivate func accepts(_ next: DragGrip) -> Bool {
-        let isUntimed =
-            switch (grip.beganAt, grip.creationRank, next.beganAt, next.creationRank) {
-            case (nil, nil, nil, nil): true
-            default: false
-            }
+        let isUntimed = grip.beganAt == nil && grip.creationRank == nil && next.beganAt == nil && next.creationRank == nil
         return grip == next || isUntimed && (grip.window, grip.kind, grip.isModifierDrag) == (next.window, next.kind, next.isModifierDrag)
     }
 
@@ -74,13 +68,14 @@ struct DragSession: Editable, Equatable, Sendable {
     }
 
     private func zoned(_ preview: ZonePreview, in state: DesktopState) -> Target? {
-        switch (preview.selections.allSatisfy(state.accepts), Set(preview.selections.map(\.surface)).count, preview.selections.first) {
-        case (true, 1, let selection?): .zone(selection, frame: preview.frame)
-        case (true, 2..., _):
+        switch preview.selections.first {
+        case _ where !preview.selections.allSatisfy(state.accepts): nil
+        case let selection? where preview.selections.allSatisfy({ $0.surface == selection.surface }): .zone(selection, frame: preview.frame)
+        case .some:
             state.displays.display(holding: preview.frame).map { display in
                 .place(WindowPlacement(frame: preview.frame, bounds: display.bounds.union(preview.frame)), across: preview.selections, on: display)
             }
-        default: nil
+        case nil: nil
         }
     }
 
@@ -128,7 +123,7 @@ struct DragSession: Editable, Equatable, Sendable {
                 }
             }
         return solved.map { frames, display, bounds in
-            let changed = frames.filter { id, frame in state.windows[id].map { window in frame != origins[id] || (id == windowID || resized.contains(id)) && window.frame != origins[id] } == true }
+            let changed = frames.filter { id, frame in state.windows[id].map { window in frame != origins[id] || (id == windowID || constraints[id] != nil) && window.frame != origins[id] } == true }
             return (changed, display, bounds)
         }
     }
@@ -138,7 +133,6 @@ struct DragSession: Editable, Equatable, Sendable {
         case (.move, _) where id == windowID && cursor == grip.origin && origins[id] == requested: with { session in session.origins[id] = frame ?? previous ?? requested }
         case (.resize, let actual?) where split == nil && origins[id] != nil:
             with { session in
-                session.resized.insert(id)
                 session.constraints[id, default: [:]].merge(learned(actual.size, from: previous?.size, insteadOf: requested.size, for: id, tolerance: tolerance)) { _, current in current }
             }
         default: self
@@ -250,7 +244,7 @@ extension DesktopState {
         let released = releaseDrag(current, revealing: session.target?.stash)
         let history = FrameHistoryPolicy.recordFrom(session.departures, on: session.sourceDisplay)
         switch session.target {
-        case .stash(let stashed): return released + dropOnStash(stashed)
+        case .stash(let stashed): return released + revealStash([(stashed, .revealed)]) + focus(stashed)
         case .tile(let plan, _): return released + drop(plan)
         case .zone(let selection, let frame): return released + snap(window, into: (selection, frame), history: history)
         case .place(let placement, _, let display): return released + place(window.id, at: placement, on: display, history: history)
@@ -276,7 +270,7 @@ extension DesktopState {
         case (let split?, true): return released + (windows[session.windowID].map { window in resizeSplit(split, to: .native(window.frame), finishing: true) } ?? [])
         case (let split?, false): return released + cancelSplitResize(split)
         case (nil, _):
-            session.resized.union([session.windowID]).sorted().compactMap { windows[$0] }.forEach { window in
+            Set(session.constraints.keys).union([session.windowID]).sorted().compactMap { windows[$0] }.forEach { window in
                 saveFrameHistory(window.frame, after: session.departures[window.id], for: window, on: session.sourceDisplay)
             }
             return released
@@ -289,7 +283,7 @@ extension DesktopState {
         case .dragging(let session) where session.target?.stash == id || session.target?.tile?.0.guide.id == id:
             interactionMode = .dragging(session.with { $0.target = nil })
             return []
-        case .radial(let session) where session.target?.id == id: return cancelRadial()
+        case .radial(let session) where session.target?.id == id: return exitInteractionMode()
         default: return []
         }
     }
@@ -327,12 +321,11 @@ extension DesktopState {
     private func cooperativeFrames(around anchor: WindowSnapshot, origin: CGRect) -> [WindowSnapshot.ID: CGRect] {
         let home = workspaceKey(for: anchor)
         let shown = home.flatMap { projection(for: $0) }
-        let hidden = parkedWindows.union(shown?.temporarilyParked ?? []).union(shown?.nativeTabs ?? [])
         return windows.compactMapKeyedValues { id, window in
             switch id {
             case anchor.id: origin
             case _
-            where window.spaceID == anchor.spaceID && window.displayID == anchor.displayID && window.isVisible && !window.isFullscreen && stash[id: id] == nil && !hidden.contains(id)
+            where window.spaceID == anchor.spaceID && window.displayID == anchor.displayID && window.isVisible && !window.isFullscreen && !isSetAside(id) && shown?.hides(id) != true
                 && window.nativeMembershipConfirmed && (window.isSticky || workspaceKey(for: window) == home):
                 window.frame
             default: nil

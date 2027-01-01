@@ -17,8 +17,8 @@ private let repeating = GlobalHotKey.Options(repeats: .systemCadence)
 
 @MainActor private final class Host {
     enum Registration: Equatable {
-        case register(CGKeyCode)
-        case unregister(CGKeyCode)
+        case register(SystemShortcut)
+        case unregister(SystemShortcut)
     }
 
     let (removals, removal) = AsyncStream<UInt32>.makeStream()
@@ -35,51 +35,40 @@ private let repeating = GlobalHotKey.Options(repeats: .systemCadence)
     private(set) var fires: [@MainActor () -> Void] = []
     private(set) var local: (@MainActor (NSEvent) -> Bool)?
     private(set) var log: [Registration] = []
-
-    private var ids: [SystemShortcut: UInt32] = [:]
+    private(set) var ids: [SystemShortcut: UInt32] = [:]
 
     func dispatcher() -> HotKeyDispatcher {
         let operations = HotKeyDispatcher.Operations(
-            install: { [self] remove in install(&remove) }, register: { [self] shortcut, _, id, unregister in register(shortcut, as: id, &unregister) }, local: { [self] receive in listen(receive) },
-            tracking: { [self] observe in track(observe) }, nextEvent: { [self] dequeue in next(dequeuing: dequeue) }, heldModifiers: { [] },
+            install: { [self] remove in
+                remove = installsHandler ? { @MainActor in } : nil
+                return OSStatus(noErr)
+            },
+            register: { [self] shortcut, _, id, unregister in
+                ids[shortcut] = id
+                log.append(.register(shortcut))
+                unregister =
+                    refused.contains(shortcut)
+                    ? nil
+                    : { @MainActor [self] in
+                        log.append(.unregister(shortcut))
+                        removal.yield(id)
+                        return OSStatus(keepsRegistrations ? eventInternalErr : Int(noErr))
+                    }
+                return unregister == nil ? OSStatus(eventHotKeyExistsErr) : OSStatus(noErr)
+            },
+            local: { [self] receive in
+                local = listensLocally ? receive : nil
+                return listensLocally ? { @MainActor [self] in local = nil } : nil
+            },
+            tracking: { [self] observe in
+                drain = tracksMenus ? observe : nil
+                return tracksMenus ? { @MainActor [self] in drain = nil } : nil
+            }, nextEvent: { [self] dequeue in dequeue ? queue.removeFirst() : queue.first }, heldModifiers: { [] },
             repeating: { [self] fire in
                 fires.append(fire)
                 return { @MainActor in }
             }, layouts: { [self] in layouts }, notifications: { AsyncStream { continuation in continuation.finish() } })
         return HotKeyDispatcher(operations: operations)
-    }
-
-    @discardableResult func send(_ kind: Int, _ shortcut: SystemShortcut = commandA, to dispatcher: HotKeyDispatcher) -> OSStatus { dispatcher.receive(UInt32(kind), for: ids[shortcut] ?? 0) }
-
-    private func install(_ remove: inout (@MainActor () -> Void)?) -> Int32 {
-        remove = installsHandler ? { @MainActor in } : nil
-        return OSStatus(noErr)
-    }
-
-    private func register(_ shortcut: SystemShortcut, as id: UInt32, _ unregister: inout (@MainActor () -> Int32)?) -> Int32 {
-        let isRefused = refused.contains(shortcut)
-        ids[shortcut] = id
-        log.append(.register(shortcut.keyCode))
-        unregister = isRefused ? nil : { @MainActor [self] in withdraw(shortcut, id) }
-        return OSStatus(isRefused ? eventHotKeyExistsErr : Int(noErr))
-    }
-
-    private func listen(_ receive: @escaping @MainActor (NSEvent) -> Bool) -> (@MainActor () -> Void)? {
-        local = listensLocally ? receive : nil
-        return listensLocally ? { @MainActor [self] in local = nil } : nil
-    }
-
-    private func track(_ observe: @escaping @MainActor () -> Void) -> (@MainActor () -> Void)? {
-        drain = tracksMenus ? observe : nil
-        return tracksMenus ? { @MainActor [self] in drain = nil } : nil
-    }
-
-    private func next(dequeuing isTaken: Bool) -> NSEvent? { isTaken ? queue.removeFirst() : queue.first }
-
-    private func withdraw(_ shortcut: SystemShortcut, _ id: UInt32) -> OSStatus {
-        log.append(.unregister(shortcut.keyCode))
-        removal.yield(id)
-        return OSStatus(keepsRegistrations ? eventInternalErr : Int(noErr))
     }
 }
 
@@ -87,7 +76,7 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
     try #require(
         NSEvent.keyEvent(
             with: type, location: .zero, modifierFlags: .command, timestamp: 1, windowNumber: 0, context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false,
-            keyCode: UInt16(kVK_ANSI_A)))
+            keyCode: commandA.keyCode))
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -98,9 +87,11 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
 
     init() { dispatcher = host.dispatcher() }
 
+    @discardableResult private func send(_ kind: Int, _ shortcut: SystemShortcut = commandA) -> OSStatus { dispatcher.receive(UInt32(kind), for: host.ids[shortcut] ?? 0) }
+
     private func hotKey(_ trigger: GlobalHotKey.Trigger = .shortcut(commandA), _ options: GlobalHotKey.Options = .init()) throws -> (key: GlobalHotKey, phases: Recorded<GlobalHotKey.Phase>) {
         let phases = Recorded<GlobalHotKey.Phase>()
-        return (try GlobalHotKey(trigger, options: options, dispatcher: dispatcher) { phase in phases.append(phase) }, phases)
+        return (try GlobalHotKey(trigger, options: options, dispatcher: dispatcher, handler: phases.append), phases)
     }
 
     // --- [REGISTRATION]
@@ -119,7 +110,7 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
     @Test func oneRefusedTriggerReturnsTheOthers() {
         host.refused = [commandB]
         #expect(throws: KeyboardError.hotKeyRegistration(commandB, Int32(eventHotKeyExistsErr))) { try GlobalHotKey.events(for: [.shortcut(commandA), .shortcut(commandB)], dispatcher: dispatcher) }
-        expectNoDifference(host.log, [.register(0), .register(11), .unregister(0)])
+        expectNoDifference(host.log, [.register(commandA), .register(commandB), .unregister(commandA)])
     }
 
     @Test func listenersOfOneShortcutShareItsSharing() throws {
@@ -127,9 +118,9 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
         #expect(throws: KeyboardError.sharingConflict(commandA)) { try hotKey(.shortcut(commandA), .init(sharing: .exclusive)) }
         let (second, _) = try hotKey()
         first.cancel()
-        expectNoDifference(host.log, [.register(0)])
+        expectNoDifference(host.log, [.register(commandA)])
         second.cancel()
-        expectNoDifference(host.log, [.register(0), .unregister(0)])
+        expectNoDifference(host.log, [.register(commandA), .unregister(commandA)])
         expectNoDifference(second.availability, .cancelled)
         expectNoDifference(second.shortcut, nil)
     }
@@ -138,10 +129,10 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
         let (key, phases) = try hotKey()
         host.keepsRegistrations = true
         let suspension = GlobalHotKey.Suspension(dispatcher: dispatcher)
-        #expect(host.send(kEventHotKeyPressed, to: dispatcher) == OSStatus(eventNotHandledErr))
+        #expect(send(kEventHotKeyPressed) == OSStatus(eventNotHandledErr))
         host.keepsRegistrations = false
         suspension.cancel()
-        expectNoDifference(host.log, [.register(0), .unregister(0), .unregister(0), .register(0)])
+        expectNoDifference(host.log, [.register(commandA), .unregister(commandA), .unregister(commandA), .register(commandA)])
         expectNoDifference(phases.elements, [.availability(.unavailable(Int32(eventInternalErr))), .availability(.registered)])
         expectNoDifference(key.availability, .registered)
     }
@@ -150,35 +141,35 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
 
     @Test func suspensionsEndAHeldPressAndReturnTogether() throws {
         let (key, phases) = try hotKey()
-        host.send(kEventHotKeyPressed, to: dispatcher)
+        send(kEventHotKeyPressed)
         let (first, second) = (GlobalHotKey.Suspension(dispatcher: dispatcher), GlobalHotKey.Suspension(dispatcher: dispatcher))
         first.cancel()
         first.cancel()
         expectNoDifference(key.availability, .suspended)
         second.cancel()
-        host.send(kEventHotKeyReleased, to: dispatcher)
+        send(kEventHotKeyReleased)
         expectNoDifference(phases.elements, [.pressed, .cancelled, .availability(.suspended), .availability(.registered)])
     }
 
     @Test func anUnknownEventIsLeftToOtherHandlers() throws {
         let (key, phases) = try hotKey()
-        #expect(host.send(99, to: dispatcher) == OSStatus(eventNotHandledErr))
-        #expect(host.send(kEventHotKeyPressed, commandB, to: dispatcher) == OSStatus(eventNotHandledErr))
-        [kEventHotKeyReleased, kEventHotKeyPressed, kEventHotKeyPressed, kEventHotKeyReleased].forEach { kind in host.send(kind, to: dispatcher) }
+        #expect(send(99) == OSStatus(eventNotHandledErr))
+        #expect(send(kEventHotKeyPressed, commandB) == OSStatus(eventNotHandledErr))
+        [kEventHotKeyReleased, kEventHotKeyPressed, kEventHotKeyPressed, kEventHotKeyReleased].forEach { kind in send(kind) }
         expectNoDifference(phases.elements, [.pressed, .released])
         extendLifetime(key)
     }
 
     @Test func edgesFromInsideAHandlerKeepTheirOrderAndSkipACancelledListener() throws {
         let (phases, held) = (Recorded<GlobalHotKey.Phase>(), Recorded<GlobalHotKey>())
-        let first = try GlobalHotKey(.shortcut(commandA), dispatcher: dispatcher) { [host, dispatcher] phase in
+        let first = try GlobalHotKey(.shortcut(commandA), dispatcher: dispatcher) { phase in
             phases.append(phase)
             held.elements.forEach { key in key.cancel() }
-            _ = phase == .pressed ? host.send(kEventHotKeyReleased, to: dispatcher) : nil
+            _ = phase == .pressed ? send(kEventHotKeyReleased) : nil
         }
         let (second, silent) = try hotKey()
         held.append(second)
-        host.send(kEventHotKeyPressed, to: dispatcher)
+        send(kEventHotKeyPressed)
         expectNoDifference(phases.elements, [.pressed, .released])
         expectNoDifference(silent.elements, [])
         extendLifetime(first)
@@ -187,18 +178,19 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
     @Test func aListenerLeavingFromItsPressHearsOneCancellation() throws {
         let (phases, held) = (Recorded<GlobalHotKey.Phase>(), Recorded<GlobalHotKey>())
         held.append(
-            try GlobalHotKey(.shortcut(commandA), dispatcher: dispatcher) { phase in
+            try GlobalHotKey(.shortcut(commandA), dispatcher: dispatcher) { [weak held] phase in
                 phases.append(phase)
-                held.elements.forEach { key in key.cancel() }
+                held?.elements.first?.cancel()
             })
-        [kEventHotKeyPressed, kEventHotKeyReleased].forEach { kind in host.send(kind, to: dispatcher) }
+        [kEventHotKeyPressed, kEventHotKeyReleased].forEach { kind in send(kind) }
         expectNoDifference(phases.elements, [.pressed, .cancelled])
+        extendLifetime(held)
     }
 
     @Test func aRepeatTimerEndsWithItsOwnPress() throws {
         let (key, phases) = try hotKey(.shortcut(commandA), repeating)
         let (single, once) = try hotKey()
-        [kEventHotKeyPressed, kEventHotKeyReleased, kEventHotKeyPressed].forEach { kind in host.send(kind, to: dispatcher) }
+        [kEventHotKeyPressed, kEventHotKeyReleased, kEventHotKeyPressed].forEach { kind in send(kind) }
         try #require(host.fires.count == 2)
         host.fires.forEach { fire in fire() }
         expectNoDifference(phases.elements, [.pressed, .released, .pressed, .repeated])
@@ -230,7 +222,7 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
         dispatcher.tracking(menu, active: true)
         #expect(try host.local?(keyEvent(.keyDown)) == true)
         dispatcher.tracking(menu, active: false)
-        host.send(kEventHotKeyPressed, to: dispatcher)
+        send(kEventHotKeyPressed)
         #expect(try host.local?(keyEvent(.keyUp)) == true)
         expectNoDifference(phases.elements, [.availability(.appLocalWhileTracking), .pressed, .cancelled, .availability(.registered), .pressed])
         #expect(host.local == nil)
@@ -260,8 +252,8 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
         expectNoDifference([k, l, fixed].map { key in key.shortcut?.keyCode }, [CGKeyCode(kVK_ANSI_W), CGKeyCode(kVK_ANSI_Q), CGKeyCode(kVK_ANSI_B)])
         expectNoDifference([k, l, fixed].map(\.availability), [.registered, .registered, .registered])
         expectNoDifference(moved.elements, [])
-        let unchanged = host.log.filter { entry in entry == .register(commandB.keyCode) || entry == .unregister(commandB.keyCode) }
-        expectNoDifference(unchanged, [.register(commandB.keyCode)])
+        let unchanged = host.log.filter { entry in entry == .register(commandB) || entry == .unregister(commandB) }
+        expectNoDifference(unchanged, [.register(commandB)])
     }
 
     @Test func aChordWithoutAKeyWaitsForALayoutThatTypesIt() throws {
@@ -280,20 +272,22 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
     }
 
     @Test func aSlowReaderFindsEveryEdgeInOrder() async throws {
-        let events = try GlobalHotKey.events(for: [.shortcut(commandA), .shortcut(commandB)], options: repeating, dispatcher: dispatcher)
-        [commandA, commandB].forEach { shortcut in host.send(kEventHotKeyPressed, shortcut, to: dispatcher) }
+        let keys = [commandA, commandB]
+        let events = try GlobalHotKey.events(for: keys.map(GlobalHotKey.Trigger.shortcut), options: repeating, dispatcher: dispatcher)
+        keys.forEach { shortcut in send(kEventHotKeyPressed, shortcut) }
         (0..<1_000).forEach { _ in host.fires.forEach { fire in fire() } }
-        [commandB, commandA].forEach { shortcut in host.send(kEventHotKeyReleased, shortcut, to: dispatcher) }
-        let edges = events.filter { @Sendable event in event.phase != .repeated }.prefix(4)
-        let read = await Array(edges)
-        let expected: [(SystemShortcut, GlobalHotKey.Phase)] = [(commandA, .pressed), (commandB, .pressed), (commandB, .released), (commandA, .released)]
-        expectNoDifference(read, expected.map { shortcut, phase in GlobalHotKey.Event(trigger: .shortcut(shortcut), phase: phase) })
+        keys.reversed().forEach { shortcut in send(kEventHotKeyReleased, shortcut) }
+        let expected = [GlobalHotKey.Phase.pressed, .repeated, .released].flatMap { phase in
+            (phase == .released ? keys.reversed() : keys).map { GlobalHotKey.Event(trigger: .shortcut($0), phase: phase) }
+        }
+        let read = await Array(events.prefix(expected.count))
+        expectNoDifference(read, expected)
     }
 
     @Test(arguments: [false, true]) func leavingTheOneReaderReturnsItsRegistrationWhileTheSequenceLives(cancel: Bool) async throws {
         let events = try GlobalHotKey.events(for: [.shortcut(commandA)], dispatcher: dispatcher)
         let reader = Task.immediate { await events.first { @Sendable _ in true } }
-        let finish: () -> Void = cancel ? reader.cancel : { host.send(kEventHotKeyPressed, to: dispatcher) }
+        let finish: () -> Void = cancel ? reader.cancel : { send(kEventHotKeyPressed) }
         finish()
         let first = await reader.value
         expectNoDifference(first?.phase, cancel ? nil : .pressed)
@@ -301,6 +295,6 @@ private func keyEvent(_ type: NSEvent.EventType) throws -> NSEvent {
         #expect(removed == 1)
         let second = await events.first { @Sendable _ in true }
         #expect(second == nil)
-        expectNoDifference(host.log, [.register(0), .unregister(0)])
+        expectNoDifference(host.log, [.register(commandA), .unregister(commandA)])
     }
 }

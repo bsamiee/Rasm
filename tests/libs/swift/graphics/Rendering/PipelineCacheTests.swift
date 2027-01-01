@@ -19,26 +19,21 @@ struct PipelineCacheTests {
     @Test func callersAtOnceShareOneCompileThatOneOfThemLeaves() async {
         let cache = PipelineCache<String, Int>()
         let compiled = Deferred<Int, RenderingError>()
-        let compiles = Mutex(0)
+        let compiles = Atomic(0)
         let executor = ManualExecutor()
-        let callers = (0..<8).map { _ in
-            Task(executorPreference: executor) {
-                await Result { () async throws(RenderingError) in
-                    try await cache.value(for: "blur") { () async throws(RenderingError) in
-                        compiles.withLock { $0 += 1 }
-                        return try await compiled.value()
-                    }
-                }
-            }
+        @Sendable func compile() async throws(RenderingError) -> Int {
+            compiles.add(1, ordering: .relaxed)
+            return try await compiled.value()
         }
+        let callers = (0..<8).map { _ in Task(executorPreference: executor) { await Result { () async throws(RenderingError) in try await cache.value(for: "blur", compile: compile) } } }
         executor.runUntilIdle()
         callers[0].cancel()
         executor.runUntilIdle()
         compiled.resolve(7)
         executor.release()
         let outcomes = await callers.concurrentMap { caller in await caller.value }
-        expectNoDifference(outcomes, [.failure(.cancelled)] + Array(repeating: .success(7), count: 7))
-        #expect(compiles.withLock(\.self) == 1)
+        expectNoDifference(outcomes, [.failure(.cancelled)] + Array(repeating: .success(7), count: callers.count - 1))
+        #expect(compiles.load(ordering: .relaxed) == 1)
     }
 
     @Test func aCompileNobodyWaitsForIsKeptForTheNextCaller() async throws {

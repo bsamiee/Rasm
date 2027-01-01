@@ -180,8 +180,8 @@ typedef struct field_curve {
 } field_curve;
 
 typedef struct field_pen {
-    const uint8_t* at;
-    const uint8_t* end;
+    const char* at;
+    const char* end;
     field_waypoint* _Nullable rows;
     uint32_t capacity;
     uint32_t count;
@@ -300,7 +300,7 @@ static inline bool field_pen_waits(field_pen* const pen) {
 }
 
 static inline uint32_t field_pen_taken(field_pen* const pen, const uint32_t one, const uint32_t other) {
-    const uint32_t letter = pen->at < pen->end ? *pen->at : 0U;
+    const uint32_t letter = pen->at < pen->end ? STATIC_CAST(uint8_t, *pen->at) : 0U;
     const bool taken = letter == one || letter == other;
     pen->at += taken ? 1 : 0;
     return taken ? letter : 0U;
@@ -316,16 +316,16 @@ static inline double field_pen_digits(field_pen* const pen, const uint32_t most)
 
 static inline bool field_pen_number(field_pen* const pen, const bool flag, double* const number) {
     const double sign = field_pen_waits(pen) && !flag && field_pen_taken(pen, '-', '+') == '-' ? -1.0 : 1.0;
-    const uint8_t* const first = pen->at;
+    const char* const first = pen->at;
     const double whole = field_pen_digits(pen, flag ? 1U : ~0U);
     const bool pointed = !flag && field_pen_taken(pen, '.', '.') != 0U;
-    const uint8_t* const point = pen->at;
+    const char* const point = pen->at;
     const double part = pointed ? field_pen_digits(pen, ~0U) : 0.0;
     const double places = STATIC_CAST(double, pen->at - point);
     const bool read = pen->at - first > (pointed ? 1 : 0);
     const bool raised = read && !flag && field_pen_taken(pen, 'e', 'E') != 0U;
     const double way = raised && field_pen_taken(pen, '-', '+') == '-' ? -1.0 : 1.0;
-    const uint8_t* const exp_at = pen->at;
+    const char* const exp_at = pen->at;
     const double exponent = raised ? field_pen_digits(pen, ~0U) : 0.0;
     const bool valid = read && (!raised || pen->at > exp_at);
     *number = sign * (whole + part * pow(10.0, -places)) * pow(10.0, raised ? way * exponent : 0.0);
@@ -334,15 +334,16 @@ static inline bool field_pen_number(field_pen* const pen, const bool flag, doubl
 }
 
 MEANING("Writes the places along SVG path data, as the d attribute of a path holds it, as many as capacity holds") static inline field_path_reading field_path_read(
-    const uint8_t* const text, const size_t length, field_waypoint* _Nullable const rows, const uint32_t capacity) {
+    const char* const text, const size_t length, field_waypoint* _Nullable const rows, const uint32_t capacity) {
     field_pen pen = {text, text + length, rows, capacity, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
     uint32_t command = 0U;
     uint32_t before = 0U;
     bool read = true;
     while (read && field_pen_waits(&pen)) {
-        const uint32_t letter = *pen.at | 32U;
+        const uint32_t byte = STATIC_CAST(uint8_t, *pen.at);
+        const uint32_t letter = byte | 32U;
         const bool named = letter >= 'a' && letter <= 'z';
-        const uint32_t asked = named ? *pen.at : command == 'm' ? 'l' : command == 'M' ? 'L' : command;
+        const uint32_t asked = named ? byte : command == 'm' ? 'l' : command == 'M' ? 'L' : command;
         const uint32_t kind = asked | 32U;
         const uint32_t wanted = kind == 'h' || kind == 'v' ? 1U : kind == 'm' || kind == 'l' || kind == 't' ? 2U : kind == 's' || kind == 'q' ? 4U : kind == 'c' ? 6U : kind == 'a' ? 7U : 0U;
         read = (wanted > 0U || (kind == 'z' && named)) && (before != 0U || kind == 'm');

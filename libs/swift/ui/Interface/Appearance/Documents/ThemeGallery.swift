@@ -88,9 +88,9 @@ public struct ThemeGallery<Preview: View>: View {
                 }.buttonStyle(.plain).accessibilityLabel(Text(verbatim: item.document.name)).selectionCue(gallery.selection == id, in: shape)
                 switch renamed {
                 case let editing? where editing.entry == entry:
-                    TextField(LocalizedStringResource("Name", bundle: .module), text: Binding(get: { renamed?.name ?? editing.name }, set: { name in renamed = (editing.entry, name) })).focused(
-                        $isNameFocused
-                    ).onAppear { isNameFocused = true }.onExitCommand { renamed = nil }.onSubmit { rename() }
+                    TextField(LocalizedStringResource.name, text: Binding(get: { renamed?.name ?? editing.name }, set: { name in renamed = (editing.entry, name) })).focused($isNameFocused).onAppear {
+                        isNameFocused = true
+                    }.onExitCommand { renamed = nil }.onSubmit { rename() }
                 default: Text(verbatim: item.document.name).textRole(.callout)
                 }
             }.draggable(item).contextMenu { menu(item, entry: entry) }.renameAction { renamed = entry.map { ($0, $0.document.name) } }.task(id: entry) {

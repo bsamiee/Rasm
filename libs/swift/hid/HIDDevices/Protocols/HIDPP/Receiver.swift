@@ -18,11 +18,6 @@ extension HIDPP {
                 case name
             }
 
-            enum Notice {
-                case connection
-                case disconnection
-            }
-
             init?(_ product: UInt32?) {
                 switch product {
                 case 0xC52B, 0xC532: self = .unifying
@@ -43,16 +38,16 @@ extension HIDPP {
                 }
             }
 
-            func notice(_ index: UInt8, _ function: UInt8) -> Notice? {
+            func link(_ index: UInt8, _ function: UInt8, payload: some Collection<UInt8>) -> Slot.Link? {
                 switch (self, index, function) {
-                case (_, 0x40, 2): .disconnection
-                case (.unifying, 0x41, 4), (.bolt, 0x41, 0x10): .connection
+                case (_, 0x40, 2) where payload.prefix(Frame.short.capacity).allSatisfy({ $0 == 0 }): .unknown
+                case (.unifying, 0x41, 4), (.bolt, 0x41, 0x10): (payload.first ?? 0) & 0x40 == 0 ? .online : .offline
                 default: nil
                 }
             }
 
             func admits(_ request: HIDReport, to target: HIDConnection.Target, isExplicit: Bool) -> Bool {
-                let position = (1...6).first { position in Row.allCases.contains { register($0, at: position) == request[4] } }
+                let position = Receiver.positions.first { position in Row.allCases.contains { register($0, at: position) == request[4] } }
                 return switch (request[2], request[3], request[4]) {
                 case (0x83, 0xB5, 3) where self != .bolt: target.position == nil
                 case (0x83, 0xB5, _): !target.isOccupant && (position.map { $0 == target.position } ?? isExplicit)
@@ -61,6 +56,8 @@ extension HIDPP {
                 }
             }
         }
+
+        static let positions: ClosedRange<UInt8> = 1...6
 
         public let target: HIDConnection.Target
         public let kind: Kind
@@ -132,7 +129,7 @@ extension HIDPP {
 
         let reading: Reading
 
-        var eventLengths: Set<Int> { [7] }
+        var eventFrames: [Frame] { [.short] }
         var reads: [Command] { [Command(feature: reading.feature, function: 0)] }
         var setter: Command { Command(feature: .register(0x80, on: target), function: 0) }
 
@@ -147,9 +144,9 @@ extension Data { var isIdentifying: Bool { contains { $0 != 0 } && contains { $0
 extension HIDConnection.Turn {
     func identify(_ kind: HIDPP.Receiver.Kind) async throws(DeviceError) -> HIDPP.Receiver {
         let (isBolt, information) = (kind == .bolt, HIDPP.Feature.register(0x83, on: target))
-        let info = isBolt ? try await query(information, 0xFB) : try await query(information, 0xB5, [3])
-        let (serial, capacity) = (info.bytes(isBolt ? 0..<4 : 1..<5), isBolt ? 6 : info[6])
-        try DeviceError.require((1...6).contains(capacity), .unsupportedRoute)
+        let info = try await query(information, isBolt ? 0xFB : 0xB5, isBolt ? [] : [3])
+        let (serial, capacity) = (info.bytes(isBolt ? 0..<4 : 1..<5), isBolt ? HIDPP.Receiver.positions.upperBound : info[6])
+        try DeviceError.require(HIDPP.Receiver.positions.contains(capacity), .unsupportedRoute)
         let receiver = HIDPP.Receiver(target: target, kind: kind, capacity: capacity, serial: serial, receivedAt: info.receivedAt, connection: connection)
         do throws(DeviceError) { try session(HIDPP.Session.self) { session throws(DeviceError) in try session.open(receiver) } } catch .conflict {
             _ = retire(target)
@@ -206,7 +203,7 @@ extension HIDConnection.Turn {
         let (reply, start) = (try await row(.name, of: subject, kind: kind), kind == .bolt ? 3 : 2)
         let (length, bytes) = (Int(reply[start - 1]), reply.parameters.dropFirst(start))
         let text = bytes.count >= length ? String(data: bytes.prefix(length), encoding: .utf8) : nil
-        return try DeviceError.require(text, or: .malformed(reply.report.wireBytes, offset: 4 + start))
+        return try DeviceError.require(text, or: .malformed(reply.report.wireBytes, offset: HIDPP.Frame.headerLength + start))
     }
 
     private func row(_ row: HIDPP.Receiver.Kind.Row, of subject: HIDConnection.Target, kind: HIDPP.Receiver.Kind) async throws(DeviceError) -> HIDPP.Reading {
@@ -217,23 +214,21 @@ extension HIDConnection.Turn {
     // --- [OCCUPANTS]
 
     func verifyOccupant(_ subject: HIDConnection.Target) async throws(DeviceError) {
-        let isTrusted = try subject.isOccupant ? observesLinks() : true
-        switch (isTrusted, subject.position) {
-        case (false, let position?): try await compareOccupant(subject, at: position)
+        let isObserved = try subject.isOccupant ? observesLinks() : true
+        switch (subject.position, isObserved) {
+        case (let index?, false):
+            let (slot, receiver, unit) = try session(HIDPP.Session.self, for: subject) { session throws(DeviceError) in
+                (try DeviceError.require(session.positions[index], or: .staleTarget), try DeviceError.require(session.receiver, or: .staleTarget), session.devices[subject]?.unit)
+            }
+            let observed = try await pairing(slot.target, kind: receiver).value
+            try DeviceError.require(slot.pairing?.matches(observed) == true, retire(subject))
+            switch unit {
+            case .some: _ = try await self.unit(subject)
+            case nil: try DeviceError.require(observed.serial?.isIdentifying == true, .staleTarget)
+            }
+            try directory(subject) { _ in () }
         default: ()
         }
-    }
-
-    private func compareOccupant(_ subject: HIDConnection.Target, at position: UInt8) async throws(DeviceError) {
-        let (position, kind, unit) = try session(HIDPP.Session.self) { session in (session.positions[position], session.receiver, session.devices[subject]?.unit) }
-        let (slot, receiver) = (try DeviceError.require(position, or: .staleTarget), try DeviceError.require(kind, or: .staleTarget))
-        let observed = try await pairing(slot.target, kind: receiver).value
-        switch unit {
-        case _ where slot.pairing?.matches(observed) != true: throw retire(subject)
-        case .some: _ = try await self.unit(subject)
-        case nil: try DeviceError.require(observed.serial?.isIdentifying == true, .staleTarget)
-        }
-        try directory(subject) { _ in () }
     }
 
     func retire(_ subject: HIDConnection.Target) -> DeviceError {

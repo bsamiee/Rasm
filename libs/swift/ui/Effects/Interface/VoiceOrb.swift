@@ -64,12 +64,12 @@ extension VoiceActivity.State {
     public var lighting: LayerLighting = LayerLighting(lamps: [LayerLamp(placement: .distant(toward: SIMD3(-0.48, -0.56, 1), radius: .radians(0.1)), intensity: 0.85)])
 
     private func parts(in frame: EffectFrame) -> [any DrawnEffect] {
-        let size = frame.bounds.size
-        let radius: CGFloat = max(min(size.width, size.height) / 2 - CGFloat(frame.points(rim)), frame.pixelSpan)
-        let place = CGRect(x: size.width / 2 - radius, y: size.height / 2 - radius, width: 2 * radius, height: 2 * radius)
-        let ball = effect_layer_region(place, radii: RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius), smoothness: 0)
         let fluid = OrbFluid(orb: self)
         return skin.map { material -> [any DrawnEffect] in
+            let size = frame.bounds.size
+            let radius = max(min(size.width, size.height) / 2 - CGFloat(frame.points(rim)), frame.pixelSpan)
+            let place = CGRect(x: size.width / 2 - radius, y: size.height / 2 - radius, width: 2 * radius, height: 2 * radius)
+            let ball = effect_layer_region(place, radius: radius, smoothness: 0)
             let shell = LayerBody(
                 outline: .region(ball), surface: LayerSurface(profile: LayerProfile(dome: .points(radius)), material: material, backing: LayerBacking(thickness: 0), lighting: lighting))
             return [fluid, shell]

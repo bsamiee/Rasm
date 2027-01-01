@@ -7,7 +7,7 @@ public import SwiftUI
 public struct PickerOption<Content: View>: ~Sendable {
     let text: SearchableCandidate
     let icon: SymbolSource?
-    let isDisabled: Bool
+    private(set) var isDisabled: Bool
     private(set) var explain: (@MainActor () -> Void)?
     private let content: (PickerOptionLabel) -> Content
 
@@ -29,6 +29,13 @@ public struct PickerOption<Content: View>: ~Sendable {
         return locked
     }
 
+    func inheriting(_ parent: Self?) -> Self {
+        var option = self
+        option.isDisabled = isDisabled || parent?.isDisabled == true
+        option.explain = explain ?? parent?.explain
+        return option
+    }
+
     @MainActor func activate(_ choose: () -> Void) {
         switch (isDisabled, explain) {
         case (true, _): break
@@ -47,19 +54,10 @@ public struct PickerOptionLabel: View {
     @Environment(\.isEnabled) private var isEnabled
 
     public var body: some View {
-        let text = VStack(alignment: .leading, spacing: theme.spacing.xxs) {
+        VStack(alignment: .leading, spacing: theme.spacing.xxs) {
             Text(verbatim: title).helpWhenTruncated(Text(verbatim: title))
             subtitle.map { Text(verbatim: $0).helpWhenTruncated(Text(verbatim: $0)).font(theme.typography.caption).foregroundStyle(.theme(isEnabled ? .secondary : .disabled)) }
-        }
-        switch icon {
-        case let icon?:
-            Label {
-                text
-            } icon: {
-                Glyph(icon)
-            }
-        case nil: text
-        }
+        }.labeled(with: icon)
     }
 }
 

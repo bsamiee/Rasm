@@ -13,21 +13,10 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
         var position: Double { Double(before.bounds[keyPath: axis.edges.far.coordinate] + after.bounds[keyPath: axis.edges.near.coordinate]) / 2 }
     }
 
-    struct Border: Sendable {
-        let side: Direction
-        let pair: Pair
-    }
-
     struct Contact: Sendable {
         let frame: CGRect
         var edges: Set<Direction> = Set(Direction.allCases)
-        var borders: [Border] = []
-    }
-
-    struct Candidate: Sendable {
-        let pair: Pair
-        let distance: Double
-        let reach: Double
+        var borders: [(side: Direction, pair: Pair)] = []
     }
 
     let node: TilingNode<WindowID>
@@ -86,32 +75,41 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
         let areas: [CGRect] =
             switch node {
             case .stack: []
-            case .container(let container): container.areas(in: bounds, gap: gap, accordionOffset: accordionOffset, minima: children.map(\.minimum))
+            case .container(let container): container.areas(in: bounds, gap: gap, accordionOffset: accordionOffset, placements: children)
             }
         self.bounds = bounds
         children = zip(children, areas).map { child, area in child.filling(area, gap: gap, accordionOffset: accordionOffset) }
         return self
     }
 
-    func candidates(at point: CGPoint?, bordering window: WindowID, touching edge: Direction?, windowFrame: CGRect?, tolerance: Double) -> some Sequence<Candidate> {
-        let contact = self.contact(with: window)
-        return (contact?.borders ?? []).lazy.filter { border in edge == nil || edge == border.side }.map { border -> Candidate in
-            let span = (windowFrame ?? contact?.frame ?? .null).facing(border.side)
-            let distance = point.map { point -> CGFloat in
-                let cursor = point.applying(border.side.outward)
-                return max(abs(cursor.x - span.maxX), span.minY - cursor.y, cursor.y - span.maxY)
-            }
-            return Candidate(pair: border.pair, distance: Double(distance ?? 0), reach: tolerance)
+    func nearest(at point: CGPoint?, for window: WindowID?, touching edge: Direction?, windowFrame: CGRect?, tolerance: Double, reachFraction: Double) -> Pair? {
+        func nearer(_ best: (pair: Pair, distance: Double)?, _ candidate: (pair: Pair, distance: Double)) -> (pair: Pair, distance: Double)? {
+            candidate.distance <= (best?.distance ?? tolerance) ? candidate : best
         }
-    }
-
-    func candidates(at point: CGPoint?, along axis: LayoutAxis?, tolerance: Double, reachFraction: Double) -> some Sequence<Candidate> {
-        all.lazy.filter { placement in point.map { point in placement.bounds.contains(point) } ?? true }.flatMap { placement in
-            let reach = Double(min(placement.bounds.width, placement.bounds.height)) * reachFraction
-            return placement.pairs().lazy.filter { _, pair in axis == nil || axis == pair.axis }.map { _, pair -> Candidate in
-                let distance = point.map { point in abs(Double(point.applying(pair.axis.edges.far.outward).x) - pair.position) }
-                return Candidate(pair: pair, distance: distance ?? 0, reach: min(tolerance, reach))
+        switch window {
+        case let id?:
+            return contact(with: id).flatMap { contact in
+                let borders = contact.borders.lazy.filter { edge == nil || edge == $0.side }
+                let candidates = borders.map { side, pair -> (pair: Pair, distance: Double) in
+                    let span = (windowFrame ?? contact.frame).facing(side)
+                    let distance = point.map { point -> CGFloat in
+                        let cursor = point.applying(side.outward)
+                        return max(abs(cursor.x - span.maxX), span.minY - cursor.y, cursor.y - span.maxY)
+                    }
+                    return (pair, Double(distance ?? 0))
+                }
+                return candidates.reduce(nil, nearer)?.pair
             }
+        case nil:
+            let enclosing = all.lazy.filter { placement in point.map { placement.bounds.contains($0) } ?? true }
+            let candidates = enclosing.flatMap { placement in
+                let reach = Double(min(placement.bounds.width, placement.bounds.height)) * reachFraction
+                return placement.pairs().lazy.compactMap { _, pair -> (pair: Pair, distance: Double)? in
+                    let distance = point.map { abs(Double($0.applying(pair.axis.edges.far.outward).x) - pair.position) } ?? 0
+                    return (edge == nil || edge?.axis == pair.axis) && distance <= reach ? (pair, distance) : nil
+                }
+            }
+            return candidates.reduce(nil, nearer)?.pair
         }
     }
 
@@ -127,9 +125,9 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
                     let outermost = edge.sign > 0 ? last : first
                     return index == outermost || !container.arrangement.steps(toward: edge, includingTabs: false)
                 }
-                let own = pairs(in: (index - 1)..<(index + 2)).compactMap { start, pair -> Border? in
+                let own = pairs(in: (index - 1)..<(index + 2)).compactMap { start, pair -> (side: Direction, pair: Pair)? in
                     let side = start == index ? pair.axis.edges.far : pair.axis.edges.near
-                    return inner.edges.contains(side) ? Border(side: side, pair: pair) : nil
+                    return inner.edges.contains(side) ? (side, pair) : nil
                 }
                 return Contact(frame: inner.frame, edges: edges, borders: own + inner.borders)
             }
@@ -175,15 +173,9 @@ extension TilingNode {
         public func divider(
             at point: CGPoint? = nil, tolerance: Double = 12, for window: WindowID? = nil, touching edge: Direction? = nil, windowFrame: CGRect? = nil, reachFraction: Double = 0.1
         ) -> Divider? {
-            func closest(_ candidates: some Sequence<TilePlacement<WindowID>.Candidate>) -> TilePlacement<WindowID>.Candidate? {
-                candidates.reduce(nil) { best, candidate in candidate.distance <= min(candidate.reach, best?.distance ?? .infinity) ? candidate : best }
+            root.nearest(at: point, for: window, touching: edge, windowFrame: windowFrame, tolerance: tolerance, reachFraction: reachFraction).map { pair in
+                Divider(pair, among: Set(root.node.windowIDs))
             }
-            let nearest =
-                switch window {
-                case let window?: closest(root.candidates(at: point, bordering: window, touching: edge, windowFrame: windowFrame, tolerance: tolerance))
-                case nil: closest(root.candidates(at: point, along: edge?.axis, tolerance: tolerance, reachFraction: reachFraction))
-                }
-            return nearest.map { nearest in Divider(nearest.pair, among: Set(root.node.windowIDs)) }
         }
     }
 
@@ -199,26 +191,26 @@ extension TilingNode {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension TilingNode.Container {
-    fileprivate func areas(in bounds: CGRect, gap: Double, accordionOffset: Double, minima: [CGSize]) -> [CGRect] {
+    fileprivate func areas(in bounds: CGRect, gap: Double, accordionOffset: Double, placements: [TilePlacement<WindowID>]) -> [CGRect] {
         let forward = arrangement.axis.edges.far
         let along = bounds.facing(forward)
         let (length, last) = (Double(along.width), Double(max(0, children.count - 1)))
-        let spacing = min(max(0, gap), length / max(1, last))
-        let strip = min(max(0, accordionOffset), length / max(2, (last + 1) * 2))
-        let least = minima.map { minimum in Double(minimum[keyPath: arrangement.axis.length]) }
-        let fits = least.reduce(spacing * last, +) <= length
-        let tracks: [(start: Double, length: Double)]? =
-            switch arrangement.style?.kind {
-            case nil, .tiles:
-                zip(children, least).map { child, minimum in SpanConstraint(min: fits ? minimum : 0, weight: child.weight) }.spans(in: length, gap: spacing).stacked(from: along.minX, gap: spacing)
-            case .accordion: children.indices.map { index in index == activeIndex ? length - strip * last : strip }.stacked(from: along.minX)
-            case .tabbed, .stacked: nil
-            }
-        return tracks.map { tracks in
-            tracks.indexed().map { index, track in
-                let end = index == tracks.indices.last ? along.maxX : track.start + track.length
-                return CGRect(x: track.start, y: along.minY, width: max(0, end - track.start), height: along.height).facing(forward)
-            }
-        } ?? children.map { _ in bounds }
+        let tracks: [(start: Double, length: Double)]
+        switch arrangement.style?.kind {
+        case nil, .tiles:
+            let spacing = min(max(0, gap), length / max(1, last))
+            let least = placements.map { placement in Double(placement.minimum[keyPath: arrangement.axis.length]) }
+            let fits = least.reduce(spacing * last, +) <= length
+            let spans = zip(children, least).map { child, minimum in SpanConstraint(min: fits ? minimum : 0, weight: child.weight) }
+            tracks = spans.spans(in: length, gap: spacing).stacked(from: along.minX, gap: spacing)
+        case .accordion:
+            let strip = min(max(0, accordionOffset), length / max(2, (last + 1) * 2))
+            tracks = children.indices.map { index in index == activeIndex ? length - strip * last : strip }.stacked(from: along.minX)
+        case .tabbed, .stacked: return Array(repeating: bounds, count: children.count)
+        }
+        return tracks.indexed().map { index, track in
+            let end = index == tracks.indices.last ? along.maxX : track.start + track.length
+            return CGRect(x: track.start, y: along.minY, width: max(0, end - track.start), height: along.height).facing(forward)
+        }
     }
 }

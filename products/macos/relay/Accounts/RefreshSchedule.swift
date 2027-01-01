@@ -29,8 +29,8 @@ nonisolated struct RefreshSchedule: Sendable {
     mutating func beginRead() { isOverdue = false }
     mutating func endRead(at now: Date) { readAt = now }
 
-    func next(resets: [Date], retryAt: Date? = nil, changes: [Date], now: Date) -> (wait: Duration, reads: Bool)? {
-        func wait(for dates: [Date]) -> Duration? { dates.lazy.filter { $0 > now }.min().map { .seconds($0.timeIntervalSince(now) + 1) } }
+    func next(resets: some Sequence<Date>, retryAt: Date? = nil, changes: some Sequence<Date>, now: Date) -> (wait: Duration, reads: Bool)? {
+        func wait(for dates: some Sequence<Date>) -> Duration? { dates.lazy.filter { $0 > now }.min().map { .seconds($0.timeIntervalSince(now) + 1) } }
         let spacing = spacing(at: now)
         let rest = readAt.map { read in min(spacing, max(.zero, spacing - .seconds(now.timeIntervalSince(read)))) } ?? spacing
         let retry = retryAt.map { date in Duration.seconds(max(0, date.timeIntervalSince(now))) } ?? rest

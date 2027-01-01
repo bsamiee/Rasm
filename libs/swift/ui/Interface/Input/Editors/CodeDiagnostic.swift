@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Color
 public import Foundation
 internal import MemberwiseInit
 
@@ -11,19 +10,11 @@ internal import MemberwiseInit
         case warning
         case error
 
-        var symbolName: String {
+        var token: ColorToken {
             switch self {
-            case .note: "info.circle.fill"
-            case .warning: "exclamationmark.triangle.fill"
-            case .error: "xmark.octagon.fill"
-            }
-        }
-
-        func color(in palette: ResolvedPalette) -> PerceptualColor {
-            switch self {
-            case .note: palette[SyntaxRole.comment]
-            case .warning: palette[ColorToken.diagnosticWarning]
-            case .error: palette[ColorToken.diagnosticError]
+            case .note: SyntaxRole.comment.token
+            case .warning: .diagnosticWarning
+            case .error: .diagnosticError
             }
         }
     }

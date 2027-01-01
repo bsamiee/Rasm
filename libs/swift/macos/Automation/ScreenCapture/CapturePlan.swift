@@ -86,8 +86,7 @@ extension ApplicationSession {
             return try InstanceState.Window.listed(in: connection, of: pid, reading: [])
         }
         let rows = listing.success?.keyed(by: \.number) ?? [:]
-        let order = source.windowOrder
-        let requested = order?.numbers ?? []
+        let requested = source.windows ?? []
         let ancestry = requested.isEmpty ? [] : rows.values.compactMap { row in row.parent.map { ($0, row.number) } }
         let presentedMenus =
             menus && !requested.isEmpty
@@ -102,7 +101,7 @@ extension ApplicationSession {
         }
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?), AutomationError>] =
             switch (listing.failure, source) {
-            case (let failure?, _): Array(repeating: .failure(failure), count: order?.numbers.count ?? 1)
+            case (let failure?, _): Array(repeating: .failure(failure), count: source.windows?.count ?? 1)
             case (nil, .windows): requested.map { target($0) }
             case (nil, .element(.control(let ref))) where ref < 0: [.failure(stale(ref))]
             case (nil, .element(let ref)):
@@ -137,7 +136,7 @@ extension ApplicationSession {
         let positions = [CGWindowID: Int](discovered.enumerated().compactMap { index, window in window.isOnScreen && window.owningApplication != nil ? (window.windowID, index) : nil }) { first, _ in
             first
         }
-        let plans: [Result<CapturePlan, AutomationError>] = targets.map { entry in
+        return targets.map { entry in
             Result { () throws(AutomationError) -> CapturePlan in
                 let target = try entry.get()
                 let shareable = try target.row?.onScreen == false ? nil : content?.get()
@@ -176,6 +175,5 @@ extension ApplicationSession {
                 return CapturePlan(content: chosen, frame: frame, windows: shown, connection: connection, application: instance, ownerPID: owner)
             }
         }
-        return order?.offsets.map { plans[$0] } ?? plans
     }
 }

@@ -5,7 +5,6 @@ public import MaterialsLayout
 public import OrderedCollections
 internal import Rendering
 internal import ShadingLayout
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -401,7 +400,7 @@ extension MaterialLibrary {
         let seen: [material_property: material_property] = [
             .specular_roughness: .resolved_roughness, .coat_roughness: .coat_resolved_roughness, .haze_roughness: .haze_resolved_roughness, .slope: .geometry_normal, .coat_slope: .geometry_coat_normal
         ]
-        let files = (deliveries[MaterialFormat.materialX.delivery]?.properties ?? []).filter { property in !taken.contains(property) }.flatMap { property -> [TextureProfile.File] in
+        let files = (deliveries[MaterialFormat.materialX.rawValue]?.properties ?? []).filter { property in !taken.contains(property) }.flatMap { property -> [TextureProfile.File] in
             let shown = seen[property] ?? property
             let name = properties[property == .slope || property == .coat_slope ? shown : property]?.exchange ?? ""
             return properties[shown].map { channel in files(of: channel, named: name) } ?? []
@@ -409,7 +408,7 @@ extension MaterialLibrary {
         return TextureProfile("OpenPBR", OrderedDictionary(files.map { file in (file.suffix, file) }) { first, _ in first }.values.elements)
     }
 
-    func reads(_ derived: material_property, _ source: material_property) -> Bool { (properties[derived]?.listed.sources ?? []).contains { name in channels[name]?.property == source } }
+    func reads(_ derived: material_property, _ source: material_property) -> Bool { properties[derived]?.sources.contains(source) == true }
 
     func limits(of lane: TextureProfile.Lane) -> ClosedRange<Float>? {
         properties[lane.property].flatMap { channel in

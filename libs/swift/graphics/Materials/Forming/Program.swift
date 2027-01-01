@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import Encoding
 internal import Foundation
 public import ImagingLayout
 public import MaterialsLayout
@@ -29,6 +30,7 @@ public import VectorLayout
         public var padding: Int = 0
         public var slot: UInt32 = 0
 
+        public var extent: SIMD2<Float> { SIMD2(Float(width), Float(height)) * placement.texel }
         var isPartial: Bool { positions != nil || slots != nil }
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_domain {
@@ -132,27 +134,28 @@ public import VectorLayout
     @concurrent public convenience init(_ design: MaterialDesign) async throws(RenderingError) { try await self.init(design, showing: design.compilationRevision) }
 
     @concurrent convenience init(_ design: MaterialDesign, showing revision: MaterialDesign.Revision) async throws(RenderingError) {
-        let (cache, uses) = (try design.library.requiredPictures, zip(design.images, revision.pictures).compactMap { image, key in key.map { key in (place: image.place, key: key) } })
-        let resolved = try await Dictionary(uses.map { use in (use.key, use.place) }) { first, _ in first }.concurrentMap { key, place async throws(RenderingError) in
-            (key, try await RenderingError.placed(at: place) { () async throws(RenderingError) in try await cache.binding(of: key) })
+        let cache = try design.library.requiredPictures
+        let uses = zip(design.images, revision.pictures).compactMap { image, key in key.map { key in (key, image.place) } }
+        let resolved = try await Dictionary(uses) { first, _ in first }.concurrentMap { key, place async throws(RenderingError) in
+            (key, try await RenderingError.placed(at: place) { () async throws(RenderingError) in try await cache.texture(of: key) })
         }
         try revision.requireCurrent()
-        let bindings = Dictionary(uniqueKeysWithValues: resolved)
-        try self.init(design, bindings: revision.pictures.map { key in key.flatMap { key in bindings[key] } })
+        let textures = Dictionary(uniqueKeysWithValues: resolved)
+        try self.init(design, textures: revision.pictures.map { key in key.flatMap { key in textures[key] } })
         try revision.requireCurrent()
     }
 
     public convenience init(_ design: MaterialDesign, resolving resolve: (MaterialDesign.Image) throws(RenderingError) -> ImageBinding?) throws(RenderingError) {
         _ = try design.library.requiredDevice
-        try self.init(design, bindings: design.images.map(resolve))
+        let bindings = try design.images.map(resolve)
+        try self.init(design, textures: bindings.map { binding in binding?.texture }, holding: bindings.compactMap { binding in binding?.owner })
     }
 
-    private init(_ design: MaterialDesign, bindings: [ImageBinding?]) throws(RenderingError) {
+    private init(_ design: MaterialDesign, textures: [(any MTLTexture)?], holding owners: [any Sendable] = []) throws(RenderingError) {
         let library = design.library
-        let owners: [Any] = [library.storage] + bindings.compactMap { binding in binding?.owner }
-        let backing = NSArray(array: owners)
-        defer { extendLifetime((design, bindings, backing)) }
-        let textures = try bindings.map { binding throws(RenderingError) in try (binding?.texture).map(library.resident) }
+        let backing = NSArray(array: owners + [library.storage])
+        defer { extendLifetime((design, backing)) }
+        try textures.lazy.compactMap(\.self).forEach { texture throws(RenderingError) in _ = try library.resident(texture) }
         unsafe handle = try library.runtime.made { program, error in
             unsafe library.runtime.design_compile(design.handle, textures, textures.count, Unmanaged.passUnretained(backing).toOpaque(), program, error)
         }
@@ -187,22 +190,18 @@ public import VectorLayout
     }
 
     @concurrent public func baked(
-        over domain: Domain, rowMask: UInt64 = MaterialMaps.allRows, environment: Environment? = nil, pace: scheduling_pace = scheduling_pace.shared
-    ) async throws(RenderingError) -> MaterialMaps { try await MaterialBake(self, over: domain, in: environment, pace: pace).maps(of: rowMask) }
+        over domain: Domain, rowMask: UInt64 = MaterialMaps.allRows, as instance: MaterialBake.Instance? = nil, environment: Environment? = nil, memory: Float = 0, pace: scheduling_pace = .shared,
+        storage: MTLStorageMode = .private, progress: (@Sendable (Double) async -> Void)? = nil
+    ) async throws(RenderingError) -> MaterialMaps {
+        try await MaterialBake(self, over: domain, as: instance, in: environment, memory: memory, pace: pace).maps(of: rowMask, storage: storage, progress: progress)
+    }
 
     @concurrent public func sample(_ property: material_property, at points: [SIMD3<Float>], footprint: Float) async throws(RenderingError) -> [SIMD4<Float>] {
         try RenderingError.checkCancellation()
         defer { extendLifetime(self) }
         let places = points.map(packed_float3.init)
         var values = [SIMD4<Float>](repeating: .zero, count: points.count)
-        try values.withUnsafeMutableBufferPointer { values throws(RenderingError) in
-            try unsafe library.runtime.settled { error in
-                switch values.baseAddress {
-                case let first?: unsafe library.runtime.program_sample(handle, places, places.count, footprint, property, first, error)
-                case nil: .done
-                }
-            }
-        }
+        try unsafe library.runtime.settled { error in unsafe places.isEmpty ? .done : library.runtime.program_sample(handle, places, places.count, footprint, property, &values, error) }
         return values
     }
 

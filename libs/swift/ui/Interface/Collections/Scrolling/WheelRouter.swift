@@ -1,7 +1,6 @@
 public import AppKit
 internal import CasePaths
 internal import CoreGraphics
-internal import Foundation
 package import Pointer
 public import SwiftUI
 
@@ -89,14 +88,9 @@ private struct WheelCandidates {
 
     init(_ capture: WheelCapture<WheelDestination>, in router: WheelRouter) {
         (self.capture, self.router) = (capture, router)
-        let deadline = capture.handoffDeadline()
-        wake =
-            capture.phase == .handoff
-            ? Task { [weak self] in
-                let clock = SuspendingClock()
-                try await clock.sleep(until: max(clock.systemEpoch.advanced(by: deadline), clock.now).advanced(by: clock.minimumResolution))
-                self?.expire()
-            } : nil
+        let clock = SuspendingClock()
+        let deadline = max(clock.systemEpoch.advanced(by: capture.handoffDeadline()), clock.now).advanced(by: clock.minimumResolution)
+        wake = capture.phase == .handoff ? Task.queued(at: deadline) { [weak self] in self?.expire() } : nil
     }
 
     isolated deinit { wake?.cancel() }
@@ -260,12 +254,15 @@ private struct WheelCandidates {
 
 private struct WheelInput: ViewModifier {
     let input: WheelTarget.Input
+    var acceptsInput = true
 
     @Environment(\.isEnabled) private var isEnabled
 
     @State private var attachment = WheelAttachment()
 
-    func body(content: Content) -> some View { content.windowAnchor { [attachment, input, isEnabled] view, window in attachment.follow(view, in: isEnabled ? window : nil, input: input) } }
+    func body(content: Content) -> some View {
+        content.windowAnchor { [attachment, input, enabled = isEnabled && acceptsInput] view, window in attachment.follow(view, in: enabled ? window : nil, input: input) }
+    }
 }
 
 private struct WheelSteps: ViewModifier {
@@ -331,7 +328,9 @@ extension View {
         modifier(WheelSteps(distance: distance, axis: axis, perform: perform))
     }
 
-    package func onRoutedWheel(_ receive: @escaping @MainActor (WheelDelivery) -> Bool) -> some View { modifier(WheelInput(input: WheelTarget.Input(receive: receive))) }
+    package func onRoutedWheel(isEnabled: Bool = true, _ receive: @escaping @MainActor (WheelDelivery) -> Bool) -> some View {
+        modifier(WheelInput(input: WheelTarget.Input(receive: receive), acceptsInput: isEnabled))
+    }
 }
 
 extension NSView {

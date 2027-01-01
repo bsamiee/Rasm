@@ -33,29 +33,36 @@ extension imaging_picture_repair {
         self.init(repair: repair, search: patches ?? .init(within: 0), searches: patches == nil ? 0 : 1, widest: widest ?? 0, rounds: rounds, origin: origin, grain: grain)
     }
 
+    public var donorLimit: Int { max(0, Int(imaging_repair_most_donors) - Int(searches)) }
+
     public func taking(_ donors: [imaging_repair_donor]) throws(RenderingError) -> Self {
-        let most = Int(imaging_repair_most_donors) - Int(searches)
-        try RenderingError.require(searches <= 1 && donors.count <= most, .capacity(donors.count, limit: max(most, 0)))
+        try RenderingError.require(searches <= 1 && donors.count <= donorLimit, .capacity(donors.count, limit: donorLimit))
         var record = self
         (record.repair.donors, record.repair.donor) = (UInt32(donors.count), (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
         return record
     }
 
     public func plan(
-        of picture: any MTLTexture, marked holes: any MTLTexture, from donors: [(picture: any MTLTexture, motion: (any MTLTexture)?)] = [], within allowed: (any MTLTexture)? = nil,
-        reading held: [imaging_repair_role: any MTLTexture] = [:], into repaired: any MTLTexture, keeping findings: [imaging_repair_role: any MTLTexture] = [:]
+        of picture: any MTLTexture, marked holes: any MTLTexture, from donors: [(record: imaging_repair_donor, picture: any MTLTexture, motion: (any MTLTexture)?)]? = nil,
+        within allowed: (any MTLTexture)? = nil, reading held: [imaging_repair_role: any MTLTexture] = [:], into repaired: any MTLTexture, keeping findings: [imaging_repair_role: any MTLTexture] = [:]
     ) throws(RenderingError) -> Pass.Plan {
-        let total = Int(repair.donors) + Int(searches)
-        try RenderingError.require(searches <= 1 && total <= Int(imaging_repair_most_donors), .capacity(total, limit: Int(imaging_repair_most_donors)))
-        let (first, second) = (donors.first, donors.dropFirst().first)
+        let record: Self
+        switch donors {
+        case let donors?: record = try taking(donors.map(\.record))
+        case nil:
+            let total = Int(repair.donors) + Int(searches)
+            try RenderingError.require(searches <= 1 && total <= Int(imaging_repair_most_donors), .capacity(total, limit: Int(imaging_repair_most_donors)))
+            record = self
+        }
+        let (first, second) = (donors?.first, donors?.dropFirst().first)
         let reading: [imaging_repair_role: (any MTLTexture)?] = [
             .picture: picture, .holes: holes, .first: first?.picture, .second: second?.picture, .first_motion: first?.motion, .second_motion: second?.motion, .allowed: allowed
         ]
         let inputs = reading.compactMapValues(\.self).merging(held) { given, _ in given }
         let roles: [(picture: imaging_repair_role, motion: imaging_repair_role)] = [(.first, .first_motion), (.second, .second_motion)]
-        let complete = roles.enumerated().allSatisfy { index, role in index < repair.donors ? inputs[role.picture] != nil : inputs[role.picture] == nil && inputs[role.motion] == nil }
-        try RenderingError.require(complete && donors.count <= repair.donors, .requiredInput)
-        return Pass.Plan(unsafe imaging_repair_plan, self, sampling: inputs, writing: findings.merging([.repaired: repaired]) { _, repaired in repaired })
+        let complete = roles.enumerated().allSatisfy { index, role in index < record.repair.donors ? inputs[role.picture] != nil : inputs[role.picture] == nil && inputs[role.motion] == nil }
+        try RenderingError.require(complete, .requiredInput)
+        return Pass.Plan(unsafe imaging_repair_plan, record, sampling: inputs, writing: findings.merging([.repaired: repaired]) { _, repaired in repaired })
     }
 }
 

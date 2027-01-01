@@ -76,26 +76,23 @@ public import System
 
         func opening(since previous: History?) -> Batch {
             switch previous {
-            case let cursor? where id.isCursor && cursor.id.isCursor && cursor.id <= id && cursor.scope == scope && cursor.exclusions == exclusions && cursor.selfEvents == selfEvents:
-                Batch(events: [], needsRescan: false, history: cursor)
-            default: Batch(events: [], needsRescan: true, history: advanced(to: id))
+            case let cursor? where id.isCursor && cursor.advanced(to: id) == self: Batch(events: [], needsRescan: false, history: cursor)
+            default: Batch(events: [], needsRescan: true, history: id.isCursor ? self : nil)
             }
         }
 
         fileprivate func advanced(to latest: FSEventStreamEventId) -> Self? { id.isCursor ? Self(id: max(id, latest), scope: scope, exclusions: exclusions, selfEvents: selfEvents) : nil }
     }
 
-    public struct Batch: Sendable {
+    @MemberwiseInit(.internal) public struct Batch: Sendable {
         public let events: [FileEvent]
         public let needsRescan: Bool
         public let history: History?
 
-        init(events: [FileEvent], needsRescan: Bool, history: History?) { (self.events, self.needsRescan, self.history) = (events, needsRescan, history) }
-
         init(_ entries: [(fields: Fields, flags: Flags, id: FSEventStreamEventId)], roots: [FilePath], mount: FilePath? = nil, history: History?, departed: Bool = false) {
             let root = roots.first ?? "/"
             let events = entries.compactMap { entry in FileEvent(entry.fields, flags: entry.flags, id: entry.id, mount: mount, root: root) }
-            let seen = entries.reduce(into: Flags()) { seen, entry in seen.formUnion(entry.flags) }
+            let seen = entries.reduce(Flags()) { seen, entry in seen.union(entry.flags) }
             let moved = mount != nil && events.contains { event in event.path == root && !event.flags.isDisjoint(with: [.rootChanged, .itemRenamed, .itemRemoved, .itemCreated]) }
             let lost = seen.intersection([.userDropped, .kernelDropped, .eventIdsWrapped]).union(events.count == entries.count ? [] : .userDropped).union(departed || moved ? .rootChanged : [])
             self = Self(events: events, needsRescan: seen.needsRescan, history: seen.needsRescan ? nil : history?.advanced(to: events.lazy.map(\.id).max() ?? 0)).rescanning(roots, because: lost)
@@ -120,14 +117,12 @@ public import System
 
             fileprivate init(_ deliveries: EndingIterator<ThrowingStream<Delivery, FileError>.AsyncIterator>) { self.deliveries = deliveries }
 
-            public mutating func next() async throws(FileError) -> Batch? { try await next(isolation: #isolation) }
-
             public mutating func next(isolation actor: isolated (any Actor)?) async throws(FileError) -> Batch? {
                 try await deliveries.next(isolation: actor).map { delivery in
                     let isNext = exchange(&nextOrdinal, with: delivery.ordinal &+ 1) == delivery.ordinal
                     historyIsComplete = historyIsComplete && isNext
                     let batch = delivery.batch.rescanning(delivery.roots, because: isNext ? [] : .userDropped)
-                    return Batch(events: batch.events, needsRescan: batch.needsRescan, history: historyIsComplete ? batch.history : nil)
+                    return historyIsComplete || batch.history == nil ? batch : Batch(events: batch.events, needsRescan: batch.needsRescan, history: nil)
                 }
             }
         }
@@ -182,6 +177,7 @@ public import System
 
         struct Watch: Sendable {
             let paths: [FilePath]
+            let roots: [FilePath]
             let exclusions: [FilePath]
             let volume: Volume?
             let scope: History.Scope?
@@ -189,19 +185,20 @@ public import System
             init(_ target: Target) throws(FileError) {
                 switch target {
                 case .host(let files, excluding: let excluded):
-                    paths = try files.map(Self.absolutePath)
+                    paths = Array(try files.map(Self.absolutePath).uniqued())
                     exclusions = try excluded.map(Self.absolutePath)
                     volume = nil
-                    let roots = Set(paths)
-                    let bindings = roots.compactMap { path -> (FilePath, UUID)? in
+                    roots = paths
+                    let bindings = paths.compactMap { path -> (FilePath, UUID)? in
                         let devices = path.ancestors.lazy.map { ancestor in Result { () throws(Errno) in try ancestor.stat(followTargetSymlink: false).deviceID.rawValue } }
                         let device = devices.first { $0 != .failure(.noSuchFileOrDirectory) }?[case: \.success]
                         return device.flatMap(FSEventsCopyUUIDForDevice).map { identifier in (path, UUID(identifier)) }
                     }
-                    scope = bindings.count == roots.count ? .host(Dictionary(uniqueKeysWithValues: bindings)) : nil
+                    scope = bindings.count == paths.count ? .host(Dictionary(uniqueKeysWithValues: bindings)) : nil
                 case .volume(let path, mountedAt: let mountURL, excluding: let excluded):
                     let mounted = try Volume(at: Self.absolutePath(mountURL.canonical()))
                     paths = [try Self.relativePath(path)]
+                    roots = [mounted.mount.appending(path.components)]
                     exclusions = try excluded.map(Self.relativePath)
                     volume = mounted
                     scope = mounted.database.map { database in .volume(root: path, database: database, identifier: mounted.identifier) }
@@ -209,7 +206,6 @@ public import System
                 try FileError.require(exclusions.count <= 8, .exclusionFailed(exclusions))
             }
 
-            var roots: [FilePath] { volume.map { [$0.mount.appending((paths.first ?? FilePath()).components)] } ?? paths }
             var isMounted: Bool { volume.map { volume in (try? Volume(at: volume.mount)) == volume } ?? true }
 
             static func absolutePath(_ url: URL) throws(FileError) -> FilePath {
@@ -235,42 +231,14 @@ public import System
             @concurrent fileprivate func drain() async { await withTaskExecutorPreference(DispatchQueue.global(qos: .utility)) { flush() } }
         }
 
-        private final class Session {
-            let watch: Watch
-            let operations: Operations
-            private let continuation: ThrowingStream<Delivery, FileError>.Continuation
-            private var history: History?
-            private var ordinal: UInt64 = 0
-
-            init(_ watch: Watch, operations: Operations, continuation: ThrowingStream<Delivery, FileError>.Continuation) {
-                (self.watch, self.operations, self.continuation) = (watch, operations, continuation)
-            }
-
-            deinit {
-                operations.retire()
-                continuation.finish()
-            }
-
-            func delivering(_ batch: Batch, departed: Bool) -> Session? {
-                continuation.yield(Delivery(ordinal: ordinal, batch: batch, roots: watch.roots))
-                (history, ordinal) = (batch.history, ordinal &+ 1)
-                return departed ? nil : self
-            }
-
-            func receiving(_ entries: [(Fields, Flags, FSEventStreamEventId)]) -> Session? {
-                let departed = entries.contains { _, flags, _ in !flags.isDisjoint(with: [.mount, .unmount, .rootChanged]) } && !watch.isMounted
-                return delivering(Batch(entries, roots: watch.roots, mount: watch.volume?.mount, history: history, departed: departed), departed: departed)
-            }
-        }
-
         @safe private final class Handle: Sendable {
             let registration: CallbackRegistry<Stream>.Registration
             private let stream: Mutex<FSEventStreamRef>
 
             init(watching watch: Watch, since: FSEventStreamEventId?, selfEvents: SelfEvents, latency: Duration, for owner: Stream) throws(FileError) {
                 let extended: Int = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagUseExtendedData | kFSEventStreamCreateWithDocID
-                let watched: Int = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagMarkSelf | kFSEventStreamCreateFlagNoDefer
-                let chosen: Int = (selfEvents == .ignore ? kFSEventStreamCreateFlagIgnoreSelf : 0) | (since == nil ? 0 : kFSEventStreamCreateFlagFullHistory)
+                let watched: Int = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagNoDefer
+                let own: Int = selfEvents == .ignore ? kFSEventStreamCreateFlagIgnoreSelf : kFSEventStreamCreateFlagMarkSelf
                 registration = Stream.callbacks.register(owner)
                 var context = unsafe FSEventStreamContext(version: 0, info: registration.context, retain: nil, release: nil, copyDescription: nil)
                 let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, eventIds in
@@ -282,7 +250,7 @@ public import System
                 let paths = watch.paths.map(\.string) as CFArray
                 let cursor = since ?? .sinceNow
                 let interval = latency / .seconds(1)
-                let options = FSEventStreamCreateFlags(extended | watched | chosen)
+                let options = FSEventStreamCreateFlags(extended | watched | own | (since == nil ? 0 : kFSEventStreamCreateFlagFullHistory))
                 let created: FSEventStreamRef? =
                     switch watch.volume {
                     case nil: unsafe FSEventStreamCreate(nil, callback, &context, paths, cursor, interval, options)
@@ -319,15 +287,12 @@ public import System
         private static let callbacks = CallbackRegistry<Stream>()
         private let continuation: ThrowingStream<Delivery, FileError>.Continuation
         private let queue = DispatchSerialQueue(label: String(reflecting: FileEvent.self))
-        private var session: Session?
-        private nonisolated let stopped = Atomic(false)
+        private var session: (watch: Watch, operations: Operations, history: History?, ordinal: UInt64)?
 
-        fileprivate nonisolated func stop() {
-            stopped.store(true, ordering: .releasing)
-            enqueue { stream in stream.session = nil }
+        fileprivate init(continuation: ThrowingStream<Delivery, FileError>.Continuation) {
+            self.continuation = continuation
+            continuation.onTermination = { [self] _ in enqueue { stream in stream.session.take()?.operations.retire() } }
         }
-
-        fileprivate init(continuation: ThrowingStream<Delivery, FileError>.Continuation) { self.continuation = continuation }
 
         nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
@@ -343,7 +308,6 @@ public import System
             attaching: @Sendable (Watch, FSEventStreamEventId?, SelfEvents, Duration, Stream) throws(FileError) -> Operations
         ) {
             switch target {
-            case _ where stopped.load(ordering: .acquiring): break
             case .host(let files, _) where files.isEmpty: continuation.finish()
             default:
                 do throws(FileError) {
@@ -354,13 +318,11 @@ public import System
                             let bound = watch.volume.map { FSEventsGetLastEventIdForDeviceBeforeTime($0.device, Date.now.timeIntervalSince1970) } ?? FSEventsGetCurrentEventId()
                             return History(id: bound, scope: scope, exclusions: Set(watch.exclusions), selfEvents: selfEvents).opening(since: previous)
                         } ?? Batch(events: [], needsRescan: true, history: nil)
-                    session = try Session(watch, operations: attaching(watch, opening.history?.id, selfEvents, latency, self), continuation: continuation)
+                    let replay = opening.needsRescan ? nil : opening.history?.id
+                    session = (watch, try attaching(watch, replay, selfEvents, latency, self), nil, 0)
                     try FileError.require(watch.isMounted, .watchFailed(watch.roots))
                     publish(opening, departed: false)
-                } catch {
-                    continuation.finish(throwing: error)
-                    session = nil
-                }
+                } catch { continuation.finish(throwing: error) }
             }
         }
 
@@ -370,8 +332,25 @@ public import System
             extendLifetime(draining)
         }
 
-        func publish(_ batch: Batch, departed: Bool) { session = session?.delivering(batch, departed: departed) }
-        private func receive(_ entries: [(Fields, Flags, FSEventStreamEventId)]) { session = session?.receiving(entries) }
+        func publish(_ batch: Batch, departed: Bool) {
+            let delivery = session.map { Delivery(ordinal: $0.ordinal, batch: batch, roots: $0.watch.roots) }
+            switch delivery.map(continuation.yield) {
+            case nil, .terminated: return
+            case _ where departed: continuation.finish()
+            default:
+                session?.history = batch.history
+                session?.ordinal &+= 1
+            }
+        }
+
+        private func receive(_ entries: [(Fields, Flags, FSEventStreamEventId)]) {
+            switch session?.watch {
+            case let watch?:
+                let departed = entries.contains { _, flags, _ in !flags.isDisjoint(with: [.mount, .unmount, .rootChanged]) } && !watch.isMounted
+                publish(Batch(entries, roots: watch.roots, mount: watch.volume?.mount, history: session?.history, departed: departed), departed: departed)
+            case nil: break
+            }
+        }
     }
 
     private struct Route: Equatable, Sendable {
@@ -382,12 +361,14 @@ public import System
             switch FilePath(file) {
             case let path?:
                 var links: [FilePath] = []
-                let target = try? path.followingLinks { links.append($0) }.path
-                places = (links + [target ?? path]).uniqued().map(\.self)
-                roots = places.map { place in
-                    let parent = place.removingLastComponent()
-                    return (parent.ancestors.first { ancestor in (try? ancestor.stat().type) == .directory } ?? parent).url
-                }.uniqued().map(\.self)
+                let target = try? path.followingLinks { links.append($0) }
+                links.append(target ?? path)
+                places = Array(links.uniqued())
+                roots = Array(
+                    places.lazy.map { place in
+                        let parent = place.removingLastComponent()
+                        return (parent.ancestors.first { ancestor in (try? ancestor.stat().type) == .directory } ?? parent).url
+                    }.uniqued())
             case nil: (roots, places) = ([file.deletingLastPathComponent()], ["/"])
             }
         }
@@ -401,47 +382,34 @@ public import System
 
         func makeAsyncIterator() -> ThrowingStream<Void, FileError>.AsyncIterator {
             ThrowingStream<Void, FileError>(bufferingPolicy: .bufferingNewest(1)) { requests async throws(FileError) in
-                let watches = Mutex<[Watcher]>([])
-                @Sendable func cancel() { watches.withLock { exchange(&$0, with: []) }.forEach { $0.cancel() } }
-                defer { cancel() }
-                try await withTaskCancellationHandler { () async throws(FileError) in
-                    func open(_ routes: [Route]) -> Watcher.AsyncIterator? {
-                        switch routes {
-                        case []: return nil
-                        case _ where Task.isCancelled: return nil
-                        default:
-                            let incoming = register(routes.flatMap(\.roots).uniqued().map(\.self))
-                            watches.withLock { $0.append(incoming) }
-                            return Task.isCancelled ? nil : incoming.makeAsyncIterator()
-                        }
+                func open(_ routes: [Route]) -> Watcher.AsyncIterator? {
+                    switch routes {
+                    case []: nil
+                    case _ where Task.isCancelled: nil
+                    default: register(Array(routes.lazy.flatMap(\.roots).uniqued())).makeAsyncIterator()
                     }
-                    var selected = files.map(Route.init(to:))
-                    var batches = open(selected)
-                    var previous: Watcher.AsyncIterator?
-                    while let batch = try await batches?.next(), !Task.isCancelled {
-                        switch previous {
-                        case .some:
-                            watches.withLock { $0.count == 2 ? $0.removeFirst() : nil }?.cancel()
-                            previous = nil
-                        case nil where batch.needsRescan || batch.events.isEmpty || batch.events.contains(where: { event in selected.contains { $0.isAffected(by: event) } }): break
-                        default: continue
-                        }
-                        let current = files.map(Route.init(to:))
-                        switch current {
-                        case _ where Task.isCancelled: return
-                        case selected:
-                            switch requests.yield(()) {
-                            case .terminated: return
-                            default: break
-                            }
-                        default:
-                            previous = batches
-                            selected = current
-                            batches = open(current)
-                        }
+                }
+                var selected = files.map(Route.init(to:))
+                var batches = open(selected)
+                var previous: Watcher.AsyncIterator?
+                while let batch = try await batches?.next(), !Task.isCancelled {
+                    switch previous.take() {
+                    case .some: break
+                    case nil where batch.needsRescan || batch.events.isEmpty || batch.events.contains(where: { event in selected.contains { $0.isAffected(by: event) } }): break
+                    default: continue
                     }
-                } onCancel: {
-                    cancel()
+                    switch files.map(Route.init(to:)) {
+                    case _ where Task.isCancelled: return
+                    case selected:
+                        switch requests.yield(()) {
+                        case .terminated: return
+                        default: break
+                        }
+                    case let current:
+                        previous = batches
+                        selected = current
+                        batches = open(current)
+                    }
                 }
             }.makeAsyncIterator()
         }
@@ -490,7 +458,6 @@ public import System
     ) -> Watcher {
         let (deliveries, continuation) = ThrowingStream<Delivery, FileError>.makeStream(bufferingPolicy: .bufferingNewest(max(1, pendingBatches)))
         let stream = Stream(continuation: continuation)
-        continuation.onTermination = { _ in stream.stop() }
         stream.enqueue { stream in stream.start(target, since: history, selfEvents: selfEvents, latency: latency, attaching: attaching) }
         return Watcher(deliveries: deliveries, flush: { await stream.flush() }, cancel: { continuation.finish() })
     }

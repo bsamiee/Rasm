@@ -255,9 +255,9 @@ extension AppleEventValue {
             let name = ScriptingDictionary.name(of: keyword, in: scope)
             return descriptor.atIndex(index).map { value in (names.contains(name) ? keyword.codeString : name, child(value)) }
         }
-        let fields = keyed + labelled
-        let complete = labelled.count * 2 == labels && keyed.count == keywords.count && Set(fields.map(\.0)).count == fields.count
-        return complete ? .record(type: descriptor.descriptorType, fields: Dictionary(uniqueKeysWithValues: fields)) : nil
+        let fields = Dictionary(chain(keyed, labelled)) { first, _ in first }
+        let complete = labelled.count * 2 == labels && keyed.count == keywords.count && fields.count == keyed.count + labelled.count
+        return complete ? .record(type: descriptor.descriptorType, fields: fields) : nil
     }
 
     // --- [ENCODING]
@@ -292,19 +292,22 @@ extension AppleEventValue {
 
     private static func textDescriptor(_ text: String, as types: Set<ScriptingDictionary.TypeName>, in dictionary: ScriptingDictionary) throws(ApplicationError) -> NSAppleEventDescriptor {
         let enumerators = dictionary.enumerators(of: types)
-        let file =
-            types.isDisjoint(with: [.primitive(.file), .primitive(.alias), .primitive(.fileSpecification)])
-            ? nil : URL(string: text).flatMap { url in url.isFileURL ? url : nil } ?? (text.hasPrefix("/") ? URL(filePath: text) : nil)
-        let candidates: [Result<NSAppleEventDescriptor, ApplicationError>?] = [
-            enumerators.matches(text) != nil ? ScriptingDictionary.resolve(text, in: [enumerators]).map { term in NSAppleEventDescriptor(enumCode: term.code) } : nil,
-            types.contains(.primitive(.type)) ? ScriptingDictionary.resolve(text, in: [dictionary.types, dictionary.properties]).map { term in NSAppleEventDescriptor(typeCode: term.code) } : nil,
-            types.contains(.primitive(.date)) ? Result { try Date(text, strategy: .iso8601) }.mapError { error in ApplicationError(error) }.map(NSAppleEventDescriptor.init(date:)) : nil,
-            file.map { url in fileDescriptor(url, for: types) }
-        ]
-        switch candidates.firstNonNil({ $0?.success }) {
+        let enumerated = enumerators.matches(text).map { terms in
+            ScriptingDictionary.Term.resolve(text, among: terms, subject: "term", candidates: enumerators.visibleNames).map { term in NSAppleEventDescriptor(enumCode: term.code) }
+        }
+        lazy var type =
+            types.contains(.primitive(.type)) ? ScriptingDictionary.resolve(text, in: [dictionary.types, dictionary.properties]).map { term in NSAppleEventDescriptor(typeCode: term.code) } : nil
+        lazy var date = types.contains(.primitive(.date)) ? Result { try Date(text, strategy: .iso8601) }.mapError { error in ApplicationError(error) }.map(NSAppleEventDescriptor.init(date:)) : nil
+        lazy var file: Result<NSAppleEventDescriptor, ApplicationError>? = {
+            let location =
+                types.isDisjoint(with: [.primitive(.file), .primitive(.alias), .primitive(.fileSpecification)])
+                ? nil : URL(string: text).flatMap { url in url.isFileURL ? url : nil } ?? (text.hasPrefix("/") ? URL(filePath: text) : nil)
+            return location.map { url in fileDescriptor(url, for: types) }
+        }()
+        switch enumerated?.success ?? type?.success ?? date?.success ?? file?.success {
         case let descriptor?: return descriptor
         case nil:
-            try (types.isDisjoint(with: [.primitive(.text), .primitive(.any)]) ? ApplicationError(candidates.compactMap { $0?.failure }) : nil)?.raise()
+            try (types.isDisjoint(with: [.primitive(.text), .primitive(.any)]) ? ApplicationError([enumerated?.failure, type?.failure, date?.failure, file?.failure]) : nil)?.raise()
             return NSAppleEventDescriptor(string: text)
         }
     }
@@ -337,20 +340,17 @@ extension AppleEventValue {
 
     private static func specifierDescriptor(_ desiredClass: String, form: KeyForm, key: Self, container: Self, in dictionary: ScriptingDictionary) throws(ApplicationError) -> NSAppleEventDescriptor {
         let containerClass = dictionary.classCode(of: container)
-        let ordinals = Ordinal.allCases.filter { ordinal in ordinal.traits.form == form }
         let desired: Result<FourCharCode, ApplicationError> =
-            switch form {
-            case .property: .success(FourCharCode(cProperty))
-            case .index, .name, .id, .relative, .range, .test, .whose: ScriptingDictionary.resolve(desiredClass, in: dictionary.classes(in: containerClass)).map(\.code)
-            }
+            form == .property ? .success(FourCharCode(cProperty)) : ScriptingDictionary.resolve(desiredClass, in: dictionary.classes(in: containerClass)).map(\.code)
         let named: Result<NSAppleEventDescriptor, ApplicationError>? =
             switch form {
             case .property: (key.text ?? key.type).map { name in ScriptingDictionary.resolve(name, in: dictionary.scope(containerClass)).map { term in NSAppleEventDescriptor(typeCode: term.code) } }
             case .index, .relative:
                 key.text.map { text in
-                    let matched = SearchError.single(
-                        ordinals.filter { ordinal in ordinal.rawValue == text }, subject: "ordinal (\(form.rawValue))", query: text, candidates: ordinals.map(\.rawValue), named: \.rawValue)
-                    return matched.mapError(ApplicationError.unmatched).flatMap { ordinal in encoded(ordinal.key) }
+                    switch Ordinal(rawValue: text) {
+                    case let ordinal? where ordinal.traits.form == form: encoded(ordinal.key)
+                    default: .failure(.unmatched(SearchError(subject: "ordinal (\(form.rawValue))", query: text, candidates: Ordinal.allCases.filter { $0.traits.form == form }.map(\.rawValue))))
+                    }
                 } ?? key.number.map { value in encoded(Int32(exactly: value).map(NSAppleEventDescriptor.init(int32:))) }
             case .name, .id, .range, .test, .whose: nil
             }

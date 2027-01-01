@@ -63,10 +63,10 @@ func registerHostCalls() {
         ) { _, pipeline in reflects(pipeline) }.register()
         BenchmarkCase(
             "PipelineLibrary", "lookup-\(function)", 1, "pipelines", moves: [.timed],
-            input: { _ in
+            input: { _ -> (library: PipelineLibrary, request: ComputeRequest, prepared: any MTLComputePipelineState) in
                 let library = try PipelineLibrary(device: Stage.defaultDevice, bundle: EffectLibrary.bundle)
                 let request = ComputeRequest(function)
-                return (library: library, request: request, prepared: try await library.pipeline(for: request))
+                return (library, request, try await library.pipeline(for: request))
             }, run: .asynchronous { input in try await input.library.pipeline(for: input.request) }
         ) { input, pipeline in pipeline === input.prepared && reflects(pipeline) }.register()
     }

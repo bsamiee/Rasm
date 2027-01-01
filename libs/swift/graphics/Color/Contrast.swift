@@ -68,9 +68,10 @@ extension Contrast {
             private let response: SIMD4<Double>
 
             init(_ color: PerceptualColor) {
-                let encoded = simd_clamp(color.encoded(.sRGB), .zero, .one)
+                let linear = color.linear(.sRGB)
+                let encoded = simd_clamp(Gamut.sRGB.encode(linear), .zero, .one)
                 let luminance = simd_dot(pow(encoded, SIMD3(repeating: 2.4)), SIMD3(0.2126729, 0.7151522, 0.0721750))
-                wcag21 = color.relativeLuminance
+                wcag21 = relativeLuminance(sRGB: linear)
                 apca = luminance >= 0.022 ? luminance : luminance + pow(0.022 - luminance, 1.414)
                 response = pow(SIMD4(repeating: apca), SIMD4(0.56, 0.57, 0.65, 0.62))
             }
@@ -104,9 +105,9 @@ extension Contrast {
         private let view: (PerceptualColor) -> PerceptualColor
 
         package init(backdrops: [PerceptualColor], backing: PerceptualColor? = nil, view: @escaping (PerceptualColor) -> PerceptualColor = \.self) {
-            let rendered = backdrops.map { backdrop in backing.map(backdrop.composited) ?? backdrop }
+            let rendered = backing.map { backing in backdrops.map { backdrop in backdrop.composited(over: backing) } } ?? backdrops
             surfaces = rendered.allSatisfy { color in color.alpha == 1 } ? rendered.map { color in (color, Reading(view(color))) } : nil
-            landmarks = rendered.map { color in min(max(color.oklch.lightness, 0), 1) }
+            landmarks = rendered.map { color in min(max(color.oklab.x, 0), 1) }
             self.view = view
         }
 
@@ -137,17 +138,17 @@ extension Contrast {
 
         package func solve(_ minimum: Contrast, from seed: PerceptualColor, in gamut: Gamut? = nil, toward direction: Direction? = nil) -> Solution {
             let (checks, target) = (minimum.checks, gamut ?? seed.gamut ?? .sRGB)
-            func measured(_ color: PerceptualColor) -> Probe { probe(color, at: min(max(color.oklch.lightness, 0), 1), checks) }
+            func measured(_ color: PerceptualColor) -> Probe { probe(color, at: min(max(color.oklab.x, 0), 1), checks) }
             let fitted = seed.gamutMapped(to: target)
-            let stated = gamut == nil || fitted == seed ? measured(seed) : nil
-            let initial = stated.flatMap { stated in fitted == seed || stated.rank >= 1 ? stated : nil } ?? measured(fitted)
+            let stated = gamut == nil ? measured(seed) : nil
+            let origin = stated.flatMap { probe in probe.rank >= 1 || fitted == seed ? probe : nil } ?? measured(fitted)
             let destinations: [Double] =
                 switch direction {
                 case nil: [0, 1]
                 case .darker: [0]
                 case .lighter: [1]
                 }
-            return search(from: initial, toward: destinations, landmarks: landmarks) { lightness in probe(seed.adjusted(in: target) { color in color.lightness = lightness }, at: lightness, checks) }
+            return search(from: origin, toward: destinations, landmarks: landmarks) { lightness in probe(seed.adjusted(in: target) { color in color.lightness = lightness }, at: lightness, checks) }
                 .solution
         }
 
@@ -203,10 +204,11 @@ extension Contrast {
                 let samples = try [initial] + points.map(probe)
                 let limit = samples.first { sample in sample.rank >= 1 }.map { sample in abs(sample.point - start) } ?? .infinity
                 let isRising = end > start
-                let crossings = samples.adjacentPairs().filter { near, far in near.isLighter == isRising && far.isLighter == !isRising }.map { near, far in SIMD2(near.point, far.point) }
+                let crossings = samples.adjacentPairs().compactMap { near, far in near.isLighter == isRising && far.isLighter == !isRising ? SIMD2(near.point, far.point) : nil }
                 let summits = samples.windows(ofCount: 3).compactMap { window -> SIMD2<Double>? in
-                    let ranks = window.map(\.rank)
-                    return ranks[1] >= max(ranks[0], ranks[2]) && ranks[1] > min(ranks[0], ranks[2]) ? SIMD2(window[window.startIndex].point, window[window.startIndex + 2].point) : nil
+                    let index = window.startIndex
+                    let (left, peak, right) = (window[index], window[index + 1].rank, window[index + 2])
+                    return peak >= max(left.rank, right.rank) && peak > min(left.rank, right.rank) ? SIMD2(left.point, right.point) : nil
                 }
                 let brackets = (crossings + summits).uniqued().filter { bracket in abs(bracket.x - start) < limit }
                 let peaks = try brackets.map { bracket throws(Failure) in
@@ -228,10 +230,10 @@ extension Contrast {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension PerceptualColor {
-    public var prefersLightForeground: Bool { relativeLuminance <= sqrt(0.05 * 1.05) - 0.05 }
+private func relativeLuminance(sRGB: SIMD3<Double>) -> Double { simd_dot(simd_clamp(sRGB, .zero, .one), SIMD3(0.2126, 0.7152, 0.0722)) }
 
-    fileprivate var relativeLuminance: Double { simd_dot(simd_clamp(linear(.sRGB), .zero, .one), SIMD3(0.2126, 0.7152, 0.0722)) }
+extension PerceptualColor {
+    public var prefersLightForeground: Bool { relativeLuminance(sRGB: linear(.sRGB)) <= sqrt(0.05 * 1.05) - 0.05 }
 
     // --- [MEASUREMENTS]
 

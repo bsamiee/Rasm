@@ -98,7 +98,7 @@ extension Workload {
         mesh(
             "512-tubes", of: { stage throws(RenderingError) in try stage.tubes(512) },
             { tubes, camera, stage, graph throws(RenderingError) in
-                let drawn = try ViewportSurfaces(of: tubes, from: camera, width: stage.size.x, height: stage.size.y, graph: &graph)
+                let drawn = try ViewportSurfaces(of: tubes, from: camera, size: stage.size, graph: &graph)
                 try graph.encode(.plan(drawn.toned(.captured, into: stage.output)))
             })
         let segments = 4_096
@@ -134,20 +134,13 @@ extension Workload {
 
         // --- [DAYLIGHT]
 
-        daylight("shadow-of-a-wide-sun") { surface, scene, total, values, step throws(RenderingError) in
-            let rim: Float = cos(0.02)
-            let shadow = viewport_exposure.standard.with { exposure in (exposure.up, exposure.reading, exposure.rim, exposure.sequence) = (up, .share, rim, UInt32(step)) }
-            return try surface.sunlight(from: [(toward: SIMD3(0.4, 0.6, 0.7), light: 1)], as: shadow, through: scene, total: total, into: values)
-        }
-        daylight("16-suns") { surface, scene, total, values, _ throws(RenderingError) in
-            let path = (0..<16).map { hour -> (toward: SIMD3<Float>, light: Float) in (toward: SIMD3(0.5 - Float(hour) / 15, 0.7, 0.4), light: 0.375) }
-            let hours = viewport_exposure.standard.with { exposure in exposure.up = up }
-            return try surface.sunlight(from: path, as: hours, through: scene, total: total, into: values)
-        }
-        daylight("8-sky-rays") { surface, scene, total, values, step throws(RenderingError) in
-            let sky = viewport_exposure.standard.with { exposure in (exposure.up, exposure.reading, exposure.rays, exposure.contrast, exposure.sequence) = (up, .share, 8, 0.6, UInt32(8 * step)) }
-            return try surface.skyExposure(as: sky, through: scene, total: total, into: values)
-        }
+        daylight(
+            "shadow-of-a-wide-sun", from: { [(toward: SIMD3(0.4, 0.6, 0.7), light: 1)] },
+            configure: { exposure, step in (exposure.reading, exposure.rim, exposure.sequence) = (.share, cos(0.02), UInt32(step)) })
+        let suns = 16
+        daylight("\(suns)-suns", from: { (0..<suns).map { hour in (toward: SIMD3(0.5 - Float(hour) / Float(suns - 1), 0.7, 0.4), light: 0.375) } })
+        let rays = 8
+        daylight("\(rays)-sky-rays", configure: { exposure, step in (exposure.reading, exposure.rays, exposure.contrast, exposure.sequence) = (.share, UInt32(rays), 0.6, UInt32(rays * step)) })
 
         // --- [SHADING]
 
@@ -218,8 +211,8 @@ extension Workload {
         let maps: KeyValuePairs<String, viewport_texture_map> = ["color": .color, "normal": .normal]
         maps.map { name, map in
             Self(ViewportSurfaces.self, "textured-with-\(name)") { stage in
-                let tile = try await stage.picture(.rgba16, SIMD2(256, 256)) { place in SIMD4<Float16>(SIMD4(0.5 * (Stage.normal(place) + 1), 1)) }
-                let (surface, texture) = (try await stage.surface(), viewport_texture.repeated(every: 0.5, as: map).with { texture in (texture.turn, texture.shifting) = (0.26, 0.8) })
+                let tile = try await stage.normalMap(SIMD2(256, 256))
+                let (surface, texture) = (try await stage.surface(), viewport_texture.repeated(every: 0.5, as: map, turn: 0.26, shifting: 0.8))
                 let revision = UInt64(map.rawValue) + 1
                 return { _, graph throws(RenderingError) in try graph.encode(.plan(surface.textured(with: tile, version: revision, as: texture, graph: &graph).toned(.captured, into: stage.output))) }
             }.shows(light: 0.1...3, detail: 1e-4...3, changed: 0.9...1)
@@ -236,14 +229,14 @@ extension Workload {
             let (terrain, colors) = (TerrainLines(heights: try await stage.waves(), cell: .one, rise: 2.5), ColorScale(0...(.pi / 2), colors: heat))
             let lights: [(toward: SIMD3<Float>, weight: Float)] = [(SIMD3(0.6, 0.5, 0.9), 0.6), (SIMD3(-0.5, 0.4, 0.8), 0.25), (SIMD3(0.1, -0.7, 0.7), 0.15)]
             return { _, graph throws(RenderingError) in
-                let ground = try ViewportSurfaces(over: terrain, width: stage.size.x, height: stage.size.y, graph: &graph)
+                let ground = try ViewportSurfaces(over: terrain, size: stage.size, graph: &graph)
                 try graph.encode(ground.hillshaded(in: colors, under: lights, into: stage.output))
             }
         }.shows(light: 0.02...2.5, detail: 1e-5...2, changed: 0.8...1)
-        let count = 4
-        Self(passes: Renderer.self, "\(count)-passes-timed", timingPasses: count) { stage in
+        let passCount = 4
+        Self(passes: Renderer.self, "\(passCount)-passes-timed", timingPasses: passCount) { stage in
             let (values, colors) = (try await stage.waves(), ColorScale(0...1, colors: heat).contoured(every: 0.1))
-            let passes = Array(repeating: try colors.pass(values, into: stage.output), count: count)
+            let passes = Array(repeating: try colors.pass(values, into: stage.output), count: passCount)
             return { _ in passes }
         }.shows(light: 0.05...2.5, detail: 1e-3...3, changed: 0.8...1)
         let levels = 5
@@ -259,7 +252,7 @@ extension Workload {
         }
         Self(reconstruction_frame_history.self, "motion-of-10-objects") { stage in
             let identifiers = try await stage.picture(.r32UInt) { place in UInt32(8 * place.x) + 1 }
-            let reactive = try stage.device.texture(.r16Float, stage.size.x, stage.size.y, storage: .private)
+            let reactive = try stage.target(.r16)
             let view = try reconstruction_frame_motion(stage.camera(), after: stage.camera(moved: 0.04), covering: stage.output)
             let objects = (UInt32(0)..<10).map { number in reconstruction_object_motion(number..<number + 1, previousFromCurrent: matrix_identity_float4x4, reactivity: 0.25) }
             let depths = try await stage.depths()
@@ -286,12 +279,16 @@ extension Workload {
     }
 
     private static func daylight(
-        _ regime: String,
-        _ draw: @escaping @Sendable (_ surface: ViewportSurfaces, _ scene: ViewportAcceleration, _ total: any MTLTexture, _ values: any MTLTexture, _ step: Int) throws(RenderingError) -> Pass
+        _ regime: String, from path: @escaping @Sendable () -> [(toward: SIMD3<Float>, light: Float)]? = { nil }, configure: @escaping @Sendable (inout viewport_exposure, Int) -> Void = { _, _ in }
     ) -> Self {
         Self(ViewportAcceleration.self, regime) { stage in
-            let (surface, scene, total) = (try await stage.surface(), try await stage.shade(), try stage.device.texture(.rg32Float, stage.size.x, stage.size.y, storage: .private))
-            return { step, graph throws(RenderingError) in try graph.encode([try draw(surface, scene, total, stage.output, step)]) }
+            let (surface, scene, total) = (try await stage.surface(), try await stage.shade(), try stage.target(.rg32))
+            return { step, graph throws(RenderingError) in
+                var exposure = viewport_exposure.standard
+                exposure.up = up
+                configure(&exposure, step)
+                try graph.encode([try surface.exposure(from: path(), as: exposure, through: scene, total: total, into: stage.output)])
+            }
         }.shows(light: 1e-4...30, detail: 0...30, changed: 0.5...1)
     }
 

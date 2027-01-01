@@ -32,10 +32,10 @@ internal import ShadingLayout
         return .render(descriptor: descriptor, label: "Viewport.Depth") { draw }
     }
 
-    func views(over size: SIMD2<Int>) throws(RenderingError) -> (local: shading_camera_view, whole: shading_camera_view) {
+    func views(over size: SIMD2<Int>, from place: SIMD3<Double>? = nil) throws(RenderingError) -> (local: shading_camera_view, whole: shading_camera_view) {
         let (origin, extent) = tile ?? (.zero, size)
         try RenderingError.require(pixel > 0 && pixel.isFinite && size.min() > 0 && size.max() <= Int(UInt32.max), .parameters)
-        let whole = try camera.view(width: extent.x, height: extent.y, jitter: jitter)
+        let whole = try (place.map(camera.measured) ?? camera).view(width: extent.x, height: extent.y, jitter: jitter)
         try RenderingError.require(origin.min() >= 0 && all(origin .<= extent &- size), .region)
         let (start, span) = (SIMD2<Float>(origin), SIMD2<Float>(size))
         let exact = SIMD2<Int>(start) == origin && SIMD2<Int>(span) == size && SIMD2<Int>(SIMD2<Float>(extent)) == extent
@@ -58,6 +58,4 @@ internal import ShadingLayout
         try RenderingError.require(resolves(whole, at: start) && (tile == nil || resolves(local, at: .zero)), .region)
         return (local, whole)
     }
-
-    func measured(from origin: SIMD3<Double>) -> Self { Self(camera.measured(from: origin), pixel: pixel, jitter: jitter, tile: tile) }
 }

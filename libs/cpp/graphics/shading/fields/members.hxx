@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 #include "data/outcomes/borrowed.hxx"
@@ -37,9 +38,8 @@ inline auto bytes_in(const auto& value [[clang::lifetimebound]]) -> std::span<co
 
 inline auto store(std::span<std::byte> bytes, std::size_t offset, const auto& value) -> void { std::ranges::copy(bytes_in(value), bytes.subspan(offset).begin()); }
 
-inline auto field_layout(std::uint32_t type, std::span<const field_type> added) -> const field_type* _Nullable {
-    const auto index = type - field_kind_added;
-    return type < field_kind_added ? field_kind_type(static_cast<field_kind>(type)) : index < added.size() ? &added[index] : nullptr;
+inline auto field_layout(std::uint32_t type, std::span<const field_type> added) -> std::optional<const field_type&> {
+    return type < field_kind_added ? data::outcomes::borrowed(field_kind_type(static_cast<field_kind>(type))) : data::outcomes::at(added, type - field_kind_added);
 }
 
 inline auto picture_index(std::span<const field_picture_slot> pictures, const field_picture_slot& slot) -> std::size_t {

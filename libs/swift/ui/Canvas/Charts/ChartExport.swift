@@ -10,8 +10,6 @@ public import UniformTypeIdentifiers
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ChartExport: Sendable {
-    public static let types: [UTType] = [.commaSeparatedText, .pdf, .png]
-
     public let name: String
 
     private let table: @Sendable () -> [[String]]
@@ -131,7 +129,7 @@ private struct ChartExporting<Picture: View>: ViewModifier {
     let picture: @MainActor () -> Picture
 
     func body(content: Content) -> some View {
-        offering(content).fileExporter(isPresented: $isExporting, item: chosen, contentTypes: ChartExport.types, defaultFilename: chosen?.name) { outcome in
+        offering(content).fileExporter(isPresented: $isExporting, item: chosen, contentTypes: ChartExport.exportedContentTypes(), defaultFilename: chosen?.name) { outcome in
             chosen = nil
             report { () throws(any Error) in _ = try outcome.get() }
         } onCancellation: {

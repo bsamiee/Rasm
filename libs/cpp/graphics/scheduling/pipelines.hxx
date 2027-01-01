@@ -114,6 +114,7 @@ private:
     auto publish_script() -> std::expected<void, Failure>;
 
     id<MTL4Compiler> compiler_;
+    MTLShaderValidation validation_;
     std::filesystem::path folder_;
     std::set<std::filesystem::path> shipped_{};
     std::filesystem::path script_;

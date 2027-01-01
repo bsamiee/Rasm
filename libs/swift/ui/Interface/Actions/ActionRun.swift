@@ -69,9 +69,9 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
 
     @discardableResult public func start() -> Bool { launches.values.last?() ?? false }
 
-    @discardableResult public func start<Failure: Error>(
-        _ policy: ActionConcurrencyPolicy = .ignoreWhileRunning, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void,
-        onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
+    @discardableResult public func start<Output: Sendable, Failure: Error>(
+        _ policy: ActionConcurrencyPolicy = .ignoreWhileRunning, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Output,
+        onCompletion: @escaping @MainActor (Result<Output, Failure>?) -> Void
     ) -> Bool { start(policy, owner: nil, action: action, onCompletion: onCompletion) }
 
     func start<Output: Sendable, Failure: Error>(
@@ -133,14 +133,16 @@ extension ProgressManager.Properties {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Double { var unitFraction: Self? { isFinite ? min(1, max(0, self)) : nil } }
+
 extension ProgressManager {
-    public var determinateFraction: Double? { isIndeterminate || !fractionCompleted.isFinite ? nil : min(1, max(0, fractionCompleted)) }
+    public var determinateFraction: Double? { isIndeterminate ? nil : fractionCompleted.unitFraction }
     public var latestStatusMessage: String? { summary(of: \.statusMessage).reversed().firstNonNil(\.self) }
 
     public func advance(over estimate: Duration, through fraction: Double = 0.85, steps: Int = 100, clock: some Clock<Duration> = SuspendingClock()) async {
         let units = max(1, steps)
         let interval = estimate / units
-        let reached = fraction.isFinite ? min(1, max(0, fraction)) * Double(units) : 0
+        let reached = (fraction.unitFraction ?? 0) * Double(units)
         let ticks = interval > .zero ? Int(exactly: reached.rounded()) ?? units : 0
         await AsyncTimerSequence(interval: interval, clock: clock).prefix(ticks).forEach { _ in setCounts { completed, total in (completed, total) = (completed + 1, units) } }
     }

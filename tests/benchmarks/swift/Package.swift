@@ -5,9 +5,9 @@ import PackageDescription
 // --- [VALUES] --------------------------------------------------------------------------
 
 let workspace = URL(filePath: "../../..", directoryHint: .isDirectory, relativeTo: URL(filePath: Context.packageDirectory, directoryHint: .isDirectory)).standardizedFileURL
-let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
+let workspaceIdentity = workspace.lastPathComponent.replacing(/\.git$/, with: "")
 
-let swiftSettings: [SwiftSetting] = [.defaults, .unsafeFlags(["-Xcc", "-std=c2y", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])]
+let swiftSettings: [SwiftSetting] = [.defaults, .unsafeFlags(["-Xfrontend", "-no-parallel-scan", "-Xcc", "-std=c2y", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])]
 let benchmarkSettings = swiftSettings + [SwiftSetting.treatWarning("UntypedThrows", as: .error)]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 let softDeprecations = SwiftSetting.unsafeFlags(["-warn-soft-deprecated"])

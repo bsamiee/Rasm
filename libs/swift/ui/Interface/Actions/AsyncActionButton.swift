@@ -21,6 +21,22 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         let isEnabled: Bool
         let cancelsOnDisappear: Bool
         let failureHandler: Reference<@MainActor (any Error) -> Void>?
+        let priority: AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute.Value?
+
+        @MainActor func launch(for run: ActionRun, owner: ObjectIdentifier) -> @MainActor () -> Bool {
+            { [weak run] in
+                isEnabled
+                    && run?.start(concurrency, owner: cancelsOnDisappear ? owner : nil, action: callbacks.value.action) { outcome in
+                        outcome?.failure.map { error in
+                            priority.map { priority in
+                                AccessibilityNotification.Announcement(AttributedString(error.localizedDescription, attributes: AttributeContainer.accessibilitySpeechAnnouncementPriority(priority)))
+                                    .post()
+                            }
+                            (callbacks.value.onFailure ?? failureHandler?.value)?(error)
+                        }
+                    } == true
+            }
+        }
     }
 
     private struct IndicatedAttempt: Equatable {
@@ -80,9 +96,10 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             case (.failed, nil): nil
             }
         let attachment = Attachment(
-            callbacks: callbacks, run: ObjectIdentifier(run), concurrency: concurrency, isEnabled: isEnabled, cancelsOnDisappear: cancelsOnDisappear, failureHandler: failureHandler)
+            callbacks: callbacks, run: ObjectIdentifier(run), concurrency: concurrency, isEnabled: isEnabled, cancelsOnDisappear: cancelsOnDisappear, failureHandler: failureHandler,
+            priority: presentation.failureAnnouncementPriority)
         let attempt = presentation.indicator.flatMap { indicator in run.progress.map { progress in IndicatedAttempt(id: ObjectIdentifier(progress), isRunning: isRunning, indicator: indicator) } }
-        let start = launch(for: run, owner: owner)
+        let start = attachment.launch(for: run, owner: owner)
         let shake = presentation.feedback.failure ?? .init(amplitude: 0, cycles: 0)
         return Button(role: role) {
             _ = start()
@@ -94,7 +111,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             case (false, .inPlaceOfLabel?) where isIndicated: label
             default: existing
             }
-        }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, trigger: run.failures).accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(
+        }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, playback: .trigger(run.failures)).accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(
             \.actionExecution, execution
         ).environment(\.actionStatusMessage, status).task(id: attempt) {
             switch (attempt, indication) {
@@ -115,13 +132,6 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         }.id(ObjectIdentifier(run))
     }
 
-    private func launch(for run: ActionRun, owner: ObjectIdentifier) -> @MainActor () -> Bool {
-        let leaving = cancelsOnDisappear ? owner : nil
-        return { [weak run, isEnabled, concurrency, callbacks, failureHandler] in
-            isEnabled
-                && run?.start(concurrency, owner: leaving, action: callbacks.value.action) { outcome in outcome?.failure?.announce(to: callbacks.value.onFailure ?? failureHandler?.value) } == true
-        }
-    }
 }
 
 extension AsyncActionButton where Label == Text {
@@ -204,13 +214,6 @@ private struct ActionLabel<Title: View>: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Error {
-    @MainActor fileprivate func announce(to handler: (@MainActor (Self) -> Void)?) {
-        AccessibilityNotification.Announcement(AttributedString(localizedDescription, attributes: AttributeContainer.accessibilitySpeechAnnouncementPriority(.high))).post()
-        handler?(self)
-    }
-}
 
 extension EnvironmentValues {
     @Entry public var actionExecution: ExecutionState<any Error> = .idle

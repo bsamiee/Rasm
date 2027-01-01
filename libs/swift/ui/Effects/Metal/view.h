@@ -40,16 +40,13 @@ static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -
     return {widest ? shading_color_primaries_rec2020 : red.g > 0.01H ? shading_color_primaries_display_p3 : shading_color_primaries_rec709, transfer};
 }
 
-auto view_input(Site at) -> half4;
-auto view_input(Layer_site<View_layer> at) -> SwiftUI::Layer;
-
 static inline auto view_content(const half4 color, const float2) -> float4 { return float4(color); }
 
 static inline auto view_content(const SwiftUI::Layer layer, const float2 position) -> float4 { return float4(layer.sample(position)); }
 
-static inline auto view_site(const Site site, const half4 color, const thread effect_placement&) -> Site { return with<&Site::color>(site, float4(color)); }
+static inline auto view_site(const thread Site& site, const half4 color, const thread effect_placement&) -> Site { return with<&Site::color>(site, float4(color)); }
 
-[[gnu::always_inline]] static inline auto view_site(const Site site, const SwiftUI::Layer layer, const thread effect_placement& placed) -> Layer_site<View_layer> {
+[[gnu::always_inline]] static inline auto view_site(const thread Site& site, const SwiftUI::Layer layer, const thread effect_placement& placed) -> Layer_site<View_layer> {
     const float4 margin(placed.margin);
     const float2 edge = 0.5F * site.pitch;
     return layered(site, View_layer{layer, site.bounds.xy - margin.xy - edge, site.bounds.xy + site.bounds.zw + margin.zw + edge});
@@ -59,7 +56,7 @@ static inline auto view_site(const Site site, const half4 color, const thread ef
 
 template <typename Effect, bool Varied>
 [[stitchable]] half4 effect_view(const float2 position,
-    const decltype(view_input(effect_site<Effect>(metal::declval<Layer_site<View_layer>>()))) input,
+    const metal::conditional_t<metal::is_same_v<decltype(effect_site<Effect>(metal::declval<Layer_site<View_layer>>())), Site>, half4, SwiftUI::Layer> input,
     const float4 bounds,
     const device void* const record,
     const int size,
@@ -70,7 +67,7 @@ template <typename Effect, bool Varied>
     const int placement_size) {
     constexpr int probes = 2;
     const auto original = [&] { return view_content(input, position); };
-    const auto laid = [&](const effect_placement placed, const Placed_rows rows) __attribute__((always_inline)) {
+    const auto laid = [&](const thread effect_placement& placed, const Placed_rows rows) __attribute__((always_inline)) {
         const shading_color_encoding encoding = swiftui_display_encoding(palette[0], palette[1]);
         const Site site{
             bounds,
@@ -90,10 +87,8 @@ template <typename Effect, bool Varied>
     return half4(palette_count >= probes && size >= int(sizeof(Effect)) ? placed_within<Varied>(placement, placement_size, ~0U, original, laid) : original());
 }
 
-#define INSTANTIATE_NAMED_VIEW(name, ...) \
-    INSTANTIATE(name, stitchable, effect_view, __VA_ARGS__, false); \
-    INSTANTIATE(name "_varied", stitchable, effect_view, __VA_ARGS__, true)
-
-#define INSTANTIATE_VIEW(record) INSTANTIATE_NAMED_VIEW(#record "_view", record)
+#define INSTANTIATE_VIEW(record) \
+    INSTANTIATE(#record "_view", stitchable, effect_view, record, false); \
+    INSTANTIATE(#record "_view_varied", stitchable, effect_view, record, true)
 
 #endif

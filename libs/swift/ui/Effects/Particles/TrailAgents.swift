@@ -37,9 +37,9 @@ internal import ShadingLayout
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try textures.inked(by: [color], in: frame, label: "Effects.TrailAgents", into: &graph) { inks, graph throws(RenderingError) in
+        try textures.inked(in: frame, label: "Effects.TrailAgents", into: &graph) { ink, graph throws(RenderingError) in
             let level = try field(.density, of: textures, in: frame, into: &graph)
-            return Field.value(exp(Float(-1))).combined(.power, with: level).inverted.combined(.product, with: .value(inks[0]))
+            return Field.value(exp(Float(-1))).combined(.power, with: level).inverted.combined(.product, with: ink(color))
         }
     }
 

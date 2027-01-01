@@ -19,8 +19,7 @@ private final class FakeAudio: Sendable {
     private struct State: Sendable {
         var uids: [AudioObjectID: String]
         var words: [AudioHardware.Address: UInt32]
-        var listeners: [Int: (address: AudioHardware.Address, changed: @Sendable () -> Void)] = [:]
-        var issued = 0
+        var listeners: [UUID: (address: AudioHardware.Address, changed: @Sendable () -> Void)] = [:]
         var writes: [(objectID: AudioObjectID, word: UInt32)] = []
     }
 
@@ -51,8 +50,7 @@ private final class FakeAudio: Sendable {
     func system(applying apply: @escaping @Sendable (AudioHardware.Address, UInt32) async throws -> UInt32 = { _, word in word }) -> AudioSystem {
         AudioSystem(
             AudioHardware(
-                contains: { address in self.state.withLock { held in address == .devices || held.words[address] != nil || self.isClass(address, in: held) } }, isSettable: { _ in true },
-                read: { address in self.read(address) },
+                contains: { address in self.state.withLock { held in address == .devices || held.words[address] != nil || self.isClass(address, in: held) } }, isSettable: { _ in true }, read: read,
                 write: { address, data in
                     let word = data.bytes.load(fromByteOffset: 0, as: UInt32.self)
                     self.state.withLock { held in held.writes.append((address.objectID, word)) }
@@ -61,11 +59,8 @@ private final class FakeAudio: Sendable {
                     return withUnsafeBytes(of: applied) { bytes in unsafe Data(bytes) }
                 }, resolveProperty: { $0 }, dependencies: { _, _ in [] },
                 listen: { address, _, changed in
-                    let id = self.state.withLock { held in
-                        held.issued += 1
-                        held.listeners[held.issued] = (address, changed)
-                        return held.issued
-                    }
+                    let id = UUID()
+                    self.state.withLock { held in held.listeners[id] = (address, changed) }
                     return {
                         self.state.withLock { held in held.listeners[id] = nil }
                         self.removal.yield(address)
@@ -102,12 +97,6 @@ private final class FakeAudio: Sendable {
     private func read(_ address: AudioHardware.Address) -> Data {
         let words = state.withLock { held in address == .devices ? held.uids.keys.sorted() : [held.words[address]].compactMap(\.self) }
         return words.withUnsafeBytes { bytes in unsafe Data(bytes) }
-    }
-}
-
-extension AudioSystem {
-    @discardableResult fileprivate func apply(_ request: AudioOutput.Request, to scope: Scope = .route(.output)) async throws(HostError) -> AudioOutput {
-        try await adjust(scope) { output throws(HostError) in try output.adjusted(by: request) }
     }
 }
 
@@ -273,14 +262,10 @@ private func output(_ volume: Float?, muted isMuted: Bool?) -> AudioOutput { Aud
         }
 
         @Test func aModeSettlesForItsIntervalAndIsNotSentAgain() async throws {
-            let clock = HeldClock { duration in
-                switch duration {
-                case .milliseconds(20): return
-                default: try await Task.waitForCancellation()
-                }
-            }
+            let interval = Duration.milliseconds(20)
+            let clock = HeldClock.passing([interval])
             func request(_ mode: AudioDevice.ListeningMode) async throws(HostError) -> [AudioDevice.ListeningMode] {
-                let change = try await system.setListeningMode(mode, on: device, confirmingFor: .milliseconds(20), until: clock.now.advanced(by: .seconds(5)), clock: clock)
+                let change = try await system.setListeningMode(mode, on: device, confirmingFor: interval, until: clock.now.advanced(by: .seconds(5)), clock: clock)
                 return [change.previous, change.current]
             }
             let changed = try await request(.adaptive)
@@ -329,11 +314,11 @@ private func output(_ volume: Float?, muted isMuted: Bool?) -> AudioOutput { Aud
         let system = audio.system()
         do {
             var outputs = system.outputChanges().makeAsyncIterator()
-            let opening = await outputs.next(isolation: #isolation)
+            let opening = try await outputs.requireNext()
             audio.set(Float(0.75).bitPattern, at: FakeAudio.volume(of: 1))
-            let raised = await outputs.next(isolation: #isolation)
+            let raised = try await outputs.requireNext()
             audio.set(2, at: AudioDevice.Route.output.address)
-            let replaced = await outputs.next(isolation: #isolation)
+            let replaced = try await outputs.requireNext()
             let other = AudioOutput(id: 2, uid: "B", name: "Headphones", volume: 0.5, isMuted: false)
             expectNoDifference([opening, raised, replaced], [.success(output(0.5, muted: false)), .success(output(0.75, muted: false)), .success(other)])
             let installed = audio.listening

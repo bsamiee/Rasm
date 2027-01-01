@@ -15,6 +15,8 @@ extension Capture {
             case fillColor
             case textColor
             case fontSize
+            case lineWidth
+            case horizontalPadding
         }
 
         private enum Component: CodingKey {
@@ -29,6 +31,8 @@ extension Capture {
         public var fillColor: CGColor = CGColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1)
         public var textColor: CGColor = CGColor(gray: 1, alpha: 1)
         public var fontSize: CGFloat = 11
+        public var lineWidth: CGFloat = 1
+        public var horizontalPadding: CGFloat? = nil
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -41,8 +45,12 @@ extension Capture {
             }
             fillColor = try color(.fillColor, default: fillColor)
             textColor = try color(.textColor, default: textColor)
-            fontSize = try fields.decode(forKey: .fontSize, default: fontSize)
-            try DecodingError.require(fontSize.isFinite && fontSize > 0, .dataCorruptedError(forKey: .fontSize, in: fields, debugDescription: "Expected a positive font size"))
+            func length(_ key: CodingKeys, minimum: CGFloat = .leastNonzeroMagnitude) throws(any Error) -> CGFloat? {
+                try fields.contains(key) ? fields.superDecoder(forKey: key).decode(within: minimum...CGFloat.greatestFiniteMagnitude) : nil
+            }
+            fontSize = try length(.fontSize) ?? fontSize
+            lineWidth = try length(.lineWidth) ?? lineWidth
+            horizontalPadding = try length(.horizontalPadding, minimum: 0)
         }
     }
 }
@@ -68,14 +76,14 @@ extension CGImage {
             NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
         ]
         let frames = annotations.map(\.frame)
-        let labels = annotations.reduce(into: [(box: CGRect, line: CTLine, baseline: CGFloat)]()) { placed, annotation in
+        let labels = annotations.reduce(into: [(box: CGRect, line: CTLine, position: CGPoint)]()) { placed, annotation in
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: annotation.label, attributes: attributes))
             let bounds = CTLineGetBoundsWithOptions(line, .excludeTypographicLeading)
-            let size = CGSize(width: bounds.width + bounds.maxY / 2, height: bounds.height)
+            let padding = style.horizontalPadding.map { $0 * point } ?? bounds.maxY / 4
+            let size = CGSize(width: bounds.width + 2 * padding, height: bounds.height)
             let frame = annotation.frame
             let corner = CGPoint(x: min(max(frame.minX, area.minX), area.maxX - size.width), y: min(max(frame.minY, area.minY), area.maxY - size.height))
-            let taken = placed.map(\.box)
-            let isFree = { (spot: CGRect) in area.contains(spot) && taken.allSatisfy { box in !spot.intersects(box) } }
+            func isFree(_ spot: CGRect) -> Bool { area.contains(spot) && placed.allSatisfy { !spot.intersects($0.box) } }
             let beside = [
                 CGPoint(x: frame.minX, y: frame.minY - size.height), CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.minX - size.width, y: frame.minY)
             ]
@@ -84,11 +92,11 @@ extension CGImage {
             }
             let clamped = CGRect(origin: corner, size: size)
             func fallback() -> CGRect {
-                let edges = product(chain([area.minY], taken.lazy.map(\.maxY)).sorted(), chain([area.minX], taken.lazy.map(\.maxX)).sorted())
+                let edges = product(chain([area.minY], placed.lazy.map(\.box.maxY)).sorted(), chain([area.minX], placed.lazy.map(\.box.maxX)).sorted())
                 return edges.lazy.map { y, x in CGRect(origin: CGPoint(x: x, y: y), size: size) }.first(where: isFree) ?? clamped
             }
             let box = adjoining ?? (isFree(clamped) ? clamped : fallback())
-            placed.append((box: box, line: line, baseline: bounds.maxY))
+            placed.append((box: box, line: line, position: CGPoint(x: box.minX + padding, y: box.minY + bounds.maxY)))
         }
         let space = (colorSpace?.model == .rgb ? colorSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)
         let context = try AutomationError.require(
@@ -96,7 +104,7 @@ extension CGImage {
             }, or: .absent)
         context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
         context.concatenate(CGAffineTransform(translationX: 0, y: CGFloat(height)).scaledBy(x: scale.x, y: -scale.y).translatedBy(x: -area.minX, y: -area.minY))
-        context.setLineWidth(point)
+        context.setLineWidth(style.lineWidth * point)
         context.setStrokeColor(style.fillColor)
         context.addRects(frames)
         context.strokePath()
@@ -106,7 +114,7 @@ extension CGImage {
         labels.forEach { label in
             context.saveGState()
             context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-            context.textPosition = CGPoint(x: label.box.minX + label.baseline / 4, y: label.box.minY + label.baseline)
+            context.textPosition = label.position
             CTLineDraw(label.line, context)
             context.restoreGState()
         }

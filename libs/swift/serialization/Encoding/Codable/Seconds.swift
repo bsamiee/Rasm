@@ -10,15 +10,13 @@ public protocol SecondsCodable {
 
 @MemberwiseInit(.public) @propertyWrapper public struct Seconds<Value> { public var wrappedValue: Value }
 
-extension Seconds: Decodable where Value: SecondsCodable {
+extension Seconds: Codable where Value: SecondsCodable {
     public init(from decoder: any Decoder) throws(any Error) {
         let container = try decoder.singleValueContainer()
-        let value = Value(secondCount: container.decodeNil() ? nil : try container.decode(Double.self))
+        let value = try Value(secondCount: container.decode(Double?.self))
         self.init(wrappedValue: try DecodingError.require(value, or: .dataCorruptedError(in: container, debugDescription: "Invalid second count for \(Value.self)")))
     }
-}
 
-extension Seconds: Encodable where Value: SecondsCodable {
     public func encode(to encoder: any Encoder) throws(any Error) {
         var container = encoder.singleValueContainer()
         try container.encode(wrappedValue.secondCount)
@@ -42,12 +40,11 @@ extension Duration: SecondsCodable {
     public var secondCount: Double? { self / .seconds(1) }
 }
 
-extension Optional: SecondsCodable where Wrapped == Duration {
+extension Optional: SecondsCodable where Wrapped: SecondsCodable {
     public init?(secondCount: Double?) {
-        let duration = Duration(secondCount: secondCount)
-        switch (secondCount, duration) {
+        switch (secondCount, secondCount.flatMap({ Wrapped(secondCount: $0) })) {
         case (.some, nil): return nil
-        case (_, _): self = duration
+        case (_, let value): self = value
         }
     }
 
@@ -55,5 +52,7 @@ extension Optional: SecondsCodable where Wrapped == Duration {
 }
 
 extension KeyedDecodingContainer {
-    public func decode(_ type: Seconds<Duration?>.Type, forKey key: Key) throws(any Error) -> Seconds<Duration?> { try decodeIfPresent(type, forKey: key) ?? Seconds(wrappedValue: nil) }
+    public func decode<Value: SecondsCodable>(_ type: Seconds<Value?>.Type, forKey key: Key) throws(any Error) -> Seconds<Value?> {
+        try decodeIfPresent(type, forKey: key) ?? Seconds(wrappedValue: nil)
+    }
 }

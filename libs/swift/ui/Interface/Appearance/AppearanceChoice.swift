@@ -11,9 +11,9 @@ public enum AppearanceChoice: String, CaseIterable, Codable, Hashable, Identifia
 
     public var title: LocalizedStringResource {
         switch self {
-        case .system: LocalizedStringResource("System", bundle: .module)
-        case .light: LocalizedStringResource("Light", bundle: .module)
-        case .dark: LocalizedStringResource("Dark", bundle: .module)
+        case .system: .system
+        case .light: .light
+        case .dark: .dark
         }
     }
 

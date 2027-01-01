@@ -1,5 +1,4 @@
 internal import Containers
-internal import CoreGraphics
 internal import CustomDump
 internal import EffectsLayout
 internal import Rendering
@@ -11,40 +10,41 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BackgroundEffectTests {
+    private static let times = stride(from: 0.0, to: 1, by: 1.0 / 120).map { fraction in 10 * 86_400 + fraction }
+
+    private func frame(at time: Double = 0) -> EffectFrame { EffectFrame(size: .square(100), context: EffectContext(time: time)) }
+
     @Test func aPatternThatRanForDaysMovesAsInItsFirstMinute() throws {
-        let (day, interval) = (10.0 * 86_400, 1.0 / 120)
         let ornament = Ornament.truchet
-        let steps = try (0..<120).map { index in
-            let frame = EffectFrame(size: CGSize(width: 100, height: 100), context: EffectContext(time: day + Double(index) * interval))
+        let steps = try Self.times.map { time in
+            let frame = frame(at: time)
             let draw = ornament.draw(in: frame)
             let placed = try draw.placed(as: effect_background_ornament.self, in: frame)
             try #require(placed.payload.count >= MemoryLayout<shading_ornament_rows>.size)
             return placed.head.strap.phase
         }
-        expectNoDifference(Set(steps).count, 120)
+        expectNoDifference(Set(steps).count, Self.times.count)
         #expect(steps.allSatisfy { phase in (0..<1).contains(phase) })
     }
 
     @Test func aPlasmaThatRanForDaysStepsEvenly() {
-        let (day, frame) = (10.0 * 86_400, 1.0 / 120)
         let plasma = Noise(basis: .magic(depth: 3), changesPerSecond: 1.4)
-        let phases = (0..<120).map { index in -plasma.layout(cell: CGSize(width: 1, height: 1), time: day + Double(index) * frame).place.origin.z }
+        let phases = Self.times.map { time in -plasma.layout(cell: .square(1), time: time).place.origin.z }
         #expect(phases.allSatisfy { phase in (0...(2 * .pi)).contains(phase) })
-        expectNoDifference(Set(phases).count, 120)
+        expectNoDifference(Set(phases).count, Self.times.count)
     }
 
     @Test func aPatternThatMakesNoBandsIsRefusedEachTimeAndAWholeOneIsNot() {
-        let frame = EffectFrame(size: CGSize(width: 100, height: 100))
+        let frame = self.frame()
         let empty = Ornament(pattern: unsafe Ornament.Pattern(field_ornament()))
         expectNoDifference([empty, empty, Ornament()].map { ornament in ornament.refusals(in: frame).map(\.place) }, [["pattern"], ["pattern"], []])
     }
 
     @Test func aPulseEndsWithItsLastRing() throws {
         let pulse = Ornament.hexPulse.with { ornament in ornament.pulses = [.init(origin: SIMD2(0.5, 0.5), time: 2)] }
-        let frame = { (time: Double) in EffectFrame(size: CGSize(width: 100, height: 100), context: EffectContext(time: time)) }
-        let window = try #require(pulse.animationWindows(in: frame(0))?.first)
+        let window = try #require(pulse.animationWindows(in: frame())?.first)
         expectNoDifference(window.lowerBound, 2)
-        expectNoDifference(pulse.live(in: frame(window.upperBound)).count, 0)
-        expectNoDifference(pulse.live(in: frame(window.upperBound - 0.01)).count, 1)
+        expectNoDifference(pulse.live(in: frame(at: window.upperBound)).count, 0)
+        expectNoDifference(pulse.live(in: frame(at: window.upperBound - 0.01)).count, 1)
     }
 }

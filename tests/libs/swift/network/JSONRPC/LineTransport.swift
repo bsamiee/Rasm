@@ -17,13 +17,26 @@ struct Stall: Sendable {
     fileprivate func hold() async throws { try await (taken.resolve() ? released : nil)?.value() }
 }
 
-struct LineTransport: Sendable {
-    let lines: AsyncThrowingStream<Data, any Error>
-    let input: AsyncThrowingStream<Data, any Error>.Continuation
-    let written: AsyncStream<Data>
-    private let output: AsyncStream<Data>.Continuation
+extension AsyncStream.Continuation where Element == Data {
+    func write(_ message: Data) throws(POSIXError) {
+        switch yield(message) {
+        case .enqueued: ()
+        case .dropped, .terminated: throw POSIXError(.EPIPE)
+        @unknown default: throw POSIXError(.EPIPE)
+        }
+    }
+}
 
-    init() { ((lines, input), (written, output)) = (AsyncThrowingStream<Data, any Error>.makeStream(), AsyncStream<Data>.makeStream()) }
+struct LineTransport: Sendable {
+    private let lines: AsyncThrowingStream<Data, any Error>
+    let input: AsyncThrowingStream<Data, any Error>.Continuation
+    private let written: AsyncStream<Data>
+    let output: AsyncStream<Data>.Continuation
+
+    init() {
+        (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
+        (written, output) = AsyncStream<Data>.makeStream()
+    }
 
     static func serving<Request: Decodable & Sendable>(
         dialect: Dialect = .effect, configuration: Server.Configuration = .init(), clock: any Clock<Duration> = HeldClock.stopped, stalling stall: Stall? = nil,
@@ -32,7 +45,7 @@ struct LineTransport: Sendable {
         let wire = Self()
         let server = Server(on: wire.transport(stalling: stall), dialect: dialect, configuration: configuration, clock: clock, onDrop: { failure in drops?.yield(failure) }, perform)
         async let running = Result { () async throws(JSONRPCError) in
-            defer { wire.finishWriting() }
+            defer { wire.output.finish() }
             try await server.run()
         }
         let exercised = await Result { try await exercise(wire) }
@@ -44,19 +57,9 @@ struct LineTransport: Sendable {
         return ended.map { replies }
     }
 
-    func write(_ message: Data) throws(POSIXError) {
-        switch output.yield(message) {
-        case .enqueued: ()
-        case .dropped, .terminated: throw POSIXError(.EPIPE)
-        @unknown default: throw POSIXError(.EPIPE)
-        }
-    }
-
-    func finishWriting() { output.finish() }
-
     func transport(stalling stall: Stall? = nil) -> Transport {
         .messages(lines) { message in
-            try write(message)
+            try output.write(message)
             try await stall?.hold()
         }
     }
@@ -78,7 +81,7 @@ struct LineTransport: Sendable {
         let wire = LineTransport()
         let connection = Connection(to: wire.transport(stalling: stall), dialect: dialect, options: options)
         async let running: Void = {
-            defer { wire.finishWriting() }
+            defer { wire.output.finish() }
             try await connection.run()
         }()
         let outcome = await Result { try await body(connection, wire) }
@@ -95,19 +98,9 @@ struct LineTransport: Sendable {
 
     func send(_ fields: [String: JSONValue]) throws { input.yield(try JSONEncoder().encode(fields.merging(["jsonrpc": .string("2.0")]) { field, _ in field })) }
     func chunk(_ values: Int128..., to id: JSONValue) throws { try send(["id": id, "chunk": .bool(true), "result": .array(values.map(JSONValue.integer))]) }
-
 }
 
 func answer(_ id: Int, _ result: JSONValue) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "result": result]) }
 func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] { ["jsonrpc": .string("2.0"), "method": .string("@effect/rpc/\(method)"), "params": .object(["requestId": id ?? .null])] }
 
 func canonical(_ value: JSONValue) throws -> String { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
-
-extension HeldClock {
-    static func passing(_ durations: [Duration], after event: Deferred<Void, Never>? = nil) -> HeldClock {
-        HeldClock { duration in
-            let gate = durations.contains(duration) ? event : Deferred<Void, Never>()
-            try await gate?.value()
-        }
-    }
-}

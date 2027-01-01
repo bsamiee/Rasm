@@ -32,7 +32,8 @@ private final class Desktop: Sendable {
         var lingers = false
     }
 
-    let state = Mutex(State())
+    static let initial = State()
+    let state = Mutex(Desktop.initial)
 
     func client(session: Int32 = 1) -> UnmanagedSpaceClient {
         UnmanagedSpaceClient(
@@ -79,16 +80,23 @@ private final class Desktop: Sendable {
 
 @Suite(.temporaryFolder) struct UnmanagedSpaceRegistryTests {
     private let desktop = Desktop()
+    private var journal: URL { get throws { try TemporaryFolder.current.url.appending(component: "spaces-journal.json") } }
+
+    private func afterParking(_ body: () async throws -> Void) async throws {
+        let earlier = try desktop.registry()
+        defer { do { try await earlier.shutdown() } catch { Issue.record(error) } }
+        _ = try await earlier.park(windowID: 77, displayBounds: display)
+        try await body()
+    }
 
     private func loggingOut(ended: Bool = true, survives: Bool = false, _ body: (UnmanagedSpaceRegistry) async throws -> Void) async throws {
-        let earlier = try desktop.registry()
-        _ = try await earlier.park(windowID: 77, displayBounds: display)
-        desktop.state.withLock { held in
-            (held.spaces[77], held.ended) = ([5], ended ? [1] : [])
-            held.created = survives ? held.created : []
+        try await afterParking {
+            desktop.state.withLock { held in
+                (held.spaces[77], held.ended) = (Desktop.initial.spaces[77], ended ? [1] : [])
+                held.created = survives ? held.created : []
+            }
+            try await body(desktop.registry(session: 2))
         }
-        try await body(desktop.registry(session: 2))
-        try await earlier.shutdown()
     }
 
     // --- [PARKING]
@@ -105,12 +113,12 @@ private final class Desktop: Sendable {
         let again = try await registry.park(windowID: 77, displayBounds: display).placement
         expectNoDifference(again, first.placement)
         try await registry.shutdown()
-        expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
+        expectNoDifference(desktop.state.withLock(\.spaces), Desktop.initial.spaces)
         expectNoDifference(desktop.state.withLock(\.destroyed), [900])
     }
 
     @Test func eachStepIsWrittenDownBeforeItsEffect() async throws {
-        let journal = try TemporaryFolder.current.url.appending(component: "spaces-journal.json")
+        let journal = try self.journal
         let phases = Recorded<[String]>()
         @Sendable func record() throws(WindowServerError) {
             let entries = try WindowServerError.catching { try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: journal)) }.array ?? []
@@ -138,7 +146,7 @@ private final class Desktop: Sendable {
         desktop.state.withLock { $0.change = .illegalArgument }
         await #expect(throws: WindowServerError(CGError.illegalArgument)) { try await registry.park(windowID: 77, displayBounds: display) }
         try await registry.shutdown()
-        expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
+        expectNoDifference(desktop.state.withLock(\.spaces), Desktop.initial.spaces)
         expectNoDifference(desktop.state.withLock(\.destroyed), [900])
     }
 
@@ -150,7 +158,7 @@ private final class Desktop: Sendable {
         expectNoDifference(parked, .offscreen(frame: corner))
         expectNoDifference(desktop.state.withLock(\.frames), [77: corner, 88: frame])
         try await registry.shutdown()
-        expectNoDifference(desktop.state.withLock(\.frames), [77: frame, 88: frame])
+        expectNoDifference(desktop.state.withLock(\.frames), Desktop.initial.frames)
     }
 
     // --- [RETURN]
@@ -164,7 +172,7 @@ private final class Desktop: Sendable {
         desktop.state.withLock { $0.change = .success }
         let recovered = try await registry.recoverPendingJournal().map(\.id)
         expectNoDifference(recovered, [77])
-        expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
+        expectNoDifference(desktop.state.withLock(\.spaces), Desktop.initial.spaces)
         expectNoDifference(desktop.state.withLock(\.destroyed), [900])
     }
 
@@ -181,18 +189,17 @@ private final class Desktop: Sendable {
     // --- [RELAUNCH]
 
     @Test func aRelaunchBringsBackWhatTheLastRunParked() async throws {
-        let earlier = try desktop.registry()
-        _ = try await earlier.park(windowID: 77, displayBounds: display)
-        let recovered = try await desktop.registry().recoverPendingJournal().map(\.id)
-        expectNoDifference(recovered, [77])
-        expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
-        expectNoDifference(desktop.state.withLock(\.destroyed), [900])
-        try await earlier.shutdown()
+        try await afterParking {
+            let recovered = try await desktop.registry().recoverPendingJournal().map(\.id)
+            expectNoDifference(recovered, [77])
+            expectNoDifference(desktop.state.withLock(\.spaces), Desktop.initial.spaces)
+            expectNoDifference(desktop.state.withLock(\.destroyed), [900])
+        }
     }
 
     @Test func aJournalNobodyCanReadIsReportedOnceAndStopsNoLaterParking() async throws {
         let registry = try desktop.registry()
-        try Data(#"[{"id": 77, "placement": {"space": {"id": 900}}}]"#.utf8).write(to: TemporaryFolder.current.url.appending(component: "spaces-journal.json"))
+        try Data(#"[{"id": 77, "placement": {"space": {"id": 900}}}]"#.utf8).write(to: journal)
         let refusal = await #expect(throws: WindowServerError.self) { try await registry.recoverPendingJournal() }
         expectNoDifference(refusal?.is(\.recoveryPending), true)
         let parked = try await registry.park(windowID: 77, displayBounds: display).id
@@ -222,7 +229,7 @@ private final class Desktop: Sendable {
             let owned = try #require(desktop.state.withLock(\.created).first)
             expectNoDifference(parked.placement, .space(owned, restore: 5))
             try await registry.shutdown()
-            expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
+            expectNoDifference(desktop.state.withLock(\.spaces), Desktop.initial.spaces)
         }
     }
 }

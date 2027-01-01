@@ -17,11 +17,9 @@ public struct LayoutThatFits: Layout {
         self.layouts = layouts
     }
 
-    public init<each L: Layout>(_ layout: repeat each L) { self.init(in: [.horizontal, .vertical], repeat each layout) }
-
-    public init<each L: Layout>(in axes: Axis.Set, _ layout: repeat each L) {
+    public init<each L: Layout>(in axes: Axis.Set = [.horizontal, .vertical], _ layout: repeat each L) {
         var collected: [AnyLayout] = []
-        _ = (repeat collected.append(AnyLayout(each layout)))
+        repeat collected.append(AnyLayout(each layout))
         self.init(collected, in: axes)
     }
 
@@ -30,9 +28,8 @@ public struct LayoutThatFits: Layout {
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize { selectLayout(for: proposal, subviews: subviews, cache: &cache)?.size ?? .zero }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
-        switch selectLayout(for: proposal, subviews: subviews, cache: &cache)?.index {
-        case let index?: layouts[index].placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[index])
-        case nil: break
+        selectLayout(for: proposal, subviews: subviews, cache: &cache).map { choice in
+            layouts[choice.index].placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[choice.index])
         }
     }
 
@@ -75,7 +72,7 @@ public struct LayoutThatFits: Layout {
             let ideal = ProposedViewSize(width: horizontal ? nil : proposal.width, height: vertical ? nil : proposal.height)
             let index =
                 maxWidth.isInfinite && maxHeight.isInfinite
-                ? 0
+                ? layouts.startIndex
                 : layouts.indices.dropLast().first { index in
                     let size = layouts[index].sizeThatFits(proposal: ideal, subviews: subviews, cache: &cache.layoutCaches[index])
                     return size.width <= maxWidth && size.height <= maxHeight

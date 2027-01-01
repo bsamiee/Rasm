@@ -1,4 +1,3 @@
-internal import Encoding
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering

@@ -38,7 +38,7 @@ internal import Testing
 
     @Test func cancellingOneWaiterLeavesTheOthersWaiting() async throws {
         let deferred = Deferred<Int, Refusal>()
-        let cancelled = Task.immediate { await Result { () async throws(Refusal) in try await deferred.value() } }
+        let cancelled = Task.immediate { await Result(catching: deferred.value) }
         let waiting = Task.immediate { await deferred.outcome() }
         cancelled.cancel()
         #expect(await cancelled.value == .failure(.cancelled))
@@ -50,11 +50,10 @@ internal import Testing
     @Test(arguments: [[], [7]]) func aTaskCancelledBeforeItWaitsGetsNoValue(resolved: [Int]) async {
         let deferred = Deferred<Int, Never>()
         resolved.forEach { value in deferred.resolve(value) }
-        let outcome = await withTaskGroup(of: Result<Int, Never>?.self) { group in
-            group.cancelAll()
-            group.addTask { await deferred.outcome() }
-            return await group.next(isolation: #isolation).flatMap(\.self)
-        }
+        let outcome = await Task {
+            Task.cancelCurrent()
+            return await deferred.outcome()
+        }.value
         expectNoDifference(outcome, nil)
     }
 
@@ -90,15 +89,16 @@ internal import Testing
         let deferred = Deferred<Int, Never>()
         let (arrivals, arrival) = AsyncStream<Void>.makeStream()
         let (values, value) = AsyncStream<Int>.makeStream()
-        (0..<4).forEach { _ in
+        let readers = 0..<4
+        readers.forEach { _ in
             Thread.detachNewThread {
                 arrival.yield()
                 value.yield(deferred.wait().get())
             }
         }
-        _ = await Array(arrivals.prefix(4))
+        _ = await Array(arrivals.prefix(readers.count))
         deferred.resolve(7)
-        let answers = await Array(values.prefix(4))
-        expectNoDifference(answers, [7, 7, 7, 7])
+        let answers = await Array(values.prefix(readers.count))
+        expectNoDifference(answers, Array(repeating: 7, count: readers.count))
     }
 }

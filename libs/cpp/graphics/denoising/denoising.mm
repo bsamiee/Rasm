@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -204,13 +205,13 @@ struct Network {
 };
 
 struct Progress {
-    oidn::FilterRef& filter;
+    std::reference_wrapper<oidn::FilterRef> filter;
     const std::uint32_t* _Nullable cancelled;
     double* _Nullable share;
     double done;
     double span;
 
-    ~Progress() { filter.setProgressMonitorFunction(nullptr); }
+    ~Progress() { filter.get().setProgressMonitorFunction(nullptr); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -363,13 +364,7 @@ struct denoising_filter {
                                                  backgroundColor:nullptr
                                                   conversionInfo:nullptr]} {}
 
-    ~denoising_filter() noexcept {
-        std::ignore = contain([&] -> std::expected<void, Failure> {
-            const std::scoped_lock held{lock_};
-            settle();
-            return {};
-        });
-    }
+    ~denoising_filter() noexcept { device_.sync(); }
 
     auto release() noexcept -> void {
         dispatch_group_notify_f(

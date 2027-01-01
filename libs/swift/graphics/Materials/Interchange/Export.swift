@@ -10,27 +10,18 @@ public import USDKit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum MaterialFormat: CaseIterable, Sendable {
+public enum MaterialFormat: String, CaseIterable, Sendable {
     case gltf
-    case usd
-    case materialX
-    case properties
+    case usd = "preview_surface"
+    case materialX = "open_pbr"
+    case properties = "exr"
 
     public var extensions: [String] {
         switch self {
-        case .gltf: ["glb", "gltf"]
+        case .gltf: ["glb", rawValue]
         case .usd: ["usdz", "usda", "usdc"]
         case .materialX: ["mtlx"]
-        case .properties: ["exr"]
-        }
-    }
-
-    public var delivery: String {
-        switch self {
-        case .gltf: "gltf"
-        case .usd: "preview_surface"
-        case .materialX: "open_pbr"
-        case .properties: "exr"
+        case .properties: [rawValue]
         }
     }
 }
@@ -171,7 +162,7 @@ extension MaterialFindings {
     }
 
     func statement(for format: MaterialFormat, over domain: MaterialProgram.Domain, besides others: Set<material_property> = []) throws(RenderingError) -> [String: String] {
-        let lost = library.deliveries[format.delivery]?.outcomes(for: self).filter { outcome in outcome.rule.fidelity == .dropped }.map(\.property) ?? []
+        let lost = library.deliveries[format.rawValue]?.outcomes(for: self).filter { outcome in outcome.rule.fidelity == .dropped }.map(\.property) ?? []
         let dropped = others.union(lost)
         let omitted = Set(library.stored.filter { channel in dropped.contains(channel.property) }.flatMap(\.components))
         return try Dictionary(uniqueKeysWithValues: fields(over: domain, where: omitted.contains))

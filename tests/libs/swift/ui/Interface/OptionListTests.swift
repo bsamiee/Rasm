@@ -10,14 +10,16 @@ internal import Testing
 
 private struct Place: Identifiable, Equatable {
     let id: String
-    var name: String
-    var districts: [Self]?
+    let name: String
+    let districts: [Self]?
 
     init(_ id: String, name: String? = nil, districts: [Self]? = nil) { (self.id, self.name, self.districts) = (id, name ?? id, districts) }
 }
 
 private let cities = [Place("Aachen"), Place("Berlin"), Place("Cologne")]
 private let states = [Place("Aachen"), Place("Berlin", districts: [Place("Mitte"), Place("Pankow")])]
+private let original: [Place] = cities.dropLast() + [Place("Bonn")]
+private let renamed: [Place] = original.dropLast() + [Place("Bonn", name: "Ihringen")]
 
 private func list(_ places: [Place], matching ids: [String]? = nil, expanded: Set<String> = [], isOffered: (String) -> Bool = { _ in true }) -> OptionList<Place> {
     OptionList(Outline(places, children: \.districts), matching: ids, expanded: expanded, isOffered: isOffered)
@@ -71,7 +73,6 @@ private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
 
     @Test func eachNewCatalogReadsItsVisibleOptionsOnce() {
         var reads: [String] = []
-        let places = [Place("Aachen"), Place("Berlin"), Place("Bonn")]
         func show(_ choices: [Place]) {
             let picker = SearchPicker("City", choices, selection: Binding<String>.constant("Berlin")) { place in
                 reads.append(place.name)
@@ -80,24 +81,22 @@ private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
             let host = Offscreen().host(picker, size: CGSize(width: 240, height: 160))
             host.layoutSubtreeIfNeeded()
         }
-        show(places)
-        #expect(reads == ["Aachen", "Berlin", "Bonn"])
-        show([places[0], places[1], Place("Bonn", name: "Ihringen")])
-        #expect(reads == ["Aachen", "Berlin", "Bonn", "Aachen", "Berlin", "Ihringen"])
+        show(original)
+        #expect(reads == original.map(\.name))
+        show(renamed)
+        #expect(reads == (original + renamed).map(\.name))
     }
 
     @Test func aSearchFollowsItsOptionsAndItsLanguage() {
         let search = OptionSearch<String>()
         let (english, turkish) = (Locale(identifier: "en"), Locale(identifier: "tr"))
-        let places = [Place("Aachen"), Place("Berlin"), Place("Bonn")]
-        let original = entries(places)
-        #expect(search.ids(matching: "be", in: original, locale: english) == ["Berlin"])
-        #expect(search.ids(matching: "bo", in: original, locale: english) == ["Bonn"])
-        #expect(search.ids(matching: "bon", in: original, locale: english) == ["Bonn"])
-        let renamed = entries([Place("Aachen"), Place("Berlin"), Place("Bonn", name: "Ihringen")])
-        #expect(search.ids(matching: "bo", in: renamed, locale: english) == [])
-        #expect(search.ids(matching: "ih", in: renamed, locale: english) == ["Bonn"])
-        #expect(search.ids(matching: "ih", in: renamed, locale: turkish) == [])
+        let (before, after) = (entries(original), entries(renamed))
+        #expect(search.ids(matching: "be", in: before, locale: english) == ["Berlin"])
+        #expect(search.ids(matching: "bo", in: before, locale: english) == ["Bonn"])
+        #expect(search.ids(matching: "bon", in: before, locale: english) == ["Bonn"])
+        #expect(search.ids(matching: "bo", in: after, locale: english) == [])
+        #expect(search.ids(matching: "ih", in: after, locale: english) == ["Bonn"])
+        #expect(search.ids(matching: "ih", in: after, locale: turkish) == [])
     }
 
     @Test(arguments: [("berlin", ["Mitte", "Pankow"]), ("", nil), (nil, nil)] as [(String?, [String]?)]) func anOptionIsFoundByTheNameOfItsBranch(query: String?, found: [String]?) {

@@ -53,13 +53,9 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
         try await inTurn(on: nil) { () async throws(CancellationError) in await body() }
     }
 
-    public func withLockIfAvailable<Value: ~Copyable, Failure: Error>(for key: Key, _ body: () throws(Failure) -> Value) throws(Failure) -> Value? {
-        try isEntered(key) ? leaving(key, after: body) : nil
-    }
+    public func withLockIfAvailable<Value: ~Copyable, Failure: Error>(for key: Key, _ body: () throws(Failure) -> Value) throws(Failure) -> Value? { try attempt(key, body) }
 
-    public func withLockIfAvailable<Value: ~Copyable, Failure: Error>(_ body: () throws(Failure) -> Value) throws(Failure) -> Value? where Key == Never {
-        try isEntered(nil) ? leaving(nil, after: body) : nil
-    }
+    public func withLockIfAvailable<Value: ~Copyable, Failure: Error>(_ body: () throws(Failure) -> Value) throws(Failure) -> Value? where Key == Never { try attempt(nil, body) }
 
     private func inTurn<Value: ~Copyable, Failure: CancellableError>(on key: Key?, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
         try Failure.checkCancellation()
@@ -70,9 +66,8 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
         return try await body()
     }
 
-    private func isEntered(_ key: Key?) -> Bool { queues.withLock { held in held[key, default: Queue()].enterIfAvailable(width: width) } }
-
-    private func leaving<Value: ~Copyable, Failure: Error>(_ key: Key?, after body: () throws(Failure) -> Value) throws(Failure) -> Value {
+    private func attempt<Value: ~Copyable, Failure: Error>(_ key: Key?, _ body: () throws(Failure) -> Value) throws(Failure) -> Value? {
+        guard queues.withLock({ held in held[key, default: Queue()].enterIfAvailable(width: width) }) else { return nil }
         defer { leave(key, withdrawing: nil) }
         return try body()
     }

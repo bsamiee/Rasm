@@ -13,6 +13,7 @@ internal import Testing
 
 struct DiagramTests {
     private static let pair = GraphGroup(title: "Pair", memberNodeIDs: ["a", "b"], padding: 0, collapsedSize: CGSize(width: 120, height: 40))
+    private static let outlet = GraphPortGeometry(center: CGPoint(x: 92, y: 31), edge: .trailing)
 
     private static func node(_ id: String, x: Int = 0, y: Int = 0) -> GraphNodeSpec<String, String, String> {
         GraphNodeSpec(
@@ -20,13 +21,15 @@ struct DiagramTests {
             ports: [GraphPort(id: "\(id).in", edge: .leading, kind: "value", direction: .input), GraphPort(id: "\(id).out", edge: .trailing, kind: "value", direction: .output)])
     }
 
+    private static func edge(_ id: String, from source: String, to target: String) -> GraphEdgeSpec<String, String, String> {
+        GraphEdgeSpec(id: id, sourceNodeID: source, sourcePortID: "\(source).out", targetNodeID: target, targetPortID: "\(target).in")
+    }
+
     private static func chain(groups: [GraphGroup<String>] = []) -> GraphModel<String, String, String, String> {
-        GraphModel(
-            nodes: [node("a"), node("b", x: 200), node("c", x: 400)],
-            edges: [
-                GraphEdgeSpec(id: "a-b", sourceNodeID: "a", sourcePortID: "a.out", targetNodeID: "b", targetPortID: "b.in"),
-                GraphEdgeSpec(id: "b-c", sourceNodeID: "b", sourcePortID: "b.out", targetNodeID: "c", targetPortID: "c.in")
-            ], groups: groups)
+        let ids = ["a", "b", "c"]
+        let nodes = ids.enumerated().map { index, id in node(id, x: index * 200) }
+        let edges = ids.adjacentPairs().map { source, target in edge("\(source)-\(target)", from: source, to: target) }
+        return GraphModel(nodes: nodes, edges: edges, groups: groups)
     }
 
     // --- [ROUTING]
@@ -198,7 +201,7 @@ struct DiagramTests {
     @Test func aDragAsksForNewRoutesOfTheEdgesItTouchesAlone() {
         let ids = (0..<40).map { "n\($0)" }
         let nodes = ids.enumerated().map { index, id in Self.node(id, y: 1_000 * index) }
-        let edges = ids.map { GraphEdgeSpec(id: $0, sourceNodeID: $0, sourcePortID: "\($0).out", targetNodeID: $0, targetPortID: "\($0).in") }
+        let edges = ids.map { id in Self.edge(id, from: id, to: id) }
         let graph = GraphModel(nodes: nodes, edges: edges)
         let settled = graph.routeRequests(edgeStyle: .standard)
         let moving = graph.routeRequests(settled, moving: ["n5": CGPoint(x: 10, y: 5000)], edgeStyle: .standard)
@@ -266,8 +269,8 @@ struct DiagramTests {
     @Test func measuredPortOffsetsSurviveNodeTranslation() throws {
         var graph = Self.chain()
         let node = try #require(graph.node(for: "a"))
-        graph.applyMeasuredPorts(["a.out": GraphPortGeometry(center: CGPoint(x: 92, y: 31), edge: .trailing)])
-        expectNoDifference(graph.portPlacements["a.out"]?.center, CGPoint(x: 92, y: 31))
+        graph.applyMeasuredPorts(["a.out": Self.outlet])
+        expectNoDifference(graph.portPlacements["a.out"]?.center, Self.outlet.center)
         expectNoDifference(graph.measured(["a.out": GraphPortGeometry(center: CGPoint(x: 92.2, y: 31), edge: .trailing)], of: node, within: 0.5), nil)
         let adjusted = try #require(graph.measured(["a.out": GraphPortGeometry(center: CGPoint(x: 95, y: 31), edge: .trailing)], of: node, within: 0.5))
         expectNoDifference(adjusted.portPlacements["a.out"]?.center, CGPoint(x: 95, y: 31))
@@ -278,7 +281,7 @@ struct DiagramTests {
     @Test func aPortNoLongerMeasuredReturnsToItsDeclaredPlace() throws {
         var graph = Self.chain()
         let offset = GraphPortGeometry(center: CGPoint(x: 4, y: 9), edge: .leading)
-        graph.applyMeasuredPorts(["a.in": offset, "a.out": GraphPortGeometry(center: CGPoint(x: 92, y: 31), edge: .trailing)])
+        graph.applyMeasuredPorts(["a.in": offset, "a.out": Self.outlet])
         let node = try #require(graph.node(for: "a"))
         let withdrawn = try #require(graph.measured(["a.in": offset], of: node, within: 0.5))
         expectNoDifference(["a.in", "a.out"].map { id in withdrawn.portPlacements[id]?.center }, [CGPoint(x: 4, y: 9), CGPoint(x: 100, y: 25)])
@@ -307,7 +310,7 @@ struct DiagramTests {
     @Test func aReplacementPortAtTheSameIDDiscardsTheOldGeometryAndConnectionPolicy() throws {
         var graph = Self.chain()
         graph.detachAll(for: "a.out")
-        graph.applyMeasuredPorts(["a.out": GraphPortGeometry(center: CGPoint(x: 92, y: 31), edge: .trailing)])
+        graph.applyMeasuredPorts(["a.out": Self.outlet])
         let old = try #require(graph.port(for: "a.out"))
         let destination = try #require(graph.port(for: "b.in"))
         expectNoDifference(old.connection(to: destination)?.source, "a.out")

@@ -18,30 +18,39 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func frontCamera(from origin: SIMD3<Double> = .zero) throws -> ViewportCamera {
-    let pose = try #require(CameraPose(eye: origin + SIMD3(0, 0, 5), target: origin, up: SIMD3(0, 1, 0), lens: .parallel(height: 10)))
+private let parallel = CameraLens.parallel(height: 10)
+private let perspective = CameraLens.perspective(height: 0.6)
+
+private func frontCamera(from origin: SIMD3<Double> = .zero, lens: CameraLens = parallel) throws -> ViewportCamera {
+    let pose = try #require(CameraPose(eye: origin + SIMD3(0, 0, 5), target: origin, up: SIMD3(0, 1, 0), lens: lens))
     return ViewportCamera(try #require(Camera(pose, aspect: 1, from: origin)))
 }
 
-private func seenFromAbove() throws -> ViewportCamera {
-    let pose = try #require(CameraPose(eye: SIMD3(0, 0, 5), target: .zero, up: SIMD3(0, 1, 0)))
-    return ViewportCamera(try #require(Camera(pose, aspect: 1)))
-}
-
 private func sheet(at height: Float, side: Int = 16, covering isCovered: (_ x: Int) -> Bool = { _ in true }) throws -> any MTLTexture {
-    let pitch = 10 / Float(side)
+    let span = Float(parallel.height)
+    let pitch = span / Float(side)
     return try GPU.current.device.texture(.rgba32, side, side) { x, y in
-        let (across, up) = ((Float(x) + 0.5) * pitch - 5, 5 - (Float(y) + 0.5) * pitch)
+        let (across, up) = ((Float(x) + 0.5) * pitch - span / 2, span / 2 - (Float(y) + 0.5) * pitch)
         return isCovered(x) ? SIMD4<Float>(across, up, height, 1) : .zero
     }
 }
 
 extension ViewportSurfaces {
-    fileprivate func values(of reading: Reading) async throws -> [Float] {
-        let device = try GPU.current.device
-        let values = try device.texture(.rg32Float, points.texture.width, points.texture.height)
-        _ = try await Renderer.shared(for: device).run([.plan(measured(reading, into: values))])
-        return try values.texels(SIMD2<Float>.self).map(\.x)
+    fileprivate static func ground(from camera: ViewportCamera) throws -> Self {
+        let positions = try sheet(at: 0)
+        let normals = try positions.device.texture(.rgba16, positions.width, positions.height) { _, _ in SIMD4<Float16>(0, 0, 1, 0) }
+        return Self(points: .positions(positions), normals: normals, camera: camera)
+    }
+
+    fileprivate func output<Value>(_ texels: Texels<Value>) throws -> any MTLTexture {
+        let source = points.texture
+        return try source.device.output(texels, source.width, source.height)
+    }
+
+    fileprivate func values(of reading: Reading) async throws -> Raster<SIMD2<Float>> {
+        let values = try output(.rg32)
+        _ = try await Renderer.shared(for: values.device).run([.plan(measured(reading, into: values))])
+        return try values.raster(.rg32)
     }
 }
 
@@ -62,16 +71,17 @@ extension ViewportSurfaces {
 
     @Test func aMeshIncludesItsLargestPartAndSlotInTheIdentityLimits() throws {
         var mesh = try ViewportMesh(positions: [.zero, SIMD3(1, 0, 0), SIMD3(0, 1, 0)], triangles: [0, 1, 2], slots: [1], parts: [1], on: device)
-        (mesh.object, mesh.material) = (.max - 1, 0x0FFF_FFFE)
+        let last = viewport_identity_unpacked(.init(repeating: .max)).material
+        (mesh.object, mesh.material) = (.max - 1, last - 1)
         let body = try mesh.body
         #expect(body.object == .max - 1)
-        #expect(body.material == 0x0FFF_FFFE)
+        #expect(body.material == last - 1)
         mesh.object = .max
         #expect(throws: RenderingError.unmet(.parameters)) { try mesh.body }
-        (mesh.object, mesh.material) = (0, 0x0FFF_FFFF)
+        (mesh.object, mesh.material) = (0, last)
         let error = #expect(throws: RenderingError.self) { try mesh.body }
-        #expect(error?.refusal?.reason == .outside(0...0x0FFF_FFFF))
-        #expect(error?.refusal?.value == 0x1000_0000)
+        #expect(error?.refusal?.reason == .outside(0...Double(last)))
+        #expect(error?.refusal?.value == Double(last) + 1)
     }
 
     @Test func aMeshFarFromTheOriginKeepsAMeterOfItsMove() throws {
@@ -86,15 +96,15 @@ extension ViewportSurfaces {
         let body = try mesh.body
         try #require(mesh.vertices == 10)
         try #require(mesh.triangles == 16)
-        let positions = try #require(mesh.buffers.first { buffer in buffer.gpuAddress == body.positions }).values(Float.self, count: 30)
-        let vertices = stride(from: 0, to: 30, by: 3).map { index in SIMD3(positions[index], positions[index + 1], positions[index + 2]) }
-        let corners = try #require(mesh.buffers.first { buffer in buffer.gpuAddress == body.triangles }).values(UInt32.self, count: 48)
-        let parts = try #require(mesh.buffers.first { buffer in buffer.gpuAddress == body.parts }).values(UInt32.self, count: 16)
+        let positions = try #require(mesh.buffers.first { buffer in buffer.gpuAddress == body.positions }).values(Float.self, count: mesh.vertices * 3)
+        let vertices = stride(from: 0, to: positions.count, by: 3).map { index in SIMD3(positions[index], positions[index + 1], positions[index + 2]) }
+        let corners = try #require(mesh.buffers.first { buffer in buffer.gpuAddress == body.triangles }).values(UInt32.self, count: mesh.triangles * 3)
+        let parts = try #require(mesh.buffers.first { buffer in buffer.gpuAddress == body.parts }).values(UInt32.self, count: mesh.triangles)
         #expect(Set(parts) == [0])
         #expect(Set(vertices.map(\.z)) == [-0.5, 0, 3, 3.5])
-        try #require(corners.allSatisfy { corner in corner < 10 })
+        try #require(corners.allSatisfy { corner in corner < vertices.count })
         #expect(
-            stride(from: 0, to: 48, by: 3).allSatisfy { index in
+            stride(from: 0, to: corners.count, by: 3).allSatisfy { index in
                 let points = corners[index..<(index + 3)].map { corner in vertices[Int(corner)] }
                 return simd_length_squared(simd_cross(points[1] - points[0], points[2] - points[0])) > 0
             })
@@ -123,7 +133,8 @@ extension ViewportSurfaces {
         let splat = effect_splat(center: .zero, opacity: 1, axes: matrix_identity_float3x3)
         let colors: [SIMD3<Float>] = [SIMD3(1, 2, 3), SIMD3(4, 5, 6), SIMD3(7, 8, 9), SIMD3(10, 11, 12)]
         let cloud = try ViewportSplats([splat], harmonics: colors, degree: 1, on: device)
-        expectNoDifference(try cloud.harmonics.values(Float16.self, count: 12), (1...12).map { Float16($0) })
+        let expected = colors.flatMap { color in color.indices.map { Float16(color[$0]) } }
+        expectNoDifference(try cloud.harmonics.values(Float16.self, count: expected.count), expected)
     }
 
     // --- [DRAWING]
@@ -132,7 +143,7 @@ extension ViewportSurfaces {
         let positions = try device.texture(.rgba32, 16, 16) { _, _ in SIMD4<Float>.one }
         let depths = try device.texture(.r32, 8, 16) { _, _ in Float(0.5) }
         let surfaces = try ViewportSurfaces(points: .positions(positions, depths: depths), camera: frontCamera())
-        #expect(throws: RenderingError.unmet(.matchingExtent)) { try surfaces.toned(.lit, into: device.output(.rgba16, 16, 16)) }
+        #expect(throws: RenderingError.unmet(.matchingExtent)) { try surfaces.toned(.lit, into: surfaces.output(.rgba16)) }
     }
 
     @Test(arguments: [(true, false), (true, true), (false, true)]) func aDepthReadTwiceIsDrawnOnceOnlyForPositionsAlone(hasPositions: Bool, hasDepths: Bool) async throws {
@@ -140,7 +151,7 @@ extension ViewportSurfaces {
         let depths = try device.texture(.r32, 16, 16) { _, _ in Float(0.5) }
         let points: ViewportSurfaces.Points = hasPositions ? .positions(positions, depths: hasDepths ? depths : nil) : .depths(depths)
         let surface = try ViewportSurfaces(points: points, camera: frontCamera())
-        let picture = try device.output(.rgba16, 16, 16)
+        let picture = try surface.output(.rgba16)
         let passes = try surface.withDepths { paired, first throws(RenderingError) in
             try paired.withDepths { _, second throws(RenderingError) in
                 Pass.recorded("Read depth") { _ in
@@ -171,12 +182,13 @@ extension ViewportSurfaces {
 
     @Test func aSurfaceTakesAsManyMarksAsItsTableHolds() async throws {
         let surfaces = try ViewportSurfaces(points: .depths(device.texture(.r32, 16, 16) { _, _ in Float(0.5) }), camera: frontCamera())
-        let target = try device.output(.rgba16, 16, 16)
+        let target = try surfaces.output(.rgba16)
         func mark(_ count: Int) async throws { _ = try await renderer.run([.plan(surfaces.marked(Array(repeating: viewport_mark(.lines, ink: .one), count: count), into: target))]) }
-        try await mark(64)
-        let error = await #expect(throws: RenderingError.self) { try await mark(65) }
-        #expect(error?.refusal?.reason == .outside(1...64))
-        #expect(error?.refusal?.value == 65)
+        let limit = Int(viewport_most_marks)
+        try await mark(limit)
+        let error = await #expect(throws: RenderingError.self) { try await mark(limit + 1) }
+        #expect(error?.refusal?.reason == .outside(1...Double(limit)))
+        #expect(error?.refusal?.value == Double(limit + 1))
     }
 
     @Test func aPhotographIsTonedOnNormalsFittedIntoTheHolesOfAScan() async throws {
@@ -187,8 +199,8 @@ extension ViewportSurfaces {
         let white = try device.texture(.rgba16, 4, 4) { _, _ in SIMD4<Float16>.one }
         let tilted = SIMD4<Float16>(0.6, 0, 0.8, 0)
         let measured = try device.texture(.rgba16, 16, 16) { x, y in x == 9 && y == 8 ? tilted : .zero }
-        let (fitted, toned) = (try device.output(.rgba16, 16, 16), try device.output(.rgba16, 16, 16))
         let scan = try ViewportSurfaces(points: .positions(positions), normals: measured, identities: identities, tint: tint, color: photograph, camera: frontCamera())
+        let (fitted, toned) = try (scan.output(.rgba16), scan.output(.rgba16))
         var filled = scan
         filled.normals = fitted
         _ = try await renderer.run([.plan(scan.fittedNormals(into: fitted)), .plan(filled.toned(.captured, by: white, colors: [SIMD4(0, 1, 0, 1)], into: toned))])
@@ -211,13 +223,13 @@ extension ViewportSurfaces {
         let current = try device.texture(.r32, 16, 16) { _, _ in Float(0.5) }
         let earlier = try device.texture(.r32, 8, 8) { _, _ in depth }
         let names = try device.texture(.rg32UInt, 16, 16) { _, _ in SIMD2<UInt32>(5, 3) }
-        let sources = try device.texture(.rg32UInt, 8, 8) { x, y in SIMD2<UInt32>(x == 4 && y == 4 ? 5 : 6, (cut << 28) | 3) }
+        let sources = try device.texture(.rg32UInt, 8, 8) { x, y in viewport_identity_packed(.init(object: x == 4 && y == 4 ? 5 : 6, material: 3, cut: cut)) }
         let surface = ViewportSurfaces(points: .depths(current), identities: names, camera: camera)
         let previous = ViewportSurfaces(points: .depths(earlier), identities: sources, camera: camera)
         let (red, blue) = (SIMD4<Float16>(1, 0, 0, 1), SIMD4<Float16>(0, 0, 1, 1))
         let light = try device.texture(.rgba16, 8, 8) { _, _ in red }
         let scene = try device.texture(.rgba16, 16, 16) { _, _ in blue }
-        let picture = try device.output(.rgba16, 16, 16)
+        let picture = try surface.output(.rgba16)
         var lighting = viewport_lighting()
         (lighting.gain, lighting.tolerance) = (1, 0.01)
         _ = try await renderer.run(surface.lit(by: light, from: previous, as: lighting, over: scene, into: picture))
@@ -247,12 +259,12 @@ extension ViewportSurfaces {
     @Test(arguments: [(3, true, nil, 2), (0, true, 4, nil), (3, false, 4, nil)] as [(Float, Bool, Float?, Float?)]) func aPartIsSeenUnlessSomethingStandsBeforeIt(
         height: Float, isCovered: Bool, seen: Float?, hidden: Float?
     ) async throws {
-        let surfaces = ViewportSurfaces(points: .positions(try sheet(at: 1)), camera: try seenFromAbove())
+        let surfaces = ViewportSurfaces(points: .positions(try sheet(at: 1)), camera: try frontCamera(lens: perspective))
         let scene = ViewportSurfaces.Points.positions(try sheet(at: height) { _ in isCovered })
         func read(_ reading: viewport_reading) async throws -> Float? {
             var measure = viewport_measure.standard
             (measure.reading, measure.tolerance) = (reading, 0.5)
-            let value = try await surfaces.values(of: ViewportSurfaces.Reading(measure, scene: scene))[8 * 16 + 8]
+            let value = try await surfaces.values(of: .init(measure, scene: scene))[8, 8].x
             return value.isFinite ? value.rounded() : nil
         }
         let found = [try await read(.seen), try await read(.hidden)]
@@ -261,13 +273,13 @@ extension ViewportSurfaces {
 
     @Test func aHeadingTurnsFromNorthAndIsMissingOnLevelGround() async throws {
         let normals = try device.texture(.rgba16, 16, 16) { x, y in y < 8 ? SIMD4<Float16>(0, 0, 1, 0) : SIMD4<Float16>(x < 8 ? 1 : -1, 0, 0, 0) }
-        let surfaces = ViewportSurfaces(points: .positions(try sheet(at: 0)), normals: normals, camera: try seenFromAbove())
+        let surfaces = ViewportSurfaces(points: .positions(try sheet(at: 0)), normals: normals, camera: try frontCamera(lens: perspective))
         var measure = viewport_measure.standard
         measure.reading = .heading
-        let turns = try await surfaces.values(of: ViewportSurfaces.Reading(measure))
-        #expect(abs(turns[12 * 16 + 2] - 1.5 * .pi) < 1e-3)
-        #expect(abs(turns[12 * 16 + 13] - 0.5 * .pi) < 1e-3)
-        #expect(turns[2 * 16 + 2].isNaN)
+        let turns = try await surfaces.values(of: .init(measure))
+        #expect(abs(turns[2, 12].x - 1.5 * .pi) < 1e-3)
+        #expect(abs(turns[13, 12].x - 0.5 * .pi) < 1e-3)
+        #expect(turns[2, 2].x.isNaN)
     }
 
     // --- [SUBMISSION]
@@ -275,18 +287,14 @@ extension ViewportSurfaces {
     @Test(.gpu("ray tracing", isMet: { device in device.supportsRaytracing })) func aSubmittedDrawingHoldsTheSourcesBehindItsAddressesUntilRetirement() async throws {
         let ring = try FrameRing(device: device, depth: .double)
         let camera = try frontCamera()
-        let normals = try device.texture(.rgba16, 16, 16) { _, _ in SIMD4<Float16>(0, 0, 1, 0) }
-        let ground = ViewportSurfaces(points: .positions(try sheet(at: 0)), normals: normals, camera: camera)
+        let ground = try ViewportSurfaces.ground(from: camera)
         let lines = try device.output(.rgba16, 64, 64)
-        let light = try device.texture(.rg32Float, 16, 16)
-        let total = try device.texture(.rg32Float, 16, 16)
-        let shadows = try device.output(.rgba16, 16, 16)
+        let (light, total, shadows) = try (ground.output(.rg32), ground.output(.rg32), ground.output(.rgba16))
         var measure = viewport_measure.standard
         measure.reading = .light
         measure.axis = .init(SIMD3<Float>.zero)
         let sun = shading_light.distant(toward: SIMD3(0, 0, 1), irradiance: .one)
-        let center = 8 * 16 + 8
-        let plain = try await ground.values(of: .init(measure, lamps: [SceneLamp(sun)]))[center]
+        let plain = try await ground.values(of: .init(measure, lamps: [SceneLamp(sun)]))[8, 8].x
         try #require(plain > 0)
 
         weak var mesh: (any MTLBuffer)?
@@ -317,7 +325,7 @@ extension ViewportSurfaces {
                 topology = buffers.first { buffer in buffer.storageMode == .shared && buffer.length == MemoryLayout<viewport_edge>.stride }
                 try graph.encode(.plan(ground.measured(reading, into: light)))
                 let built = try ViewportAcceleration(of: [triangle], from: camera, graph: &graph)
-                try graph.encode(ground.sunlight(from: [(SIMD3(0, 0, 1), 1)], through: built, total: total, into: shadows))
+                try graph.encode(ground.exposure(from: [(SIMD3(0, 0, 1), 1)], through: built, total: total, into: shadows))
                 mesh = triangle.buffers.first
                 lamp = picture
                 scene = built.structure
@@ -332,7 +340,7 @@ extension ViewportSurfaces {
         #expect(ring.inFlightCount == 0)
         expectOwners(false)
         func complete(whileHeld: (GPUSubmission) async -> Void) async throws {
-            let ticket = try await ring.commandQueue.held(by: #require(device.makeSharedEvent())) {
+            let ticket = try await ring.commandQueue.held {
                 let submitted = try await draw()
                 await whileHeld(submitted)
                 #expect(ring.inFlightCount == 1)
@@ -345,10 +353,10 @@ extension ViewportSurfaces {
             let drawn = try lines.raster(.rgba16)
             #expect(drawn[32, 32].min() > 0.9)
             #expect(drawn[2, 2] == .zero)
-            let lit = try light.texels(SIMD2<Float>.self)
-            #expect(abs(lit[center].x - plain) < 1e-3)
-            let sunlight = try total.texels(SIMD2<Float>.self)
-            expectNoDifference([sunlight[center], sunlight[8 * 16 + 2]], [SIMD2(0, 1), .one])
+            let lit = try light.raster(.rg32)
+            #expect(abs(lit[8, 8].x - plain) < 1e-3)
+            let sunlight = try total.raster(.rg32)
+            expectNoDifference([sunlight[8, 8], sunlight[2, 8]], [SIMD2(0, 1), .one])
         }
 
         try await complete { _ in }
@@ -375,19 +383,17 @@ extension ViewportSurfaces {
             placed.translation = SIMD3(offset, 0, 2)
             return placed
         }
-        let normals = try device.texture(.rgba16, 16, 16) { _, _ in SIMD4<Float16>(0, 0, 1, 0) }
-        let ground = ViewportSurfaces(points: .positions(try sheet(at: 0)), normals: normals, camera: camera)
-        let total = try device.texture(.rg32Float, 16, 16)
-        let values = try device.output(.rgba16, 16, 16)
+        let ground = try ViewportSurfaces.ground(from: camera)
+        let (total, values) = try (ground.output(.rg32), ground.output(.rgba16))
         var exposure = viewport_exposure.standard
         exposure.mask = mask
-        _ = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
+        _ = try await renderer.offscreen.submit { graph throws(RenderingError) in
             let scene = try ViewportAcceleration(of: meshes, shown: shown, from: camera, mask: { index, _ in 1 << index }, graph: &graph)
             #expect(scene.dependencies.count { $0 is any MTLAccelerationStructure } == 1)
-            try graph.encode(ground.sunlight(from: [(SIMD3(0, 0, 1), 1)], as: exposure, through: scene, total: total, into: values))
+            try graph.encode(ground.exposure(from: [(SIMD3(0, 0, 1), 1)], as: exposure, through: scene, total: total, into: values))
         }.completion()
-        let sunlight = try total.texels(SIMD2<Float>.self)
-        expectNoDifference([2, 7, 12].map { column in sunlight[8 * 16 + column] }, received.map { light in SIMD2(light, 1) })
+        let sunlight = try total.raster(.rg32)
+        expectNoDifference([2, 7, 12].map { column in sunlight[column, 8] }, received.map { light in SIMD2(light, 1) })
     }
 
     @Test(.gpu("ray tracing", isMet: { device in device.supportsRaytracing }), arguments: [(1, 0), (2, 9)] as [(UInt32, Float)]) func sunsAddUpOverPassesUnlessSomethingOfTheirMaskStandsBeforeThem(
@@ -398,28 +404,28 @@ extension ViewportSurfaces {
         let places = MTLPackedFloat4x3(columns: (MTLPackedFloat3Make(1, 0, 0), MTLPackedFloat3Make(0, 1, 0), MTLPackedFloat3Make(0, 0, 1), MTLPackedFloat3Make(0, 0, 0)))
         let instance = MTLIndirectAccelerationStructureInstanceDescriptor(
             transformationMatrix: places, options: .opaque, mask: 1, intersectionFunctionTableOffset: 0, userID: 0, accelerationStructureID: built.gpuResourceID)
-        let instances = try device.buffer(withUnsafeBytes(of: instance) { bytes in unsafe Array(bytes) })
+        let instances = try device.buffer(copying: instance)
         let descriptor = MTL4InstanceAccelerationStructureDescriptor()
         descriptor.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: instances.gpuAddress, length: UInt64(instances.length))
         descriptor.instanceCount = 1
         let scene = ViewportAcceleration(try await renderer.buildAccelerationStructure(descriptor, reading: [instances, built]), dependencies: [built, corners, instances])
-        let normals = try device.texture(.rgba16, 16, 16) { _, _ in SIMD4<Float16>(0, 0, 1, 0) }
-        let surfaces = ViewportSurfaces(points: .positions(try sheet(at: 0)), normals: normals, camera: try seenFromAbove())
+        let surfaces = try ViewportSurfaces.ground(from: frontCamera(lens: perspective))
         var exposure = viewport_exposure.standard
         exposure.mask = mask
         let suns = Array(repeating: (toward: SIMD3<Float>(0, 0, 1), light: Float(1)), count: 9)
-        let (first, second, values) = (try device.texture(.rg32Float, 16, 16), try device.texture(.rg32Float, 16, 16), try device.output(.rgba16, 16, 16))
-        #expect(throws: RenderingError.unmet(.disjointStorage)) { try surfaces.sunlight(from: suns, as: exposure, through: scene, adding: first, total: first, into: values) }
-        #expect(throws: RenderingError.unmet(.pixelFormat(.rgba16Float))) { try surfaces.sunlight(from: suns, as: exposure, through: scene, adding: values, total: first, into: values) }
+        let (first, second, values) = try (surfaces.output(.rg32), surfaces.output(.rg32), surfaces.output(.rgba16))
+        #expect(throws: RenderingError.unmet(.disjointStorage)) { try surfaces.exposure(from: suns, as: exposure, through: scene, adding: first, total: first, into: values) }
+        #expect(throws: RenderingError.unmet(.pixelFormat(.rgba16Float))) { try surfaces.exposure(from: suns, as: exposure, through: scene, adding: values, total: first, into: values) }
         _ = try await renderer.run([
-            surfaces.sunlight(from: suns, as: exposure, through: scene, total: first, into: values),
-            surfaces.sunlight(from: suns, as: exposure, through: scene, adding: first, total: second, into: values)
+            surfaces.exposure(from: suns, as: exposure, through: scene, total: first, into: values),
+            surfaces.exposure(from: suns, as: exposure, through: scene, adding: first, total: second, into: values)
         ])
-        let sums = [try first.texels(SIMD2<Float>.self)[8 * 16 + 8], try second.texels(SIMD2<Float>.self)[8 * 16 + 8]]
-        expectNoDifference(sums, [SIMD2(arrived, 9), SIMD2(2 * arrived, 18)])
+        let sums = try [first, second].map { texture in try texture.raster(.rg32)[8, 8] }
+        let daylight = SIMD2(arrived, Float(suns.count))
+        expectNoDifference(sums, [daylight, 2 * daylight])
         let night = [(toward: SIMD3<Float>(0, 0, -1), light: Float(3))]
-        _ = try await renderer.run([surfaces.sunlight(from: night, as: exposure, through: scene, adding: second, total: first, into: values)])
-        #expect(try first.texels(SIMD2<Float>.self)[8 * 16 + 8] == SIMD2(2 * arrived, 18))
+        _ = try await renderer.run([surfaces.exposure(from: night, as: exposure, through: scene, adding: second, total: first, into: values)])
+        #expect(try first.raster(.rg32)[8, 8] == 2 * daylight)
     }
 
     // --- [TERRAIN]
@@ -428,8 +434,8 @@ extension ViewportSurfaces {
         let plane = try #require(ViewportPlane(origin: SIMD3(10, 20, 30), normal: SIMD3(0, -1, 0), across: SIMD3(1, 0, 0)))
         let ground = TerrainLines(heights: try device.texture(.r32, 2, 2) { _, _ in Float(4) }, cell: SIMD2(2, 3), rise: 0.5, plane: plane)
         let places = try device.output(.rgba32, 2, 2)
-        _ = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
-            let surfaces = try ViewportSurfaces(over: ground, width: 2, height: 2, graph: &graph)
+        _ = try await renderer.offscreen.submit { graph throws(RenderingError) in
+            let surfaces = try ViewportSurfaces(over: ground, size: SIMD2(2, 2), graph: &graph)
             try graph.encode(.copy(from: surfaces.points.texture, to: places))
         }.completion()
         #expect(simd_distance(try ground.overhead.origin, SIMD3(12, 20, 27)) < 1e-9)

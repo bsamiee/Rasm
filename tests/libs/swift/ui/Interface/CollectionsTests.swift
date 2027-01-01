@@ -10,7 +10,7 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct Card: Identifiable, Equatable, Sendable { let id: Int }
+private struct Item: Identifiable, Equatable, Sendable { let id: Int }
 
 private struct Node: Identifiable, Equatable, Sendable, ExpressibleByStringLiteral {
     let id: String
@@ -22,11 +22,14 @@ private struct Node: Identifiable, Equatable, Sendable, ExpressibleByStringLiter
 
 private let tree: [Node] = [Node("a", ["b", Node("c", ["d"])]), Node("e", []), "f"]
 
-private func board(_ columns: [(String, [Int])], capacity: Int? = nil) throws -> Board<String, Card> {
-    try #require(Board(columns.map { id, cards in BoardColumn(id: id, title: "\(id)", cards: cards.map(Card.init), capacity: capacity) }))
+extension Board where ID == String, Card == Item {
+    fileprivate init?(_ rows: [(String, [Int])] = [("todo", [1, 2, 3]), ("doing", [4]), ("done", [])], capacity: Int? = nil) {
+        self.init(rows.map { id, cards in BoardColumn(id: id, title: "\(id)", cards: cards.map(Item.init), capacity: capacity) })
+    }
+
+    fileprivate var cardIDs: [[Int]] { columns.map { $0.cards.map(\.id) } }
 }
 
-private func cards(_ board: Board<String, Card>?) -> [[Int]]? { board.map { board in board.columns.map { column in column.cards.map(\.id) } } }
 private func shape(_ nodes: [Node]?) -> String? { nodes.map { nodes in nodes.map { node in node.id + (shape(node.children).map { "(\($0))" } ?? "") }.joined(separator: " ") } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -35,7 +38,7 @@ private func shape(_ nodes: [Node]?) -> String? { nodes.map { nodes in nodes.map
 
 struct BoardTests {
     @Test(arguments: [[("todo", [1]), ("todo", [2])], [("todo", [1]), ("done", [1])], [("todo", [1, 1])]]) func refusesARepeatedColumnOrCard(columns: [(String, [Int])]) {
-        #expect(cards(Board(columns.map { id, cards in BoardColumn(id: id, title: "\(id)", cards: cards.map(Card.init)) })) == nil)
+        #expect(Board(columns) == nil)
     }
 
     @Test(
@@ -44,31 +47,31 @@ struct BoardTests {
             ([4], "doing", nil, [[1, 2, 3], [4], []]), ([1, 2], "todo", 2, nil), ([9], "todo", nil, nil), ([], "todo", nil, nil), ([1], "lost", nil, nil), ([1], "done", 4, nil)
         ] as [([Int], String, Int?, [[Int]]?)]) func movesCardsTogetherInTheirOrder(ids: [Int], column: String, anchor: Int?, expected: [[Int]]?) throws
     {
-        let start = try board([("todo", [1, 2, 3]), ("doing", [4]), ("done", [])])
+        let start = try #require(Board())
         let destination = ReorderDifference<Int, String>.Destination(position: anchor.map { .before($0) } ?? .end, collectionID: column)
         let moved = start.moving(ids, to: destination)
-        expectNoDifference(cards(moved), expected)
+        expectNoDifference(moved?.cardIDs, expected)
         #expect(start.canMove(ids, to: destination) == (expected != nil))
-        let located = moved.map { moved in moved.columns.flatMap { column in column.cards.map { card in moved.column(of: card.id)?.id == column.id && moved[card.id] == card } } }
-        #expect(located?.contains(false) != true)
+        let located = moved.map { moved in moved.columns.allSatisfy { column in column.cards.allSatisfy { card in moved.column(of: card.id)?.id == column.id && moved[card.id] == card } } }
+        #expect(located != false)
     }
 
     @Test func aFullColumnTakesNoCardAndStillReordersItsOwn() throws {
-        let full = try board([("todo", [1, 2, 3]), ("doing", [4, 5]), ("done", [6])], capacity: 2)
-        expectNoDifference(cards(full.moving([6], to: .init(position: .end, collectionID: "doing"))), nil)
-        expectNoDifference(cards(full.moving([4], to: .init(position: .end, collectionID: "done"))), [[1, 2, 3], [5], [6, 4]])
-        expectNoDifference(cards(full.moving([1], to: .init(position: .end, collectionID: "todo"))), [[2, 3, 1], [4, 5], [6]])
+        let full = try #require(Board([("todo", [1, 2, 3]), ("doing", [4, 5]), ("done", [6])], capacity: 2))
+        expectNoDifference(full.moving([6], to: .init(position: .end, collectionID: "doing"))?.cardIDs, nil)
+        expectNoDifference(full.moving([4], to: .init(position: .end, collectionID: "done"))?.cardIDs, [[1, 2, 3], [5], [6, 4]])
+        expectNoDifference(full.moving([1], to: .init(position: .end, collectionID: "todo"))?.cardIDs, [[2, 3, 1], [4, 5], [6]])
     }
 
     @Test(arguments: [([1], [.bottom, .trailing]), ([1, 2], [.bottom])] as [(Set<Int>, [Edge])]) func aGroupIsOfferedOnlyWhereAllOfItFits(group: Set<Int>, edges: [Edge]) throws {
-        let start = try board([("todo", [1, 2, 3]), ("doing", [4])], capacity: 2)
+        let start = try #require(Board([("todo", [1, 2, 3]), ("doing", [4])], capacity: 2))
         expectNoDifference(start.steps(for: group, from: 1, allows: { _, _, _ in true }).map(\.edge), edges)
     }
 
     @Test func offersOnlyStepsThatChangeTheBoard() async throws {
-        let pair = try board([("todo", [1, 2])])
+        let pair = try #require(Board([("todo", [1, 2])]))
         let down = try #require(pair.steps(for: 1).first { $0.edge == .bottom })
-        #expect(cards(pair.moving([1], to: down.destination)) == [[2, 1]])
+        #expect(pair.moving([1], to: down.destination)?.cardIDs == [[2, 1]])
 
         let rows = 0...4
         let columns = 1...4
@@ -76,38 +79,45 @@ struct BoardTests {
             input: Gen.int(in: rows).array(of: columns), Gen.int(in: rows).optional(), Gen.int(in: 0..<(rows.upperBound * columns.upperBound)),
             perform: { sizes, capacity, pick in
                 let ranges = sizes.reductions(0, +).adjacentPairs()
-                let start = try board(ranges.enumerated().map { index, ends in ("\(index)", Array(ends.0..<ends.1)) }, capacity: capacity)
-                let ids = start.columns.flatMap { column in column.cards.map(\.id) }
-                let steps = ids.isEmpty ? [] : start.steps(for: ids[pick % ids.count])
-                let outcomes = steps.map { step in cards(start.moving([ids[pick % ids.count]], to: step.destination)) }
+                let entries = ranges.enumerated().map { index, ends in ("\(index)", Array(ends.0..<ends.1)) }
+                let start = try #require(Board(entries, capacity: capacity))
+                let id = pick % max(1, sizes.reduce(0, +))
+                let outcomes = start.steps(for: id).map { step in start.moving([id], to: step.destination)?.cardIDs }
                 #expect(!outcomes.contains(nil))
-                #expect(!outcomes.contains(cards(start)))
+                #expect(!outcomes.contains(entries.map(\.1)))
             }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test(arguments: [(0, 0, 1), (0, 1, 2), (0, 2, 2), (1, 0, 1), (2, 5, 4)]) func theFocusOfADeletedCardGoesToItsNeighbor(column: Int, row: Int, neighbor: Int) throws {
-        #expect(try board([("todo", [1, 2]), ("doing", []), ("done", [3, 4])]).card(nearest: .init(column: column, row: row)) == neighbor)
+        let board = try #require(Board([("todo", [1, 2]), ("doing", []), ("done", [3, 4])]))
+        #expect(board.card(nearest: .init(column: column, row: row)) == neighbor)
     }
 
     @Test(arguments: [(-20, nil), (-5, "todo"), (0, "todo"), (100, "todo"), (104, "todo"), (106, "doing"), (214, "doing"), (216, nil), (.infinity, nil), (.nan, nil)] as [(CGFloat, String?)])
-    func aPointOverTheBoardNamesItsColumn(leading: CGFloat, column: String?) throws { #expect(try board([("todo", [1]), ("doing", [])]).column(at: leading, width: 100, spacing: 10)?.id == column) }
+    func aPointOverTheBoardNamesItsColumn(leading: CGFloat, column: String?) throws {
+        let board = try #require(Board([("todo", [1]), ("doing", [])]))
+        #expect(board.column(at: leading, width: 100, spacing: 10)?.id == column)
+    }
 
     @Test(arguments: [("doing", 4, [[1, 2, 3], [7, 8, 4], []]), ("done", nil, [[1, 2, 3], [4], [7, 8]]), ("todo", nil, nil), ("lost", nil, nil)] as [(String, Int?, [[Int]]?)])
     func pastedCardsArriveWhereTheyAreDroppedOrNotAtAll(column: String, anchor: Int?, expected: [[Int]]?) throws {
-        let start = try board([("todo", [1, 2, 3]), ("doing", [4]), ("done", [])], capacity: 3)
+        let start = try #require(Board(capacity: 3))
         let destination = ReorderDifference<Int, String>.Destination(position: anchor.map { .before($0) } ?? .end, collectionID: column)
-        expectNoDifference(cards(start.inserting([Card(id: 7), Card(id: 8)], at: destination)), expected)
-        expectNoDifference(cards(start.inserting([Card(id: 1)], at: .init(position: .end, collectionID: "done"))), nil)
+        expectNoDifference(start.inserting([Item(id: 7), Item(id: 8)], at: destination)?.cardIDs, expected)
+        expectNoDifference(start.inserting([Item(id: 1)], at: .init(position: .end, collectionID: "done"))?.cardIDs, nil)
     }
 
     @Test func removedCardsLeaveTheOthersInPlace() throws {
-        let left = try board([("todo", [1, 2, 3]), ("doing", [4]), ("done", [])]).removing([1, 4, 9])
-        expectNoDifference(cards(left), [[2, 3], [], []])
+        let left = try #require(Board()).removing([1, 4, 9])
+        expectNoDifference(left.cardIDs, [[2, 3], [], []])
         expectNoDifference(left.location(of: 3), .init(column: 0, row: 1))
         expectNoDifference(left.cards([3, 2, 1]).map(\.id), [2, 3])
     }
 
-    @Test func anEmptyBoardHasNoCardToFocus() throws { #expect(try board([("todo", []), ("done", [])]).card(nearest: .init(column: 0, row: 0)) == nil) }
+    @Test func anEmptyBoardHasNoCardToFocus() throws {
+        let board = try #require(Board([("todo", []), ("done", [])]))
+        #expect(board.card(nearest: .init(column: 0, row: 0)) == nil)
+    }
 }
 
 struct ReorderStepTests {
@@ -115,7 +125,7 @@ struct ReorderStepTests {
         row: (id: Int, orders: [[Int]]), axis: Axis
     ) {
         let ids = [1, 2, 3]
-        #expect(ids.steps(for: row.id, along: axis).map { step in ids.map(Card.init).moving([row.id], to: step.destination)?.map(\.id) } == row.orders)
+        #expect(ids.steps(for: row.id, along: axis).map { step in ids.map(Item.init).moving([row.id], to: step.destination)?.map(\.id) } == row.orders)
     }
 }
 
@@ -167,8 +177,8 @@ struct OutlineTests {
     }
 
     @Test(.timeLimit(.minutes(1))) func endsOnACycleAndOnAChainOfAnyDepth() {
-        #expect(Outline([Card(id: 0)]) { card in [Card(id: (card.id + 1) % 3)] }.rows.map(\.id) == [0, 1, 2])
-        let chain = Outline([Card(id: 0)]) { card in card.id < 200_000 ? [Card(id: card.id + 1)] : nil }
+        #expect(Outline([Item(id: 0)]) { card in [Item(id: (card.id + 1) % 3)] }.rows.map(\.id) == [0, 1, 2])
+        let chain = Outline([Item(id: 0)]) { card in card.id < 200_000 ? [Item(id: card.id + 1)] : nil }
         #expect(chain.includingAncestors(of: [200_000]).count == 200_001)
         #expect(chain.visible(expanded: Set(0..<200_000)).count == 200_001)
     }
@@ -198,7 +208,7 @@ struct PageTests {
 
 struct PageStripTests {
     @Test(arguments: [2, 3, 5, 40], [-1, 1]) func aStripThatWrapsGoesOnForGood(count: Int, offset: Int) throws {
-        let strip = PageStrip((0..<count).map(Card.init), wraps: true)
+        let strip = PageStrip((0..<count).map(Item.init), wraps: true)
         let order = strip.pages.map(\.id)
         let start = try #require(strip.stop(for: 0, nearest: nil))
         let end = try (1...100).reduce(start) { stop, _ in
@@ -212,7 +222,7 @@ struct PageStripTests {
     @Test(arguments: [(true, 4, 0, 1), (true, 0, 4, -1), (true, 1, 3, 2), (true, 3, 3, 0), (false, 4, 0, -4), (false, 0, 4, 4)]) func aChosenPageIsReachedTheShortWay(
         wraps: Bool, from: Int, to: Int, distance: Int
     ) throws {
-        let strip = PageStrip((0..<5).map(Card.init), wraps: wraps)
+        let strip = PageStrip((0..<5).map(Item.init), wraps: wraps)
         let order = strip.pages.map(\.id)
         let start = try #require(strip.stop(for: from, nearest: nil))
         let end = try #require(strip.stop(for: to, nearest: start))
@@ -221,16 +231,16 @@ struct PageStripTests {
     }
 
     @Test func aStripWithEndsStopsAtThem() throws {
-        let strip = PageStrip((0..<3).map(Card.init), wraps: false)
+        let strip = PageStrip((0..<3).map(Item.init), wraps: false)
         let ends = try [0, 2].map { id in try #require(strip.stop(for: id, nearest: nil)) }
         #expect(strip.stop(-1, from: ends[0]) == nil)
         #expect(strip.stop(1, from: ends[1]) == nil)
     }
 
     @Test func aPageThatIsGoneLeavesTheStripOnOneItHas() {
-        let held = PageStrip((0..<5).map(Card.init), wraps: true).stop(for: 4, nearest: nil)
-        #expect(PageStrip((0..<3).map(Card.init), wraps: true).stop(for: 4, nearest: held)?.id == 0)
-        #expect(PageStrip([Card](), wraps: true).stop(for: 4, nearest: held) == nil)
+        let held = PageStrip((0..<5).map(Item.init), wraps: true).stop(for: 4, nearest: nil)
+        #expect(PageStrip((0..<3).map(Item.init), wraps: true).stop(for: 4, nearest: held)?.id == 0)
+        #expect(PageStrip([Item](), wraps: true).stop(for: 4, nearest: held) == nil)
     }
 
     @Test(arguments: [(3, 550, 0), (3, 577.5, 0.25), (3, 1_045, 4.5), (3, 1_100, 0), (1, -11, -0.1), (1, 0, 0)] as [(Int, CGFloat, Double)]) func thePlaceBetweenTwoPagesCountsFromTheFirst(
@@ -240,14 +250,15 @@ struct PageStripTests {
 
 // --- [ROWS_AND_CELLS]
 
-struct LogOutputTests {
-    private func line(_ id: Int) -> LogLine<Int> { LogLine(id: id, text: id.isMultiple(of: 3) ? "Café \(id)" : "tea \(id)") }
+@MainActor struct LogOutputTests {
+    private let output = LogOutput<Int>()
 
-    @MainActor @Test(arguments: [1, 7, 256, 1_000]) func aFilterHoldsForLinesThatArriveUnderIt(batch: Int) {
-        let output = LogOutput<Int>()
-        output.append(contentsOf: (0..<500).map(line))
+    private nonisolated static func line(_ id: Int) -> LogLine<Int> { LogLine(id: id, text: id.isMultiple(of: 3) ? "Café \(id)" : "tea \(id)") }
+
+    @Test(arguments: [1, 7, 256, 1_000]) func aFilterHoldsForLinesThatArriveUnderIt(batch: Int) {
+        output.append(contentsOf: (0..<500).map(Self.line))
         output.query = "cafe"
-        (500..<2_000).chunks(ofCount: batch).forEach { output.append(contentsOf: $0.map(line)) }
+        (500..<2_000).chunks(ofCount: batch).forEach { output.append(contentsOf: $0.map(Self.line)) }
         let expected = (0..<2_000).filter { $0.isMultiple(of: 3) }
         expectNoDifference(output.transcript.blocks.flatMap(\.matches).map(\.line.id), expected)
         #expect(output.matchCount == expected.count)
@@ -259,9 +270,9 @@ struct LogOutputTests {
         #expect(output.matchCount == 2_000)
     }
 
-    @MainActor @Test(arguments: [1, 3, 100, 1_000], [1, 64, 900]) func keepsTheNewestLinesWithinItsCapacity(capacity: Int, batch: Int) {
+    @Test(arguments: [1, 3, 100, 1_000], [1, 64, 900]) static func keepsTheNewestLinesWithinItsCapacity(capacity: Int, batch: Int) {
         let output = LogOutput<Int>(capacity: capacity)
-        (0..<5_000).chunks(ofCount: batch).forEach { output.append(contentsOf: $0.map(line)) }
+        (0..<5_000).chunks(ofCount: batch).forEach { output.append(contentsOf: $0.map(Self.line)) }
         let kept = output.lines.map(\.id)
         expectNoDifference(kept, Array(5_000 - kept.count..<5_000))
         #expect(output.count == kept.count)
@@ -269,25 +280,23 @@ struct LogOutputTests {
         #expect(output.count * 4 >= capacity * 3)
     }
 
-    @MainActor
     @Test(
         arguments: [
             (2_000, 10, 700, "", Array(10...700)), (2_000, 700, 10, "", Array(10...700)), (2_000, 10, 700, "cafe", (10...700).filter { $0.isMultiple(of: 3) }), (1_800, 0, 300, "", Array(256...300)),
             (1_800, 5, 5, "", [])
-        ] as [(Int, Int, Int, String, [Int])]) func linesAreCopiedTogetherAsTheyAreShown(capacity: Int, anchor: Int, focus: Int, query: String, copied: [Int])
+        ] as [(Int, Int, Int, String, [Int])]) static func linesAreCopiedTogetherAsTheyAreShown(capacity: Int, anchor: Int, focus: Int, query: String, copied: [Int])
     {
         let output = LogOutput<Int>(capacity: capacity)
-        output.append(contentsOf: (0..<1_800).map(line))
+        output.append(contentsOf: (0..<1_800).map(Self.line))
         output.select(from: anchor, to: focus)
         output.query = query
-        output.append(contentsOf: (1_800..<2_000).map(line))
+        output.append(contentsOf: (1_800..<2_000).map(Self.line))
         expectNoDifference(output.selectedLines.map(\.id), copied)
         #expect((output.transcript.selection == nil) == copied.isEmpty)
     }
 
-    @MainActor @Test func aStepPassesTheLinesAFilterHides() {
-        let output = LogOutput<Int>()
-        output.append(contentsOf: (0..<900).map(line))
+    @Test func aStepPassesTheLinesAFilterHides() {
+        output.append(contentsOf: (0..<900).map(Self.line))
         output.query = "cafe"
         output.select(from: 255, to: 255)
         let shown = [(1, false), (1, true), (1, true), (-1, true), (-1, false)].map { offset, extending in (output.stepSelection(by: offset, extending: extending), output.selectedLines.map(\.id)) }
@@ -300,8 +309,7 @@ struct LogOutputTests {
         #expect(output.transcript.selection == nil)
     }
 
-    @MainActor @Test func theErrorsOfALogAreThoseItShows() {
-        let output = LogOutput<Int>()
+    @Test func theErrorsOfALogAreThoseItShows() {
         let mixed = (0..<900).map { id in LogLine(id: id, text: "\(id)", level: id.isMultiple(of: 100) ? .error : .output) }
         output.append(contentsOf: mixed.prefix(450))
         output.query = "0"
@@ -311,21 +319,19 @@ struct LogOutputTests {
         expectNoDifference(output.transcript.blocks.flatMap(\.errors).map(\.line.id), Array(stride(from: 100, to: 900, by: 100)))
     }
 
-    @MainActor @Test func transcriptCopyWritesOnlyUntilThePasteboardMoves() async {
-        let name = NSPasteboard.Name("transcript-copy-\(UUID().uuidString)")
-        let board = NSPasteboard(name: name)
+    @Test func transcriptCopyWritesOnlyUntilThePasteboardMoves() async {
+        let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let output = LogOutput<Int>()
-        output.append(contentsOf: [line(1), line(2)])
+        output.append(contentsOf: [Self.line(1), Self.line(2)])
         output.selectAll()
-        let first = TranscriptCopy(output.selectedRows, time: .dateTime, onto: name)
-        let stale = TranscriptCopy(output.selectedRows, time: .dateTime, onto: name)
+        let first = TranscriptCopy(output.selectedRows, time: .dateTime, onto: board.name)
+        let stale = TranscriptCopy(output.selectedRows, time: .dateTime, onto: board.name)
         let text = await first.text()
         expectNoDifference(text, "tea 1\ntea 2")
         #expect(first.write(text))
-        expectNoDifference(board.string(forType: .string), "tea 1\ntea 2")
+        expectNoDifference(board.string(forType: .string), text)
         #expect(!stale.write("later"))
-        expectNoDifference(board.string(forType: .string), "tea 1\ntea 2")
+        expectNoDifference(board.string(forType: .string), text)
     }
 }
 

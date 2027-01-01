@@ -9,7 +9,6 @@ internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -91,6 +90,7 @@ internal import simd
     @DefaultedCodable @MemberwiseInit(.public) public struct Clouds: Equatable, Sendable {
         public var size: CGFloat = 0.3
         public var octaves: Double = 5
+        public var segments: Int? = nil
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Nebula: Equatable, Sendable {
@@ -129,6 +129,7 @@ internal import simd
     public var air: Air = Air()
     public var palette: [EffectColor] = [.stated(Color(red: 0.75, green: 0.86, blue: 1)), .stated(Color(red: 1, green: 0.76, blue: 0.52))]
     public var warmShare: Double = 0.25
+    public var colorSegments: UInt16 = 32
     public var nebula: Nebula? = nil
     public var dust: Dust = Dust()
     public var clouds: Clouds = Clouds()
@@ -162,7 +163,7 @@ internal import simd
 
     private func colors(in context: EffectContext) -> [EffectContext.ResolvedColor] {
         let stated = stellarColors.map { color in color.resolved(in: context) }
-        let last = 32
+        let last = max(1, Int(colorSegments))
         let warm = min(max(Float(warmShare), 0), 1)
         let ramp = (0...last).map { index in
             let share = Float(index) / Float(last)
@@ -213,18 +214,14 @@ internal import simd
     }
 
     private func members(of field: effect_star_field, stars: Scatter, in frame: EffectFrame) -> [FieldMember<effect_star_field>] {
-        let side = Float(min(frame.bounds.width, frame.bounds.height))
+        let extent = frame.bounds.size.extent
         func shaped(_ use: UInt32) -> Field {
-            let wavelength = Float(max(clouds.size, 0.001)) * side
-            var noise = field_noise()
-            noise.place = field_placement(basis: .site, origin: .init(x: Float(frame.bounds.width) / 2, y: Float(frame.bounds.height) / 2, z: 0), turn: .init())
-            noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
-            (noise.basis, noise.seed) = (.perlin, field.stars.seed.use(use).hashed)
-            noise.octaves = shading_octaves(detail: Float(clouds.octaves - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
-            return Field(noise)
+            let wavelength = Float(max(clouds.size, 0.001)) * extent.min()
+            let place = field_placement(.site, origin: extent / 2)
+            return Field(Octaves(detail: Float(clouds.octaves - 1)).perlin(SIMD2(repeating: wavelength), at: place, seed: field.stars.seed.use(use)))
         }
         func gathered(_ shape: Field, over range: ClosedRange<Float>, following alignment: Double, power: Double = 1) -> Following {
-            let level = Following(shape, at: .steps(from: range.lowerBound, to: range.upperBound, \.eased), lane: .y).answered
+            let level = Following(shape, at: .steps(from: range.lowerBound, to: range.upperBound, segments: clouds.segments, \.eased), lane: .y).answered
             let weight = Varying(1, follows: stars.density.follows, least: 1 - min(max(alignment, 0), 1)).field
             return Following(level.combined(.product, with: weight.combined(.power, with: .value(Float(max(power, .ulpOfOne))))))
         }

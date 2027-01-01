@@ -3,9 +3,12 @@
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+#include "graphics/shading/fields/pictures.h"
+
 #include "control.h"
 #include "field.h"
-#include "pictures.h"
+#endif
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/ornament.h"

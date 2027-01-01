@@ -14,17 +14,8 @@ public struct PlotArea: View {
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision == rhs.revision && lhs.frame == rhs.frame && lhs.layers.elementsEqual(rhs.layers) { former, latter in former.equals(latter) } }
     }
 
-    private struct Display: Equatable {
-        let sample: SurfacePresentation<Shown>
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            let (a, b) = (lhs.sample, rhs.sample)
-            return a.device === b.device && a.frame == b.frame && a.presented == b.presented && a.target == b.target && a.state == b.state
-        }
-    }
-
     private struct Request: Equatable {
-        let display: Display
+        let display: SurfacePresentation<Shown>
         let place: CGPoint
         let reach: Double
         var tap: UUID?
@@ -41,7 +32,7 @@ public struct PlotArea: View {
             content.task(id: request) {
                 switch request {
                 case let request?:
-                    let sample = request.display.sample
+                    let sample = request.display
                     let source = renderer.flatMap { renderer in renderer.device === sample.device ? renderer : nil }
                     let result = await Result { () async throws(RenderingError) in
                         try await sample.state.frame.hit(
@@ -69,7 +60,7 @@ public struct PlotArea: View {
     @Environment(\.effectFailures) private var failures
     @Environment(\.effectRenderer) private var renderer
 
-    @State private var displayed: Display?
+    @State private var displayed: SurfacePresentation<Shown>?
     @State private var tapped: Request?
     @State private var pointed: CGPoint?
 
@@ -109,7 +100,7 @@ public struct PlotArea: View {
 
     private var target: (any MTLDevice)? { device ?? renderer?.device }
     private func accepts(_ sample: SurfacePresentation<Shown>) -> Bool { sample.state == shown && (target == nil || target === sample.device) }
-    private var current: Display? { displayed.flatMap { display in accepts(display.sample) ? display : nil } }
+    private var current: SurfacePresentation<Shown>? { displayed.flatMap { sample in accepts(sample) ? sample : nil } }
     private var content: MetalSurfaceContent<Shown> { MetalSurfaceContent(state: shown, program: Self.program, cadence: .demand, device: device) }
     private var observer: (@MainActor @Sendable (SurfacePresentation<Shown>?) -> Void)? { onSelection == nil && onPointing == nil && onPresentation == nil ? nil : present }
 
@@ -131,7 +122,7 @@ public struct PlotArea: View {
         switch latest {
         case let sample? where !accepts(sample): ()
         case let sample? where sample.presented.map({ $0.isFinite && $0 > 0 }) == true && !sample.frame.bounds.isEmpty:
-            (displayed, tapped) = (Display(sample: sample), nil)
+            (displayed, tapped) = (sample, nil)
             onPresentation?(.success(()))
         case .some, nil:
             (displayed, tapped) = (nil, nil)

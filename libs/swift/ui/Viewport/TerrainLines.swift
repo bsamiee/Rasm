@@ -20,12 +20,13 @@ internal import simd
         public var stroke: VectorStroke
         public var color: SIMD4<Float>
         public var light: SIMD3<Float>
+        public var tint: FieldResponse? = nil
         public var minimum: Float = 0
         public var step: Float = 1
         public var steps: UInt32 = 64
 
-        fileprivate func starts(on path: VectorPath, level: Float, fall: Float) throws(RenderingError) -> [viewport_hachure] {
-            try path.placements(every: spacing).map { mark in viewport_hachure(place: mark.place, tangent: mark.tangent, level: level, fall: fall) }
+        fileprivate func starts(on path: VectorPath, level: Float, fall: Float) throws(RenderingError) -> some Sequence<viewport_hachure> {
+            try path.placements(every: spacing).lazy.map { mark in viewport_hachure(place: mark.place, tangent: mark.tangent, level: level, fall: fall) }
         }
     }
 
@@ -77,7 +78,7 @@ extension TerrainLines {
         try writing[.total]?.requireFormat(.rg32Float)
         try writing[.exposure]?.requireFormat(.rg32Float)
         let lights = writing[.total] != nil || writing[.exposure] != nil
-        let suns: [viewport_sun] = try (lights ? path : nil).map { path throws(RenderingError) in try exposure.risen(path) } ?? []
+        let suns = try lights ? exposure.risen(path) : []
         try RenderingError.require(none: viewport_exposure.refusals(of: Double(suns.count), at: \.suns))
         let received = try (lights ? exposure.held : .standard).with { record throws(RenderingError) in
             (record.camera, record.up, record.suns) = (view, try record.up.unit(), UInt32(suns.count))
@@ -126,19 +127,19 @@ extension TerrainLines {
         try RenderingError.require(!Task.isCancelled, .cancelled)
         let contours = try await VectorContours(levels: Array(ordered.dropFirst(rings))).traced(in: heights, on: ring)
         try RenderingError.require(!Task.isCancelled, .cancelled)
-        let starts = try contours.map { index, path throws(RenderingError) in
+        let rows = try contours.map { index, path throws(RenderingError) in
             let fall = ordered[index + rings] - ordered[index]
             try RenderingError.require(fall.isFinite, .parameters)
             return try pen.starts(on: path, level: ordered[index + rings], fall: fall)
-        }.flatMap(\.self)
-        return try await drawn(starts, by: pen, on: ring)
+        }
+        return try await drawn(Array(rows.joined()), by: pen, on: ring)
     }
 
     public func hachures(_ pen: Hachures, across ledges: [VectorPath], fall: Float, on ring: FrameRing) async throws(RenderingError) -> [VectorLine] {
         try RenderingError.require(fall > 0 && fall.isFinite && pen.spacing.isFinite && pen.spacing > 0, .parameters)
         try RenderingError.require(!Task.isCancelled, .cancelled)
-        let starts = try ledges.map { path throws(RenderingError) in try pen.starts(on: path, level: .nan, fall: fall) }.flatMap(\.self)
-        return try await drawn(starts, by: pen, on: ring)
+        let rows = try ledges.map { path throws(RenderingError) in try pen.starts(on: path, level: .nan, fall: fall) }
+        return try await drawn(Array(rows.joined()), by: pen, on: ring)
     }
 
     public func hachures(_ pen: Hachures, starts: [viewport_hachure]) throws(RenderingError) -> Pass.Plan {
@@ -149,7 +150,7 @@ extension TerrainLines {
         let settings = viewport_hachures(cell: try packedCell, light: packed_float3(pen.light), rise: rise, minimum: pen.minimum, step: pen.step, steps: pen.steps, count: UInt32(starts.count))
         try RenderingError.require(none: settings.refusals)
         let reading: [viewport_hachure_role: Pass.Plan.Resource?] = [.heights: .texture(heights, version: version), .starts: .array(starts)]
-        return Pass.Plan(unsafe viewport_hachures_plan, settings, size: heights.extent, reading: reading, making: [.paths, .joints], library: EffectLibrary.planLibrary)
+        return Pass.Plan(unsafe viewport_hachures_plan, settings, reading: reading, making: [.paths, .joints], library: EffectLibrary.planLibrary)
     }
 
     private func drawn(_ starts: [viewport_hachure], by pen: Hachures, on ring: FrameRing) async throws(RenderingError) -> [VectorLine] {
@@ -157,20 +158,20 @@ extension TerrainLines {
         func read() async throws(RenderingError) -> [VectorLine] {
             let results = try await hachures(pen, starts: starts).run(label: "Viewport.Hachures", on: ring)
             try RenderingError.require(!Task.isCancelled, .cancelled)
-            try RenderingError.require(results[viewport_hachure_role.joints]?.buffer != nil, .unavailable(.plan))
             let room = Int(pen.steps) + 1
             return try unsafe results.withRows(of: vector_ribbon_path.self, for: viewport_hachure_role.paths, in: starts.indices) { paths throws(RenderingError) in
-                try paths.indices.map { row throws(RenderingError) -> VectorLine? in
-                    try RenderingError.require(!Task.isCancelled, .cancelled)
-                    let (first, count) = (Int(paths[row].first_joint), Int(paths[row].joint_count))
-                    try RenderingError.require(first >= row * room && first + count <= (row + 1) * room, .region)
-                    return count < 2
-                        ? nil
-                        : try unsafe results.withRows(of: vector_joint.self, for: viewport_hachure_role.joints, in: first..<(first + count)) { joints in
-                            let points = joints.indices.map { index in VectorLine.Point(SIMD2(joints[index].position.x, joints[index].position.y), width: joints[index].width) }
-                            return VectorLine(points, stroke: pen.stroke, color: pen.color)
+                try unsafe results.withRows(of: vector_joint.self, for: viewport_hachure_role.joints, in: 0..<(paths.count * room)) { joints throws(RenderingError) in
+                    try paths.indices.map { row throws(RenderingError) -> VectorLine? in
+                        try RenderingError.require(!Task.isCancelled, .cancelled)
+                        let (first, count) = (Int(paths[row].first_joint), Int(paths[row].joint_count))
+                        try RenderingError.require(first >= row * room && first + count <= (row + 1) * room, .region)
+                        let points = (first..<(first + count)).map { index in
+                            let joint = joints[index]
+                            return VectorLine.Point(SIMD2(joint.position.x, joint.position.y), width: joint.width, values: pen.tint == nil ? .one : joint.values)
                         }
-                }.compactMap(\.self)
+                        return count < 2 ? nil : VectorLine(points, stroke: pen.stroke, color: pen.color, tint: pen.tint)
+                    }.compactMap(\.self)
+                }
             }
         }
         return starts.isEmpty ? [] : try await read()
@@ -180,13 +181,13 @@ extension TerrainLines {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ViewportSurfaces {
-    public init(over ground: TerrainLines, from camera: ViewportCamera? = nil, width: Int, height: Int, graph: inout PassGraph) throws(RenderingError) {
-        func plane(_ format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture { try graph.texture(.plane(format, over: SIMD2(width, height)), label: "Viewport.Terrain") }
+    public init(over ground: TerrainLines, from camera: ViewportCamera? = nil, size: SIMD2<Int>, graph: inout PassGraph) throws(RenderingError) {
+        func plane(_ format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture { try graph.texture(.plane(format, over: size), label: "Viewport.Terrain") }
         let (positions, normals) = (try plane(.rgba32Float), try plane(.rgba16Float))
         let identities = try ground.identity == nil ? nil : plane(.rg32Uint)
         var results: [viewport_terrain_role: any MTLTexture] = [.positions: positions, .normals: normals]
         results[.identities] = identities
-        try graph.encode(ground.terrain(from: camera, size: SIMD2(width, height), writing: results))
+        try graph.encode(ground.terrain(from: camera, size: size, writing: results))
         try self.init(points: .positions(positions), normals: normals, identities: identities, camera: ground.seen(by: camera))
     }
 
@@ -204,12 +205,13 @@ extension ViewportSurfaces {
         let depth: Float = shone.isEmpty ? 0 : min(max(strength, 0), 1) * (1 - min(max(ambient, 0), 1))
         let lamps = shone.map { light in SceneLamp(.distant(toward: light.toward, irradiance: SIMD3(repeating: Float(Double(light.weight) / whole)))) }
         let shade = viewport_measure.standard.with { measure in (measure.reading, measure.axis, measure.ambient, measure.aspect) = (.light, ground, ambientFloor, aspect) }
-        let selected = reading.measure.reading == .light && reading.lamps.isEmpty ? Reading(reading.measure, datum: reading.datum, lamps: lamps, scene: reading.scene) : reading
+        var selected = reading
+        selected.lamps = reading.measure.reading == .light && reading.lamps.isEmpty ? lamps : reading.lamps
         let shared = selected.measure == shade && selected.lamps == lamps
         return depth == 0
             ? colored(by: selected, in: colors, into: picture, resolving: context)
             : [
-                .transient(.plane(.rg32Float, over: picture.extent), label: "Viewport.Shade") { light throws(RenderingError) in
+                .transient(.plane(.rg32Float, over: picture.extent), label: "Viewport.Shade") { [selected] light throws(RenderingError) in
                     Pass.plan(try measured(Reading(shade, lamps: lamps), into: light))
                     let lighting = (picture: light, levels: SIMD2(1 - depth, 1 - depth + depth * flat))
                     shared

@@ -28,10 +28,9 @@ internal import simd
     fileprivate func grid(of cells: SIMD3<Int>, extent: SIMD2<Float>, time: Double, shutter: Double) -> field_grid {
         let steps = (across / Float(cells.x), down / Float(cells.y), inward / Float(cells.z))
         let middle = corner + 0.5 * (steps.0 + steps.1 + steps.2)
-        let repeats = period / simd_max(self.extent, SIMD2(repeating: .leastNormalMagnitude))
-        let isOwn: Bool = extent == self.extent
-        let start: SIMD2<Float> = isOwn ? SIMD2(corner.x, corner.y) : .zero
-        let way: SIMD2<Float> = isOwn ? SIMD2(across.x, across.y) : .zero
+        let size = self.extent
+        let repeats = period / simd_max(size, SIMD2(repeating: .leastNormalMagnitude))
+        let (start, way) = extent == size ? (SIMD2(corner.x, corner.y), SIMD2(across.x, across.y)) : (.zero, .zero)
         let (right, below): (packed_float3, packed_float3) = (packed_float3(across * repeats.x), packed_float3(down * repeats.y))
         let open = Float(max(0, shutter))
         return field_grid(
@@ -82,9 +81,16 @@ final class FieldDistributions: Sendable {
 
     @TaskLocal private static var measuring: Set<FieldShare> = []
 
-    private let distributions = PipelineCache<Input, Data>(limit: 256)
-    private let earlier = Mutex(BoundedCache<Input, Display>(capacity: 256))
+    private let distributions: PipelineCache<Input, Data>
+    private let earlier: Mutex<BoundedCache<Input, Display>>
     private let refreshes = AsyncLock(keyedBy: Input.self)
+    private let measurementSide: UInt16
+
+    init(limits: Renderer.Limits) {
+        distributions = PipelineCache(limit: limits.distributions)
+        earlier = Mutex(BoundedCache(capacity: limits.distributions))
+        measurementSide = limits.measurementSide
+    }
 
     func distribution(for share: FieldShare, pictures: OrderedSet<FieldPicture>, on renderer: Renderer) throws(RenderingError) -> Data {
         let name = share.field.record.name
@@ -102,7 +108,7 @@ final class FieldDistributions: Sendable {
         @Sendable func measure() async throws(RenderingError) -> Data {
             let active = Self.measuring.union([share])
             return try await Self.$measuring.withValue(active) {
-                await FieldUploads.$retained.withValue(retained) { await Result { () async throws(RenderingError) in try await share.measured(on: renderer) } }
+                await FieldUploads.$retained.withValue(retained) { await Result { () async throws(RenderingError) in try await share.measured(on: renderer, side: self.measurementSide) } }
             }.get()
         }
         switch (old, SubmissionWaits.current) {
@@ -137,8 +143,6 @@ final class FieldDistributions: Sendable {
 // --- [SHARES]
 
 extension FieldShare {
-    private static let side: Float = 1_024
-
     var blank: FieldMeasurement { FieldMeasurement(field, measure, distribution: Data(count: MemoryLayout<field_distribution>.size)) }
 
     fileprivate var anywhere: Self {
@@ -165,8 +169,9 @@ extension FieldShare {
         }
     }
 
-    fileprivate func measured(on renderer: Renderer) async throws(RenderingError) -> Data {
-        let cells = pointwiseMax(SIMD2<Int>((extent / extent.max() * Self.side).rounded(.up)), .one)
+    fileprivate func measured(on renderer: Renderer, side: UInt16) async throws(RenderingError) -> Data {
+        let length = max(1, min(Int(side), renderer.device.maximumTexture2DExtent))
+        let cells = pointwiseMax(SIMD2<Int>((extent / extent.max() * Float(length)).rounded(.up)), .one)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: cells.x, height: cells.y, mipmapped: false)
         (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
         let plane = try renderer.device.texture(descriptor, label: "Fields.Share")
@@ -179,6 +184,7 @@ extension FieldShare {
             try Pass.fields([FieldTarget(field, into: plane)], over: FieldBox(extent), extent: extent).passes
             counted
         }
+        defer { extendLifetime(found) }
         return unsafe Data(bytes: found.contents(), count: MemoryLayout<field_distribution>.size)
     }
 }

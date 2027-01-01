@@ -1,6 +1,5 @@
 public import Containers
 internal import Darwin
-internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
@@ -102,8 +101,6 @@ public struct CameraLens: Equatable, Sendable {
 }
 
 public struct CameraPose: Editable, Equatable, Sendable {
-    private static let heights = 1e-9...1e12
-
     public var target: SIMD3<Double>
     public var lens: CameraLens
     public private(set) var distance: Double
@@ -143,8 +140,8 @@ public struct CameraPose: Editable, Equatable, Sendable {
             } : self
     }
 
-    public func dollied(by factor: Double) -> Self {
-        let height = min(max(visibleHeight * factor, Self.heights.lowerBound), Self.heights.upperBound)
+    public func dollied(by factor: Double, within heights: ClosedRange<Double> = 1e-9...1e12) -> Self {
+        let height = min(max(visibleHeight * factor, heights.lowerBound), heights.upperBound)
         let share = height / visibleHeight
         let next = lens.isParallel ? distance * share : height / lens.height
         return next.isFinite && next > 0 && !factor.isNaN ? with { pose in (pose.distance, pose.lens) = (next, lens.isParallel ? lens.scaled(by: share) : lens) } : self
@@ -152,24 +149,24 @@ public struct CameraPose: Editable, Equatable, Sendable {
 
     // --- [FRAMING]
 
-    public func fitted(to bounds: BoundingBox, aspect: Double, filling share: Double = 0.9) -> Self {
+    public func fitted(to bounds: BoundingBox, aspect: Double, filling share: Double = 0.9, samplesPerEdge: Int = 16) -> Self {
         let window = lens.filling(aspect: aspect)
         let framed = !bounds.isEmpty && bounds.minimum.isFinite && bounds.maximum.isFinite && share > 0 && share.isFinite && shading_camera_exists(window)
         return switch (framed, lens.isFlat) {
         case (false, _): self
         case (true, true): fittedFlat(to: bounds, aspect: aspect, filling: share)
-        case (true, false): fittedRound(to: bounds, through: window, filling: share)
+        case (true, false): fittedRound(to: bounds, through: window, filling: share, samplesPerEdge: max(samplesPerEdge, 1))
         }
     }
 
-    private func fittedRound(to bounds: BoundingBox, through window: shading_camera_lens, filling share: Double) -> Self {
+    private func fittedRound(to bounds: BoundingBox, through window: shading_camera_lens, filling share: Double, samplesPerEdge: Int) -> Self {
         func direction(_ place: SIMD2<Double>) -> SIMD3<Double>? {
             let seen = shading_camera_direction(window, SIMD2<Float>(0.5 + place * share))
             let ray = SIMD3<Double>(SIMD3<Float>(seen))
             return ray.isFinite && simd_length_squared(ray) > 0 ? simd_normalize(ray) : nil
         }
         return direction(.zero).flatMap { axis in
-            let steps = (-8..<8).lazy.map { step in Double(step) / 16 }
+            let steps = (0..<samplesPerEdge).lazy.map { step in Double(step) / Double(samplesPerEdge) - 0.5 }
             let border = steps.flatMap { step in [SIMD2(step, -0.5), SIMD2(0.5, step), SIMD2(-step, 0.5), SIMD2(-0.5, -step)] }
             let edges = border.compactMap(direction).filter { simd_dot($0, axis) > 0 }
             let sine = edges.map { simd_length(simd_cross($0, axis)) }.min() ?? 1
@@ -227,14 +224,14 @@ public struct Camera: Codable, Equatable, Sendable {
     }
 
     public init?(_ pose: CameraPose, aspect: Double, from origin: SIMD3<Double> = .zero, holding boxes: [BoundingBox] = []) {
-        let (right, up, forward) = (pose.right, pose.up, pose.forward)
         let lens = pose.lens.filling(aspect: aspect)
-        let (along, depth): (Double, shading_camera_depth) =
-            if pose.lens.isParallel { Self.parallelDepth(of: pose, through: lens, holding: boxes) } else {
-                (-pose.distance, shading_camera_depth(scale: Float(1 / (Self.nearFraction * pose.distance)), offset: 0, empty: 0, reciprocal: 1))
-            }
+        let (along, depth) =
+            pose.lens.isParallel
+            ? Self.parallelDepth(of: pose, through: lens, holding: boxes)
+            : (-pose.distance, shading_camera_depth(scale: Float(1 / (Self.nearFraction * pose.distance)), offset: 0, empty: 0, reciprocal: 1))
+        let forward = pose.forward
         let eye = (pose.target - origin).addingProduct(forward, along)
-        self.init(origin: origin, right: right, up: up, forward: forward, eye: eye, lens: lens, depth: depth, visibleHeight: pose.visibleHeight)
+        self.init(origin: origin, right: pose.right, up: pose.up, forward: forward, eye: eye, lens: lens, depth: depth, visibleHeight: pose.visibleHeight)
     }
 
     private init?(rows: simd_double4x4, origin: SIMD3<Double>, order: DepthOrder?) {

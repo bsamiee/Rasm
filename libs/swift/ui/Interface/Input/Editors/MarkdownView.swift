@@ -20,12 +20,13 @@ public struct MarkdownView<Picture: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.resolvedPalette) private var palette
     @Environment(\.openURL) private var openURL
+    @Environment(\.editorBehavior.markdownCache) private var cache
 
     @State private var rendering = MarkdownRendering()
 
     public init(
         _ source: String, baseURL: URL? = nil, highlight: CodeHighlighter? = .standard, onToggle: (@MainActor (Range<String.Index>, Bool) -> Void)? = nil,
-        @ContentBuilder picture: @escaping (URL, String) -> Picture
+        @ContentBuilder picture: @escaping (URL, String) -> Picture = { url, description in MarkdownImage(url, description: description) }
     ) {
         request = .init(source: source, baseURL: baseURL)
         self.highlight = highlight
@@ -34,7 +35,7 @@ public struct MarkdownView<Picture: View>: View {
     }
 
     public var body: some View {
-        let sections = rendering.sections ?? MarkdownRendering.cached(request) ?? []
+        let sections = rendering.sections ?? cache.sections.peek(request) ?? []
         let isCurrent = rendering.shown.map { shown in shown.request == request } ?? true
         LazyVStack(alignment: .leading, spacing: theme.spacing.sm) {
             ForEach(sections) { section in
@@ -42,21 +43,15 @@ public struct MarkdownView<Picture: View>: View {
                 let style = MarkdownStyle(syntax: palette, highlight: highlight, isCurrent: isCurrent, toggle: onToggle == nil ? nil : toggle, picture: picture)
                 MarkdownNodesView(nodes: section.nodes, spacing: theme.spacing.sm, style: style)
             }
-        }.textRole(.reading).foregroundStyle(theme.colors.primary).textSelection(.enabled).environment(\.openURL, isCurrent ? openURL : OpenURLAction { _ in .discarded }).onChange(of: request) {
-            _, request in rendering.show(request)
-        }.onAppear { rendering.show(request) }.onDisappear(perform: rendering.detach)
+        }.textRole(.reading).foregroundStyle(theme.colors.primary).textSelection(.enabled).environment(\.openURL, isCurrent ? openURL : OpenURLAction { _ in .discarded }).onChange(
+            of: request, initial: true
+        ) { _, request in rendering.show(request, in: cache) }.onDisappear(perform: rendering.detach)
     }
 
     private func box(at offset: Int) -> Range<String.Index>? {
         let source = request.source as NSString
         let isBox = rendering.shown?.request == request && offset > 0 && offset + 1 < source.length && ["[ ]", "[x]", "[X]"].contains(source.substring(with: NSRange(location: offset - 1, length: 3)))
         return isBox ? Range(NSRange(location: offset, length: 1), in: request.source) : nil
-    }
-}
-
-extension MarkdownView where Picture == MarkdownImage {
-    public init(_ source: String, baseURL: URL? = nil, highlight: CodeHighlighter? = .standard, onToggle: (@MainActor (Range<String.Index>, Bool) -> Void)? = nil) {
-        self.init(source, baseURL: baseURL, highlight: highlight, onToggle: onToggle) { url, description in MarkdownImage(url, description: description) }
     }
 }
 
@@ -82,6 +77,14 @@ public struct MarkdownImage: View {
     }
 }
 
+@MainActor public final class MarkdownCache {
+    public nonisolated static let shared = MarkdownCache()
+
+    fileprivate var sections: BoundedCache<MarkdownRendering.Request, [MarkdownSection]>
+
+    public nonisolated init(capacity: Int = 32) { sections = .init(capacity: capacity) }
+}
+
 @MainActor @Observable final class MarkdownRendering {
     struct Request: Hashable, Sendable {
         let source: String
@@ -90,26 +93,22 @@ public struct MarkdownImage: View {
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.baseURL == rhs.baseURL && lhs.source.hasSameBytes(as: rhs.source) }
     }
 
-    private static var cache = BoundedCache<Request, [MarkdownSection]>(capacity: 32)
-
     private(set) var shown: (request: Request, sections: [MarkdownSection], order: Int)?
 
     @ObservationIgnored private var requested: (baseURL: URL?, order: Int) = (nil, 0)
     @ObservationIgnored private var parsed: (baseURL: URL?, blocks: [MarkdownBlock: [MarkdownNode]])?
-    @ObservationIgnored private var worker: Worker<(request: Request, order: Int)>?
+    @ObservationIgnored private var worker: Worker<(request: Request, order: Int, cache: MarkdownCache)>?
 
     var sections: [MarkdownSection]? { shown?.sections }
 
-    static func cached(_ request: Request) -> [MarkdownSection]? { cache.peek(request) }
-
-    func show(_ request: Request) {
+    func show(_ request: Request, in cache: MarkdownCache = .shared) {
         requested = (request.baseURL, requested.order + 1)
-        switch Self.cache[request] {
+        switch cache.sections[request] {
         case let held?: shown = (request, held, requested.order)
         case nil:
-            let active = worker ?? Worker(name: "Markdown", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in await self?.render(work.request, order: work.order) }
+            let active = worker ?? Worker(name: "Markdown", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in await self?.render(work.request, order: work.order, into: work.cache) }
             worker = active
-            active.yield((request, requested.order))
+            active.yield((request, requested.order, cache))
         }
     }
 
@@ -118,12 +117,12 @@ public struct MarkdownImage: View {
         parsed = nil
     }
 
-    private func render(_ request: Request, order: Int) async {
+    private func render(_ request: Request, order: Int, into cache: MarkdownCache) async {
         let known = parsed.flatMap { parsed in parsed.baseURL == request.baseURL ? parsed.blocks : nil } ?? [:]
         let rendered = await MarkdownSection.sections(of: request.source, baseURL: request.baseURL, reusing: known)
         (Task.isCancelled || request.baseURL != requested.baseURL ? nil : rendered).map { sections, blocks in
             parsed = (request.baseURL, blocks)
-            Self.cache[request] = sections
+            cache.sections[request] = sections
             shown = order > shown?.order ?? 0 ? (request, sections, order) : shown
         }
     }
@@ -153,7 +152,7 @@ private struct MarkdownNodesView<Picture: View>: View {
     @ContentBuilder private func content(_ node: MarkdownNode) -> some View {
         switch node.kind {
         case .header(let level):
-            MarkdownLine(node: node, picture: style.picture).textRole(.heading(level)).padding(.top, level <= 2 ? theme.spacing.sm : theme.spacing.xs).accessibilityAddTraits(.isHeader)
+            MarkdownLine(node: node, picture: style.picture).textRole(metrics.heading(level)).padding(.top, level <= 2 ? theme.spacing.sm : theme.spacing.xs).accessibilityAddTraits(.isHeader)
                 .accessibilityHeading(AccessibilityHeadingLevel(rawValue: UInt(clamping: level)) ?? .unspecified)
 
         case .codeBlock(let language):

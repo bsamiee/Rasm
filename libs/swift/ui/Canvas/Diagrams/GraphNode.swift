@@ -6,7 +6,7 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GraphNode<ContextMenuContent: View>: View {
-    @Environment(\.graphStyle) private var graphStyle
+    @Environment(\.graphStyle.node) private var nodeStyle
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.isEnabled) private var isEnabled
@@ -47,13 +47,13 @@ public struct GraphNode<ContextMenuContent: View>: View {
 
     public var body: some View {
         let label = state.label.map(Text.init)
-        interactiveCard.accessibilityAddTraits(state.isSelectedState ? .isSelected : []).accessibilityValue(label ?? Text(verbatim: ""), isEnabled: label != nil)
+        interactiveCard.accessibilityAddTraits(state.isSelected ? .isSelected : []).accessibilityValue(label ?? Text(verbatim: ""), isEnabled: label != nil)
     }
 
     @ContentBuilder private var interactiveCard: some View {
         let pointerStyle = PointerStyle.interactive(isEnabled: isEnabled && !suppressesPointerHover, canActivate: action != nil, canDrag: onDrag != nil, isDragging: isDragging)
         let interactive = card.onHoverIntent { admitted in isHovered = admitted }.pointerStyle(pointerStyle).pointerDrag(
-            dragConfiguration ?? Drag.Configuration(minimumDistance: graphStyle.node.dragMinimumDistance, cancelsOnEscape: true), isEnabled: isEnabled && onDrag != nil,
+            dragConfiguration ?? nodeStyle.drag, isEnabled: isEnabled && onDrag != nil,
             onTransition: { transition in
                 isDragging = transition.phase == .active
                 onDrag?(transition)
@@ -67,7 +67,6 @@ public struct GraphNode<ContextMenuContent: View>: View {
     }
 
     private var card: some View {
-        let nodeStyle = graphStyle.node
         let shape = RoundedRectangle(cornerRadius: nodeStyle.cornerRadius ?? theme.radii.control, style: .continuous)
         let surface = theme.colors[nodeStyle.fill]
         let selectedBorderWidth = nodeStyle.selectedBorderWidth ?? theme.controls.focusRingWidth
@@ -98,13 +97,13 @@ public struct GraphNode<ContextMenuContent: View>: View {
             tag.map { tag in
                 Rectangle().fill(tag.color).frame(width: accentBarWidth).accessibilityElement(children: .ignore).accessibilityLabel(tag.label).accessibilityHidden(differentiateWithoutColor)
             }
-        }.clipShape(shape).overlay { shape.strokeBorder(outline, style: stroke).allowsHitTesting(false).accessibilityHidden(true) }.selectionCue(state.isSelectedState, in: shape).focusVisibleRing(
+        }.clipShape(shape).overlay { shape.strokeBorder(outline, style: stroke).allowsHitTesting(false).accessibilityHidden(true) }.selectionCue(state.isSelected, in: shape).focusVisibleRing(
             isFocused: isFocused, in: shape
         ).contentShape(shape).accessibilityElement(children: .combine)
     }
 }
 
-public enum GraphNodeState: Equatable, Hashable, CaseIterable, Sendable {
+public enum GraphNodeState: Hashable, CaseIterable, Sendable {
     case normal
     case current
     case selected
@@ -119,5 +118,5 @@ public enum GraphNodeState: Equatable, Hashable, CaseIterable, Sendable {
         }
     }
 
-    var isSelectedState: Bool { self == .selected || self == .inSelection }
+    var isSelected: Bool { self == .selected || self == .inSelection }
 }

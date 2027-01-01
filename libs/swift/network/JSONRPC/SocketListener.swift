@@ -1,4 +1,3 @@
-internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
 internal import Files
@@ -15,7 +14,7 @@ final class SocketListener: Sendable {
     private let configuration: Server.Configuration
     private let onDrop: @Sendable (JSONRPCError) -> Void
     private let connect: @Sendable () -> Peer
-    private let clients = Mutex<[ObjectIdentifier: NIOAsyncChannel<ByteBuffer, ByteBuffer>]?>([:])
+    private let clients = Mutex<[ObjectIdentifier: NIOAsyncChannel<ByteBuffer, Never>]?>([:])
 
     init(at url: URL, configuration: Server.Configuration, onDrop: @escaping @Sendable (JSONRPCError) -> Void, _ connect: @escaping @Sendable () -> Peer) {
         (self.url, self.configuration, self.onDrop, self.connect) = (url, configuration, onDrop, connect)
@@ -50,11 +49,11 @@ final class SocketListener: Sendable {
             }
         } cleanup: { () async throws(JSONRPCError) in
             await closeUnserved()
-            try bound[case: \.success].map { status throws(JSONRPCError) in try JSONRPCError.catching(claim.removeSocket(status.identity), as: refused) }
+            try bound.success.map { status throws(JSONRPCError) in try JSONRPCError.catching(claim.removeSocket(status.identity), as: refused) }
         }
     }
 
-    private func bind(_ path: String) async throws(JSONRPCError) -> NIOAsyncChannel<NIOAsyncChannel<ByteBuffer, ByteBuffer>, Never> {
+    private func bind(_ path: String) async throws(JSONRPCError) -> NIOAsyncChannel<NIOAsyncChannel<ByteBuffer, Never>, Never> {
         do {
             return try await ServerBootstrap(group: .singletonMultiThreadedEventLoopGroup).serverChannelOption(.backlog, value: configuration.backlog).childChannelOption(
                 .allowRemoteHalfClosure, value: true
@@ -62,12 +61,12 @@ final class SocketListener: Sendable {
         } catch { throw JSONRPCError(connecting: url, error) }
     }
 
-    private func admit(_ channel: any Channel) throws(JSONRPCError) -> NIOAsyncChannel<ByteBuffer, ByteBuffer> {
+    private func admit(_ channel: any Channel) throws(JSONRPCError) -> NIOAsyncChannel<ByteBuffer, Never> {
         do throws(JSONRPCError) {
             return try clients.withLock { held throws(JSONRPCError) in
                 let count = try JSONRPCError.require(held?.count, or: .closed)
                 try JSONRPCError.require(count < configuration.maxConnections, .atCapacity)
-                let client = try JSONRPCError.catching { try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel) }
+                let client = try JSONRPCError.catching { try NIOAsyncChannel<ByteBuffer, Never>(wrappingChannelSynchronously: channel) }
                 held?[ObjectIdentifier(channel)] = client
                 return client
             }
@@ -78,7 +77,7 @@ final class SocketListener: Sendable {
         }
     }
 
-    private func serve(_ client: NIOAsyncChannel<ByteBuffer, ByteBuffer>) async {
+    private func serve(_ client: NIOAsyncChannel<ByteBuffer, Never>) async {
         defer { clients.withLock { held in held?[ObjectIdentifier(client.channel)] = nil } }
         do throws(JSONRPCError) { try await client.open(connect()) } catch .cancelled where Task.isCancelled {} catch { onDrop(error) }
     }
@@ -86,7 +85,7 @@ final class SocketListener: Sendable {
     private func closeUnserved() async {
         let unserved = clients.withLock { held in held.take() } ?? [:]
         await withDiscardingTaskGroup { group in
-            unserved.values.forEach { client in group.addTask { [onDrop] in do { try await client.executeThenClose { _, _ in } } catch { onDrop(JSONRPCError(error)) } } }
+            unserved.values.forEach { client in group.addTask { [onDrop] in do { try await client.executeThenClose { _ in } } catch { onDrop(JSONRPCError(error)) } } }
         }
     }
 }

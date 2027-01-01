@@ -62,16 +62,20 @@ extension Bundle {
 extension Calendar {
     package var weekdays: [Int] { Array(chain(firstWeekday...weekdaySymbols.count, 1..<firstWeekday)) }
 
+    package func day(before date: Date) -> Date? { dateInterval(of: .day, for: startOfDay(for: date) - 1).flatMap { $0.start < date ? $0.start : nil } }
+    package func day(after date: Date) -> Date? { dateInterval(of: .day, for: date).flatMap { $0.end > date ? $0.end : nil } }
+
     package func days(inWeekContaining date: Date) -> [Date] {
-        dateInterval(of: .weekOfYear, for: date).map { week in
-            Array(
-                sequence(state: week.start) { instant -> Date? in
-                    let day = instant < week.end ? dateInterval(of: .day, for: instant) : nil
-                    let start = day.flatMap { $0.end > instant ? $0.start : nil }
-                    instant = day?.end ?? week.end
-                    return start
-                })
-        } ?? []
+        func precedes(_ left: Date, _ right: Date) -> Bool {
+            switch (ordinality(of: .weekday, in: .weekOfYear, for: left), ordinality(of: .weekday, in: .weekOfYear, for: right)) {
+            case (let first?, let second?): first < second
+            default: false
+            }
+        }
+        let start = startOfDay(for: date)
+        let earlier = sequence(first: start) { current in day(before: current).flatMap { precedes($0, current) ? $0 : nil } }
+        let later = sequence(first: start) { current in day(after: current).flatMap { precedes(current, $0) ? $0 : nil } }
+        return earlier.dropFirst().reversed() + later
     }
 }
 

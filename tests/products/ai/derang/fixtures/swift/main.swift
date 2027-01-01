@@ -1,18 +1,5 @@
 import Foundation
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-func nextLine() -> String? {
-    errno = 0
-    let line = readLine()
-    switch (line, errno) {
-    case (nil, EINTR):
-        clearerr(stdin)
-        return nextLine()
-    default: return line
-    }
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 func run() {
@@ -21,11 +8,22 @@ func run() {
         print(value)
         fflush(stdout)
     }
-    let paced = CommandLine.arguments.contains("--paced")
-    (paced ? [Int(ProcessInfo.processInfo.processIdentifier)] : []).forEach(report)
-    (0...).lazy.prefix { _ in !paced || nextLine() != nil }.forEach { value in
+    func step(_ value: Int) {
         let following = value + names.count  // @breakpoint
         report(following)
+    }
+    let pacing = CommandLine.arguments.contains("--paced") ? stdin : nil
+    switch pacing {
+    case nil: (0...).forEach(step)
+    case let stream?:
+        report(Int(ProcessInfo.processInfo.processIdentifier))
+        let input = sequence(state: stream) { stream in
+            clearerr(stream)
+            errno = 0
+            return (readLine(), errno)
+        }
+        var commands = input.lazy.filter { line, error in line != nil || error != EINTR }.makeIterator()
+        (0...).lazy.prefix { _ in commands.next()?.0 != nil }.forEach(step)
     }
 }
 

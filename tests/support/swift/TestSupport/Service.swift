@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import Encoding
 public import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,9 +33,6 @@ public func withService<Ready: Sendable, Output: Sendable>(
         group.cancelAll()
         let output = try await first.get(sourceLocation: sourceLocation) { try await group.waitForAll() }
         try Task.checkCancellation()
-        return switch output {
-        case let value?: value
-        case nil: throw CancellationError()
-        }
+        return try CancellationError.require(output, or: .cancelled)
     }
 }

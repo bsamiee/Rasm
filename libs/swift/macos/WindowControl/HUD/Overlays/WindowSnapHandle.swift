@@ -2,8 +2,8 @@ public import AppKit
 internal import Color
 internal import Concurrency
 public import Desktop
-internal import Encoding
 public import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,6 +16,7 @@ public import SwiftUI
 public final class WindowSnapHandle: NSView {
     @MainActor private final class Move {
         weak var window: NSWindow?
+        let session: Drag.Session
         let initialOrigin: CGPoint
         let dragOrigin: CGPoint
         var sample: Drag.Sample?
@@ -28,10 +29,9 @@ public final class WindowSnapHandle: NSView {
         private var snap: EdgeSnap?
         private(set) var displays: [Display] = []
 
-        init(window: NSWindow, initialOrigin: CGPoint, dragOrigin: CGPoint) {
-            self.window = window
-            self.initialOrigin = initialOrigin
-            self.dragOrigin = dragOrigin
+        init(window: NSWindow, initialOrigin: CGPoint, dragOrigin: CGPoint, minimumDistance: CGFloat) {
+            (self.window, self.initialOrigin, self.dragOrigin) = (window, initialOrigin, dragOrigin)
+            session = Drag.Session(configuration: Drag.Configuration(minimumDistance: minimumDistance, cancelsOnEscape: true))
         }
 
         func observe(_ changed: @escaping @MainActor () -> Void) {
@@ -43,6 +43,7 @@ public final class WindowSnapHandle: NSView {
         func retire() {
             screens = nil
             changes.take()?.cancel()
+            session.cancel(reason: .cancelled)
         }
 
         func refresh() {
@@ -90,10 +91,10 @@ public final class WindowSnapHandle: NSView {
         }
     }
 
+    public var minimumDragDistance: CGFloat
     public var previewOrigin: (@MainActor () -> CGPoint)?
     public var acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)?
 
-    private let dragSession: Drag.Session
     private var move: Move?
 
     public init(
@@ -101,7 +102,7 @@ public final class WindowSnapHandle: NSView {
         previewOrigin: (@MainActor () -> CGPoint)? = nil, acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)? = nil
     ) {
         self.policy = policy
-        dragSession = Drag.Session(configuration: Drag.Configuration(minimumDistance: minimumDragDistance, cancelsOnEscape: true))
+        self.minimumDragDistance = minimumDragDistance
         self.preview = preview
         self.previewOrigin = previewOrigin
         self.acceptSnap = acceptSnap
@@ -128,7 +129,7 @@ public final class WindowSnapHandle: NSView {
         let moving = unsafe window.flatMap { opening -> Move? in
             let origin = opening.frame.origin
             let dragOrigin = previewOrigin?() ?? origin
-            return move == nil && (unsafe window) === opening ? Move(window: opening, initialOrigin: origin, dragOrigin: dragOrigin) : nil
+            return move == nil && (unsafe window) === opening ? Move(window: opening, initialOrigin: origin, dragOrigin: dragOrigin, minimumDistance: minimumDragDistance) : nil
         }
         move = moving ?? move
         switch moving {
@@ -137,9 +138,9 @@ public final class WindowSnapHandle: NSView {
         }
     }
 
-    public override func mouseDragged(with event: NSEvent) { _ = dragSession.receive(event) }
+    public override func mouseDragged(with event: NSEvent) { move?.session.receive(event) }
 
-    public override func mouseUp(with event: NSEvent) { _ = dragSession.receive(event) }
+    public override func mouseUp(with event: NSEvent) { move?.session.receive(event) }
 
     public override func mouseCancelled(with event: NSEvent) {
         cancelActiveDrag()
@@ -154,7 +155,7 @@ public final class WindowSnapHandle: NSView {
             self?.showPreview(for: active)
         }
         moving.refresh()
-        let isCaptured = dragSession.begin(with: event, in: self, coordinateMode: .screenQuartz) { [weak self] transition, reason in self?.handle(transition, in: current(), reason: reason) }
+        let isCaptured = moving.session.begin(with: event, in: self, coordinateMode: .screenQuartz) { [weak self] transition, reason in self?.handle(transition, in: current(), reason: reason) }
         cancel(isCaptured ? nil : moving)
         return isCaptured
     }
@@ -168,7 +169,6 @@ public final class WindowSnapHandle: NSView {
         case let active? where active === move:
             move = nil
             active.retire()
-            dragSession.cancel(reason: .cancelled)
             preview.dismiss(animated: false)
         case .some, nil: ()
         }
@@ -213,21 +213,21 @@ public final class WindowSnapHandle: NSView {
     }
 }
 
-public struct WindowSnapHandleView: NSViewRepresentable {
-    private let policy: EdgeSnap.Policy
-    private let preview: (any SnapPreview)?
-    private let acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)?
+@MemberwiseInit(.public) public struct WindowSnapHandleView: NSViewRepresentable {
+    public var policy: EdgeSnap.Policy = EdgeSnap.Policy()
+    public var minimumDragDistance: CGFloat = WindowSnapHandle.defaultMinimumDragDistance
+    public var preview: (any SnapPreview)? = nil
+    public var previewOrigin: (@MainActor () -> CGPoint)? = nil
+    public var acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)? = nil
 
-    public init(policy: EdgeSnap.Policy = EdgeSnap.Policy(), preview: (any SnapPreview)? = nil, acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)? = nil) {
-        (self.policy, self.preview, self.acceptSnap) = (policy, preview, acceptSnap)
+    public func makeNSView(context _: Context) -> WindowSnapHandle {
+        WindowSnapHandle(policy: policy, minimumDragDistance: minimumDragDistance, preview: preview ?? PlainSnapPreview(), previewOrigin: previewOrigin, acceptSnap: acceptSnap)
     }
 
-    public func makeNSView(context _: Context) -> WindowSnapHandle { WindowSnapHandle(policy: policy, preview: preview ?? PlainSnapPreview(), acceptSnap: acceptSnap) }
-
     public func updateNSView(_ view: WindowSnapHandle, context _: Context) {
+        (view.minimumDragDistance, view.previewOrigin, view.acceptSnap) = (minimumDragDistance, previewOrigin, acceptSnap)
         view.policy = policy
         view.preview = preview ?? (view.preview as? PlainSnapPreview) ?? PlainSnapPreview()
-        view.acceptSnap = acceptSnap
     }
 
     public static func dismantleNSView(_ view: WindowSnapHandle, coordinator _: ()) { view.cancelActiveDrag() }
@@ -243,9 +243,7 @@ public final class PlainSnapPreview: SnapPreview {
     }
 
     public func show(_ snap: EdgeSnap, at frame: CGRect, for _: NSWindow?, cursor _: CGPoint, displays: [Display]) {
-        let display = displays[id: snap.displayID]
-        let shown = display?.isRetired == false && frame.isFiniteNonEmpty && panel.show(at: .frame(frame), referenceScreen: display?.id.screen)
-        (shown ? nil : panel)?.dismiss(animated: false)
+        panel.place(on: displays[id: snap.displayID], at: frame.isFiniteNonEmpty ? .frame(frame) : nil)
     }
 
     public func dismiss(animated: Bool) { panel.dismiss(animated: animated) }

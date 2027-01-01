@@ -3,12 +3,13 @@ public import AppKit
 internal import CoreGraphics
 internal import Desktop
 public import Foundation
+internal import MemberwiseInit
 public import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct Drag: Equatable, Sendable {
+@MemberwiseInit(.private) public struct Drag: Equatable, Sendable {
     public enum Phase: Hashable, Sendable {
         case idle
         case pending
@@ -32,7 +33,7 @@ public struct Drag: Equatable, Sendable {
         }
     }
 
-    public struct Configuration: Equatable, Sendable {
+    public struct Configuration: Hashable, Sendable {
         public var minimumDistance: CGFloat
         public var axisLock: AxisLock
         public var button: MouseButton
@@ -104,13 +105,6 @@ public struct Drag: Equatable, Sendable {
     private let velocityEstimator: VelocityEstimator
 
     public init(configuration: Configuration = .init()) { self.init(configuration: configuration, phase: .idle, latest: nil, velocityEstimator: .init()) }
-
-    private init(configuration: Configuration, phase: Phase, latest: Sample?, velocityEstimator: VelocityEstimator) {
-        self.configuration = configuration
-        self.phase = phase
-        self.latest = latest
-        self.velocityEstimator = velocityEstimator
-    }
 
     public var startLocation: CGPoint? { latest?.startLocation }
     public var location: CGPoint? { latest?.location }
@@ -233,6 +227,7 @@ extension Drag {
             weak var window: NSWindow?
             let coordinateMode: CoordinateMode
             let mouseNumber: Int64?
+            let interruption: ContactInterruption
             let onTransition: @MainActor (Drag.Transition, ReleaseReason?) -> Void
         }
 
@@ -240,7 +235,6 @@ extension Drag {
         public private(set) var startTimestamp: TimeInterval = 0
 
         private var capture: Capture?
-        private var interruption: ContactInterruption?
 
         public init(configuration: Configuration = .init()) { drag = Drag(configuration: configuration) }
 
@@ -255,11 +249,11 @@ extension Drag {
             point.map { _ in cancel() }
             switch (point, event.window) {
             case (let point?, let window?) where capture == nil:
-                capture = Capture(view: view, window: window, coordinateMode: coordinateMode, mouseNumber: event.mouseNumber, onTransition: onTransition)
-                startTimestamp = event.timestamp
-                interruption = ContactInterruption(in: window, since: event.timestamp, cancelsOnEscape: drag.configuration.cancelsOnEscape) { [weak self] reason in
+                let interruption = ContactInterruption(in: window, since: event.timestamp, cancelsOnEscape: drag.configuration.cancelsOnEscape) { [weak self] reason in
                     self?.dispatch(.cancelled, cancellation: reason) == true
                 }
+                capture = Capture(view: view, window: window, coordinateMode: coordinateMode, mouseNumber: event.mouseNumber, interruption: interruption, onTransition: onTransition)
+                startTimestamp = event.timestamp
                 return dispatch(.began(location: point, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags)))
             default: return false
             }
@@ -295,10 +289,10 @@ extension Drag {
         @discardableResult private func dispatch(_ event: Event, cancellation: ReleaseReason = .cancelled) -> Bool {
             let transition = capture == nil ? nil : drag.receive(event)
             let isOver = transition?.phase == .ended || transition?.phase == .cancelled
-            let active = isOver ? capture.take() : capture
-            interruption = isOver ? nil : interruption
+            let report = capture?.onTransition
+            capture = isOver ? nil : capture
             drag = isOver ? Drag(configuration: drag.configuration) : drag
-            transition.map { active?.onTransition($0, isOver ? ($0.phase == .ended ? .ended : cancellation) : nil) }
+            transition.map { report?($0, isOver ? ($0.phase == .ended ? .ended : cancellation) : nil) }
             return transition != nil
         }
     }

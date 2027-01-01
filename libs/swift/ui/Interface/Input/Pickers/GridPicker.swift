@@ -3,6 +3,7 @@ public import Color
 public import CoreFoundation
 public import Foundation
 internal import MemberwiseInit
+public import OrderedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,10 +11,9 @@ public import SwiftUI
 @MemberwiseInit(.public) public struct GridPickerMetrics: Hashable, Sendable {
     public var spacing: CGFloat? = nil
     public var padding: CGFloat? = nil
+    public var pageSize: Int? = nil
     public var corners: CornerRadii.Tier = .control
-    public var selectedColor: SolvedColorScheme.Role = .selected
-    public var hoveredColor: SolvedColorScheme.Role = .hover
-    public var pressedColor: SolvedColorScheme.Role = .pressed
+    public var fill: StateValue<SolvedColorScheme.Role?> = StateValue(nil, [.hovered: .hover, .pressed: .pressed, .selected: .selected])
 }
 
 public struct GridPicker<ID: Hashable, Tiles: View>: View {
@@ -39,7 +39,7 @@ public struct GridPicker<ID: Hashable, Tiles: View>: View {
             let marked = slots.index(of: selection)
             Grid(horizontalSpacing: spacing, verticalSpacing: spacing) {
                 ForEach(tiles.enumerated().chunks(ofCount: columns), id: \.first?.offset) { row in GridRow { ForEach(row, id: \.offset) { index, tile in cell(tile, isSelected: index == marked) } } }
-            }.focusable(slots.offered.first != nil, interactions: .activate).focused($isFocused).focusEffectDisabled().onRovingMoveCommand { delta in
+            }.focusable(slots.offered.first != nil, interactions: .activate).focused($isFocused).focusEffectDisabled().onRovingMoveCommand(pageSize: theme.gridPicker.pageSize) { delta in
                 slots.step(delta, from: selection).map { id in $selection.commit(id) } != nil
             }
         }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
@@ -66,21 +66,19 @@ struct GridSlots<ID: Hashable> {
 
     init(_ slots: [(id: ID?, isLocked: Bool)], columns: Int) { (self.slots, self.columns) = (slots, columns) }
 
-    var offered: some BidirectionalCollection<ID> { slots.lazy.compactMap { slot in slot.isLocked ? nil : slot.id } }
+    private func option(at index: Int) -> ID? { slots[index].isLocked ? nil : slots[index].id }
 
-    func index(of id: ID) -> Int? { slots.firstIndex { $0.id == id && !$0.isLocked } ?? slots.firstIndex { $0.id == id } }
+    var offered: some BidirectionalCollection<ID> { slots.indices.lazy.compactMap(option(at:)) }
+
+    func index(of id: ID) -> Int? { slots.indices.first { option(at: $0) == id } ?? slots.firstIndex { $0.id == id } }
 
     func step(_ delta: RovingDelta, from id: ID) -> ID? {
-        let path = sequence(state: index(of: id)) { place -> Int? in
-            let next = RovingFocus.step2D(in: slots.indices, columns: columns, current: place, delta: delta).flatMap { next in next == place ? nil : next }
-            place = next ?? place
-            return next
-        }
+        func advance(_ place: Int?) -> Int? { RovingFocus.step2D(in: slots.indices, columns: columns, current: place, delta: delta).flatMap { $0 == place ? nil : $0 } }
         return switch delta {
         case .home: offered.first
         case .end: offered.last
         case .up, .down, .left, .right, .pageUp, .pageDown:
-            path.prefix(slots.count).first { place in !slots[place].isLocked && slots[place].id != nil && slots[place].id != id }.flatMap { place in slots[place].id }
+            advance(index(of: id)).flatMap { start in sequence(first: start) { advance($0) }.prefix(slots.count).lazy.compactMap(option(at:)).first { $0 != id } }
         }
     }
 }
@@ -95,7 +93,8 @@ private struct TileButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let metrics = theme.gridPicker
         let shape = theme.surfaceShape(metrics.corners)
-        let wash = isSelected ? metrics.selectedColor : configuration.isPressed ? metrics.pressedColor : isHovered ? metrics.hoveredColor : nil
+        let state: ControlState = [isSelected ? .selected : [], configuration.isPressed ? .pressed : [], isHovered ? .hovered : []]
+        let wash = metrics.fill[state]
         configuration.label.padding(metrics.padding ?? theme.spacing.xs).frame(maxWidth: .infinity, maxHeight: .infinity).background { wash.map { role in shape.fill(.theme(role)) } }.contentShape(
             [.interaction, .focusEffect], shape
         ).selectionCue(isSelected, in: shape, prominence: .always).onHoverIntent { isHovered = $0 }.motionAnimation(.micro, value: wash)

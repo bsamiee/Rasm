@@ -23,23 +23,22 @@ private let refusedOptions: [(key: String, value: String)] = [
     ("regionOfInterest", #"{"x":0.5,"y":0,"width":0.6,"height":1}"#), ("regionOfInterest", #"{"x":0,"y":0,"width":0,"height":1}"#)
 ]
 
-private struct Refusal: Decodable, Equatable {
-    private enum CodingKeys: String, CodingKey {
-        case tag = "_tag"
-        case reason
-        case values
+private struct Refusal: Decodable {
+    struct Failure: Decodable {
+        private enum CodingKeys: String, CodingKey {
+            case tag = "_tag"
+            case reason
+            case values
+        }
+
+        let tag: String
+        let reason: String
+        let values: [String]
     }
 
-    private enum EnvelopeKeys: String, CodingKey { case error = "$error" }
+    private enum CodingKeys: String, CodingKey { case failure = "$error" }
 
-    let tag: String
-    let reason: String
-    let values: [String]
-
-    init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: EnvelopeKeys.self).nestedContainer(keyedBy: CodingKeys.self, forKey: .error)
-        (tag, reason, values) = try (fields.decode(String.self, forKey: .tag), fields.decode(String.self, forKey: .reason), fields.decode([String].self, forKey: .values))
-    }
+    let failure: Failure
 }
 
 private func pixel() throws -> CGImage {
@@ -56,11 +55,11 @@ private func reply(_ call: (UnsafeMutablePointer<CFString?>) -> RecognitionStatu
     }
 }
 
-private func refusal(of options: [UInt8], by recognize: (CGImage, Span<UInt8>, UnsafeMutablePointer<CFString?>) -> RecognitionStatus) throws -> Refusal {
+private func refusal(of options: [UInt8], by recognize: (CGImage, Span<UInt8>, UnsafeMutablePointer<CFString?>) -> RecognitionStatus) throws -> Refusal.Failure {
     let (image, bytes) = (try pixel(), options + [0xFF])
     let (status, text) = unsafe reply { result in unsafe recognize(image, bytes.span.extracting(droppingLast: 1), result) }
     expectNoDifference(status, .ready)
-    return try JSONDecoder().decode(Refusal.self, from: Data(#require(text).utf8))
+    return try JSONDecoder().decode(Refusal.self, from: Data(#require(text).utf8)).failure
 }
 
 private func waitForCompletion(_ descriptor: CInt, until deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(10))) throws {
@@ -167,7 +166,7 @@ struct DarwinExportsTests {
             ]
         }
         expectNoDifference(replies.map(\.status), [.ready, .ready])
-        expectNoDifference(try replies.map { reply in try JSONDecoder().decode(Refusal.self, from: Data(#require(reply.text).utf8)).reason }, ["malformed", "malformed"])
+        expectNoDifference(try replies.map { reply in try JSONDecoder().decode(Refusal.self, from: Data(#require(reply.text).utf8)).failure.reason }, ["malformed", "malformed"])
     }
 
     @Test func anOptionOfTheOtherOperationIsRefused() throws {
@@ -221,7 +220,7 @@ struct DarwinExportsTests {
             expectNoDifference(second.text, first.text)
             return try #require(second.text)
         }
-        expectNoDifference(try JSONDecoder().decode(Refusal.self, from: Data(text.utf8)).reason, "malformed")
+        expectNoDifference(try JSONDecoder().decode(Refusal.self, from: Data(text.utf8)).failure.reason, "malformed")
     }
 
     @Test func closingARequestStillEndsItsDescriptor() throws {

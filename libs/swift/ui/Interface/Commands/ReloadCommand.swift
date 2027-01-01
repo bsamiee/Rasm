@@ -5,9 +5,14 @@ public import SwiftUI
 public struct ReloadCommand: Commands {
     @FocusedValue(\.reload) private var reload
 
-    public init() {}
+    private let placement: CommandPlacement
+    private let shortcut: KeyboardShortcut?
 
-    public var body: some Commands { CommandGroup(before: .toolbar) { Button(LocalizedStringResource.reload) { reload?.value() }.keyboardShortcut("r").disabled(reload == nil) } }
+    public init(placement: CommandPlacement = .before(.toolbar), shortcut: KeyboardShortcut? = KeyboardShortcut("r")) { (self.placement, self.shortcut) = (placement, shortcut) }
+
+    public var body: some Commands {
+        placement.commands(LocalizedStringResource.reload) { Button(LocalizedStringResource.reload) { reload?.value() }.keyboardShortcut(shortcut).disabled(reload == nil) }
+    }
 }
 
 private struct ReloadTarget: ViewModifier {

@@ -2116,6 +2116,7 @@
       }
     },
     "Accent": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2174,6 +2175,7 @@
       }
     },
     "Accent Border": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2232,6 +2234,7 @@
       }
     },
     "Accent Seed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2290,6 +2293,7 @@
       }
     },
     "Accent, Hovered": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2348,6 +2352,7 @@
       }
     },
     "Accent, Pressed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2645,6 +2650,7 @@
       }
     },
     "Adjusted for Contrast": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2820,6 +2826,7 @@
       }
     },
     "All Appearances": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -3112,6 +3119,7 @@
       }
     },
     "Appearance": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -3591,6 +3599,7 @@
       }
     },
     "Body": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -3709,6 +3718,7 @@
       }
     },
     "Border": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -3951,6 +3961,7 @@
       }
     },
     "Callout": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4069,6 +4080,7 @@
       }
     },
     "Canvas": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4127,6 +4139,7 @@
       }
     },
     "Caption": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4185,6 +4198,7 @@
       }
     },
     "Caption 2": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4243,6 +4257,7 @@
       }
     },
     "Card Corners": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5562,6 +5577,7 @@
       }
     },
     "Code": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5680,6 +5696,7 @@
       }
     },
     "Color": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5797,6 +5814,7 @@
       }
     },
     "Colors": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5855,6 +5873,7 @@
       }
     },
     "Comfortable": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6090,6 +6109,7 @@
       }
     },
     "Compact": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6452,6 +6472,7 @@
       }
     },
     "Content Padding": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6510,6 +6531,7 @@
       }
     },
     "Continue": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6684,6 +6706,7 @@
       }
     },
     "Control Border": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6742,6 +6765,7 @@
       }
     },
     "Control Corners": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7158,6 +7182,7 @@
       }
     },
     "Custom": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7276,6 +7301,7 @@
       }
     },
     "Dark": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7334,6 +7360,7 @@
       }
     },
     "Dark Seed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7392,6 +7419,7 @@
       }
     },
     "Dark with Increased Contrast": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7628,6 +7656,7 @@
       }
     },
     "Density": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7865,6 +7894,7 @@
       }
     },
     "Destructive": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7923,6 +7953,7 @@
       }
     },
     "Destructive Border": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7981,6 +8012,7 @@
       }
     },
     "Destructive Seed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8039,6 +8071,7 @@
       }
     },
     "Destructive Surface": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8097,6 +8130,7 @@
       }
     },
     "Destructive, Hovered": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8155,6 +8189,7 @@
       }
     },
     "Destructive, Pressed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8390,6 +8425,7 @@
       }
     },
     "Disabled": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8448,6 +8484,7 @@
       }
     },
     "Disabled Surface": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8506,6 +8543,7 @@
       }
     },
     "Disabled Text": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8859,6 +8897,7 @@
       }
     },
     "Drawn As": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10353,6 +10392,7 @@
       }
     },
     "Fidelity": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10411,6 +10451,7 @@
       }
     },
     "Field": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10647,6 +10688,7 @@
       }
     },
     "Focused Border": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10824,6 +10866,7 @@
       }
     },
     "Font Face": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10882,6 +10925,7 @@
       }
     },
     "Footnote": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11361,6 +11405,7 @@
       }
     },
     "Headline": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11657,6 +11702,7 @@
       }
     },
     "Highlight": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11715,6 +11761,7 @@
       }
     },
     "Hover": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12254,6 +12301,7 @@
       }
     },
     "Information Seed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12548,6 +12596,7 @@
       }
     },
     "Item Spacing": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12783,6 +12832,7 @@
       }
     },
     "Large Control Scale": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12841,6 +12891,7 @@
       }
     },
     "Large Title": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12899,6 +12950,7 @@
       }
     },
     "Layout": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13076,6 +13128,7 @@
       }
     },
     "Light": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13134,6 +13187,7 @@
       }
     },
     "Light Seed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13192,6 +13246,7 @@
       }
     },
     "Light with Increased Contrast": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13309,6 +13364,7 @@
       }
     },
     "Line Height": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13545,6 +13601,7 @@
       }
     },
     "Loose": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -14079,6 +14136,7 @@
       }
     },
     "Minimum Point Size": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -14195,66 +14253,8 @@
         }
       }
     },
-    "Mixed": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gemischt"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mixto"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mixte"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Misto"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "混在"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "혼합"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Misto"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Смешанное"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "混合"
-          }
-        }
-      }
-    },
     "Monochrome": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -15095,6 +15095,7 @@
       }
     },
     "Muted Text": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -15153,6 +15154,7 @@
       }
     },
     "Name": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -15984,6 +15986,7 @@
       }
     },
     "Normal": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -16928,6 +16931,7 @@
       }
     },
     "Open": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17339,6 +17343,7 @@
       }
     },
     "Overlay": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17515,6 +17520,7 @@
       }
     },
     "Palette": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17573,6 +17579,7 @@
       }
     },
     "Panel": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17631,6 +17638,7 @@
       }
     },
     "Panel Corners": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17749,6 +17757,7 @@
       }
     },
     "Parent Theme": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -18045,6 +18054,7 @@
       }
     },
     "Pill Corners": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -18585,6 +18595,7 @@
       }
     },
     "Pressed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19059,6 +19070,7 @@
       }
     },
     "Primary Text": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19117,6 +19129,7 @@
       }
     },
     "Primary, Hovered": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19175,6 +19188,7 @@
       }
     },
     "Primary, Pressed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19474,6 +19488,7 @@
       }
     },
     "Raised Surface": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19532,6 +19547,7 @@
       }
     },
     "Reading": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19947,6 +19963,7 @@
       }
     },
     "Reduce Transparency": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -20070,6 +20087,7 @@
       }
     },
     "Regular": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -20845,6 +20863,7 @@
       }
     },
     "Reset Color": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -20903,6 +20922,7 @@
       }
     },
     "Reset Palette Seeds": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21319,6 +21339,7 @@
       }
     },
     "Revert Changes": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21552,6 +21573,7 @@
       }
     },
     "Role": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21730,6 +21752,7 @@
       }
     },
     "Scheme": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21788,6 +21811,7 @@
       }
     },
     "Scrim": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22261,6 +22285,7 @@
       }
     },
     "Selected": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22319,6 +22344,7 @@
       }
     },
     "Shadow": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22377,6 +22403,7 @@
       }
     },
     "Sheet Corners": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -23206,6 +23233,7 @@
       }
     },
     "Stacked Layout Scale": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -23502,6 +23530,7 @@
       }
     },
     "Subheadline": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -23560,6 +23589,7 @@
       }
     },
     "Subtle Border": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -23678,6 +23708,7 @@
       "extractionState": "manual"
     },
     "Success Seed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -23736,6 +23767,7 @@
       }
     },
     "Surface": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -23854,6 +23886,7 @@
       }
     },
     "System": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24092,6 +24125,7 @@
       }
     },
     "Text Role": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24150,6 +24184,7 @@
       }
     },
     "Text on Accent": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24208,6 +24243,7 @@
       }
     },
     "Text on Destructive": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24266,6 +24302,7 @@
       }
     },
     "Text on Primary": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24441,6 +24478,7 @@
       }
     },
     "Theme": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24499,6 +24537,7 @@
       }
     },
     "Theme Preview": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24968,6 +25007,7 @@
       }
     },
     "Tight": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25026,6 +25066,7 @@
       }
     },
     "Title": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25084,6 +25125,7 @@
       }
     },
     "Title 2": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25142,6 +25184,7 @@
       }
     },
     "Title 3": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25318,6 +25361,7 @@
       }
     },
     "Tonal": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25376,6 +25420,7 @@
       }
     },
     "Tracking": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25552,6 +25597,7 @@
       }
     },
     "Type Scale": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25670,6 +25716,7 @@
       }
     },
     "Typography": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -26514,6 +26561,7 @@
       }
     },
     "Use This Color": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -26748,6 +26796,7 @@
       }
     },
     "Variable": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -26871,6 +26920,7 @@
       }
     },
     "Vibrant": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -27112,6 +27162,7 @@
       "extractionState": "manual"
     },
     "Warning Seed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -27170,6 +27221,7 @@
       }
     },
     "Weight": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {

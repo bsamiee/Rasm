@@ -57,33 +57,28 @@ internal import simd
 
     private func marked(_ share: Double, in frame: EffectFrame) -> EffectDraw {
         let context = frame.context
-        let edge = outline.edge(in: frame)
+        let capacity = Capacity(outline, in: frame)
         let path = course.path(in: frame)
         let width = frame.points(width) / 2
         let margin = path.length > 0 ? effect_front.held(width, at: \.width) / path.length : 0
         let measured = Result { () throws(RenderingError) in
             switch (pace, path.arrival) {
             case _ where share >= 1: 2.0
-            case (.area, let arrival?): try Capacity.passage(over: edge, in: frame, along: path.place, by: arrival).reached(holding: share)
+            case (.area, let arrival?): try capacity.reached(share, along: path.place, by: arrival)
             case (.area, nil), (.distance, _): share * (1 + 2 * margin) - margin
             }
         }
-        let (reached, unmeasured): (Double, RenderingError?) =
-            switch measured {
-            case .success(let reached): (reached, nil)
-            case .failure(let error): (0, error)
-            }
         var record = effect_front()
-        (record.wipe, record.seed, record.progress) = (path.wipe, path.seed, Float(reached))
+        (record.wipe, record.seed, record.progress) = (path.wipe, path.seed, Float(measured.success ?? 0))
         (record.fill, record.crest, record.tint) = (fill.sRGB(in: context), crest.sRGB(in: context), tint.sRGB(in: context))
         (record.width, record.feather, record.base) = (Float(width), Float(feather), Float(base))
         record.glow = SIMD2(Float(frame.points(glow)), Float(glowShare))
         (record.wake, record.grid, record.guides) = (Float(frame.points(trail)), Float(frame.points(grid)), Float(gridOpacity))
         record.opacity = fade > 0 ? Float(simd_smoothstep(0, Double(fade), 1 - share)) : 1
         record.pictured = picture == nil ? 0 : 1
-        record.shape = edge.shape
-        let shown = [edge.picture, picture?.holding(.data)].shared
-        return EffectDraw(record, payload: edge.rows(), picture: shown.picture, refusal: edge.refusal ?? unmeasured ?? shown.refusal)
+        record.shape = capacity.edge.shape
+        let shown = [capacity.edge.picture, picture?.holding(.data)].shared
+        return EffectDraw(record, payload: capacity.rows, picture: shown.picture, refusal: capacity.edge.refusal ?? measured.failure ?? shown.refusal)
     }
 }
 
@@ -121,13 +116,16 @@ extension FrontMark.Course {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == FrontMark {
-    public static func holdFill(_ progress: CGFloat, from press: LayerPosition = .pointer(), outline: LayerOutline = .bounds, fill: EffectColor = .stated(.accentColor)) -> Self {
-        Self(progress: progress, course: .point(press), outline: outline, fill: fill, glow: 7.5, glowShare: 0.28)
-    }
+    public static func holdFill(
+        _ progress: CGFloat, from press: LayerPosition = .pointer(), outline: LayerOutline = .bounds, fill: EffectColor = .stated(.accentColor), glow: EffectLength = 7.5, glowShare: CGFloat = 0.28
+    ) -> Self { Self(progress: progress, course: .point(press), outline: outline, fill: fill, glow: glow, glowShare: glowShare) }
 
-    public static func scanReveal(_ progress: CGFloat, over picture: FieldPicture, angle: Angle = .zero, color: EffectColor = .stated(.cyan)) -> Self {
+    public static func scanReveal(
+        _ progress: CGFloat, over picture: FieldPicture, angle: Angle = .zero, color: EffectColor = .stated(.cyan), width: EffectLength = 36, feather: CGFloat = 0.75, base: CGFloat = 0.2,
+        tint: EffectColor? = nil, trail: EffectLength = 80, grid: EffectLength = 16, gridOpacity: CGFloat = 0.3, fade: CGFloat = 0.08
+    ) -> Self {
         Self(
-            progress: progress, course: .line(angle), pace: .distance, crest: color, width: 36, feather: 0.75, picture: picture, base: 0.2, tint: color.opacity(0.35), trail: 80, grid: 16,
-            gridOpacity: 0.3, fade: 0.08)
+            progress: progress, course: .line(angle), pace: .distance, crest: color, width: width, feather: feather, picture: picture, base: base, tint: tint ?? color.opacity(0.35), trail: trail,
+            grid: grid, gridOpacity: gridOpacity, fade: fade)
     }
 }

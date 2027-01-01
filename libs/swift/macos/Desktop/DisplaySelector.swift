@@ -36,19 +36,14 @@ extension Collection<Display> {
             let bounds = display.bounds
             let x: CGFloat = point.x == bounds.minX ? -1 : point.x == bounds.maxX ? 1 : 0
             let y: CGFloat = point.y == bounds.minY ? -1 : point.y == bounds.maxY ? 1 : 0
-            let departure: CGFloat = velocity.dx * x + velocity.dy * y
+            let departure = velocity.dx * x + velocity.dy * y
             let interior = x == 0 && y == 0 ? 1 : 0
             let continuity = display.id == previous ? 1 : 0
-            let contains = bounds.contains(point) ? 1 : 0
-            let main = display.isMain ? 1 : 0
-            let reversed: CGDirectDisplayID = ~display.id.rawValue
-            let rank = (interior, continuity, departure, contains, main, reversed)
-            return (display, rank)
+            return (display, (interior, continuity, departure, bounds.contains(point) ? 1 : 0, display.isMain ? 1 : 0, ~display.id.rawValue))
         }
-        let candidates = usable.filter { display in point.clamped(to: display.bounds) == point }
-        let rankedDisplays = candidates.map(ranked)
-        let best = rankedDisplays.max { lhs, rhs in lhs.rank < rhs.rank }
-        return best?.display
+        let candidates = usable.filter { point.clamped(to: $0.bounds) == point }
+        let scored = candidates.map(ranked)
+        return scored.max { lhs, rhs in lhs.rank < rhs.rank }?.display
     }
 
     public func display(holding frame: CGRect, preferring preferred: Display.ID? = nil) -> Display? { holder(of: frame, preferring: preferred)?.display }

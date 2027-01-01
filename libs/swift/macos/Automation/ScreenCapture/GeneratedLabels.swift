@@ -61,8 +61,7 @@ public struct GeneratedLabel: Encodable, Equatable, Sendable {
         let session = LanguageModelSession(instructions: instructions)
         do {
             let text = try await session.respond(options: GenerationOptions(samplingMode: .greedy)) { Attachment(image) }.content
-            let name = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-            return name.isEmpty ? nil : name
+            return text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).nonEmpty
         } catch LanguageModelError.guardrailViolation, LanguageModelError.refusal { return nil } catch { throw AutomationError(error) }
     }
 }

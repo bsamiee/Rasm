@@ -102,16 +102,15 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
     );
 
     suite.effect.each([
-        { subject: 'a program of the system, whose environment macOS withholds', program: '/bin/cat', script: ['-'], isShown: false },
-        { subject: 'a program of its own', program: process.execPath, script: ['-e', 'process.stdin.pipe(process.stdout)'], isShown: true },
+        { subject: 'a program of the system, whose environment macOS withholds', program: '/bin/bash', script: ['-c', WAITING], isShown: false },
+        { subject: 'a program of its own', program: process.execPath, script: ['-e', 'console.log(process.execPath); process.stdin.resume()'], isShown: true },
     ])(
         'reads the arguments of $subject',
         Effect.fnUntraced(function* ({ program, script, isShown }) {
             const processes = yield* Processes;
             const words = [...script, 'two words', '', 'démo'];
             const environment = { MODE: 'hello=world', EMPTY: '' };
-            const stdin = Stream.concat(Stream.make(Buffer.from('ready\n')), Stream.never);
-            const { pid } = yield* startChild(ChildProcess.make(program, words, { stdin, stderr: 'inherit', env: environment, extendEnv: false }));
+            const { pid } = yield* startChild(ChildProcess.make(program, words, { stdin: 'pipe', stderr: 'inherit', env: environment, extendEnv: false }));
             assert.deepStrictEqual(yield* Effect.flatMap(processes.instance(pid), processes.invocation), { executable: program, arguments: [program, ...words], environment: isShown ? Option.some(environment) : Option.none() });
         }),
     );

@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import ConcurrencyExtras
 internal import Containers
 internal import Encoding
@@ -23,7 +22,7 @@ public final class ComputeEffectSession: Sendable {
 
         var memory: SolverMemory { held.withLock(\.self) }
 
-        public func track(_ allocation: any MTLAllocation) { track([allocation]) }
+        public func track(_ allocation: any MTLAllocation) { held.withLock { held in held.resources.append(allocation) } }
         public func track(_ allocations: some Collection<any MTLAllocation> & Sendable) { held.withLock { held in held.resources.append(contentsOf: allocations) } }
 
         public func texture(
@@ -117,11 +116,12 @@ public final class ComputeEffectSession: Sendable {
 
         @discardableResult fileprivate func change<Answer: Sendable, Failure: Error>(_ edit: (inout State) throws(Failure) -> Answer) throws(Failure) -> Answer {
             let (answer, earlier) = try held.withLock { state throws(Failure) in
-                let earlier = state
+                let earlier = state.resources
+                let before = state.residents
                 let answer = try edit(&state)
-                let (before, after, owner) = (earlier.residents, state.residents, ObjectIdentifier(self))
-                ring?.residency.updatePersistent(adding: after.filter { id, _ in before[id] == nil }.values, removing: before.filter { id, _ in after[id] == nil }.values, owner: owner)
-                ring?.residency.setRequested(!after.isEmpty, owner: owner)
+                let after = state.residents
+                let residency = before.isTriviallyIdentical(to: after) ? nil : ring?.residency
+                residency?.updatePersistent(adding: after.values.lazy.flatMap(\.memory), removing: before.values.lazy.flatMap(\.memory), owner: ObjectIdentifier(self))
                 return (answer, earlier)
             }
             extendLifetime(earlier)
@@ -129,12 +129,18 @@ public final class ComputeEffectSession: Sendable {
         }
 
         fileprivate func evict(_ scope: Identity) {
-            change { state in state.evict(scope) }
-            solvers.evict(scope)
+            change { state in
+                state =
+                    scope.isEmpty
+                    ? State(queue: ring?.commandQueue, isResident: state.isResident, history: state.history)
+                    : state.with { kept in
+                        kept.resources = kept.resources.filter { slot, _ in !slot.scope.lies(in: scope) }
+                        kept.claims = kept.claims.filter { slot, _ in !slot.scope.lies(in: scope) }
+                    }
+                solvers.evict(scope)
+            }
         }
     }
-
-    fileprivate final class Claim: Sendable {}
 
     fileprivate struct Entry: Sendable {
         let key: Identity
@@ -142,27 +148,23 @@ public final class ComputeEffectSession: Sendable {
         let memory: [any MTLAllocation]
     }
 
-    fileprivate struct State: Sendable {
+    private enum Reservation: Sendable {
+        case cached(Entry)
+        case build(Allocator)
+    }
+
+    fileprivate struct State: Editable, Sendable {
         var queue: (any MTL4CommandQueue)?
         var revision: UInt64 = 0
         var isResident = false
         var needsFrame = false
         var history = 0
         var resources: [Slot: Entry] = [:]
-        var claims: [Slot: Claim] = [:]
+        var claims: [Slot: Allocator] = [:]
 
-        var residents: [ObjectIdentifier: any MTLAllocation] { isResident ? QueueResidency.roots(of: resources.values.flatMap(\.memory)).keyed(by: ObjectIdentifier.init) : [:] }
+        var residents: [Slot: Entry] { isResident ? resources : [:] }
 
-        func entry(in slot: Slot, for key: Identity, on queue: any MTL4CommandQueue, at revision: UInt64) throws(RenderingError) -> Entry? {
-            try RenderingError.require((self.queue ?? queue) === queue, .sameRing)
-            try RenderingError.require(revision >= self.revision, .cancelled)
-            return revision == self.revision ? resources[slot].flatMap { entry in entry.key == key ? entry : nil } : nil
-        }
-
-        mutating func evict(_ scope: Identity) {
-            resources = resources.filter { slot, _ in !slot.scope.lies(in: scope) }
-            claims = claims.filter { slot, _ in !slot.scope.lies(in: scope) }
-        }
+        func entry(in slot: Slot, on queue: any MTL4CommandQueue, at revision: UInt64) -> Entry? { self.queue === queue && self.revision == revision ? resources[slot] : nil }
     }
 
     private struct LoopSide: Hashable, Sendable { let isOdd: Bool }
@@ -216,55 +218,44 @@ public final class ComputeEffectSession: Sendable {
     public func requestFrame(while isWaiting: Bool = true) { storage.held.withLock { state in state.needsFrame = state.needsFrame || isWaiting } }
     func takeFrameRequest() -> Bool { storage.held.withLock { state in exchange(&state.needsFrame, with: false) } }
 
-    public func reset() {
-        storage.evict(scope)
-        storage.change { state in state = scope.isEmpty ? State(queue: storage.ring?.commandQueue, isResident: state.isResident, history: state.history) : state }
-    }
+    public func reset() { storage.evict(scope) }
 
     // --- [RESOURCES]
 
     public func resources<Value: Sendable>(of owner: Any.Type, for key: Identity, in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
-        let (slot, claim) = (Slot(scope: scope, owner: ObjectIdentifier(owner)), Claim())
+        let slot = Slot(scope: scope, owner: ObjectIdentifier(owner))
         let (queue, revision) = (graph.commandQueue, graph.historyRevision)
         try RenderingError.require(queue.device === device, .sameRing)
-        let found = try storage.held.withLock { state throws(RenderingError) in try state.entry(in: slot, for: key, on: queue, at: revision) }
-        func reserved() throws(RenderingError) -> Entry? {
-            storage.solvers.bind(to: revision)
-            return try storage.change { state throws(RenderingError) in
-                let entry = try state.entry(in: slot, for: key, on: queue, at: revision)
-                let fresh = State(queue: queue, revision: revision, isResident: state.isResident, needsFrame: state.needsFrame, history: state.history)
-                state = state.revision == revision ? state : fresh
-                (state.queue, state.claims[slot]) = (queue, entry == nil ? claim : state.claims[slot])
-                return entry
+        let reservation = try storage.change { state throws(RenderingError) -> Reservation in
+            try RenderingError.require((state.queue ?? queue) === queue, .sameRing)
+            try RenderingError.require(revision >= state.revision, .cancelled)
+            switch state.entry(in: slot, on: queue, at: revision) {
+            case let entry? where entry.key == key: return .cached(entry)
+            case .some, nil:
+                storage.solvers.bind(to: revision)
+                let allocator = Allocator(on: device)
+                state = state.revision == revision ? state : State(revision: revision, isResident: state.isResident, needsFrame: state.needsFrame, history: state.history)
+                (state.queue, state.claims[slot]) = (queue, allocator)
+                return .build(allocator)
             }
         }
-        func made() throws(RenderingError) -> Entry {
-            let allocator = Allocator(on: device)
-            switch Result(catching: { () throws(RenderingError) in try make(allocator) }) {
-            case .failure(let error):
-                storage.change { state in state.claims = state.claims.filter { _, held in held !== claim } }
-                throw error
-            case .success(let value):
-                let own = Entry(key: key, value: value, memory: allocator.memory.allocations)
-                return storage.change { state in
-                    let isCurrent = state.claims[slot] === claim && state.revision == revision && state.queue === queue
-                    let winner = state.resources[slot].flatMap { entry in entry.key == key && entry.value is Value ? entry : nil }
-                    (state.resources[slot], state.claims[slot]) = isCurrent ? (own, nil) : (state.resources[slot], state.claims[slot])
-                    return isCurrent ? own : winner ?? own
+        let entry: Entry
+        switch reservation {
+        case .cached(let cached): entry = cached
+        case .build(let allocator):
+            let built = Result { () throws(RenderingError) in Entry(key: key, value: try make(allocator), memory: allocator.memory.allocations) }
+            entry = try storage.change { state in
+                switch state.claims[slot] {
+                case let claim? where claim === allocator:
+                    state.claims[slot] = nil
+                    return built.map { entry in
+                        state.resources[slot] = entry
+                        return entry
+                    }
+                case .some, nil: return built.map { own in state.entry(in: slot, on: queue, at: revision).flatMap { entry in entry.key == key && entry.value is Value ? entry : nil } ?? own }
                 }
-            }
+            }.get()
         }
-        func opened() throws(RenderingError) -> Entry {
-            switch try reserved() {
-            case let kept?: kept
-            case nil: try made()
-            }
-        }
-        let entry =
-            switch found {
-            case let found?: found
-            case nil: try opened()
-            }
         graph.retainAllocations(entry.memory)
         return try RenderingError.require(entry.value as? Value, or: .unmet(.parameters))
     }
@@ -284,8 +275,9 @@ public final class ComputeEffectSession: Sendable {
     }
 
     func held(by owner: Any.Type, in graph: borrowing PassGraph) -> (any Sendable)? {
-        let revision = graph.historyRevision
-        return storage.held.withLock { state in state.revision == revision ? state.resources[Slot(scope: scope, owner: ObjectIdentifier(owner))]?.value : nil }
+        let slot = Slot(scope: scope, owner: ObjectIdentifier(owner))
+        let (queue, revision) = (graph.commandQueue, graph.historyRevision)
+        return storage.held.withLock { state in state.entry(in: slot, on: queue, at: revision)?.value }
     }
 }
 

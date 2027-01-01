@@ -5,7 +5,6 @@ internal import Concurrency
 @unsafe @preconcurrency package import CoreFoundation
 internal import Dispatch
 internal import Encoding
-internal import Foundation
 internal import OrderedCollections
 internal import Synchronization
 internal import System

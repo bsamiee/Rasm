@@ -16,17 +16,20 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
 
     private let request: Request?
     private let scale: CGFloat?
+    private let reloadsOnAppear: Bool
     private let retains: (Request, Request) -> Bool
     private let held: (Request, CGFloat) -> Image?
     private let fetch: @Sendable (Request, CGFloat) async throws(Failure) -> Image
     private let content: (Result<Image, Failure>?) -> Content
 
     public init(
-        request: Request?, scale: CGFloat? = nil, retains: @escaping (_ shown: Request, _ wanted: Request) -> Bool = { _, _ in false }, held: @escaping (Request, CGFloat) -> Image? = { _, _ in nil },
-        fetch: @escaping @Sendable (Request, CGFloat) async throws(Failure) -> Image, @ContentBuilder content: @escaping (Result<Image, Failure>?) -> Content
+        request: Request?, scale: CGFloat? = nil, reloadsOnAppear: Bool = true, retains: @escaping (_ shown: Request, _ wanted: Request) -> Bool = { _, _ in false },
+        held: @escaping (Request, CGFloat) -> Image? = { _, _ in nil }, fetch: @escaping @Sendable (Request, CGFloat) async throws(Failure) -> Image,
+        @ContentBuilder content: @escaping (Result<Image, Failure>?) -> Content
     ) {
         self.request = request
         self.scale = scale
+        self.reloadsOnAppear = reloadsOnAppear
         self.retains = retains
         self.held = held
         self.fetch = fetch
@@ -48,6 +51,7 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
         switch (key, cached) {
         case _ where Task.isCancelled: ()
         case (nil, _): answer = .idle
+        case (let key?, _) where !reloadsOnAppear && answer.result(for: key)?.success != nil: ()
         case (let key?, let cached?): answer = .finished(key, .success(cached))
         case (let key?, nil):
             let previous = retained(for: key.request)
@@ -62,7 +66,7 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
 extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingError {
     public init(_ request: ThumbnailRequest?, scale: CGFloat? = nil, retainsPreviousImage: Bool = false, @ContentBuilder content: @escaping (Result<Image, RenderingError>?) -> Content) {
         self.init(
-            request: request, scale: scale,
+            request: request, scale: scale, reloadsOnAppear: request?.sourceFamily.isImmutable == false,
             retains: { shown, wanted in
                 let (previous, next) = (shown.sourceFamily, wanted.sourceFamily)
                 return previous == next || retainsPreviousImage && previous.isReusable && next.isReusable
@@ -76,18 +80,13 @@ private struct ImageFetchKey<Request: Equatable & Sendable>: Equatable, Sendable
 }
 
 enum ImageLoad<Key: Equatable, Value, Failure: Error> {
-    struct Invocation: Equatable {
-        let key: Key
-        let id = UUID()
-    }
-
     case idle
-    case pending(Invocation, previous: (key: Key, value: Value)?)
+    case pending(Key, invocation: UUID, previous: (key: Key, value: Value)?)
     case finished(Key, Result<Value, Failure>)
 
     var shown: (key: Key, value: Value)? {
         switch self {
-        case .pending(_, let previous): previous
+        case .pending(_, _, let previous): previous
         case .finished(let key, .success(let value)): (key, value)
         case .idle, .finished(_, .failure): nil
         }
@@ -100,19 +99,19 @@ enum ImageLoad<Key: Equatable, Value, Failure: Error> {
         }
     }
 
-    mutating func begin(_ key: Key, retaining previous: (key: Key, value: Value)? = nil) -> Invocation {
-        let work = Invocation(key: key)
-        self = .pending(work, previous: previous)
-        return work
+    mutating func begin(_ key: Key, retaining previous: (key: Key, value: Value)? = nil) -> UUID {
+        let invocation = UUID()
+        self = .pending(key, invocation: invocation, previous: previous)
+        return invocation
     }
 
-    mutating func finish(_ outcome: Result<Value, Failure>, for work: Invocation, cancelled: Bool = Task.isCancelled) -> Result<Value, Failure>? {
+    mutating func finish(_ outcome: Result<Value, Failure>, for invocation: UUID, cancelled: Bool = Task.isCancelled) -> Result<Value, Failure>? {
         switch self {
-        case .pending(work, let previous) where cancelled:
+        case .pending(_, invocation, let previous) where cancelled:
             self = previous.map { key, value in .finished(key, .success(value)) } ?? .idle
             return nil
-        case .pending(work, _):
-            self = .finished(work.key, outcome)
+        case .pending(let key, invocation, _):
+            self = .finished(key, outcome)
             return outcome
         case .idle, .pending, .finished: return nil
         }

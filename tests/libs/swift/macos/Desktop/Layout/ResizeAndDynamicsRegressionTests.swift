@@ -26,19 +26,21 @@ struct ResizeAndDynamicsRegressionTests {
 
     @Test func aGridHasNoHoleAndNoOverlapHoweverOneOfItsTilesIsResized() async {
         let bounds = CGRect(x: 0, y: 0, width: 1_200, height: 900)
-        let grid = Dictionary(uniqueKeysWithValues: (0..<9).map { index in (index, CGRect(x: 400 * (index % 3), y: 300 * (index / 3), width: 400, height: 300)) })
+        let side = 3
+        let cell = CGSize(width: bounds.width / CGFloat(side), height: bounds.height / CGFloat(side))
+        let cells = (0..<(side * side)).map { index in CGRect(x: CGFloat(index % side) * cell.width, y: CGFloat(index / side) * cell.height, width: cell.width, height: cell.height) }
+        let grid = Dictionary(uniqueKeysWithValues: zip(cells.indices, cells))
         await propertyCheck(
-            input: Gen.int(in: 0...8), Gen.int(in: -300...300), Gen.int(in: -200...200),
+            input: Gen.int(in: 0...(cells.count - 1)), Gen.int(in: -300...300), Gen.int(in: -200...200),
             perform: { tile, dx, dy in
-                let (isLast, isLowest) = (tile % 3 == 2, tile / 3 == 2)
-                let (left, width) = isLast ? (800 + dx, 400 - dx) : (400 * (tile % 3), 400 + dx)
-                let (top, height) = isLowest ? (600 + dy, 300 - dy) : (300 * (tile / 3), 300 + dy)
-                let proposed = CGRect(x: left, y: top, width: width, height: height)
-                let tiles = Array(grid.resizingCooperatively(tile, to: proposed, in: bounds, moving: [isLast ? .left : .right, isLowest ? .up : .down]).values)
-                let covered: Double = tiles.reduce(0) { area, tile in area + tile.width * tile.height }
-                let shared = tiles.indices.flatMap { index in tiles[..<index].map { other in other.intersection(tiles[index]) } }.filter { shared in shared.width > 1e-6 && shared.height > 1e-6 }
-                expectNoDifference(covered, 1_080_000)
-                expectNoDifference(shared, [])
+                let frame = cells[tile]
+                let (last, lowest) = (frame.maxX == bounds.maxX, frame.maxY == bounds.maxY)
+                let proposed = CGRect(
+                    x: frame.minX + (last ? CGFloat(dx) : 0), y: frame.minY + (lowest ? CGFloat(dy) : 0), width: frame.width + CGFloat(last ? -dx : dx),
+                    height: frame.height + CGFloat(lowest ? -dy : dy))
+                let tiles = Array(grid.resizingCooperatively(tile, to: proposed, in: bounds, moving: [last ? .left : .right, lowest ? .up : .down]).values)
+                expectNoDifference(tiles.totalArea, bounds.width * bounds.height)
+                expectNoDifference(tiles.overlaps { shared in shared.width > 1e-6 && shared.height > 1e-6 }, [])
             }, sourceLocation: #Testing::sourceLocation)
     }
 

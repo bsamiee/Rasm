@@ -1,4 +1,4 @@
-internal import CDarwin.IOMessage
+public import CDarwin.IOMessage
 internal import Concurrency
 internal import Darwin
 internal import Dispatch
@@ -18,25 +18,6 @@ public struct SystemSleep: Equatable, Sendable {
     }
 
     public final class PowerChange: Sendable {
-        public enum Message: Equatable, Hashable, Sendable {
-            case canSleep
-            case willNotSleep
-            case willSleep
-            case willPowerOn
-            case hasPoweredOn
-
-            fileprivate init(_ native: io_system_power_message) {
-                self =
-                    switch native {
-                    case .can_sleep: .canSleep
-                    case .will_not_sleep: .willNotSleep
-                    case .will_sleep: .willSleep
-                    case .will_power_on: .willPowerOn
-                    case .has_powered_on: .hasPoweredOn
-                    }
-            }
-        }
-
         enum Answer: Hashable, Sendable {
             case allow
             case veto
@@ -47,10 +28,10 @@ public struct SystemSleep: Equatable, Sendable {
             case sent(Answer, Deferred<Void, HostError>?)
         }
 
-        public let message: Message
+        public let message: SystemPowerMessage
         private let reply: Mutex<Reply>
 
-        init(message: Message, send: @escaping @Sendable (Answer) -> IOReturn) {
+        init(message: SystemPowerMessage, send: @escaping @Sendable (Answer) -> IOReturn) {
             self.message = message
             reply = Mutex([.canSleep, .willSleep].contains(message) ? .pending(send) : .sent(.allow, nil))
         }
@@ -103,7 +84,7 @@ public struct SystemSleep: Equatable, Sendable {
         var close: @Sendable (io_connect_t) -> Void = { connection in _ = IOServiceClose(connection) }
     }
 
-    private static let handlers = CallbackRegistry<@Sendable (PowerChange.Message, Int) -> Void>()
+    private static let handlers = CallbackRegistry<@Sendable (SystemPowerMessage, Int) -> Void>()
 
     public let sleepTime: Date?
     public let wakeTime: Date?
@@ -151,19 +132,21 @@ extension SystemSleep {
         try AsyncStream(
             bufferingPolicy: bufferingPolicy,
             observing: { continuation throws(HostError) -> [Registration] in
-                let connection = Deferred<io_connect_t, Never>()
-                let root = Registration { connection.result.map { calls.close($0.get()) } }
+                let connection = Mutex<(id: io_connect_t, owner: Registration)?>(nil)
                 let handler = handlers.register { message, id in
-                    let change = PowerChange(message: message) { answer in
-                        defer { extendLifetime(root) }
-                        return calls.answer(connection.result?.get() ?? IO_OBJECT_NULL, answer, id)
+                    connection.withLock(\.self).map { service in
+                        let change = PowerChange(message: message) { answer in
+                            defer { extendLifetime(service.owner) }
+                            return calls.answer(service.id, answer, id)
+                        }
+                        _ = HostError.failure { () throws(HostError) in try (acknowledgment == .automatic ? change : nil)?.allow() }
+                        continuation.yield(change)
                     }
-                    _ = HostError.failure { () throws(HostError) in try (acknowledgment == .automatic ? change : nil)?.allow() }
-                    continuation.yield(change)
                 }
                 let opened = unsafe calls.open(handler.context)
                 try HostError.require(opened.connection != IO_OBJECT_NULL, .absent(.powerManagement))
-                connection.resolve(opened.connection)
+                let root = Registration { calls.close(opened.connection) }
+                connection.withLock { $0 = (opened.connection, root) }
                 let queue = DispatchQueue(label: String(reflecting: PowerChange.self))
                 let registration = Registration {
                     queue.async {
@@ -181,6 +164,6 @@ extension SystemSleep {
 
     static func receive(_ message: UInt32, _ id: Int, in context: UnsafeMutableRawPointer?) {
         let handler = unsafe handlers[context]
-        io_system_power_message(rawValue: message).map { _ = handler?(PowerChange.Message($0), id) }
+        SystemPowerMessage(rawValue: message).map { _ = handler?($0, id) }
     }
 }

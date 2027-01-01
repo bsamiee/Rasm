@@ -74,7 +74,8 @@ extension HIDConnection {
         }
 
         var isSingle: Bool { !alternatives.isEmpty && alternatives.allSatisfy { !$0.mask.isEmpty } }
-        var routes: Set<Route> { alternatives.isEmpty ? [.any(path)] : Set(alternatives.map { Route.frame(path, $0.id, $0.length) }) }
+        var routes: Set<Route> { alternatives.isEmpty ? [.any(path)] : Set(alternatives.lazy.map { Route.frame(path, $0.id, $0.length) }) }
+        var firstRoute: Route { alternatives.first.map { .frame(path, $0.id, $0.length) } ?? .any(path) }
         var observation: Self { Self(use: .observe(path), alternatives: alternatives, isComplete: isComplete) }
 
         func accepts(_ report: HIDReport) -> Bool { alternatives.isEmpty || alternatives.contains { $0.matches(report) } && isComplete(report) }
@@ -92,7 +93,7 @@ extension HIDConnection {
 
         func selecting(_ replies: [HIDReport.Reply]) throws(DeviceError) -> Self {
             let isPermitted = replies.allSatisfy { reply in
-                let matches = alternatives.filter { $0.intersects(reply) }
+                let matches = alternatives.lazy.filter { $0.intersects(reply) }
                 return !matches.isEmpty && matches.allSatisfy { $0.isRefusal == reply.isRefusal }
             }
             try DeviceError.require(alternatives.isEmpty || isSingle && isPermitted, .ambiguousReply)
@@ -144,7 +145,8 @@ extension Dictionary where Key == HIDConnection.Route, Value == [UUID: HIDConnec
         try DeviceError.require(!records.contains { blocks($0.expectation, from: $0.origin) }, .ambiguousReply)
         let all = records.contains { $0.expectation.alternatives.isEmpty }
         let routes = all ? Set(keys) : Set(records.flatMap { $0.expectation.routes.union([.any($0.expectation.path)]) })
-        return { latest in (!all || keys == latest.keys) && routes.allSatisfy { self[$0]?.keys == latest[$0]?.keys } }
+        let snapshot = routes.map { ($0, self[$0]?.keys) }
+        return { latest in (!all || snapshot.count == latest.count) && snapshot.allSatisfy { route, ids in ids == latest[route]?.keys } }
     }
 
     mutating func reserve(_ records: [HIDConnection.Reservation]) { records.forEach { record in record.expectation.routes.forEach { self[$0, default: [:]][record.id] = record } } }
@@ -152,14 +154,18 @@ extension Dictionary where Key == HIDConnection.Route, Value == [UUID: HIDConnec
     mutating func finish(_ records: [HIDConnection.Reservation], refused: Bool) {
         records.forEach { record in
             let next = record.expectation
-            let bucket = next.routes.first.flatMap { self[$0] }
+            let bucket = self[next.firstRoute]
             switch bucket?[record.id] {
             case nil: ()
             case .some where refused || next.isSample: remove(record)
             case .some:
                 let previous = bucket?.values.first { $0.exchange == nil && $0.origin.identifies(record.origin) && $0.expectation.repeats(next) }
-                let id = previous == nil ? record.id : UUID()
-                [record, previous].compactMap(\.self).forEach { remove($0) }
+                let id =
+                    previous.map { previous in
+                        remove(record)
+                        remove(previous)
+                        return UUID()
+                    } ?? record.id
                 reserve([.init(id: id, origin: record.origin, target: record.target, expectation: next.observation, delivery: previous == nil ? .unanswered : .repeated)])
             }
         }
@@ -176,7 +182,7 @@ extension Dictionary where Key == HIDConnection.Route, Value == [UUID: HIDConnec
     mutating func settle(_ candidate: HIDConnection.Reservation?) -> HIDConnection.Reservation? {
         switch (candidate?.delivery, candidate) {
         case (.repeated?, _): return nil
-        case (_, let record?) where record.expectation.isSingle && record.expectation.routes.first.flatMap({ self[$0]?[record.id] }) != nil:
+        case (_, let record?) where record.expectation.isSingle && self[record.expectation.firstRoute]?[record.id] != nil:
             remove(record)
             return record
         default: return nil

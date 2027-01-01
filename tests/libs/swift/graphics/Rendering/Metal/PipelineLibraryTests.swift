@@ -33,7 +33,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
     let files = PipelineArchives(folder: folder.appending(component: "archives"), built: nil)
     func archives() throws -> [any MTL4Archive] { try files.load { url in url }.map { url in try device.pipelineArchive(at: url) } }
     try await made.async.forEach { name in
-        let run = try PipelineLibrary(device: device, library: library, capture: .captureBinaries, lookupArchives: archives())
+        let run = try PipelineLibrary(library: library, capture: .captureBinaries, lookupArchives: archives())
         _ = try await run.pipeline(for: ComputeRequest(name))
         try await run.flushArchive(to: files)
     }
@@ -70,7 +70,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         func bound(_ ink: Pass.Argument) throws(RenderingError) -> ReflectedArguments {
             try ReflectedArguments(bindings.filter { $0.type == .buffer }, arguments: [.buffer(0): ink], stages: .dispatch, device: device)
         }
-        #expect(throws: RenderingError.unmet(.recordSize(binding: "ink", host: 12, shader: 8))) {
+        #expect(throws: RenderingError.unmet(.recordSize(binding: "ink", host: MemoryLayout<GrownInk>.size, shader: MemoryLayout<SIMD2<Float>>.size))) {
             try bound(.value(GrownInk(red: 1, green: 0, seed: 0), storage: RecordStorage(fields: [.init("red", \.red), .init("green", \.green), .init("seed", \.seed)])))
         }
         _ = try bound(.value(SIMD2<Float>(1, 0)))
@@ -86,9 +86,9 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
 
     @Test func aKernelIsMadeOnceForEachUseAndTakesIndirectCommandsOnlyWhereAsked() async throws {
         let library = try await PipelineLibrary.compiled(from: shaders, on: GPU.current.device)
-        let requests = [false, true, false].map { isIndirect in ComputeRequest("doubled", supportsIndirectCommands: isIndirect) }
-        let pipelines = try await [library.pipeline(for: requests[0]), library.pipeline(for: requests[1]), library.pipeline(for: requests[2])]
-        expectNoDifference(pipelines.map(\.supportIndirectCommandBuffers), [false, true, false])
+        let indirect = [false, true, false]
+        let pipelines = try await Array(indirect.async.map { enabled in try await library.pipeline(for: ComputeRequest("doubled", supportsIndirectCommands: enabled)) })
+        expectNoDifference(pipelines.map(\.supportIndirectCommandBuffers), indirect)
         #expect(pipelines[2] === pipelines[0])
     }
 

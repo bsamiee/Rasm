@@ -61,13 +61,7 @@ internal import System
         }
     }
 
-    private var refusal: ApplicationError {
-        switch Result(catching: living) {
-        case .success(.some): .refused
-        case .success(nil): .notRunning
-        case .failure(let failure): failure
-        }
-    }
+    private var refusal: ApplicationError { ApplicationError.failure(of: requireLive) ?? .refused }
 
     // --- [OBSERVATION]
 
@@ -207,7 +201,6 @@ internal import System
                 return (instance: entry.instance, installation: copy, activates: entry.activates, hides: entry.hides)
             }
         }
-        var owner: Result<Self?, ApplicationError>?
         let outcome = await Result { () async throws(ApplicationError) in
             try await slots.async.forEach { slot async throws(ApplicationError) in
                 let exit = try await slot.instance.requestTermination(by: deadline)
@@ -216,12 +209,12 @@ internal import System
             try ApplicationError.checkCancellation()
             let front = await slots.isEmpty ? nil : foreground()
             try ApplicationError.checkCancellation()
-            owner = front
-            return await work()
+            return (owner: front, value: await work())
         }
         let restoreBy = ContinuousClock.now.advanced(by: limit)
+        let owner = outcome.success?.owner
         let (reopened, failures): ([Self], [ApplicationError?]) = await slots.isEmpty ? ([], []) : withTaskCancellationShield { await restore(slots, ownedBy: owner, by: restoreBy) }
-        return (try outcome.mapError { $0.adding(failures) }.get(), reopened, ApplicationError(failures))
+        return (try outcome.mapError { $0.adding(failures) }.get().value, reopened, ApplicationError(failures))
     }
 
     @MainActor private static func foreground() -> Result<Self?, ApplicationError> {

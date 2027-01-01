@@ -69,7 +69,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
             ?? stops.first?.color
     }
 
-    public func average(ignoringAlpha: Bool = false) -> PerceptualColor? {
+    public func average(ignoringAlpha: Bool = false, maximumDeltaE: Double = PerceptualColor.jnd / 4, samplesPerSegment: Int = 1 << 10) -> PerceptualColor? {
         var area = SIMD4<Double>.zero
         var headroom: Double?
         var previous: Sample?
@@ -78,7 +78,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
             let visible = PerceptualColor.peak(first.alpha > 0 ? first.headroom : nil, last.alpha > 0 ? last.headroom : nil)
             headroom = width > 0 ? PerceptualColor.peak(headroom, visible) : headroom
         }
-        sample(samplesPerSegment: interpolation == .linear ? 1 : 1 << 10, ignoringAlpha: ignoringAlpha) { color in
+        sample(maximumDeltaE: maximumDeltaE, samplesPerSegment: interpolation == .linear ? 1 : samplesPerSegment, ignoringAlpha: ignoringAlpha) { color in
             (color, [])
         } chord: { start, end, ratio in
             start.color.mixed(with: end.color, ratio: ratio, in: .linear)
@@ -101,13 +101,13 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         default: break
         }
         let steps = max(resolution, 1)
-        let grid = (0...steps).map { step in Double(step) / Double(steps) }
+        let grid = (0...steps).lazy.map { step in Double(step) / Double(steps) }
         let interior = stops.adjacentPairs().flatMap { left, right in
             let first = grid.partitioningIndex { place in place > left.location }
-            let shares: [Double] = interpolation == .oklch(.longer) ? [0.25, 0.5, 0.75] : first < grid.count && grid[first] < right.location ? [] : [0.5]
+            let shares: [Double] = interpolation == .oklch(.longer) ? [0.25, 0.5, 0.75] : first != grid.endIndex && grid[first] < right.location ? [] : [0.5]
             return shares.map { share in left.location + (right.location - left.location) * share }.filter { location in location > left.location && location < right.location }
         }
-        let knots = (grid + stops.map(\.location) + interior).sorted().uniqued().flatMap { location in
+        let knots = chain(chain(grid, stops.lazy.map(\.location)), interior).sorted().uniqued().flatMap { location in
             let tied = stops[stops.partitioningIndex { stop in stop.location >= location }...].prefix(2)
             let isJump = location > 0 && tied.count == 2 && tied.allSatisfy { stop in stop.location == location }
             let colors = (isJump ? tied.prefix(1).map(\.color) : []) + [color(at: location)].compacted()

@@ -5,16 +5,12 @@ internal import CasePathsCore
 internal import Clocks
 internal import Color
 internal import Concurrency
-internal import Containers
-internal import CoreGraphics
 internal import Desktop
 internal import Encoding
-internal import Files
 internal import Foundation
 internal import Imaging
 internal import Privacy
 internal import Processes
-internal import Synchronization
 internal import System
 internal import Tagged
 internal import UniformTypeIdentifiers
@@ -25,6 +21,7 @@ internal import os
 
 struct WindowServerSession: Sendable {
     let connection: ServerConnection
+    let controlRoles: Set<NSAccessibility.Role>
     let wallpaper: WallpaperPaletteService
     let parkRegistry: UnmanagedSpaceRegistry
     let hud: HUDPresenter
@@ -38,6 +35,7 @@ struct WindowServerSession: Sendable {
         stateDirectory: FilePath?, hud: HUDPresenter, settings: WindowSettings, server: WindowController.ServerPolicy, requestingScreenCapture: Bool, clock: AnyClock<Duration>
     ) async throws(WindowServerError) {
         connection = try ServerConnection(accessibility: server.accessibility, windows: server.windows)
+        controlRoles = server.controlRoles
         parkRegistry = UnmanagedSpaceRegistry(
             connection: connection, policy: server.parking, framePolicy: settings.policy.frameWrite, settlingWithin: settings.policy.spaceSwitchTimeout, stateDirectory: stateDirectory)
         wallpaper = WallpaperPaletteService(capture: CaptureService(connection: connection))

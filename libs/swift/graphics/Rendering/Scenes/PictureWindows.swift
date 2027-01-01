@@ -41,9 +41,8 @@ public struct PictureWindows: Equatable, Sendable {
         public var place: MTLOrigin { MTLRegion(shownStart, shownEnd).origin }
 
         public func halved(_ times: Int) -> Self {
-            let shift = SIMD2(repeating: min(max(0, times), Int.bitWidth - 1))
-            func past(_ value: SIMD2<Int>) -> SIMD2<Int> { ((value &- 1) &>> shift) &+ 1 }
-            return Self(start: start &>> shift, end: past(end), shownStart: shownStart &>> shift, shownEnd: past(shownEnd))
+            let shift = PictureWindows.shift(by: times)
+            return Self(start: start &>> shift, end: PictureWindows.halved(end, by: times), shownStart: shownStart &>> shift, shownEnd: PictureWindows.halved(shownEnd, by: times))
         }
     }
 
@@ -108,6 +107,10 @@ public struct PictureWindows: Equatable, Sendable {
     }
 
     package static func halvings(of size: SIMD2<Int>, fitting side: Int = Self.side / 2) -> Int { max(1, Int.bitWidth - ((max(1, size.max()) - 1) / max(side, 1)).leadingZeroBitCount) }
+
+    package static func halved(_ size: SIMD2<Int>, by times: Int) -> SIMD2<Int> { ((size &- 1) &>> shift(by: times)) &+ 1 }
+
+    private static func shift(by times: Int) -> SIMD2<Int> { SIMD2(repeating: min(max(0, times), Int.bitWidth - 1)) }
 
     private func window(at place: SIMD2<Int>) -> Window {
         let shown = place &* cell

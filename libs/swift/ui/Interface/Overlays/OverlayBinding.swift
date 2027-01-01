@@ -23,10 +23,7 @@ public import SwiftUI
             case let owner? where owner.claim === self:
                 owner.claim = nil
                 let repeats = end(reason, true)
-                switch owner.claim {
-                case nil where repeats: owner.endings += 1
-                default: ()
-                }
+                owner.endings += repeats && owner.claim == nil ? 1 : 0
             default: _ = end(reason, false)
             }
         }
@@ -38,21 +35,22 @@ public import SwiftUI
 
     isolated deinit { withdraw(animated: false) }
 
-    func present<Card: View>(
-        _ overlay: Overlay, in controller: OverlayController, from origin: Overlay.Presentation?, end: @escaping @MainActor (Overlay.EndReason, Bool) -> Bool,
+    func synchronize<Card: View>(
+        _ overlay: Overlay, in controller: OverlayController, from origin: Overlay.Presentation?, refresh: Bool, end: @escaping @MainActor (Overlay.EndReason, Bool) -> Bool,
         content: @escaping @MainActor (Claim) -> Card
     ) {
-        let next = Claim(owner: self, parent: controller.parent(origin), end: end)
-        let previous = exchange(&claim, with: next)
-        let card = previous?.presentation
-        let replaces = card?.controller === controller && previous?.parent == next.parent && card?.overlay.lane.id == overlay.lane.id && card?.phase.endReason == nil
-        (replaces ? nil : card)?.withdraw(animated: animated)
-        next.presentation = controller.present(overlay, replacing: replaces ? card : nil, from: origin, animated: animated, onEnd: next.finish, content: { content(next) })
-    }
-
-    func update<Card: View>(end: @escaping @MainActor (Overlay.EndReason, Bool) -> Bool, content: @escaping @MainActor (Claim) -> Card) {
-        claim?.end = end
-        claim.map { claim in claim.presentation?.content.update { content(claim) } }
+        switch claim {
+        case let current? where refresh:
+            current.end = end
+            current.presentation?.update { content(current) }
+        case let previous:
+            let next = Claim(owner: self, parent: controller.parent(origin), end: end)
+            claim = next
+            let card = previous?.presentation
+            let replaces = card?.controller === controller && previous?.parent == next.parent && card?.overlay.lane.id == overlay.lane.id && card?.phase.endReason == nil
+            (replaces ? nil : card)?.withdraw(animated: animated)
+            next.presentation = controller.present(overlay, replacing: replaces ? card : nil, from: origin, animated: animated, onEnd: next.finish, content: { content(next) })
+        }
     }
 
     func withdraw(animated: Bool) { claim.take()?.presentation?.withdraw(animated: animated) }
@@ -63,7 +61,8 @@ private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewMod
         let id: ID?
         let controller: ObjectIdentifier?
         let parent: Overlay.Presentation.ID?
-        let lane: Overlay.Lane.ID
+        let lane: Overlay.Lane
+        let placement: Overlay.Placement
         let endings: Int
     }
 
@@ -85,7 +84,8 @@ private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewMod
 
     func body(content source: Content) -> some View {
         let target = controller ?? enclosing
-        let intent = Intent(id: item.map(identify), controller: target.map(ObjectIdentifier.init), parent: target?.parent(origin), lane: overlay.lane.id, endings: bound.endings)
+        let intent = Intent(
+            id: item.map(identify), controller: target.map(ObjectIdentifier.init), parent: target?.parent(origin), lane: overlay.lane, placement: overlay.placement, endings: bound.endings)
         source.transaction(value: intent) { [bound] transaction in bound.animated = !transaction.disablesAnimations }.onChange(of: Update(intent: intent, card: card), initial: true) {
             previous, next in synchronize(target, refresh: previous.intent == next.intent && previous.card !== next.card)
         }.onDisappear { bound.withdraw(animated: false) }
@@ -109,10 +109,7 @@ private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewMod
                         get: { @MainActor in claim.ownsItem ? matches() ?? last : last },
                         set: { @MainActor value, transaction in (claim.ownsItem && matches() != nil ? binding : nil)?.transaction(transaction).wrappedValue = value }))
             }
-            switch target {
-            case _ where refresh: bound.update(end: end, content: content)
-            default: bound.present(overlay, in: target, from: origin, end: end, content: content)
-            }
+            bound.synchronize(overlay, in: target, from: origin, refresh: refresh, end: end, content: content)
         case (nil, _), (_, nil): bound.withdraw(animated: bound.animated)
         }
     }

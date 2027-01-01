@@ -46,15 +46,12 @@ public import SimulationLayout
     // --- [DRAWING]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try textures.inked(by: [primaryColor, secondaryColor], opacity: opacity, in: frame, label: "Effects.Crystals", into: &graph) { inks, graph throws(RenderingError) in
-            pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
+        try textures.inked(opacity: opacity, in: frame, label: "Effects.Crystals", into: &graph) { ink, graph throws(RenderingError) in
+            let grown = try grown(from: textures, in: frame, into: &graph)
+            let height = grown.height(in: .one, scale: Float(space.cells) / space.metersAcross)
+            let tint = ink(primaryColor).combined(.over, with: ink(secondaryColor), within: height.combined(.least, with: .value(1)))
+            return tint.combined(.product, with: grown.lane(0))
         }
-    }
-
-    private func pigment(of grown: Reaction.Grown, in inks: [SIMD4<Float>]) -> Field {
-        let height = grown.height(in: .one, scale: Float(space.cells) / space.metersAcross)
-        let tint = Field.value(inks[0]).combined(.over, with: .value(inks[1]), within: height.combined(.least, with: .value(1)))
-        return tint.combined(.product, with: grown.lane(0))
     }
 
     func ice(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {

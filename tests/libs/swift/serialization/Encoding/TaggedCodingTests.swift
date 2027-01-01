@@ -270,17 +270,22 @@ struct DecodingTests {
     }
 
     @Test func keepsAnUnknownRawValue() throws {
-        let read = try decoded([OpenEnum<Direction>].self, #"["left","up"]"#)
+        let text = #"["left","up"]"#
+        let read = try decoded([OpenEnum<Direction>].self, text)
         expectNoDifference(read, [.known(.left), .unknown("up")])
-        expectNoDifference(try json(read), #"["left","up"]"#)
-        expectNoDifference(try json([OpenEnum<Direction>.known(.left): 1, .unknown("up"): 2]), #"{"left":1,"up":2}"#)
-        expectNoDifference(try decoded([OpenEnum<Direction>: Int].self, #"{"left":1,"up":2}"#), [.known(.left): 1, .unknown("up"): 2])
+        expectNoDifference(try json(read), text)
+        let fields = #"{"left":1,"up":2}"#
+        let values: [OpenEnum<Direction>: Int] = [.known(.left): 1, .unknown("up"): 2]
+        expectNoDifference(try json(values), fields)
+        expectNoDifference(try decoded([OpenEnum<Direction>: Int].self, fields), values)
     }
 
     @Test func readsOneElementOrAList() throws {
-        expectNoDifference(try decoded([OneOrMany<String>].self, #"["a",["b","c"],[]]"#).map(\.elements), [["a"], ["b", "c"], []])
+        let text = #"["a",["b","c"],[]]"#
+        let values: [OneOrMany<String>] = [.init(["a"]), .init(["b", "c"]), .init([])]
+        expectNoDifference(try decoded([OneOrMany<String>].self, text), values)
         expectNoDifference(try decoded([OneOrMany<Int?>].self, "[null,[null,1]]").map(\.elements), [[nil], [nil, 1]])
-        expectNoDifference(try json([OneOrMany(["a"]), OneOrMany(["b", "c"]), OneOrMany([])]), #"["a",["b","c"],[]]"#)
+        expectNoDifference(try json(values), text)
         let elementFailure = #expect(throws: DecodingError.self) { try decoded(OneOrMany<Int>.self, #"[1,"bad"]"#) }
         switch elementFailure {
         case .typeMismatch(_, let context): expectNoDifference(context.codingPath.map(\.intValue), [1])

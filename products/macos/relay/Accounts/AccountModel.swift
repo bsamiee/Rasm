@@ -80,10 +80,7 @@ nonisolated extension AccountRecord: Codable {
     }
 
     func update(_ current: AccountIdentity) throws(AccountError) {
-        switch record.account.identity.enriched(by: current) {
-        case let enriched?: record.account.identity = enriched
-        case nil: throw AccountError.activeAccountChanged(record.provider)
-        }
+        record.account.identity = try AccountError.require(record.account.identity.enriched(by: current), or: .activeAccountChanged(record.provider))
     }
 
     func finish(_ token: UUID) { running = running?.token == token ? nil : running }
@@ -112,6 +109,12 @@ nonisolated extension AccountRecord: Codable {
     }
 
     func currentUsage(at now: Date) -> AccountUsage? { !record.usageIsStale && isConnected(at: now) ? record.usage : nil }
+
+    func meters(at now: Date) -> some RandomAccessCollection<(window: RateLimitWindow, isFresh: Bool)> {
+        let current = currentUsage(at: now)
+        let windows = record.usage.map { $0.displayedWindows(at: current == nil ? $0.observedAt : now) } ?? []
+        return windows.lazy.map { window in (window: window, isFresh: current?.isCurrent(window) == true) }
+    }
 
     func needsUsage(at now: Date, spacing: Duration = RefreshSchedule.spacing.inactive) -> Bool {
         running == nil

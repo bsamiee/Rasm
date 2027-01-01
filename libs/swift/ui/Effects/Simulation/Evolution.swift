@@ -85,6 +85,7 @@ struct SolverTurn: Sendable {
         let course: SolverCourse
     }
 
+    let revision: UInt64
     var seats: [SolverSeat: (track: Int, moment: Double)] = [:]
     var active: [Active] = []
     var settings: [ComputeEffectSession.Slot: ComputeEffectSession.Identity] = [:]
@@ -98,7 +99,7 @@ struct SolverTurn: Sendable {
 
     func without(_ scope: ComputeEffectSession.Identity) -> Self {
         let kept = seats.filter { seat, _ in !seat.slot.scope.lies(in: scope) && seat.reader?.scope.lies(in: scope) != true }
-        return Self(seats: kept, active: active.filter { entry in !entry.scope.lies(in: scope) }, settings: settings.filter { slot, _ in !slot.scope.lies(in: scope) })
+        return Self(revision: revision, seats: kept, active: active.filter { entry in !entry.scope.lies(in: scope) }, settings: settings.filter { slot, _ in !slot.scope.lies(in: scope) })
     }
 }
 
@@ -110,10 +111,9 @@ final class SolverSchedule: Sendable {
     }
 
     private struct State {
-        var revision: UInt64 = 0
         var generation = 0
-        var submitted = SolverTurn()
-        var recorded = SolverTurn()
+        var submitted = SolverTurn(revision: 0)
+        var recorded = SolverTurn(revision: 0)
         var pursuit: Pursuit?
     }
 
@@ -121,7 +121,12 @@ final class SolverSchedule: Sendable {
 
     var submitted: SolverTurn { held.withLock(\.submitted) }
 
-    func bind(to revision: UInt64) { held.withLock { held in held = held.revision == revision ? held : State(revision: revision, generation: held.generation + 1) } }
+    func bind(to revision: UInt64) {
+        held.withLock { held in
+            let fresh = SolverTurn(revision: revision)
+            held = held.submitted.revision == revision ? held : State(generation: held.generation + 1, submitted: fresh, recorded: held.recorded.revision == revision ? held.recorded : fresh)
+        }
+    }
 
     func evict(_ scope: ComputeEffectSession.Identity) {
         held.withLock { held in
@@ -131,8 +136,10 @@ final class SolverSchedule: Sendable {
     }
 
     func turn(in graph: borrowing PassGraph) -> SolverTurn {
-        let isOpen = graph.isPrepared(self)
-        return held.withLock { held in isOpen ? held.recorded : SolverTurn(seats: held.submitted.seats) }
+        let (isOpen, revision) = (graph.isPrepared(self), graph.historyRevision)
+        return held.withLock { held in
+            isOpen && held.recorded.revision == revision ? held.recorded : SolverTurn(revision: revision, seats: held.submitted.revision == revision ? held.submitted.seats : [:])
+        }
     }
 
     func record(in graph: inout PassGraph, _ change: (inout SolverTurn) -> Void) {
@@ -146,17 +153,21 @@ final class SolverSchedule: Sendable {
     }
 
     private func publish(_ turn: SolverTurn, at generation: Int) {
-        held.withLock { held in held.submitted = held.generation == generation ? turn : held.submitted }
-        turn.active.forEach { entry in entry.run.submitted.withLock { course in course = entry.course } }
+        let active: [SolverTurn.Active] = held.withLock { held in
+            let current = turn.revision == held.submitted.revision
+            held.submitted = current && held.generation == generation ? turn : held.submitted
+            return current ? turn.active : []
+        }
+        active.forEach { entry in entry.run.submitted.withLock { course in course = entry.course } }
     }
 
     func isStalled(toward screen: Double) -> Bool { held.withLock { held in held.pursuit?.screen == screen && held.pursuit?.isStalled == true } }
 
     func pursue(_ screen: Double, reaching marks: [SolverCourse.Mark], toward next: Double?) {
         held.withLock { held in
-            var pursuit = held.pursuit.flatMap { pursuit in pursuit.screen == screen ? pursuit : nil } ?? Pursuit(screen: screen)
-            pursuit.isStalled = !pursuit.seen.insert(marks).inserted && next != nil
-            held.pursuit = pursuit
+            held.pursuit = held.pursuit?.screen == screen ? held.pursuit : Pursuit(screen: screen)
+            let advances = held.pursuit?.seen.insert(marks).inserted
+            held.pursuit?.isStalled = advances == false && next != nil
         }
     }
 
@@ -218,7 +229,7 @@ final class SubmittedValue<Value: Sendable>: Sendable {
 
 extension ComputeEffectSession {
     public var isBehind: Bool { active.contains { entry in entry.course.behind > 0 } }
-    private var active: [SolverTurn.Active] { storage.solvers.submitted.active.filter { entry in entry.scope.lies(in: scope) } }
+    private var active: some Sequence<SolverTurn.Active> { storage.solvers.submitted.active.lazy.filter { [scope] entry in entry.scope.lies(in: scope) } }
 
     func solver(_ owner: Any.Type, as id: Int, of settings: Identity, in graph: inout PassGraph) throws(RenderingError) -> ComputeEffectSession {
         let own = shared.instance(id)
@@ -259,7 +270,7 @@ extension ComputeEffectSession {
         let isBack: Bool = moment < (taken?.moment ?? course.aim)
         let isAwaited: Bool = aim.map { aim in reader?.takes ?? (clock.tick(reaching: time) >= clock.tick(reaching: aim)) } ?? false
         let isPassed: Bool = isAwaited && !isBack && course.isAhead(of: time, by: clock)
-        let beside = turn.seats.filter { other, _ in other.slot == slot && other != seat }.values.map(\.track)
+        let beside = turn.seats.lazy.compactMap { other, position in other.slot == slot && other != seat ? position.track : nil }
         switch beside.max() {
         case let last? where isPassed && beside.contains(track):
             schedule.record(in: &graph) { turn in turn.seats[seat] = (track: max(last, track) + 1, moment: moment) }
@@ -292,8 +303,10 @@ extension ComputeEffectSession {
             switch course.origin {
             case let origin?:
                 let start = course.reached?.step.time ?? time
-                let whole = [SimulationStep(index: 0, time: start, seconds: 0), SimulationStep(index: 1, time: start, seconds: 1 / clock.stepsPerSecond)]
-                try whole.prefix(origin.extent == extent ? 0 : 2).forEach { next throws(RenderingError) in try EffectLibrary.encode(passes(of: next).passes, into: &graph) }
+                try (0..<(origin.extent == extent ? 0 : 2)).forEach { index throws(RenderingError) in
+                    let next = SimulationStep(index: index, time: start, seconds: index == 0 ? 0 : 1 / clock.stepsPerSecond)
+                    try EffectLibrary.encode(passes(of: next).passes, into: &graph)
+                }
                 try origin.memory.copy(to: run.memory, into: &graph)
                 course.origin = nil
             case nil: break
@@ -341,13 +354,14 @@ extension ComputeEffectSession {
             let running = Allocator(on: device, continuing: earlier.flatMap { earlier in earlier.extent == extent ? earlier.memory : nil })
             let state = try make(running)
             let memory = running.memory
-            let bytes = memory.allocations.reduce(0) { total, allocation in total + allocation.allocatedSize }
+            let allocations = memory.allocations
+            let bytes = allocations.reduce(0) { total, allocation in total + allocation.allocatedSize }
             let kept = try (0..<(bytes > 0 ? min(history / bytes, snapshots) : 0)).map { _ throws(RenderingError) in
                 let copy = Allocator(on: device)
                 _ = try make(copy)
                 return copy.memory
             }
-            allocator.track(memory.allocations + kept.flatMap(\.allocations))
+            allocator.track(allocations + kept.flatMap(\.allocations))
             return (state: state, run: SolverRun(identity, over: extent, in: memory, keeping: kept, after: earlier))
         }
     }
@@ -389,52 +403,57 @@ extension Pass.Plan.Stream.Snapshot {
 
 // --- [LOOPS]
 
-extension [(field: Field, share: Float)] { fileprivate var mixed: Field { dropFirst().reduce(self[0].field) { shown, next in shown.combined(.over, with: next.field, share: next.share) } } }
-
 extension EffectFrame {
     var inClip: Self { context.overlap == nil ? self : with { frame in (frame.context.time, frame.context.overlap) = (context.looped(context.time), nil) } }
 
-    fileprivate func parts(of effect: Any, reading textures: EffectTextures) throws(RenderingError) -> [(textures: EffectTextures, frame: Self, share: Float)] {
+    fileprivate func parts(
+        of effect: Any, reading textures: EffectTextures
+    ) throws(RenderingError) -> (current: (textures: EffectTextures, frame: Self), next: (textures: EffectTextures, frame: Self)?, share: Float) {
         let clock = (effect as? any Simulated).flatMap { simulated in simulated.drivers.contains(.clock) ? simulated.clock : nil }
         switch (clock, context.loop) {
         case (let clock?, let seconds?) where context.overlap == nil && seconds > 0:
             let overlap = min(max(clock.loopOverlap, 0), seconds)
             let turn = (context.time / seconds).rounded(.down)
-            let left = seconds * (turn + 1) - context.time
-            let isOver = left <= overlap + 1e-9
-            let rising = Float(max(0, 1 - left / max(overlap, .leastNormalMagnitude))).eased
-            return try (isOver ? [turn, turn + 1] : [turn]).map { part throws(RenderingError) in
-                let index = try RenderingError.require(Int(exactly: part), or: .unmet(.parameters))
-                let shift = seconds * part - overlap
+            func start(of turn: Double) -> Double { seconds * turn - overlap }
+            func part(_ turn: Double) throws(RenderingError) -> (textures: EffectTextures, frame: Self) {
+                let index = try RenderingError.require(Int(exactly: turn), or: .unmet(.parameters))
+                let shift = start(of: turn)
                 return (
                     textures.with { held in held.session = textures.session.staged { stage in (stage.shift, stage.turn) = (shift, index) } },
-                    with { frame in (frame.context.time, frame.context.overlap) = (context.time - shift, overlap) }, part == turn ? 1 : rising
+                    with { frame in (frame.context.time, frame.context.overlap) = (context.time - shift, overlap) }
                 )
             }
-        case (.some, _): return [(textures, self, 1)]
-        case (nil, _): return [(textures, inClip, 1)]
+            let current = try part(turn)
+            let next = try overlap > 0 && context.time >= start(of: turn + 1) ? part(turn + 1) : nil
+            let share = next.map { incoming in Float(incoming.frame.context.time / overlap).eased } ?? 0
+            return (current, next, share)
+        case (.some, _): return ((textures, self), nil, 0)
+        case (nil, _): return ((textures, inClip), nil, 0)
         }
     }
 }
 
 extension FieldSource {
     func looped(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
-        try frame.parts(of: self, reading: textures).map { part throws(RenderingError) in (field: try field(reading, of: part.textures, in: part.frame, into: &graph), share: part.share) }.mixed
+        let (current, next, share) = try frame.parts(of: self, reading: textures)
+        let shown = try field(reading, of: current.textures, in: current.frame, into: &graph)
+        return try next.map { next throws(RenderingError) in try shown.combined(.over, with: field(reading, of: next.textures, in: next.frame, into: &graph), share: share) } ?? shown
     }
 }
 
 extension PassGraph {
     mutating func looped(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
-        let parts = try frame.parts(of: effect, reading: textures)
-        switch parts.count {
-        case 1: try draw(effect, parts[0].textures, in: parts[0].frame)
-        default:
-            let drawn = try parts.map { part throws(RenderingError) in
-                let picture = try effectTexture(like: textures.destination, label: "Effects.Loop")
-                try draw(effect, part.textures.with { held in held.destination = picture }, in: part.frame)
-                return (field: Field.picture(.texture(picture), sampling: .nearest), share: part.share)
-            }
-            try encode(Pass.fields([FieldTarget(drawn.mixed, into: textures.destination)], over: FieldBox(SIMD2(1, 1))).passes)
+        let (current, next, share) = try frame.parts(of: effect, reading: textures)
+        func picture(_ part: (textures: EffectTextures, frame: EffectFrame)) throws(RenderingError) -> Field {
+            let target = try effectTexture(like: textures.destination, label: "Effects.Loop")
+            try draw(effect, part.textures.with { held in held.destination = target }, in: part.frame)
+            return .picture(.texture(target), sampling: .nearest)
+        }
+        switch next {
+        case nil: try draw(effect, current.textures, in: current.frame)
+        case let next?:
+            let drawn = try picture(current).combined(.over, with: picture(next), share: share)
+            try encode(Pass.fields([FieldTarget(drawn, into: textures.destination)], over: FieldBox(SIMD2(1, 1))).passes)
         }
     }
 

@@ -10,7 +10,6 @@ internal import CoreGraphics
 internal import Encoding
 internal import IdentifiedCollections
 internal import Keyboard
-internal import OrderedCollections
 internal import Pointer
 internal import Processes
 internal import System
@@ -25,17 +24,16 @@ extension ActionStep {
         private static let chrome: [NSAccessibility.Attribute] = [.closeButton, .minimizeButton, .zoomButton, .fullScreenButton, .titleUIElement]
         @MainActor private static let titleBar = NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height
 
-        let point: CGPoint
-        let window: CGRect
-        let titled: CGFloat
-        let parts: [CGRect]
-        let bars: [CGRect]
-        let resizable: Bool
-        let responsive: Bool
+        private let point: CGPoint
+        private let window: CGRect
+        private let resizable: Bool
+        private let isOnBar: Bool
+        private var responsive: Bool
 
-        var isOnBar: Bool {
-            let band = parts.map { part in 2 * (part.midY - window.minY) }.reduce(titled, max)
-            return point.y - window.minY < band || bars.contains { bar in bar.contains(point) }
+        init(point: CGPoint, window: CGRect, titled: CGFloat, parts: [CGRect], bars: [CGRect], resizable: Bool, responsive: Bool) {
+            (self.point, self.window, self.resizable, self.responsive) = (point, window, resizable, responsive)
+            let band = parts.lazy.map { part in 2 * (part.midY - window.minY) }.reduce(titled, max)
+            isOnBar = point.y - window.minY < band || bars.contains { bar in bar.contains(point) }
         }
 
         func startsWindowSession(within margin: CGFloat) -> Bool { resizable && !window.insetBy(dx: margin, dy: margin).contains(point) || !responsive && isOnBar }
@@ -44,33 +42,47 @@ extension ActionStep {
 
 extension ActionStep.PressSurface {
     static func inspect(windows numbers: Set<CGWindowID>, under hit: Element?, at point: CGPoint, in session: ApplicationSession) async throws(AutomationError) -> Self? {
-        let accessibility = session.accessibility
         let listed = try await AutomationError.catching { try await session.applicationRoot.window(seeking: numbers) }
         let window = try await listed == nil ? hit?.enclosingWindow : listed
-        switch window {
-        case nil: return nil
-        case let window?:
-            let request = ElementSnapshotRequest(attributes: [.subrole, .position, .size, .children] + Self.chrome)
-            let read = try await AutomationError.catching { try await window.snapshot(request) }
-            switch read.frame {
-            case nil: return nil
-            case let frame?:
-                let resizable = try await AutomationError.catching { try await window.size.writable() }
-                let titled = read.subrole.map { $0 != .unknown } == true ? await Self.titleBar : 0
-                let chrome = Self.chrome.compactMap { read.values[$0]?.element }
-                let reads = await accessibility.snapshots(OrderedSet(chrome + read.children).map { ($0, ElementSnapshotRequest(attributes: [.role, .position, .size])) })
-                let shapes = try AutomationError.catching { try Dictionary(uniqueKeysWithValues: reads.compactMap { try $0.observedValue }.map { ($0.id, $0) }) }
-                let parts = chrome.compactMap { shapes[$0]?.frame }
-                let bars = read.children.compactMap { child in shapes[child]?.role == .toolbar ? shapes[child]?.frame : nil }
-                let surface = Self(point: point, window: frame, titled: titled, parts: parts, bars: bars, resizable: resizable, responsive: false)
-                let responsive = try await surface.isOnBar ? hit?.isResponsive(within: window, budget: session.policy.limits.lineage) == true : false
-                return Self(point: point, window: frame, titled: titled, parts: parts, bars: bars, resizable: resizable, responsive: responsive)
-            }
+        let request = ElementSnapshotRequest(attributes: [.subrole, .position, .size, .children] + Self.chrome, checkingSettable: [.size])
+        let read = try await AutomationError.catching { try await window?.snapshot(request) }
+        switch (read, read?.frame) {
+        case (let read?, let frame?):
+            let resizable = try AutomationError.catching { try read.metadata.isWritable(.size) }
+            let titled = read.subrole.map { $0 != .unknown } == true ? await Self.titleBar : 0
+            let chrome = Self.chrome.compactMap { read.values[$0]?.element }
+            let geometry = ElementSnapshotRequest(attributes: [.role, .position, .size])
+            let reads = await session.accessibility.snapshots((chrome + read.children).map { ($0, geometry) })
+            let shapes = try AutomationError.catching { try reads.map { try $0.observedValue } }
+            let parts = shapes.prefix(chrome.count).compactMap { $0?.frame }
+            let bars = shapes.dropFirst(chrome.count).compactMap { $0?.role == .toolbar ? $0?.frame : nil }
+            var surface = Self(point: point, window: frame, titled: titled, parts: parts, bars: bars, resizable: resizable, responsive: false)
+            surface.responsive = try await surface.isOnBar ? hit?.isResponsive(within: read.id, budget: session.policy.limits.lineage) == true : false
+            return surface
+        default: return nil
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension [ActionStep.PointerTarget] {
+    func resolving(
+        _ locate: (ElementReference) async throws(AutomationError) -> (sample: ActionStep.Sample, window: CGWindowID?)
+    ) async throws(AutomationError) -> [(sample: ActionStep.Sample, window: CGWindowID?)] {
+        var resolved: [(sample: ActionStep.Sample, window: CGWindowID?)] = []
+        resolved.reserveCapacity(count)
+        try await self.async.forEach { point async throws(AutomationError) in
+            try AutomationError.checkCancellation()
+            switch point {
+            case .point(let sample): resolved.append((sample, nil))
+            case .element(let reference): resolved.append(try await locate(reference))
+            }
+        }
+        try AutomationError.checkCancellation()
+        return resolved
+    }
+}
 
 extension ActionStep.Execution {
     func pointing(
@@ -115,22 +127,9 @@ extension ActionStep.Execution {
         }
         var progress = ActionStep.StepOutcome(proof: .unanswered, route: .accessibility)
         do throws(AutomationError) {
-            var samples: [ActionStep.Sample] = []
-            var numbers = requested
-            try await path.async.forEach { point async throws(AutomationError) in
-                try AutomationError.checkCancellation()
-                switch point {
-                case .point(let sample): samples.append(sample)
-                case .element(let reference):
-                    let reached = try await reach(session.actionElement(reference), by: contact, recording: &progress)
-                    samples.append(reached.sample)
-                    switch reached.window {
-                    case let number? where windows.isEmpty && visible.contains(number): numbers.append(number)
-                    default: ()
-                    }
-                }
-            }
-            try AutomationError.checkCancellation()
+            let reached = try await path.resolving { reference async throws(AutomationError) in try await reach(session.actionElement(reference), by: contact, recording: &progress) }
+            let samples = reached.map(\.sample)
+            let numbers: [CGWindowID] = windows.isEmpty ? reached.lazy.compactMap(\.window).filter(visible.contains) : requested
             let landing: ActionStep.WindowLanding? =
                 switch samples.first {
                 case nil: nil
@@ -165,22 +164,7 @@ extension ActionStep.Execution {
                 case let reference? where semantic && landing?.element == nil: try await session.actionElement(reference)
                 case .some, nil: semantic ? landing?.element : nil
                 }
-            let meant: (element: Element, effect: ActionStep.StepOutcome.Resolved.Effect)? =
-                switch startElement {
-                case let start?:
-                    try await AutomationError.catching {
-                        try await start.firstAncestor(reading: .init(attributes: [.role], details: .actions), includingRoot: true, budget: session.policy.limits.lineage) {
-                            ancestor async throws(AccessibilityError) -> (element: Element, effect: ActionStep.StepOutcome.Resolved.Effect)?? in
-                            switch try ancestor.value(\.role) {
-                            case .window, .application: .some(nil)
-                            case _ where try ancestor.metadata.actions.required(or: .missing).get().contains(.press): .some((ancestor.id, .pressed))
-                            case .row: .some((ancestor.id, .selected))
-                            default: nil
-                            }
-                        }.flatMap(\.self)
-                    }
-                case nil: nil
-                }
+            let meant = try await startElement?.pressTarget(includingRoot: true, stoppingAt: [.window, .application], selectingRows: true, budget: session.policy.limits.lineage)
             let (pressed, resolution): (ActionStep.PlannedStep?, ActionStep.StepOutcome.Resolved?)
             switch meant {
             case let meant?:
@@ -262,15 +246,13 @@ extension Element {
 
     fileprivate func isResponsive(within window: Element, budget: Int) async throws(AutomationError) -> Bool {
         try await AutomationError.catching {
-            try await firstAncestor(reading: .init(attributes: [.role]), includingRoot: true, budget: budget) { ancestor async throws(AccessibilityError) -> Bool? in
+            let request = ElementSnapshotRequest(attributes: [.role], details: [.actions], checkingSettable: [.focused, .value])
+            return try await firstAncestor(reading: request, includingRoot: true, budget: budget) { ancestor async throws(AccessibilityError) -> Bool? in
                 switch try ancestor.value(\.role) {
                 case let role where ancestor.id == window || ActionStep.PressSurface.stops.contains(role): return false
-                default:
-                    let capable = try await ancestor.id.snapshot(.init(attributes: [], details: .actions, checkingSettable: [.focused, .value])).metadata
-                    let isActing = try capable.actions.required(or: .missing).get().contains { action in !ActionStep.PressSurface.passive.contains(action) }
-                    let isFocusable = try isActing ? true : capable.isWritable(.focused)
-                    let isWritable = try isFocusable ? true : capable.isWritable(.value)
-                    return isWritable ? true : nil
+                case _ where try ancestor.metadata.actions.required(or: .missing).get().contains(where: { !ActionStep.PressSurface.passive.contains($0) }): return true
+                case _ where try ancestor.metadata.isWritable(.focused): return true
+                default: return try ancestor.metadata.isWritable(.value) ? true : nil
                 }
             } ?? false
         }

@@ -69,7 +69,7 @@ auto planned(const simulation_particle_drawing& drawing, const scheduling_reques
     const auto drawable = [](Shown made) static {
         return within("fields", static_cast<double>(made.pictures.size()), 0.0, simulation_particles_picture_limit).transform([&] { return std::move(made); });
     };
-    return within("capacity", drawing.capacity, 1.0, 0x1p26).and_then([&] { return shown(drawing); }).and_then(drawable).transform([&](Shown&& made) {
+    return within("capacity", drawing.capacity, 1U, simulation_particle_capacity_limit).and_then([&] { return shown(drawing); }).and_then(drawable).transform([&](Shown&& made) {
         auto&& [rows, record, pictures] = std::move(made);
         Plan plan{request, simulation_particle_sprites_role_sprites};
         const auto store = plan.supplied(simulation_particle_sprites_role_store, buffer<simulation_particle_store>());

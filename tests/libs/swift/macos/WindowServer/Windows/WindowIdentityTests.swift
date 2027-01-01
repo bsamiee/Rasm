@@ -94,6 +94,8 @@ private func application(_ process: ProcessInstance, listing windows: @escaping 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowIdentityTests {
+    private let now = ContinuousClock().systemEpoch
+    private var retry: ContinuousClock.Instant { now.advanced(by: .seconds(5)) }
     private static let tabKeys: [(shown: [Set<CGWindowID>], separate: Set<CGWindowID>, prior: [CGWindowID: String], expected: [CGWindowID: String])] = [
         ([[1]], [], [1: "a", 2: "a"], [1: "a", 2: "a"]), ([[1], [2]], [], [1: "a", 2: "a"], [1: "a", 2: "2"]), ([[1], [2]], [], [1: "a", 2: "a", 3: "a"], [1: "a", 2: "2", 3: "3"]),
         ([], [1], [1: "a", 2: "a", 3: "a"], [2: "a", 3: "a"]), ([[1, 3]], [], [1: "a", 2: "b", 3: "b"], [1: "b", 2: "b", 3: "b"]),
@@ -243,9 +245,8 @@ struct WindowIdentityTests {
 
     @Test func forgettingAWindowReopensItsNumberWithoutDisturbingItsNeighbors() {
         var hidden = HiddenWindows(capacity: 3)
-        let now = ContinuousClock().systemEpoch
         let walk = HiddenWindows.walk(for: 72, from: 0, limit: 10) { number, _ in Self.elements[number] ?? .nothing }
-        hidden.record(walk, for: 72, retryingAt: now.advanced(by: .seconds(5)))
+        hidden.record(walk, for: 72, retryingAt: retry)
         hidden.forget(71)
         expectNoDifference([70, 71, 72, 73].map { id in hidden.lookup(id, at: now) }, [.known(2), .unknown(from: 5), .known(9), .unknown(from: 5)])
     }
@@ -253,8 +254,6 @@ struct WindowIdentityTests {
     @Test func aSearchForAWindowTheAppDoesNotListGoesOnWhereItLastAnswered() {
         var asked: [UInt64] = []
         var hidden = HiddenWindows(capacity: 8)
-        let now = ContinuousClock().systemEpoch
-        let retry = now.advanced(by: .seconds(5))
         let search = { (id: CGWindowID, first: UInt64, limit: Int) in
             HiddenWindows.walk(for: id, from: first, limit: limit) { number, _ in
                 asked.append(number)
@@ -273,12 +272,11 @@ struct WindowIdentityTests {
 
     @Test func aNumberWithoutRoomIsSearchedForAgainFromWhereItWas() {
         var hidden = HiddenWindows(capacity: 1)
-        let now = ContinuousClock().systemEpoch
         let elements: [UInt64: HiddenWindows.Answer] = [2: .window(70), 5: .window(70), 9: .window(71)]
         let walks: [(id: CGWindowID, first: UInt64)] = [(70, 0), (70, 3), (71, 6)]
         let uncached = walks.map { id, first in
             let walked = HiddenWindows.walk(for: id, from: first, limit: 100) { number, _ in elements[number] ?? .nothing }
-            hidden.record(walked, for: id, retryingAt: now.advanced(by: .seconds(5)))
+            hidden.record(walked, for: id, retryingAt: retry)
             return hidden.firstUncached
         }
         expectNoDifference(uncached, [3, 6, 5])

@@ -80,27 +80,12 @@ private struct Model {
     }
 }
 
-private struct Admission: Sendable, Encodable {
-    static let cases = [
-        Self(key: "c", cost: 5, pinned: false, displaced: ["c5"], absent: ["c5"], count: 3, total: 10, next: 1, victim: "a"),
-        Self(key: "a", cost: 5, pinned: false, displaced: ["a2", "a5"], absent: ["a2", "a5"], count: 2, total: 8, next: 3, victim: "b"),
-        Self(key: "a", cost: 4, pinned: false, displaced: ["a2", "b2"], absent: ["b2"], count: 2, total: 10, next: 1, victim: "a"),
-        Self(key: "p", cost: 5, pinned: false, displaced: ["p6"], absent: [], count: 3, total: 9, next: 2, victim: "a"),
-        Self(key: "p", cost: 9, pinned: true, displaced: ["p6", "a2", "b2"], absent: ["a2", "b2"], count: 1, total: 9, next: nil, victim: nil),
-        Self(key: "q", cost: 8, pinned: true, displaced: ["a2", "b2"], absent: ["a2", "b2"], count: 2, total: 14, next: nil, victim: nil)
-    ]
-
+private struct Charge: Equatable, Encodable, Sendable {
     let key: String
     let cost: Int
     let pinned: Bool
 
-    let displaced: [String]
-    let absent: [String]
-    let count: Int
-    let total: Int
-
-    let next: Int?
-    let victim: String?
+    init(_ key: String, _ cost: Int, pinned: Bool = false) { (self.key, self.cost, self.pinned) = (key, cost, pinned) }
 }
 
 private struct Shared {
@@ -204,20 +189,33 @@ struct BoundedCacheTests {
 
     // --- [ADMISSION]
 
-    @Test(arguments: Admission.cases) private func replacingAPinPaysForItsNewCostOnlyOnce(row: Admission) {
+    @Test(
+        arguments: [
+            (.init("c", 5), [.init("c", 5)], ["p": 6, "a": 2, "b": 2], 1, "a"), (.init("a", 5), [.init("a", 2), .init("a", 5)], ["p": 6, "b": 2], 3, "b"),
+            (.init("a", 4), [.init("a", 2), .init("b", 2)], ["p": 6, "a": 4], 1, "a"), (.init("p", 5), [.init("p", 6, pinned: true)], ["p": 5, "a": 2, "b": 2], 2, "a"),
+            (.init("p", 9, pinned: true), [.init("p", 6, pinned: true), .init("a", 2), .init("b", 2)], ["p": 9], nil, nil),
+            (.init("q", 8, pinned: true), [.init("a", 2), .init("b", 2)], ["p": 6, "q": 8], nil, nil)
+        ] as [(Charge, [Charge], [String: Int], Int?, String?)]) private func replacingAPinPaysForItsNewCostOnlyOnce(
+            candidate: Charge, displaced: [Charge], kept: [String: Int], next: Int?, victim: String?
+        )
+    {
         let charges = Recorded<String>()
         var cache = BoundedCache<String, (cost: Int, pinned: Bool)>(costLimit: 10) { key, value in
             charges.append(key)
             return value
         }
         (cache["p"], cache["a"], cache["b"]) = ((6, true), (2, false), (2, false))
-        let change = cache.insert((row.cost, row.pinned), forKey: row.key)
-        expectNoDifference(charges.elements, ["p", "a", "b", row.key])
-        expectNoDifference(change.displaced.map { "\($0.key)\($0.value.cost)" }, row.displaced)
-        expectNoDifference(change.absent.map { "\($0.key)\($0.value.cost)" }, row.absent)
-        #expect(change.absent.startIndex == row.displaced.count - row.absent.count)
-        expectNoDifference([cache.count, cache.totalCost], [row.count, row.total])
-        expectNoDifference(row.next.map { cache.insert(($0, false), forKey: "d").absent.map(\.key) }, row.victim.map { [$0] })
+        let change = cache.insert((candidate.cost, candidate.pinned), forKey: candidate.key)
+        func charge(_ entry: (key: String, value: (cost: Int, pinned: Bool))) -> Charge { Charge(entry.key, entry.value.cost, pinned: entry.value.pinned) }
+        let absent = displaced.filter { kept[$0.key] == nil }
+        expectNoDifference(charges.elements, ["p", "a", "b", candidate.key])
+        expectNoDifference(change.displaced.map(charge), displaced)
+        expectNoDifference(change.absent.map(charge), absent)
+        #expect(change.absent.startIndex == displaced.count - absent.count)
+        expectNoDifference([cache.count, cache.totalCost], [kept.count, kept.values.reduce(0, +)])
+        let retained = cache.keys.compactMap { key in cache.peek(key).map { (key, $0.cost) } }
+        expectNoDifference(Dictionary(uniqueKeysWithValues: retained), kept)
+        expectNoDifference(next.map { cache.insert(($0, false), forKey: "d").absent.map(\.key) }, victim.map { [$0] })
     }
 
     @Test(arguments: [(3, [2], [], 10), (4, [2, 4], [2, 4], 7)] as [(Int, [Int], [Int], Int)]) func admitsExactlyWhatFitsBesideAPin(cost: Int, displaced: [Int], absent: [Int], total: Int) {

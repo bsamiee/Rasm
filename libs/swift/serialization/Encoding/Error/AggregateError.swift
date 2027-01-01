@@ -33,14 +33,12 @@ extension AggregateError {
 
     public static func withCleanup<Value: ~Copyable>(_ body: () throws(Self) -> Value, cleanup: () throws(Self) -> Void) throws(Self) -> Value {
         let result = Result(catching: body)
-        let finished = withTaskCancellationShield { Result(catching: cleanup) }
-        return try result.joined(with: finished.failure)
+        return try result.joined(with: withTaskCancellationShield { failure(of: cleanup) })
     }
 
     public static func withCleanup<Value: ~Copyable>(_ body: () async throws(Self) -> Value, cleanup: () async throws(Self) -> Void) async throws(Self) -> Value {
         let result = await Result(catching: body)
-        let finished = await withTaskCancellationShield { await Result(catching: cleanup) }
-        return try result.joined(with: finished.failure)
+        return try result.joined(with: await withTaskCancellationShield { await failure(of: cleanup) })
     }
 }
 
@@ -61,7 +59,7 @@ extension Sequence {
 }
 
 extension Result where Success: ~Copyable {
-    @_disfavoredOverload package consuming func joined<Cleanup: AggregateError & ClassifyingError>(with cleanup: Cleanup?) throws(any Error) -> Success {
+    package consuming func joined<Cleanup: AggregateError & ClassifyingError>(classifyingWith cleanup: Cleanup?) throws(any Error) -> Success {
         switch cleanup {
         case nil: try get()
         case let cleanup?: try mapError { Cleanup($0) }.joined(with: cleanup)

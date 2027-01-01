@@ -124,7 +124,7 @@ template <typename Record, typename Host, typename... Type>
             });
         return taken;
     };
-    return chain != 0U ? driven() : Followed_row<Record>{stated, float4(1.0F)};
+    return fields_kinds != 0U && chain != 0U ? driven() : Followed_row<Record>{stated, float4(1.0F)};
 }
 
 template <typename Record>

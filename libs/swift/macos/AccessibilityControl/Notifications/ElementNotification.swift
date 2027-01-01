@@ -40,7 +40,7 @@ extension ElementNotification where Reference == AXElementHandle {
             default: Result { () throws(AccessibilityError) in try source.client.bind(handle.element) }
             }
         }
-        let references = Set(fields.values.flatMap(\.references)).union([element])
+        let references = Set(fields.values.lazy.flatMap(\.references)).union([element])
         let bindings = Dictionary(uniqueKeysWithValues: references.map { ($0, bind($0)) })
         let bound = fields.mapValues { value in value.binding { bindings[$0] } }
         try source.receiver()

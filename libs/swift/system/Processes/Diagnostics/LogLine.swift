@@ -47,20 +47,24 @@ extension LogLine {
     public static func newest(
         in folders: [Folder], since earliest: Date = .distantPast, limit: Int, maxLineBytes: Int = Configuration.outputByteLimit, where matches: (Self) -> Bool = { _ in true }
     ) -> (lines: [Self], failures: [FileError]) {
-        let (limit, listings) = (max(0, limit), folders.map { folder in folder.files() })
-        let files = listings.flatMap(\.files).sorted { first, second in first.stat.modified > second.stat.modified }
-        let initial: (found: [(line: Self, at: Date)], failures: [FileError]) = ([], listings.flatMap(\.failures))
-        let read = files.prefix(limit > 0 ? files.count : 0).reduce(into: initial) { held, file in
-            let floor = held.found.count < limit ? earliest : held.found.last?.at ?? earliest
+        let listings = folders.map { folder in folder.files() }
+        let files = limit > 0 ? listings.flatMap(\.files).sorted { first, second in first.stat.modified > second.stat.modified } : []
+        let newestFirst = { (first: (line: Self, at: Date), second: (line: Self, at: Date)) in first.at > second.at }
+        var failures = listings.flatMap(\.failures)
+        var found: [(line: Self, at: Date)] = []
+        var floor: Date { found.count < limit ? earliest : found.last?.at ?? earliest }
+        files.lazy.prefix { file in file.stat.modificationDate >= floor }.forEach { file in
             do throws(FileError) {
-                let lines = file.stat.modificationDate < floor ? [] : try newest(limit, in: file.url, since: floor, maxLineBytes: max(1, maxLineBytes), where: matches)
-                switch limit {
-                case .max: held.found += lines
-                default: held.found = chain(held.found, lines).min(count: limit) { first, second in first.at > second.at }
+                let lines = try newest(limit, in: file.url, since: floor, maxLineBytes: max(1, maxLineBytes), where: matches)
+                switch lines.count {
+                case 0: break
+                case ..<(limit - found.count): found += lines
+                default: found = chain(found, lines).min(count: limit, sortedBy: newestFirst)
                 }
-            } catch { held.failures.append(error) }
+            } catch { failures.append(error) }
         }
-        return (read.found.sorted { first, second in first.at > second.at }.map(\.line), read.failures)
+        let ordered = found.count < limit ? found.sorted(by: newestFirst) : found
+        return (ordered.map(\.line), failures)
     }
 
     private static func newest(_ limit: Int, in file: URL, since earliest: Date, maxLineBytes: Int, where matches: (Self) -> Bool) throws(FileError) -> [(line: Self, at: Date)] {
@@ -103,18 +107,12 @@ extension LogLine {
         let ready = Deferred<Void, Never>()
         let outcome = await withDiscardingTaskGroup { group in
             group.addTask {
-                defer {
-                    ready.resolve()
-                    changes.finish()
-                }
-                await watcher.results().forEach { batch in
-                    ready.resolve()
-                    await changes.send(.directory(batch))
-                }
+                defer { changes.finish() }
+                await watcher.results().forEach { batch in await changes.send(.directory(batch)) }
             }
             group.addTask {
                 let offsets = Dictionary(baseline.files.map { file in (file.stat.identity, file.stat.size) }, uniquingKeysWith: max)
-                var files = FollowedFiles(folder: folder, maxLineBytes: max(1, maxLineBytes), openFiles: max(1, openFiles), changes: changes, lines: lines, offsets: offsets)
+                var files = FollowedFiles(folder: folder, maxLineBytes: max(1, maxLineBytes), openFiles: max(1, openFiles), changes: changes, lines: lines, offsets: offsets, ready: ready)
                 await files.follow(baseline.failures)
             }
             defer {
@@ -197,7 +195,7 @@ private final class FollowedFile {
 
     var offset: Int64 { position - Int64(partial.count) }
 
-    func drain(into lines: AsyncChannel<Result<LogLine, FileError>>, limit: Int, events: FileDescriptor.Changes) async throws(Errno) {
+    func drain(limit: Int, events: FileDescriptor.Changes, _ send: (LogLine) async -> Void) async throws(Errno) {
         stat = try descriptor.stat()
         url = events.contains(.renamed) ? (try? descriptor.path().url) ?? url : url
         (position, partial) = stat.size < position ? (0, Data()) : (position, partial)
@@ -217,7 +215,7 @@ private final class FollowedFile {
             var pieces = bytes.split(separator: LogLine.newline, omittingEmptySubsequences: false)
             pieces[0] = partial + pieces[0]
             partial = pieces[pieces.count - 1].count < limit ? pieces.removeLast() : Data()
-            await pieces.lazy.filter { !$0.isEmpty }.async.prefix { _ in !Task.isCancelled }.forEach { bytes in await lines.send(.success(LogLine(file: url, bytes: bytes))) }
+            await pieces.lazy.filter { !$0.isEmpty }.async.prefix { _ in !Task.isCancelled }.forEach { bytes in await send(LogLine(file: url, bytes: bytes)) }
         }
     }
 
@@ -242,14 +240,23 @@ private struct FollowedFiles {
     let changes: AsyncChannel<Change>
     let lines: AsyncChannel<Result<LogLine, FileError>>
     var offsets: [Stat.Identity: Int64]
+    var ready: Deferred<Void, Never>?
     var files: [Stat.Identity: FollowedFile] = [:]
 
+    private mutating func send(_ line: Result<LogLine, FileError>) async {
+        ready.take()?.resolve()
+        await lines.send(line)
+    }
+
     mutating func follow(_ failures: [FileError]) async {
-        await failures.async.forEach { failure in await lines.send(.failure(failure)) }
+        defer { ready?.resolve() }
+        await failures.async.forEach { failure in await send(.failure(failure)) }
         await changes.forEach { change in
             switch change {
-            case .directory(.failure(let failure)): await lines.send(.failure(failure))
-            case .directory(.success(let batch)): await reconcile(with: batch)
+            case .directory(.failure(let failure)): await send(.failure(failure))
+            case .directory(.success(let batch)):
+                await reconcile(with: batch)
+                ready.take()?.resolve()
             case .file(let identity, let events): await drain(identity, events: events)
             }
         }
@@ -260,17 +267,18 @@ private struct FollowedFiles {
     private mutating func reconcile(with batch: FileEvent.Batch) async {
         let isFull = batch.needsRescan || !batch.events.allSatisfy { event in event.flags.contains(.itemIsFile) }
         let listing = folder.files(among: isFull ? nil : Array(batch.events.lazy.map(\.url).uniqued()))
-        await listing.failures.async.forEach { failure in await lines.send(.failure(failure)) }
+        await listing.failures.async.forEach { failure in await send(.failure(failure)) }
         let moved = batch.needsRescan || batch.events.contains { event in event.flags.contains(.itemRenamed) }
         await files.keys.async.forEach { identity in await drain(identity, events: moved ? .renamed : []) }
 
         let held = files.values.map { file in (url: file.url, stat: file.stat) }
         let arrived = listing.files.filter { file in files[file.stat.identity] == nil }.uniqued(on: \.stat.identity)
         let newest = (held + arrived).max(count: openFiles) { first, second in first.stat.modified < second.stat.modified }
-        let kept = Set(newest.map(\.stat.identity))
+        let identities = newest.map(\.stat.identity)
+        let kept = Set(identities)
         let passing = arrived.filter { file in !kept.contains(file.stat.identity) && offsets[file.stat.identity] != file.stat.size }
         let room = openFiles - (passing.isEmpty ? 0 : 1)
-        let staying = Set(held.filter { file in kept.contains(file.stat.identity) }.max(count: room) { first, second in first.stat.modified < second.stat.modified }.map(\.stat.identity))
+        let staying = Set(identities.filter { identity in files[identity] != nil }.suffix(room))
         await files.keys.filter { identity in !staying.contains(identity) }.async.forEach { identity in await retire(identity) }
         await passing.async.forEach { file in
             let opened = await open(file)
@@ -296,7 +304,7 @@ private struct FollowedFiles {
                 return identity
             }
         } catch {
-            await lines.send(.failure(error))
+            await send(.failure(error))
             return nil
         }
     }
@@ -305,13 +313,13 @@ private struct FollowedFiles {
         switch files[identity] {
         case nil: ()
         case let file?:
-            let failure = await Errno.failure { () async throws(Errno) in try await file.drain(into: lines, limit: maxLineBytes, events: events) }
+            let failure = await Errno.failure { () async throws(Errno) in try await file.drain(limit: maxLineBytes, events: events) { line in await send(.success(line)) } }
             switch (failure, file.stat.linkCount) {
             case (nil, 1...): offsets[identity] = file.offset
             case (nil, _): await retire(identity)
             case (let failure?, _):
                 await retire(identity)
-                await lines.send(.failure(.system(failure, at: FilePath(file.url))))
+                await send(.failure(.system(failure, at: FilePath(file.url))))
             }
         }
     }

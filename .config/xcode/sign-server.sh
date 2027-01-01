@@ -14,12 +14,12 @@ label=$(basename -- "${agent}" .plist)
 # --- [LAUNCH_AGENT]
 
 jq -e --arg Label "${label}" --arg BundleProgram "${binary#"${CODESIGNING_FOLDER_PATH:?}/"}" \
-    --arg server "${bundle##*.}" --arg team "${DEVELOPMENT_TEAM:?}" '
+    --arg server "${bundle##*.}" --arg team "${DEVELOPMENT_TEAM:?}" --argjson ExitTimeOut "${SERVER_EXIT_TIMEOUT:?}" '
     .mcpServers[$server].url
     | capture("\\Ahttps?://(?<host>\\[[[:xdigit:].:]+\\]|[^:/?#@\\[\\][:space:]]+):(?<port>[0-9]+)(?:[/?#]|\\z)")
     | (.port | tonumber | select(0 < . and . <= 65535)) as $port
     | {
-        $Label, $BundleProgram, ProcessType: "Interactive", KeepAlive: true, ExitTimeOut: 30,
+        $Label, $BundleProgram, $ExitTimeOut, ProcessType: "Interactive", KeepAlive: true,
         Sockets: {Listeners: {SockNodeName: (.host | ltrimstr("[") | rtrimstr("]")), SockServiceName: $port}},
         SpawnConstraint: {"signing-identifier": $Label, "team-identifier": $team}
     }' "${SCRIPT_INPUT_FILE_2:?}" | plutil -convert xml1 -o "${agent}" -

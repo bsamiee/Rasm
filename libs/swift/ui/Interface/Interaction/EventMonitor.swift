@@ -23,8 +23,7 @@ internal import Keyboard
     }
 
     static func isEscape(_ event: NSEvent, in window: NSWindow, since timestamp: TimeInterval) -> Bool {
-        event.type == .keyDown && event.keyCode == Key.Special.escape.codes.key && event.isUnmodified && event.timestamp >= timestamp && (event.window ?? NSApp.keyWindow) === window
-            && !window.isBlockedByModalInput
+        event.isUnmodifiedEscape && event.timestamp >= timestamp && (event.window ?? NSApp.keyWindow) === window && !window.isBlockedByModalInput
     }
 
     static func escape(in window: NSWindow, since timestamp: TimeInterval, for owner: SurfacePanelWindow.EscapeOwner? = nil, cancel: @escaping @MainActor (NSEvent) -> Bool) -> EventMonitor {
@@ -121,8 +120,12 @@ enum WindowInputInterruption {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Task where Success == Never, Failure == Never {
-    @MainActor package static func queued(_ perform: @escaping @MainActor () -> Void) -> Task<Void, any Error> {
+    @MainActor package static func queued(at deadline: SuspendingClock.Instant? = nil, _ perform: @escaping @MainActor () -> Void) -> Task<Void, any Error> {
         Task<Void, any Error> { @MainActor in
+            switch deadline {
+            case let instant?: try await SuspendingClock().sleep(until: instant)
+            case nil: ()
+            }
             try checkCancellation()
             perform()
         }
@@ -133,7 +136,10 @@ extension Clock where Duration == Swift.Duration { var timeline: AnyClock<Durati
 
 extension SuspendingClock { package func instant(atUptime seconds: TimeInterval) -> Instant? { 0..<Double(Int64.max) ~= seconds ? systemEpoch.advanced(by: .seconds(seconds)) : nil } }
 
-extension NSEvent { @MainActor var hitView: NSView? { window?.contentView?.hitTest(windowPoint: locationInWindow) } }
+extension NSEvent {
+    @MainActor var hitView: NSView? { window?.contentView?.hitTest(windowPoint: locationInWindow) }
+    @MainActor var isUnmodifiedEscape: Bool { type == .keyDown && keyCode == Key.Special.escape.codes.key && isUnmodified }
+}
 
 extension NSView {
     var ancestry: some Sequence<NSView> { sequence(first: self) { view in unsafe view.superview } }

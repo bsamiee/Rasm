@@ -77,7 +77,7 @@ extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer
             path.addEllipse(in: disk)
             path.addEllipse(in: disk.offsetBy(dx: 8, dy: 8))
         }
-        let edge = PathOutline(path).edge(in: EffectFrame(size: CGSize(width: 18, height: 18)))
+        let edge = PathOutline(path).edge(in: EffectFrame(size: .square(18)))
         #expect(edge.regions.count == 2)
         #expect(edge.sides.count { side in side.opens != 0 } == 2)
     }
@@ -89,7 +89,7 @@ extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer
             path.addLines([CGPoint(x: 2, y: 2), CGPoint(x: 2, y: 8), CGPoint(x: 8, y: 8), CGPoint(x: 8, y: 2)])
             path.closeSubpath()
         }
-        let edge = PathOutline(path).edge(in: EffectFrame(size: CGSize(width: 10, height: 10)))
+        let edge = PathOutline(path).edge(in: EffectFrame(size: .square(10)))
         try #require(edge.regions.count == 1)
         #expect(Int(edge.regions[0].sides) == edge.sides.count)
         #expect(edge.sides.count { side in side.opens != 0 } == 2)
@@ -102,7 +102,7 @@ extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer
                 path.addQuadCurve(to: CGPoint(x: side, y: side), control: CGPoint(x: side, y: 0))
                 path.closeSubpath()
             }
-            return PathOutline(contour, drawnIn: CGSize(width: side, height: side)).edge(in: EffectFrame(size: CGSize(width: 64, height: 64))).sides
+            return PathOutline(contour, drawnIn: CGSize(width: side, height: side)).edge(in: EffectFrame(size: .square(64))).sides
         }
         let (sides, reference) = (edges(side), edges(1))
         try #require(!sides.isEmpty)

@@ -1,7 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
-internal import Foundation
 public import Imaging
 public import ImagingLayout
 @unsafe @preconcurrency internal import Metal
@@ -26,21 +25,16 @@ public struct WarpMap: Sendable {
             }
         }
 
-        var authoredColors: [EffectColor] {
+        private var input: (any EffectInput)? {
             switch self {
-            case .picture(let picture): picture.authoredColors
-            case .field(let followed, _): followed.authoredColors
-            case .grid, .light: []
+            case .picture(let picture): picture
+            case .field(let followed, _): followed.field
+            case .grid, .light: nil
             }
         }
 
-        var drivers: EffectDriver {
-            switch self {
-            case .picture(let picture): picture.drivers
-            case .field(let followed, _): followed.field.drivers
-            case .grid, .light: []
-            }
-        }
+        var authoredColors: [EffectColor] { input?.authoredColors ?? [] }
+        var drivers: EffectDriver { input?.drivers ?? [] }
     }
 
     let record: String
@@ -74,8 +68,8 @@ extension WarpMap {
     }
 
     public init(
-        _ plane: Plane, reading: imaging_warp_reading, gain: packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: shading_texture_filter = .linear, in frame: EffectFrame,
-        members: [FieldMember<imaging_warp_picture>] = []
+        _ plane: Plane, reading: imaging_warp_reading, gain: packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: shading_texture_filter = .linear, reach: Int32? = nil,
+        in frame: EffectFrame, members: [FieldMember<imaging_warp_picture>] = []
     ) {
         @Sendable func placed(_ size: SIMD2<UInt32>, _ source: effect_plane_source, _ level: Varying = 0) -> AuthoredRecord {
             AuthoredRecord(effect_plane(width: size.x, height: size.y, source: source, level: Float(level.value)), level.members(at: \.level))
@@ -89,7 +83,7 @@ extension WarpMap {
             }
         }
         let unmeasured = RenderingError.refused(.init(.invalid, at: "texel", stating: "Texels must divide the picture into a finite grid"))
-        let record = imaging_warp_picture(reading, gain: gain, farthest: farthest, sampling: sampling)
+        let record = imaging_warp_picture(reading, gain: gain, farthest: farthest, sampling: sampling, reach: reach)
         switch plane {
         case .grid(let texels, let columns):
             let fits = plane.isWhole && texels.count <= Int(UInt32.max) / MemoryLayout<SIMD4<Float>>.stride
@@ -147,11 +141,12 @@ extension WarpMap {
         return map
     }
 
-    func driven(by number: EffectNumber) -> Self {
+    func driven(by numbers: some Sequence<EffectNumber>) -> Self {
+        let members = numbers.compactMap { number in number.record == record ? (number, number.member(of: layout)) : nil }
         var map = self
-        let member = number.member(of: layout)
-        (map.followed, map.refusal) = (followed + [member].compactMap(\.self), refusal ?? (member == nil ? number.absent : nil))
-        return record == number.record ? map : self
+        map.followed += members.compactMap(\.1)
+        map.refusal = refusal ?? members.first { _, member in member == nil }?.0.absent
+        return map
     }
 }
 

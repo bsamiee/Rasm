@@ -59,16 +59,16 @@ struct NotchHoverTests {
 
     @Test func aPointerThatPassesTheStripOnItsWayToAMenuOpensNothing() {
         let states = [inside, outside, .dwelled(target: true)].reductions(into: NotchHover()) { hover, event in hover.receive(event, in: [open], dwell: .asymmetric, at: 100) }
-        expectNoDifference(states.dropFirst().map(\.pendingTarget), [true, nil, nil])
+        expectNoDifference(states.dropFirst().map(\.pending?.target), [true, nil, nil])
         #expect(!states.contains { $0.isOpen })
     }
 
     @Test func anOpenNotchForgivesAShortWayOutside() {
         var hover = notch(inside, .dwelled(target: true), outside, dwell: .asymmetric)
-        expectNoDifference([hover.isOpen, hover.pendingTarget], [true, false])
+        expectNoDifference([hover.isOpen, hover.pending?.target], [true, false])
         var returned = hover
         returned.receive(inside, in: [open], dwell: .asymmetric, at: 101)
-        expectNoDifference([returned.isOpen, returned.pendingTarget], [true, nil])
+        expectNoDifference([returned.isOpen, returned.pending?.target], [true, nil])
         hover.receive(.dwelled(target: false), in: [open], dwell: .asymmetric, at: 101)
         #expect(!hover.isOpen)
     }

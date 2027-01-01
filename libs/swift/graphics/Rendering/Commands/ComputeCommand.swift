@@ -18,13 +18,6 @@ enum ComputeCommand: Sendable {
             }
         }
 
-        var arguments: [PassResourceUsage] {
-            switch self {
-            case .threads, .threadgroups: []
-            case .indirect(_, let arguments, _, _): [arguments]
-            }
-        }
-
         func longestAxis(among axes: scheduling_axis_flags) -> (axis: Int, count: Int, width: Int)? {
             let (count, width): (SIMD3<Int>, SIMD3<Int>) =
                 switch self {
@@ -32,8 +25,8 @@ enum ComputeCommand: Sendable {
                 case .threadgroups(let size, let group): (size.sides, group.sides)
                 case .indirect: (.zero, .zero)
                 }
-            let permitted: [scheduling_axis_flags] = [.x, .y, .z]
-            return permitted.indices.filter { axis in axes.contains(permitted[axis]) && count[axis] > 1 }.max { left, right in count[left] < count[right] }.map { axis in
+            let permitted: [3 of scheduling_axis_flags] = [.x, .y, .z]
+            return permitted.indices.lazy.filter { axis in axes.contains(permitted[axis]) && count[axis] > 1 }.max { left, right in count[left] < count[right] }.map { axis in
                 (axis, count[axis], width[axis])
             }
         }
@@ -70,12 +63,14 @@ enum ComputeCommand: Sendable {
     ) throws(RenderingError) {
         try RenderingError.require(pipeline.device === device, .sameDevice)
         let bound = try ReflectedArguments(pipeline.reflection.bindings(\.bindings), arguments: arguments, stages: .dispatch, device: device, records: records, planned: pass.planned)
-        try PassResourceUsage.validateTextureBindings(bound.usages)
         try bound.requireMemory(on: device, beside: pipeline.staticThreadgroupMemoryLength)
         let grid = try stated.value { () throws(RenderingError) in
             try request?.optimizeForPersistentKernel == true ? Pass.Grid.persistent(on: pipeline) : RenderingError.require(bound.outputGrid, or: .unmet(.requiredInput))
         }
-        self = .dispatch(pipeline, bound, try grid.launch(on: pipeline, upperBound: pass.planned?.upperBound, isMultiple: request?.threadGroupSizeIsMultipleOfThreadExecutionWidth == true))
+        let launch = try grid.launch(
+            on: pipeline, from: bound.gridOrigin?.value ?? .zero, upperBound: pass.planned?.upperBound, isMultiple: request?.threadGroupSizeIsMultipleOfThreadExecutionWidth == true)
+        self = .dispatch(pipeline, bound, launch)
+        try PassResourceUsage.validateTextureBindings(usages)
     }
 
     init(_ transfer: Transfer, device: any MTLDevice) throws(RenderingError) {
@@ -86,7 +81,8 @@ enum ComputeCommand: Sendable {
 
     var usages: [PassResourceUsage] {
         switch self {
-        case .dispatch(_, let bindings, let launch): bindings.usages + launch.arguments
+        case .dispatch(_, let bindings, .indirect(_, let arguments, _, _)): bindings.usages + [arguments]
+        case .dispatch(_, let bindings, _): bindings.usages
         case .transfer(_, let usages): usages
         }
     }
@@ -95,13 +91,15 @@ enum ComputeCommand: Sendable {
         switch self {
         case .dispatch(let pipeline, let bindings, let launch):
             let table = try bindings.table(in: &frame, residency: &scope.recording.residency)
-            try scope.record(accessing: usages) { scope in
-                scope.setComputePipelineState(pipeline)
-                scope.setArgumentTable(table)
-                bindings.threadgroupMemory.forEach { memory in scope.encoder.setThreadgroupMemoryLength(memory.length, index: memory.index) }
-                launch.encode(in: scope.encoder)
-            }
-        case .transfer(let transfer, let usages): try scope.perform(transfer, accessing: usages)
+            try scope.order(usages)
+            scope.setComputePipelineState(pipeline)
+            scope.setArgumentTable(table)
+            bindings.threadgroupMemory.forEach { memory in scope.encoder.setThreadgroupMemoryLength(memory.length, index: memory.index) }
+            launch.encode(in: scope.encoder)
+        case .transfer(_, let usages) where usages.isEmpty: ()
+        case .transfer(let transfer, let usages):
+            try scope.order(usages)
+            transfer.encode(in: scope.encoder)
         }
     }
 }
@@ -110,7 +108,7 @@ enum ComputeCommand: Sendable {
 
 extension ReflectedArguments {
     fileprivate var outputGrid: Pass.Grid? {
-        let outputs = bindings.compactMap { binding -> (index: Int, texture: any MTLTexture)? in
+        let outputs = bindings.lazy.compactMap { binding -> (index: Int, texture: any MTLTexture)? in
             switch binding.value {
             case .textures(let textures) where textures.count == 1 && binding.usages.first?.access.writes.contains(.dispatch) == true: textures[0].map { texture in (binding.index, texture) }
             default: nil
@@ -123,7 +121,7 @@ extension ReflectedArguments {
 }
 
 extension Pass.Grid {
-    package func threadsPerThreadgroup(of pipeline: any MTLComputePipelineState) throws(RenderingError) -> MTLSize {
+    package func threadsPerThreadgroup(of pipeline: any MTLComputePipelineState, from origin: SIMD3<UInt32> = .zero) throws(RenderingError) -> MTLSize {
         let (most, limit) = (pipeline.maxTotalThreadsPerThreadgroup, pipeline.device.maxThreadsPerThreadgroup)
         let width = min(pipeline.threadExecutionWidth, most, limit.width)
         let required = pipeline.requiredThreadsPerThreadgroup.nonempty
@@ -133,11 +131,11 @@ extension Pass.Grid {
             case .threads(let threads, let stated):
                 (
                     stated ?? required ?? MTLSize(width: width, height: min(max(threads.height, 1), most / width, limit.height), depth: 1),
-                    { _ in threads.isCountable() && required.map(threads.isDivisible(by:)) ?? true }
+                    { _ in threads.isCountable(from: origin) && required.map(threads.isDivisible(by:)) ?? true }
                 )
-            case .threadgroups(let groups, let stated): (stated ?? required ?? row, groups.isCountable(by:))
+            case .threadgroups(let groups, let stated): (stated ?? required ?? row, { groups.isCountable(by: $0, from: origin) })
             case .cooperative(let groups, let simdgroups):
-                ((1...(row.width / width)).contains(simdgroups) ? MTLSize(width: simdgroups * pipeline.threadExecutionWidth, height: 1, depth: 1) : nil, groups.isCountable(by:))
+                ((1...(row.width / width)).contains(simdgroups) ? MTLSize(width: simdgroups * pipeline.threadExecutionWidth, height: 1, depth: 1) : nil, { groups.isCountable(by: $0, from: origin) })
             case .indirectThreadgroups(_, _, let stated): (stated ?? required ?? row, { _ in true })
             case .indirect: (nil, { _ in false })
             }
@@ -151,15 +149,15 @@ extension Pass.Grid {
         return .threadgroups(MTLSize(width: pipeline.recommendedPersistentThreadgroupsPerGrid(forThreadsPerThreadgroup: group), height: 1, depth: 1), threadsPerThreadgroup: group)
     }
 
-    fileprivate func launch(on pipeline: any MTLComputePipelineState, upperBound: MTLSize?, isMultiple: Bool) throws(RenderingError) -> ComputeCommand.Launch {
+    fileprivate func launch(on pipeline: any MTLComputePipelineState, from origin: SIMD3<UInt32>, upperBound: MTLSize?, isMultiple: Bool) throws(RenderingError) -> ComputeCommand.Launch {
         func indirect<Arguments: BitwiseCopyable>(_ type: Arguments.Type, _ buffer: any MTLBuffer, _ offset: Int, group: MTLSize?) throws(RenderingError) -> ComputeCommand.Launch {
             try RenderingError.require(buffer.device === pipeline.device, .sameDevice)
-            try RenderingError.require(upperBound?.isCountable(by: group ?? .one) ?? true, .parameters)
+            try RenderingError.require(upperBound?.isCountable(by: group ?? .one, from: origin) ?? true, .parameters)
             let arguments = try PassResourceUsage(arguments: type, in: buffer, at: offset, stages: .dispatch)
             return .indirect(buffer.gpuAddress + UInt64(offset), arguments: arguments, group: group, upperBound: upperBound)
         }
         func group() throws(RenderingError) -> MTLSize {
-            let group = try threadsPerThreadgroup(of: pipeline)
+            let group = try threadsPerThreadgroup(of: pipeline, from: origin)
             try RenderingError.require(!isMultiple || Int(group.count).isMultiple(of: pipeline.threadExecutionWidth), .parameters)
             return group
         }
@@ -184,7 +182,11 @@ extension MTLSize {
     var count: Double { Double(width) * Double(height) * Double(depth) }
     var nonempty: Self? { all(sides .> .zero) ? self : nil }
 
-    func isCountable(by group: Self = .one) -> Bool { all(sides .> .zero) && all(group.sides .> .zero) && all(sides .<= SIMD3(repeating: Int(UInt32.max)) / group.sides) }
+    func isCountable(by group: Self = .one, from origin: SIMD3<UInt32> = .zero) -> Bool {
+        let limit = SIMD3(repeating: Int(UInt32.max))
+        let available = pointwiseMin(limit, limit &- SIMD3<Int>(clamping: origin) &+ 1)
+        return all(sides .> .zero) && all(group.sides .> .zero) && all(sides .<= available / group.sides)
+    }
     func isDivisible(by group: Self) -> Bool { sides % group.sides == .zero }
     func fits(_ total: Int, within limit: Self) -> Bool { all(sides .> .zero) && all(sides .<= limit.sides) && width <= total / height / depth }
 }

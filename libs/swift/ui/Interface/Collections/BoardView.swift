@@ -54,12 +54,8 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
         _ board: Binding<Board<ColumnID, Card>>, selection: Binding<Set<Card.ID>>? = nil, actions: BoardActions<ColumnID, Card> = .init(), @ContentBuilder card: @escaping (Card) -> CardContent,
         @ContentBuilder footer: @escaping (BoardColumn<ColumnID, Card>) -> Footer, @ContentBuilder accessory: @escaping (BoardColumn<ColumnID, Card>) -> Accessory
     ) {
-        _board = board
-        self.selection = selection
-        self.actions = actions
-        content = card
-        self.footer = footer
-        self.accessory = accessory
+        (_board, self.selection, self.actions) = (board, selection, actions)
+        (content, self.footer, self.accessory) = (card, footer, accessory)
     }
 
     public init(
@@ -70,29 +66,27 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
 
     public var body: some View {
         let selected = selection?.wrappedValue ?? []
-        let retained = selected.filter { board.location(of: $0) != nil }
+        let dragged = board.cards(selected).map(\.id)
+        let retained = dragged.count == selected.count ? selected : Set(dragged)
         let selectAll: (() -> Void)? = (isEnabled ? selection : nil).map { selection in { selection.commit(Set(cardIDs)) } }
         let place: Focus? = focused.map { card in Focus(card: card, place: board.location(of: card)) }
-        ScrollView([.horizontal, .vertical]) { arranged }.swipeActionsContainer().offersReload().concentricScrollIndicators(edges: .all).scrollPosition($position).scrollBounceBehavior(
-            .basedOnSize, axes: [.horizontal, .vertical]
-        ).onCommand(#selector(NSResponder.selectAll(_:)), perform: selectAll).onChange(of: focused) { _, card in awaited = card == awaited ? nil : awaited }.onChange(
-            of: [selected, retained], initial: true
-        ) { selection?.commit(retained) }.onChange(of: place) { previous, current in
-            focus(current?.place == nil && previous?.card == current?.card ? previous?.place.flatMap(board.card(nearest:)) : nil)
-        }
+        ScrollView([.horizontal, .vertical]) { arranged.dragContainerSelection(dragged) }.swipeActionsContainer().offersReload().concentricScrollIndicators(edges: .all).scrollPosition($position)
+            .scrollBounceBehavior(.basedOnSize, axes: [.horizontal, .vertical]).onCommand(#selector(NSResponder.selectAll(_:)), perform: selectAll).onChange(of: focused) { _, card in
+                awaited = card == awaited ? nil : awaited
+            }.onChange(of: [selected, retained], initial: true) { selection?.commit(retained) }.onChange(of: place) { previous, current in
+                focus(current?.place == nil && previous?.card == current?.card ? previous?.place.flatMap(board.card(nearest:)) : nil)
+            }
     }
 
     private var arranged: some View {
-        let dragged: [Card.ID] = selection.map { selection in board.cards(selection.wrappedValue).map(\.id) } ?? []
-        return columns.reorderContainer(for: Card.self, in: ColumnID.self, isEnabled: isEnabled) { difference in move(Set(difference.sources), to: difference.destination) }.dropConfiguration {
-            session in
+        columns.reorderContainer(for: Card.self, in: ColumnID.self, isEnabled: isEnabled) { difference in move(Set(difference.sources), to: difference.destination) }.dropConfiguration { session in
             switch admitted(session) {
             case let destination?: DropConfiguration(operation: .move, destination: destination)
             case nil: DropConfiguration(operation: .forbidden)
             }
         }.onDropSessionUpdated { session in $slot.commit(session.phase == .active ? admitted(session) : nil) }.sensoryFeedback(.alignment, trigger: slot) { previous, current in
             previous != nil && current != nil
-        }.dragContainerSelection(dragged)
+        }
     }
 
     private var columns: some View {
@@ -142,27 +136,30 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
 
     private func row(_ card: Card) -> some View {
         let activates = actions.open != nil || selection != nil
-        return content(card).frame(maxWidth: .infinity, alignment: .leading).contentShape([.interaction, .focusEffect], theme.surfaceShape(.control)).selectionCue(
-            selection?.wrappedValue.contains(card.id) == true, in: theme.surfaceShape(.control), prominence: prominence
-        ).onPrimaryClick(of: card.id) { modifiers, count in
-            focused = card.id
-            activate(card.id, modifiers: modifiers, clicks: count)
-        }.focusable(isEnabled).focused($focused, equals: card.id).onFieldKey(RovingDelta.keys) { press in navigate(press, from: card.id) }.onFieldKey([.return], phases: .down) { press in
-            press.heldModifiers.isEmpty && open(card.id)
-        }.reorderItem(card.id).contextMenu { ReorderButtons(card.id) }.accessibilityAddTraits(activates ? .isButton : []).accessibilityAction { activate(card.id, modifiers: .command) }
-            .onDeleteCommand(
-                perform: (isEnabled ? actions.onDelete : nil).map { onDelete in
-                    {
-                        let live = chosen(with: card.id).filter { board.location(of: $0) != nil }
-                        (live.contains(card.id) ? onDelete : nil)?(live)
-                    }
-                }
-            ).onAppear { focused = awaited == card.id ? card.id : focused }
+        let isSelected = selection?.wrappedValue.contains(card.id) == true
+        let delete: (() -> Void)? = (isEnabled ? actions.onDelete : nil).map { onDelete in
+            {
+                let live = chosen(with: card.id).filter { board.location(of: $0) != nil }
+                (live.contains(card.id) ? onDelete : nil)?(live)
+            }
+        }
+        let shape = theme.surfaceShape(.control)
+        return content(card).frame(maxWidth: .infinity, alignment: .leading).contentShape([.interaction, .focusEffect], shape).selectionCue(isSelected, in: shape, prominence: prominence)
+            .onPrimaryClick(of: card.id) { modifiers, count in
+                focused = card.id
+                activate(card.id, modifiers: modifiers, clicks: count)
+            }.focusable(isEnabled).focused($focused, equals: card.id).onFieldKey(RovingDelta.keys) { press in navigate(press, from: card.id) }.onFieldKey([.return], phases: .down) { press in
+                press.heldModifiers.isEmpty && open(card.id)
+            }.reorderItem(card.id).contextMenu { ReorderButtons(card.id) }.accessibilityAddTraits(activates ? .isButton : []).accessibilityAction { activate(card.id, modifiers: .command) }
+            .accessibilityActions {
+                isSelected && actions.open != nil ? Button(LocalizedStringResource.open) { activate(card.id, modifiers: [], clicks: 2) } : nil
+                delete.map { Button(LocalizedStringResource.delete, role: .destructive, action: $0) }
+            }.onDeleteCommand(perform: delete).onAppear { focused = awaited == card.id ? card.id : focused }
     }
 
     // --- [SELECTION]
 
-    private var cardIDs: [Card.ID] { board.columns.flatMap { column in column.cards.map(\.id) } }
+    private var cardIDs: [Card.ID] { board.columns.flatMap { column in column.cards.lazy.map(\.id) } }
     private func select(_ card: Card.ID, modifiers: EventModifiers, in selection: Binding<Set<Card.ID>>) {
         let ids = cardIDs
         selection.model(in: ids, anchor: $anchor, focus: .constant(focused)).wrappedValue.select(card, in: ids, modifiers: modifiers)

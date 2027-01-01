@@ -34,7 +34,7 @@ extension LayerMaterial {
     public static let obsidian = opaque(.light(SIMD4(0.01, 0.011, 0.014, 1)), roughness: 0.14)
 
     var cells: Result<Data, RenderingError> {
-        tile.isEmpty || tile.grid != nil ? .success(tile) : .failure(.refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states")))
+        tile.isEmpty || tile.laneOffsets != nil ? .success(tile) : .failure(.refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states")))
     }
 
     public static func library(_ surface: shading_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
@@ -69,51 +69,48 @@ extension LayerMaterial {
         return Self(surface: surface)
     }
 
-    public func colored(_ color: EffectColor?, share: Float = 1) -> Self {
-        var colored = self
-        (colored.color, colored.colorShare) = (color, share)
-        return colored
+    public consuming func colored(_ color: EffectColor?, share: Float = 1) -> Self {
+        (self.color, colorShare) = (color, share)
+        return self
     }
 
-    public func coated(_ color: SIMD3<Float> = .one, share: Float = 1, roughness: Float = 0, index: Float = 1.5) -> Self {
-        stating(\.coat, SIMD4(color, share)).stating(\.coat_roughness, roughness).stating(\.coat_ior, index)
+    public consuming func coated(_ color: SIMD3<Float> = .one, share: Float = 1, roughness: Float = 0, index: Float = 1.5) -> Self {
+        setting(\.coat, to: SIMD4(color, share)).setting(\.coat_roughness, to: roughness).setting(\.coat_ior, to: index)
     }
 
-    public func filmed(_ micrometers: Float, share: Float = 1, index: Float = 1.333) -> Self { stating(\.film_weight, share).stating(\.film_thickness, micrometers).stating(\.film_ior, index) }
-
-    public func brushed(_ share: Float, turned angle: Angle = .zero) -> Self {
-        stating(\.anisotropy, shading_surface_anisotropy_stretch(min(max(share, 0), 1)) * Angle(radians: 2 * angle.radians).direction)
+    public consuming func filmed(_ micrometers: Float, share: Float = 1, index: Float = 1.333) -> Self {
+        setting(\.film_weight, to: share).setting(\.film_thickness, to: micrometers).setting(\.film_ior, to: index)
     }
 
-    private func stating<Value>(_ member: WritableKeyPath<shading_surface_properties, Value>, _ value: Value) -> Self {
-        var stated = self
-        stated.surface[keyPath: member] = value
-        stated.tile = MemoryLayout<shading_surface_properties>.place(of: member).map { first in tile.leaving(first..<(first + MemoryLayout<Value>.size)) } ?? tile
-        return stated
+    public consuming func brushed(_ share: Float, turned angle: Angle = .zero) -> Self {
+        setting(\.anisotropy, to: shading_surface_anisotropy_stretch(min(max(share, 0), 1)) * Angle(radians: 2 * angle.radians).direction)
+    }
+
+    public consuming func setting<Value>(_ member: WritableKeyPath<shading_surface_properties, Value>, to value: Value) -> Self {
+        surface[keyPath: member] = value
+        let range = MemoryLayout<shading_surface_properties>.place(of: member).map { $0..<($0 + MemoryLayout<Value>.size) }
+        let replaced = tile.laneOffsets?.filter { offset in range?.contains(Int(tile.bytes.load(fromByteOffset: offset, as: UInt32.self)) * MemoryLayout<Float>.stride) == true }
+        replaced?.forEach { offset in
+            var bytes = tile.mutableBytes
+            bytes.storeBytes(of: UInt32(shading_surface_tile_lanes), toByteOffset: offset, as: UInt32.self)
+        }
+        return self
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Data {
-    fileprivate var grid: shading_surface_tile? {
+    fileprivate var laneOffsets: StrideTo<Int>? {
         let size = MemoryLayout<shading_surface_tile>.size
-        let held: shading_surface_tile? = unsafe count < size ? nil : withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_surface_tile.self) }
+        let held: shading_surface_tile? = unsafe count < size ? nil : bytes.unsafeLoadUnaligned(as: shading_surface_tile.self)
         return held.flatMap { held in
             let (cells, lanes, most) = (UInt64(held.columns) * UInt64(held.rows), UInt64(held.lanes), UInt64(UInt32.max))
             let isPlaced: Bool = held.extent.x > 0 && held.extent.y > 0 && held.extent.x.isFinite && held.extent.y.isFinite
             let isIndexed: Bool = cells > 0 && cells <= most && lanes > 0 && lanes <= UInt64(shading_surface_tile_lanes) && cells * lanes <= most
             let length = isIndexed ? UInt64(size) + lanes * (UInt64(MemoryLayout<UInt32>.size) + cells * UInt64(MemoryLayout<Float16>.size)) : 0
-            return isPlaced && isIndexed && length == UInt64(count) ? held : nil
+            let stride = MemoryLayout<UInt32>.stride
+            return isPlaced && length == UInt64(count) ? Swift.stride(from: size, to: size + Int(lanes) * stride, by: stride) : nil
         }
-    }
-
-    fileprivate func leaving(_ member: Range<Int>) -> Self {
-        let (size, stride) = (MemoryLayout<shading_surface_tile>.size, MemoryLayout<UInt32>.stride)
-        let numbers = Swift.stride(from: size, to: size + Int(grid?.lanes ?? 0) * stride, by: stride)
-        let own = numbers.filter { place in member.contains(Int(bytes.load(fromByteOffset: place, as: UInt32.self)) * stride) }
-        var result = self
-        own.forEach { place in result.store(UInt32(shading_surface_tile_lanes), at: place) }
-        return result
     }
 }

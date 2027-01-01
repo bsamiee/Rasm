@@ -72,8 +72,6 @@ private enum CursorImage {
 private actor SystemCursors {
     static let shared = SystemCursors()
 
-    private static let consecutiveUnknownLimit = 8
-
     @MainActor private static let appearance = NSWorkspace.shared.notificationCenter.addObserver(of: NSWorkspace.shared, for: .accessibilityDisplayOptionsDidChange) { _ in
         Task { await SystemCursors.shared.invalidate() }
     }
@@ -95,7 +93,7 @@ private actor SystemCursors {
     }
 
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemCursors.self))
-    private var table: (scale: Double, names: [SHA256.Digest: String], last: (seed: Int32, shape: DesktopCursor.Shape)?)?
+    private var table: (scale: Double, gap: Int, names: [SHA256.Digest: String], last: (seed: Int32, shape: DesktopCursor.Shape)?)?
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
@@ -107,10 +105,11 @@ private actor SystemCursors {
             var multiplier: Float = 1
             let scaled = unsafe SLSGetCursorScale?(id, &multiplier)
             let scale = scaled == .success && multiplier.isFinite && multiplier > 0 ? Double(multiplier) : 1
+            let gap = connection.windowAccess.processes?.policy.consecutiveUnknownCursors ?? 0
             table =
                 switch table {
-                case let cached? where cached.scale == scale && !cached.names.isEmpty: cached
-                default: (scale, Self.names(typed, on: id), nil)
+                case let cached? where cached.scale == scale && cached.gap == gap && !cached.names.isEmpty: cached
+                default: (scale, gap, Self.names(typed, on: id, gap: gap), nil)
                 }
             return (CGEvent(source: nil)?.location).map { location in
                 let seed = SLSCurrentCursorSeed?()
@@ -129,25 +128,19 @@ private actor SystemCursors {
         }
     }
 
-    private static func names(_ typed: [(String, Int32)], on id: Int32) -> [SHA256.Digest: String] {
+    private static func names(_ typed: [(String, Int32)], on id: Int32, gap: Int) -> [SHA256.Digest: String] {
         let appKit = typed.lazy.compactMap { name, type in CursorImage.core(type).read(connectionID: id).map { image in (image.digest, name) } }
-        switch unsafe SLSCursorNameForSystemCursor {
-        case nil: return Dictionary(appKit, uniquingKeysWith: { first, _ in first })
-        case let cursorName?:
-            let defined = sequence(state: (cursor: Int64.zero, misses: 0)) { state -> (SHA256.Digest, String)?? in
-                Int32(exactly: state.cursor).flatMap { cursor in
-                    let name = unsafe cursorName(cursor).map { unsafe String(cString: $0) }
-                    let named = name.flatMap { name in CursorImage.system(cursor).read(connectionID: id).map { image in (image.digest, name) } }
-                    state.cursor += 1
-                    state.misses = named.map { _ in 0 } ?? state.misses + 1
-                    return switch state.misses {
-                    case ..<consecutiveUnknownLimit: .some(named)
-                    default: nil
-                    }
-                }
-            }.lazy.compactMap(\.self)
-            return Dictionary(chain(appKit, defined), uniquingKeysWith: { first, _ in first })
+        let defined = sequence(state: (indices: (Int32.zero...Int32.max).makeIterator(), misses: 0)) { state -> (SHA256.Digest, String)?? in
+            switch unsafe (SLSCursorNameForSystemCursor, state.indices.next()) {
+            case (let cursorName?, let cursor?) where state.misses < gap:
+                let name = unsafe cursorName(cursor).map { unsafe String(cString: $0) }
+                let named = name.flatMap { name in CursorImage.system(cursor).read(connectionID: id).map { ($0.digest, name) } }
+                state.misses = named == nil ? state.misses + 1 : 0
+                return .some(named)
+            default: return nil
+            }
         }
+        return Dictionary(chain(appKit, defined.lazy.compactMap(\.self)), uniquingKeysWith: { first, _ in first })
     }
 }
 

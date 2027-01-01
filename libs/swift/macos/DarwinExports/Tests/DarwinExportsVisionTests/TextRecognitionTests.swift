@@ -80,25 +80,24 @@ private func renderTextImage(_ text: String, height: Int = 160) throws -> CGImag
 
 struct TextRecognitionTests {
     @Test(arguments: [("", true), (#","detectsData":false"#, false)]) func recognizesSmallTextWithinTheCountedBuffer(option: String, holdsDetectedData: Bool) throws {
-        let image = try renderTextImage("RASM 2026", height: 1600)
-        let options = #"{"languages":["en-US"],"words":["RASM"],"minimumTextHeightFraction":0,"level":null\#(option)}"#
+        let image = try renderTextImage("FOLIO 2026", height: 1600)
+        let options = #"{"languages":["en-US"],"words":["FOLIO"],"minimumTextHeightFraction":0,"level":null\#(option)}"#
         let found: DocumentResult = try unsafe recognitionResponse(to: options, for: image, from: DarwinExportsABI.recognizeDocument)
-        let document = try #require(found.documents.first { $0.text.transcript.contains("RASM") })
+        let document = try #require(found.documents.first { $0.text.transcript.contains("FOLIO") })
         #expect(document.text.holdsDetectedData == holdsDetectedData)
     }
 
     @Test func aLanguageVisionReadsNoneOfIsNamedEvenBesideAnEscapedNul() throws {
         let options = #"{"languages":["en-US","tlh"],"words":["a\u0000b"]}"#
-        let refusal: Refusal = try unsafe recognitionResponse(to: options, for: renderTextImage("RASM"), from: DarwinExportsABI.recognizeText)
+        let refusal: Refusal = try unsafe recognitionResponse(to: options, for: renderTextImage("FOLIO"), from: DarwinExportsABI.recognizeText)
         #expect(refusal.failure.reason == "unsupported")
-        let unsupported = ["tlh"]
-        #expect(refusal.failure.values.elementsEqual(unsupported))
+        #expect(refusal.failure.values.elementsEqual(["tlh"]))
     }
 
     @Test(arguments: ["Accurate", "Fast"]) func recognizesRenderedText(level: String) throws {
-        let image = try renderTextImage("RASM 2026")
-        let options = #"{"languages":["en-US"],"words":["RASM"],"level":"\#(level)","detectsData":null}"#
+        let image = try renderTextImage("FOLIO 2026")
+        let options = #"{"languages":["en-US"],"words":["FOLIO"],"level":"\#(level)","detectsData":null}"#
         let transcripts: [Transcript] = try unsafe recognitionResponse(to: options, for: image, from: DarwinExportsABI.recognizeText)
-        #expect(transcripts.contains { $0.text.contains("RASM") })
+        #expect(transcripts.contains { $0.text.contains("FOLIO") })
     }
 }

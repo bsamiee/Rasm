@@ -1,5 +1,7 @@
 language: swift
 severity: error
+utils:
+    view: { kind: opaque_type, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?View$' } }
 rule:
     kind: call_expression
     all:
@@ -10,5 +12,7 @@ rule:
         - inside:
               kind: property_declaration, function_declaration
               stopBy: { kind: 'function_declaration, init_declaration, class_declaration' }
-              has: { stopBy: { kind: 'computed_property, function_body, parameter' }, kind: opaque_type, regex: '^some[\t-\r ]+(SwiftUI(\.|::))?View$' }
+              any:
+                  - has: { matches: view }
+                  - has: { kind: type_annotation, has: { matches: view } }
 message: '`$TYPE` allocated while a view is built is allocated again on every evaluation, hold it in `@State`, a coordinator, or a static constant'

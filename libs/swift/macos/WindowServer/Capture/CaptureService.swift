@@ -72,7 +72,7 @@ package import Rendering
     }
 
     private func shot(of family: [WindowRecord], options: CaptureOptions, includingChildren: Bool = false, catalog: Catalog? = nil, applications: [pid_t] = []) throws(WindowServerError) -> Shot {
-        let owners = try (family.map(\.ownerPID) + applications).uniqued().map { pid throws(WindowServerError) in
+        let owners = try chain(family.lazy.map(\.ownerPID), applications).uniqued().map { pid throws(WindowServerError) in
             switch catalog {
             case let catalog?: try WindowServerError.require(catalog.owners[pid], or: .noSuchProcess).get()
             case nil: try connection.transport.processInstance(pid)
@@ -159,11 +159,11 @@ package import Rendering
     ) async throws(WindowServerError) -> Screenshot {
         try WindowServerError.checkCancellation()
         let selections = try regions.map { part throws(WindowServerError) in
-            let (windows, applications, source) = try part.filter.captureSelection
+            let (windows, applications, source) = try part.filter.captureSelection()
             return (region: (filter: part.filter, frame: part.frame, source: source), windows: windows, applications: applications)
         }
         let windows = selections.flatMap(\.windows) + required
-        let ids = Array(windows.map(\.windowID).uniqued())
+        let ids = windows.captureIDs
         let records: IdentifiedArrayOf<WindowRecord> = ids.isEmpty ? [] : try connection.windows(.ids(ids), reading: [])
         let family = try ids.map { id throws(WindowServerError) in try WindowServerError.require(records[id: id], or: .absent) }
         let shot = try shot(of: family, options: options, applications: selections.flatMap(\.applications))
@@ -174,21 +174,23 @@ package import Rendering
     }
 
     @concurrent public static func captureScreen(
-        _ frame: CGRect, options: CaptureOptions = CaptureOptions(ignoresShadows: false), turns: CaptureTurns = .shared
+        _ frame: CGRect, options: CaptureOptions = CaptureOptions(ignoresShadows: false), turns: CaptureTurns = .shared, includesChildWindows: Bool = true, marksTransient: Bool = true
     ) async throws(WindowServerError) -> Screenshot {
         try WindowServerError.checkCancellation()
         try WindowServerError.require(frame.isFiniteNonEmpty, .init(CGError.illegalArgument))
-        let screenshot = try await Shot(options: options, includeChildWindows: true, turns: turns).capture(screen: frame)
+        let screenshot = try await Shot(options: options, includeChildWindows: includesChildWindows, turns: turns).capture(screen: frame)
         try WindowServerError.checkCancellation()
-        return screenshot.marked(by: WindowCaptureSource.live.markTransient)
+        return marksTransient ? screenshot.marked(by: WindowCaptureSource.live.markTransient) : screenshot
     }
 
     // --- [RENDERING]
 
-    public func makeTexture(from image: CGImage) async throws(WindowServerError) -> any MTLTexture { try await texture(of: CIImage(cgImage: image)) }
+    public func makeTexture(from image: CGImage, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {
+        try await texture(of: CIImage(cgImage: image), pixelFormat: pixelFormat)
+    }
 
     public func makeTexture(from frame: CapturedWindowFrame, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {
-        try await texture(of: CIImage(cgImage: frame.image), pixelFormat: pixelFormat)
+        try await makeTexture(from: frame.image, pixelFormat: pixelFormat)
     }
 
     public func makeTexture(from frame: StreamedWindowFrame, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {
@@ -211,7 +213,7 @@ package import Rendering
         return marking(Screenshot(image: image, hdrImage: nil)).image
     }
 
-    private func texture(of image: CIImage, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {
+    private func texture(of image: CIImage, pixelFormat: MTLPixelFormat?) async throws(WindowServerError) -> any MTLTexture {
         let queue = try imaging
         return try await WindowServerError.catching { () async throws(any Error) -> any MTLTexture in
             let (bounds, width, height) = try image.extent.finitePixelExtent()
@@ -319,8 +321,8 @@ struct Shot: Sendable {
 
     func confirm(_ current: IdentifiedArrayOf<WindowRecord>, selecting windows: [SCWindow] = []) throws(WindowServerError) {
         let unchanged = family.allSatisfy { previous in current[id: previous.id].map(previous.sameCaptureTarget(as:)) == true }
-        try WindowServerError.require(unchanged && windows.allSatisfy { window in current[id: window.windowID].map { $0.matches(window) } == true }, .absent)
-        try WindowServerError.checkCancellation()
+        try WindowServerError.require(unchanged, .absent)
+        try windows.requireCurrent { current[id: $0] }
     }
 
     func capture(windows ids: [CGWindowID], area: CGRect?) async throws(WindowServerError) -> (screenshot: Screenshot, bounds: CGRect) {
@@ -373,9 +375,7 @@ struct Shot: Sendable {
     }
 
     func capture(screen region: CGRect) async throws(WindowServerError) -> Screenshot {
-        let shown: [Display.ID] = options.scale == nil ? (try? Display.ids(.intersecting(region))) ?? [] : []
-        let densest: Double = shown.map(\.scale).max() ?? 1
-        let density: CGFloat = options.scale ?? CGFloat(densest)
+        let density = options.scale ?? region.displayScale ?? 1
         let result = try await capture(size: fittedPixelSize(for: region, at: density, longestSide: options.longestSide)) { config in
             try await SCScreenshotManager.captureScreenshot(rect: region, configuration: config)
         }
@@ -485,22 +485,28 @@ extension WindowServerError {
 }
 
 extension SCContentFilter {
-    var captureSelection: (windows: [SCWindow], applications: [pid_t], source: Shot.Source) {
-        get throws(WindowServerError) {
-            let display = includedDisplays.first
-            let region = Shot.Source.display(display?.frame ?? contentRect)
-            switch style {
-            case .window:
-                let windows = includedWindows
-                try WindowServerError.require(!windows.isEmpty && windows.allSatisfy { $0.owningApplication != nil }, .absent)
-                return switch windows.first {
-                case let window? where windows.count == 1 && display == nil && includedApplications.isEmpty: (windows, [], .window(window))
-                default: (windows, [], region)
-                }
-            case .application: return ([], includedApplications.map(\.processID), region)
-            default: return ([], [], region)
-            }
+    func captureSelection(requiring required: [SCWindow] = []) throws(WindowServerError) -> (windows: [SCWindow], applications: [pid_t], source: Shot.Source) {
+        let display = includedDisplays.first
+        let region = Shot.Source.display(display?.frame ?? contentRect)
+        switch style {
+        case .window:
+            let windows = includedWindows
+            let first = try WindowServerError.require(windows.first, or: .absent)
+            try WindowServerError.require(windows.allSatisfy { $0.owningApplication != nil }, .absent)
+            let independent = windows.count == 1 && display == nil && includedApplications.isEmpty
+            return (windows + required, [], independent ? .window(first) : region)
+        case .application: return (required, includedApplications.map(\.processID), region)
+        default: return (required, [], region)
         }
+    }
+}
+
+extension Array where Element == SCWindow {
+    var captureIDs: [CGWindowID] { [CGWindowID](lazy.map(\.windowID).uniqued()) }
+
+    func requireCurrent(_ record: (CGWindowID) -> WindowRecord?) throws(WindowServerError) {
+        try WindowServerError.require(allSatisfy { record($0.windowID)?.matches($0) == true }, .absent)
+        try WindowServerError.checkCancellation()
     }
 }
 
@@ -513,6 +519,8 @@ extension WindowRecord {
 }
 
 extension CGRect {
+    var displayScale: CGFloat? { (try? Display.ids(.intersecting(self)).lazy.map(\.scale).max()).map { CGFloat($0) } }
+
     package func capturePixels(in frame: CGRect, size: CGSize, aligning alignment: AlignmentOptions) -> (pixels: CGRect, frame: CGRect)? {
         let visible = frame.isFiniteNonEmpty && size.isPositiveFinite ? intersection(frame) : .null
         switch visible {

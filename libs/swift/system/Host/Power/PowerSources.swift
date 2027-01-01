@@ -2,7 +2,7 @@ internal import AsyncAlgorithms
 internal import CDarwin.PowerSources
 internal import Concurrency
 internal import Dispatch
-internal import Encoding
+public import Encoding
 public import Foundation
 public import IOKit.ps
 internal import IOKit.pwr_mgt
@@ -32,44 +32,36 @@ public struct PowerSources: Equatable, Sendable {
     }
 
     public struct Accessory: Equatable, Sendable {
-        public struct Category: RawRepresentable, CaseIterable, Hashable, Sendable {
-            public let rawValue: String
-            public init(rawValue: String) { self.rawValue = rawValue }
-            public static let headphone = Self(rawValue: "Headphone")
-            public static let headset = Self(rawValue: "Headset")
-            public static let audioBatteryCase = Self(rawValue: "Audio Battery Case")
-            public static let batteryCase = Self(rawValue: "Battery Case")
-            public static let hearingAid = Self(rawValue: "HearingAid")
-            public static let speaker = Self(rawValue: "Speaker")
-            public static let watch = Self(rawValue: "Watch")
-            public static let gameController = Self(rawValue: "Game Controller")
-            public static let keyboard = Self(rawValue: "Keyboard")
-            public static let trackpad = Self(rawValue: "Trackpad")
-            public static let mouse = Self(rawValue: "Mouse")
-            public static let pencil = Self(rawValue: "Pencil")
-            public static let unknown = Self(rawValue: "Unknown")
-            public static let allCases: [Self] = [
-                .headphone, .headset, .audioBatteryCase, .batteryCase, .hearingAid, .speaker, .watch, .gameController, .keyboard, .trackpad, .mouse, .pencil, .unknown
-            ]
+        public enum Category: String, CaseIterable, Sendable {
+            case headphone = "Headphone"
+            case headset = "Headset"
+            case audioBatteryCase = "Audio Battery Case"
+            case batteryCase = "Battery Case"
+            case hearingAid = "HearingAid"
+            case speaker = "Speaker"
+            case watch = "Watch"
+            case gameController = "Game Controller"
+            case keyboard = "Keyboard"
+            case trackpad = "Trackpad"
+            case mouse = "Mouse"
+            case pencil = "Pencil"
+            case unknown = "Unknown"
         }
 
-        public struct Part: RawRepresentable, CaseIterable, Hashable, Sendable {
-            public let rawValue: String
-            public init(rawValue: String) { self.rawValue = rawValue }
-            public static let left = Self(rawValue: "Left")
-            public static let right = Self(rawValue: "Right")
-            public static let enclosure = Self(rawValue: "Case")
-            public static let single = Self(rawValue: "Single")
-            public static let combined = Self(rawValue: "Combined")
-            public static let other = Self(rawValue: "Other")
-            public static let allCases: [Self] = [.left, .right, .enclosure, .single, .combined, .other]
+        public enum Part: String, CaseIterable, Sendable {
+            case left = "Left"
+            case right = "Right"
+            case enclosure = "Case"
+            case single = "Single"
+            case combined = "Combined"
+            case other = "Other"
         }
 
         public struct Identity: Equatable, Sendable {
             public let sourceID: Int?
             public let accessoryIdentifier: String?
             public let groupIdentifier: String?
-            public let part: Part?
+            public let part: OpenEnum<Part>?
 
             public func matches(_ other: Self) -> Bool {
                 func agrees<Value: Equatable>(_ field: KeyPath<Self, Value?>) -> Bool { self[keyPath: field] == nil || other[keyPath: field] == nil || self[keyPath: field] == other[keyPath: field] }
@@ -82,7 +74,7 @@ public struct PowerSources: Equatable, Sendable {
         public let identity: Identity
         public let name: String?
         public let partName: String?
-        public let category: Category?
+        public let category: OpenEnum<Category>?
         public let transport: String?
         public let hardwareSerialNumber: String?
         public let vendorID: Int?
@@ -174,22 +166,29 @@ public struct PowerSources: Equatable, Sendable {
 
         static func capacity(_ value: Int) -> Int? { value >= 0 ? value : nil }
 
-        mutating func read<Raw, Value>(_ key: String, as convert: (Raw) -> Value?) -> Value? {
-            let query = HostQuery.powerSource(key)
-            do throws(HostError) {
-                return try values[key].map { value throws(HostError) in
-                    let raw: Raw = try query.decode(value)
-                    return try HostError.require(convert(raw), or: .unrecognized(query, "\(raw)"))
-                }
-            } catch {
+        mutating func collect<Value>(_ read: () throws(HostError) -> Value) -> Value? {
+            do throws(HostError) { return try read() } catch {
                 issues.append(error)
                 return nil
             }
         }
 
-        mutating func identifier<Value: CaseIterable & Equatable & RawRepresentable>(_ key: String) -> Value? where Value.RawValue == String {
-            let value = read(key, as: Value.init(rawValue:))
-            value.flatMap { value in Value.allCases.contains(value) ? nil : HostError.unrecognized(.powerSource(key), value.rawValue) }.map { issue in issues.append(issue) }
+        mutating func read<Raw, Value>(_ key: String, as convert: (Raw) -> Value?) -> Value? {
+            values[key].flatMap { value in
+                collect { () throws(HostError) in
+                    let query = HostQuery.powerSource(key)
+                    let raw: Raw = try query.decode(value)
+                    return try HostError.require(convert(raw), or: .unrecognized(query, "\(raw)"))
+                }
+            }
+        }
+
+        mutating func identifier<Value: RawRepresentable & SendableMetatype>(_ key: String) -> OpenEnum<Value>? where Value.RawValue == String {
+            let value = read(key, as: OpenEnum<Value>.init(rawValue:))
+            switch value {
+            case .unknown(let raw)?: issues.append(.unrecognized(.powerSource(key), raw))
+            default: break
+            }
             return value
         }
 
@@ -265,13 +264,10 @@ extension PowerSources.Accessory {
         lowWarningLevel = fields.read(kIOPSLowWarnLevelKey) { (level: Double) in (0...100).contains(level) ? level : nil }
         let parts: [Any] = fields.read(kIOPSCombinedPartsKey) ?? []
         combinedParts = parts.compactMap { part in
-            do throws(HostError) {
+            fields.collect { () throws(HostError) in
                 let query = HostQuery.powerSource(kIOPSCombinedPartsKey)
                 try HostError.require(!nested, .unsupported(query))
                 return try Self(query.decode(part), nested: true)
-            } catch {
-                fields.issues.append(error)
-                return nil
             }
         }
         issues = fields.issues
@@ -391,7 +387,7 @@ extension Collection<PowerSources.Accessory> {
     public var parts: [PowerSources.Accessory] {
         let connected = filter { source in source.isPresent != false }
         let children = connected.flatMap(\.combinedParts).filter { part in part.isPresent != false }
-        let singles = connected.filter { source in source.combinedParts.isEmpty && source.identity.part != .combined }
+        let singles = connected.filter { source in source.combinedParts.isEmpty && source.identity.part != .known(.combined) }
         func isRepeated(_ child: PowerSources.Accessory) -> Bool {
             let owners = singles.filter { single in single.identity.matches(child.identity) }
             return owners.count == 1 && owners.allSatisfy { owner in children.count { other in owner.identity.matches(other.identity) } == 1 }

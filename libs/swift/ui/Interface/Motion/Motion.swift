@@ -25,10 +25,13 @@ public import SwiftUI
         public var permitsMotion: Bool { self == .system }
         public var permitsCrossfade: Bool { self != .disabled }
 
-        public func limited(by fallback: Fallback) -> Self {
-            switch (self, fallback) {
-            case (.reduced, .cut): .disabled
-            case (.system, _), (.reduced, .fade), (.disabled, _): self
+        public func limited(by fallback: Fallback) -> Self { self == .reduced && fallback == .cut ? .disabled : self }
+
+        func transition<Value>(_ transition: @autoclosure () -> Value, reduced: Value, disabled: Value) -> Value {
+            switch self {
+            case .system: transition()
+            case .reduced: reduced
+            case .disabled: disabled
             }
         }
     }
@@ -107,9 +110,10 @@ private struct MotionReader<Content: View>: View {
     @Environment(\.motionPolicy) private var policy
     @Environment(\.configuredTheme.motion) private var motion
 
+    var fallback: Motion.Fallback = .fade
     @ContentBuilder let content: (Motion, Motion.Policy) -> Content
 
-    var body: some View { content(motion, policy) }
+    var body: some View { content(motion, policy.limited(by: fallback)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -141,43 +145,28 @@ extension View {
     }
 
     public func motionAnimation(_ timing: Motion.Timing, value: some Equatable, fallback: Motion.Fallback = .cut) -> some View {
-        MotionReader { motion, policy in transaction(value: value) { motion.apply(timing, to: &$0, policy: policy, fallback: fallback) } }
+        MotionReader(fallback: fallback) { motion, policy in transaction(value: value) { motion.apply(timing, to: &$0, policy: policy) } }
     }
 
     public func motionAnimation<Content: View>(_ timing: Motion.Timing, fallback: Motion.Fallback = .cut, @ContentBuilder body: @escaping (PlaceholderContentView<Self>) -> Content) -> some View {
-        MotionReader { motion, policy in transaction({ motion.apply(timing, to: &$0, policy: policy, fallback: fallback) }, body: body) }
+        MotionReader(fallback: fallback) { motion, policy in transaction({ motion.apply(timing, to: &$0, policy: policy) }, body: body) }
     }
 
     public func motionContentTransition(_ transition: ContentTransition, value: some Equatable, animation: Motion.Timing = .micro, fallback: Motion.Fallback = .fade) -> some View {
-        MotionReader { _, policy in
-            let permitted: ContentTransition =
-                switch policy.limited(by: fallback) {
-                case .system: transition
-                case .reduced: .opacity
-                case .disabled: .identity
-                }
-            contentTransition(permitted)
-        }.motionAnimation(animation, value: value, fallback: fallback)
+        MotionReader(fallback: fallback) { motion, policy in
+            contentTransition(policy.transition(transition, reduced: .opacity, disabled: .identity)).transaction(value: value) { motion.apply(animation, to: &$0, policy: policy) }
+        }
     }
 
     public func motionGlassTransition(_ transition: GlassEffectTransition = .materialize, fallback: Motion.Fallback = .fade) -> some View {
-        MotionReader { _, policy in
-            let permitted: GlassEffectTransition =
-                switch policy.limited(by: fallback) {
-                case .system: transition
-                case .reduced: .materialize
-                case .disabled: .identity
-                }
-            glassEffectTransition(permitted)
-        }
+        MotionReader(fallback: fallback) { _, policy in glassEffectTransition(policy.transition(transition, reduced: .materialize, disabled: .identity)) }
     }
 
     public func motionScrollTransition(
         _ configuration: ScrollTransitionConfiguration = .interactive, axis: Axis? = nil, fallback: Motion.Fallback = .fade,
         transition: @escaping @Sendable (EmptyVisualEffect, ScrollTransitionPhase) -> some VisualEffect
     ) -> some View {
-        MotionReader { _, policy in
-            let permitted = policy.limited(by: fallback)
+        MotionReader(fallback: fallback) { _, permitted in
             scrollTransition(permitted == .system ? configuration : .identity, axis: axis, transition: transition).scrollTransition(permitted == .reduced ? .interactive : .identity, axis: axis) {
                 effect, phase in effect.opacity(1 - abs(phase.value))
             }

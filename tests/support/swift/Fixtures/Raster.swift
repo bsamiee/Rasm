@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,6 +28,8 @@ public struct Raster<Value> {
     }
 
     public func map<Output>(_ transform: (Value) -> Output) -> Raster<Output> { Raster<Output>(width: width, height: height, values: values.map(transform)) }
+
+    package func map<Output>(_ transform: (_ x: Int, _ y: Int, Value) -> Output) -> Raster<Output> { Raster<Output>(width: width, height: height) { x, y in transform(x, y, self[x, y]) } }
 
     private func paired(with reference: Self) -> Zip2Sequence<[Value], [Value]> {
         precondition(width == reference.width && height == reference.height, "Raster extents differ, \(width) by \(height) and \(reference.width) by \(reference.height)")
@@ -160,24 +163,12 @@ extension CGBitmapInfo { public static let rgba8 = CGBitmapInfo(alpha: .premulti
 
 extension CGContext {
     fileprivate static func bitmap(_ width: Int, _ height: Int, _ space: CFString, _ layout: CGBitmapInfo, bitsPerComponent: Int, pixelStride: Int = 0) throws(AllocationError) -> CGContext {
-        let bytesPerRow =
-            switch (width, height, bitsPerComponent) {
-            case (1..., 1..., 1...) where pixelStride <= Int.max / width / height: width * pixelStride
-            default: throw AllocationError.image(width: width, height: height)
-            }
-        let context = CGColorSpace(name: space).flatMap { space in
-            unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: bytesPerRow, space: space, bitmapInfo: layout)
-        }
-        return switch context {
-        case let context?: context
-        case nil: throw .image(width: width, height: height)
-        }
+        let failure = AllocationError.image(width: width, height: height)
+        try AllocationError.require(width > 0 && height > 0 && bitsPerComponent > 0 && pixelStride <= Int.max / width / height, failure)
+        let colorSpace = try AllocationError.require(CGColorSpace(name: space), or: failure)
+        let context = unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: width * pixelStride, space: colorSpace, bitmapInfo: layout)
+        return try AllocationError.require(context, or: failure)
     }
 
-    fileprivate func image() throws(AllocationError) -> CGImage {
-        switch makeImage() {
-        case let image?: image
-        case nil: throw .image(width: width, height: height)
-        }
-    }
+    fileprivate func image() throws(AllocationError) -> CGImage { try AllocationError.require(makeImage(), or: .image(width: width, height: height)) }
 }

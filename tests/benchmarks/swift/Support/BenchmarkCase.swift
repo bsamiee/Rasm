@@ -7,49 +7,6 @@ package struct BenchmarkCase<Input: Sendable, Output: Sendable>: Sendable {
         case synchronous(@Sendable (Input) throws(any Error) -> Output)
         case asynchronous(@Sendable (Input) async throws(any Error) -> Output)
         case onMainActor(@MainActor @Sendable (Input) throws(any Error) -> Output)
-
-        fileprivate func answer(for input: Input) async throws(any Error) -> Output {
-            switch self {
-            case .synchronous(let run): try run(input)
-            case .asynchronous(let run): try await run(input)
-            case .onMainActor(let run): try await run(input)
-            }
-        }
-
-        fileprivate func benchmark(
-            _ name: String, _ configuration: Benchmark.Configuration, setup input: @escaping @Sendable () async throws(any Error) -> Input,
-            recording record: @escaping @Sendable (Output, Benchmark) -> Void
-        ) -> Benchmark? {
-            switch self {
-            case .synchronous(let run):
-                Benchmark(
-                    name, configuration: configuration,
-                    closure: { (benchmark: Benchmark, input: Input) throws(any Error) in
-                        switch benchmark.failureReason {
-                        case nil: try record(run(input), benchmark)
-                        case .some: ()
-                        }
-                    }, setup: input)
-            case .asynchronous(let run):
-                Benchmark(
-                    name, configuration: configuration,
-                    closure: { (benchmark: Benchmark, input: Input) async throws(any Error) in
-                        switch benchmark.failureReason {
-                        case nil: try await record(run(input), benchmark)
-                        case .some: ()
-                        }
-                    }, setup: input)
-            case .onMainActor(let run):
-                Benchmark(
-                    name, configuration: configuration,
-                    closure: { @MainActor (benchmark: Benchmark, input: Input) async throws(any Error) in
-                        switch benchmark.failureReason {
-                        case nil: try record(run(input), benchmark)
-                        case .some: ()
-                        }
-                    }, setup: input)
-            }
-        }
     }
 
     package struct Reading: Sendable {
@@ -74,7 +31,7 @@ package struct BenchmarkCase<Input: Sendable, Output: Sendable>: Sendable {
     private let check: @Sendable (Input, Output) async throws(any Error) -> Bool
 
     package init(
-        _ operation: String, _ regime: String, _ size: Int, _ unit: String, moves costs: Set<Measurement>, timedBy readings: [Reading] = [],
+        _ operation: String, _ regime: String, _ size: Int, _ unit: String, moves costs: Set<Measurement> = Set(Measurement.allCases), timedBy readings: [Reading] = [],
         input: @escaping @Sendable (Int) async throws(any Error) -> Input, run: Operation, check: @escaping @Sendable (Input, Output) async throws(any Error) -> Bool
     ) {
         name = "\(operation)/\(regime)/\(size)-\(unit)"
@@ -83,7 +40,7 @@ package struct BenchmarkCase<Input: Sendable, Output: Sendable>: Sendable {
     }
 
     package func register(measuring measurement: Measurement? = .current, teardown: @escaping @Sendable (Input) async throws(any Error) -> Void = { _ in }) {
-        let benchmark = measurement.flatMap { measurement in
+        let benchmark = measurement.flatMap { measurement -> Benchmark? in
             let clocks = measurement == .timed ? readings : []
             let record: @Sendable (Output, Benchmark) -> Void =
                 clocks.isEmpty
@@ -92,7 +49,30 @@ package struct BenchmarkCase<Input: Sendable, Output: Sendable>: Sendable {
                     clocks.forEach { clock in benchmark.measurement(clock.metric, clock.value(output)) }
                     blackHole(output)
                 }
-            return run.benchmark(name, measurement.configuration(timedBy: clocks.map(\.metric), moving: costs), setup: input, recording: record)
+            let configuration = measurement.configuration(timedBy: clocks.map(\.metric), moving: costs)
+            return switch run {
+            case .synchronous(let run):
+                Benchmark(
+                    name, configuration: configuration,
+                    closure: { (benchmark: Benchmark, input: Input) throws(any Error) in
+                        let sample = benchmark.failureReason == nil ? record : nil
+                        try sample?(run(input), benchmark)
+                    }, setup: input)
+            case .asynchronous(let run):
+                Benchmark(
+                    name, configuration: configuration,
+                    closure: { (benchmark: Benchmark, input: Input) async throws(any Error) in
+                        let sample = benchmark.failureReason == nil ? record : nil
+                        try await sample?(run(input), benchmark)
+                    }, setup: input)
+            case .onMainActor(let run):
+                Benchmark(
+                    name, configuration: configuration,
+                    closure: { @MainActor (benchmark: Benchmark, input: Input) async throws(any Error) in
+                        let sample = benchmark.failureReason == nil ? record : nil
+                        try sample?(run(input), benchmark)
+                    }, setup: input)
+            }
         }
         benchmark?.configuration.teardown = { [weak benchmark] in
             let fixture =
@@ -114,7 +94,12 @@ package struct BenchmarkCase<Input: Sendable, Output: Sendable>: Sendable {
     }
 
     private func verify(_ fixture: Input) async throws(any Error) {
-        let output = try await run.answer(for: fixture)
+        let output =
+            switch run {
+            case .synchronous(let run): try run(fixture)
+            case .asynchronous(let run): try await run(fixture)
+            case .onMainActor(let run): try await run(fixture)
+            }
         let verdict: Result<Void, Failure> = try await check(fixture, output) ? .success(()) : .failure(.wrongAnswer(name: name, answer: String(describing: output)))
         try verdict.get()
     }

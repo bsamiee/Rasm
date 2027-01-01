@@ -9,6 +9,33 @@ internal import Pointer
 private let display = CGRect(x: 0, y: 0, width: 3_840, height: 2_160)
 private let gap: CGFloat = 8
 
+private struct Drag: Sendable {
+    let root: TilingNode<Int>?
+    let zones = ZoneLayout(name: "zones", kind: .priorityGrid(count: priorityZones.count))
+    let points: [CGPoint]
+    let dividers: Int
+
+    init(windows count: Int) {
+        root =
+            (1...count).reduce(TilingWorkspace<Int>()) { workspace, id in workspace.inserting(id, beside: id > 1 ? id / 2 : nil, axis: id.isMultiple(of: 2) ? .horizontal : .vertical) }.balancing()
+            .root
+        let placed = root?.layout(in: display, gap: Double(gap)).frames ?? [:]
+        let frames = (1...count).compactMap { id in placed[id] }
+        let samples = 16
+        let hits = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.maxX + gap / 2, y: frame.midY) }.filter { point in point.x < display.maxX }.prefix(samples)
+        let centers = frames.prefix(samples).map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.midX, y: frame.midY) }
+        points = Array(hits) + centers
+        dividers = hits.count
+    }
+
+    var layout: (frames: [Int: CGRect], steps: [(isOnDivider: Bool, zone: Int?)]) {
+        let resolved = zones.resolved(in: display)
+        let tiles = root?.layout(in: display, gap: Double(gap))
+        let steps = points.map { point in (isOnDivider: tiles?.divider(at: point) != nil, zone: resolved.selectZone(at: point)) }
+        return (tiles?.frames ?? [:], steps)
+    }
+}
+
 private struct Swipe: Sendable {
     let strip: StripWorkspace<Int>
     let windows: Set<Int>
@@ -95,11 +122,13 @@ private func fillsDisplay(_ layout: [Int: CGRect], count: Int) -> Bool {
 }
 
 private let priorityZones: [CGRect] = {
-    let cells = [(0, 0, 1), (1, 0, 3), (2, 0, 3), (3, 0, 1), (0, 1, 1), (3, 1, 1), (0, 2, 1), (3, 2, 1)]
-    let outer = display.insetBy(dx: 16, dy: 16)
+    let cells: [(CGFloat, CGFloat, CGFloat)] = [(0, 0, 1), (1, 0, 3), (2, 0, 3), (3, 0, 1), (0, 1, 1), (3, 1, 1), (0, 2, 1), (3, 2, 1)]
+    let size = CGSize(width: display.width / 4, height: display.height / 3)
+    let spacing: CGFloat = 16
+    let outer = display.insetBy(dx: spacing, dy: spacing)
     return cells.map { column, row, rows in
-        let region = CGRect(x: 960 * column, y: 720 * row, width: 960, height: 720 * rows)
-        return region.insetBy(dx: 8, dy: 8).intersection(outer)
+        let region = CGRect(x: display.minX + size.width * column, y: display.minY + size.height * row, width: size.width, height: size.height * rows)
+        return region.insetBy(dx: spacing / 2, dy: spacing / 2).intersection(outer)
     }
 }()
 
@@ -126,44 +155,24 @@ private func stripFrames(_ count: Int, at offset: Double) -> [Int: CGRect] {
 let benchmarks: @Sendable () -> Void = {
     [8, 64].forEach { count in
         BenchmarkCase(
-            "fill-free-space", "overlapping", count, "windows", moves: [.instructions, .counted, .timed], input: windows,
-            run: .synchronous { obstacles in WindowPlacement(.fill(avoiding: obstacles), in: display, minimumSize: .zero)?.frame }
+            "fill-free-space", "overlapping", count, "windows", input: windows, run: .synchronous { obstacles in WindowPlacement(.fill(avoiding: obstacles), in: display, minimumSize: .zero)?.frame }
         ) { obstacles, frame in
             let frame = frame ?? .null
             let covered = obstacles.contains { obstacle in overlaps(frame, obstacle) }
             let missing = largestFreeArea(avoiding: obstacles) - frame.width * frame.height
             return !covered && display.contains(frame) && abs(missing) < 1
         }.register()
-        BenchmarkCase(
-            "drag-window", "balanced", count, "windows", moves: [.instructions, .counted, .timed],
-            input: { count in
-                let root = (1...count).reduce(TilingWorkspace<Int>()) { workspace, id in workspace.inserting(id, beside: id > 1 ? id / 2 : nil, axis: id.isMultiple(of: 2) ? .horizontal : .vertical) }
-                    .balancing().root
-                let placed = root?.layout(in: display, gap: Double(gap)).frames ?? [:]
-                let frames = (1...count).compactMap { id in placed[id] }
-                let dividers = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.maxX + gap / 2, y: frame.midY) }.filter { point in point.x < display.maxX }
-                let centers = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.midX, y: frame.midY) }
-                let hits = dividers.prefix(16)
-                let points: [CGPoint] = Array(hits) + centers.prefix(16)
-                return (root: root, zones: ZoneLayout(name: "zones", kind: .priorityGrid(count: 8)), points: points, dividers: hits.count)
-            },
-            run: .synchronous { input in
-                let zones = input.zones.resolved(in: display)
-                let tiles = input.root?.layout(in: display, gap: Double(gap))
-                let steps = input.points.map { point in (isOnDivider: tiles?.divider(at: point) != nil, zone: zones.selectZone(at: point)) }
-                return (frames: tiles?.frames ?? [:], steps: steps)
-            }
-        ) { input, result in
+        BenchmarkCase("drag-window", "balanced", count, "windows", input: { Drag(windows: $0) }, run: .synchronous(\.layout)) { input, result in
             fillsDisplay(result.frames, count: count) && input.dividers > 0
                 && result.steps.elementsEqual(input.points.indices) { step, index in step.isOnDivider == (index < input.dividers) && step.zone == priorityZone(at: input.points[index]) }
         }.register()
     }
     let columns = 32
-    BenchmarkCase("swipe-strip", "scrolled", columns, "columns", moves: [.instructions, .counted, .timed], input: { Swipe(columns: $0) }, run: .synchronous(\.frames)) { swipe, frames in
+    BenchmarkCase("swipe-strip", "scrolled", columns, "columns", input: { Swipe(columns: $0) }, run: .synchronous(\.frames)) { swipe, frames in
         frames.elementsEqual(swipe.offsets) { observed, offset in observed == stripFrames(columns, at: offset) }
     }.register()
     BenchmarkCase(
-        "route-wheel", "interleaved", 128 * Routing.packets.count, "packets", moves: [.instructions, .counted, .timed], input: { count in count / Routing.packets.count },
+        "route-wheel", "interleaved", 128 * Routing.packets.count, "packets", input: { count in count / Routing.packets.count },
         run: .synchronous { gestures in (0..<gestures).reduce(into: Routing()) { routing, _ in routing.route() } }
     ) { gestures, routing in routing == Routing(recipients: [1, 2, 1, 1, 1, 1].map { owner in owner * gestures }, offers: 2 * gestures, starts: 2 * gestures) }.register()
 }

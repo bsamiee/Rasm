@@ -68,7 +68,7 @@ extension FrameRing {
     public func run(
         _ executable: MPSGraphExecutable, inputs: [MPSGraphTensorData], results: [MPSGraphTensorData]? = nil, after producers: [GPUSubmission] = [], retaining owners: [AnyObject] = []
     ) async throws(RenderingError) -> [MPSGraphTensorData] {
-        try RenderingError.require((inputs + (results ?? [])).allSatisfy { $0.device.metalDevice === device }, .sameDevice)
+        try RenderingError.require(chain(inputs, results ?? []).allSatisfy { $0.device.metalDevice === device }, .sameDevice)
         try RenderingError.require(executable.feedTensors.map { $0.count == inputs.count } ?? true, .requiredInput)
         try RenderingError.require(results.map { given in executable.targetTensors.map { $0.count == given.count } ?? true } ?? true, .requiredInput)
         try RenderingError.checkCancellation()

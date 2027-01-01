@@ -16,8 +16,6 @@
 
 constexpr constant float balance_steps = 0x1p20F;
 
-constant uint flow_followed [[function_constant(simulation_constant_followed)]];
-
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -175,13 +173,13 @@ static inline auto capillary(const Grid grid, const metal::texture3d<float, meta
     const Grid grid = moment.flow.grid;
     const float3 place = float3(index) + 0.5F;
     const float3 point = grid.point(place);
-    const simulation_fluid_parameters fluid = numbers_at(step, rows, grid, point, flow_followed != 0U).fluid;
+    const simulation_fluid_parameters fluid = numbers_at(step, rows, grid, point).fluid;
     const float3 current = moment.flow(place);
     const float3 load = loads.read(index).rgb;
     const float moved = moment.heaviness(loads).yielding(load.xz) / step.air.density;
     const auto toward = [&](const float rate, const float3 wanted) { return -expm1(-rate * step.interval) / step.interval * (wanted - current); };
     const float4 own(confined(moment, fluid.confinement, vorticity, place) + toward(fluid.drag, moment.flow.outside(place).xyz), load.y / step.interval);
-    const float4 driven = fold_feeds(step, rows, grid, point, flow_followed != 0U, own, [&](const Fed& fed, const float4 summed) {
+    const float4 driven = fold_feeds(step, rows, grid, point, own, [&](const Fed& fed, const float4 summed) {
         const simulation_fluid_source source = fed.feed.source;
         const float active = fed.feed.active;
         const float3 pushing = -expm1(-source.push * active) * (streaming(source, grid, point, step.time) - current) + active * moved * float3(source.force);
@@ -252,7 +250,7 @@ static inline auto capillary(const Grid grid, const metal::texture3d<float, meta
             return flow.grid.enclosed(origin) < 1.0F ? forward : sharpened;
         };
         const float settled = sharpness > 0.0F ? corrected() : forward;
-        const simulation_fluid_parameters fluid = numbers_at(step, rows, flow.grid, flow.grid.point(place), flow_followed != 0U).fluid;
+        const simulation_fluid_parameters fluid = numbers_at(step, rows, flow.grid, flow.grid.point(place)).fluid;
         const float2 weight = heaviness.surplus(int3(index), axis);
         const float other = mixture.density > 0.0F ? flow.grid.beside(int3(index), -axis_unit(axis), share, [&](const int3 at) { return loads.read(uint3(at)).w; }) : 0.0F;
         const auto tension = [&] {

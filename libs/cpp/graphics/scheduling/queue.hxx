@@ -275,6 +275,10 @@ struct Portion {
 
 // --- [SUBMISSION]
 
+#ifdef __OBJC__
+inline auto shader_validation(NSProcessInfo* process) -> bool { return [process.environment[@"MTL_SHADER_VALIDATION"] isEqualToString:@"1"]; }
+#endif
+
 struct Opening {
     std::span<const scheduling_shaders> shaders{};
     std::span<const id<MTLLibrary>> libraries{};
@@ -286,7 +290,9 @@ struct Opening {
     std::optional<std::uint64_t> kept{};
     scheduling_memory memory{};
 
-    static auto of(std::optional<const scheduling_opening&> stated, std::span<const scheduling_shaders> shaders, std::optional<std::uint64_t> layout = {}) -> Opening {
+    bool validation{};
+
+    static auto of(std::optional<const scheduling_opening&> stated, std::span<const scheduling_shaders> shaders, bool validation, std::optional<std::uint64_t> layout = {}) -> Opening {
         const auto given = stated.value_or(scheduling_opening{});
         return {
             .shaders = shaders,
@@ -295,7 +301,8 @@ struct Opening {
             .script = given.script != nullptr ? given.script : "",
             .layout = layout,
             .kept = given.kept != 0U ? std::optional{given.kept} : std::nullopt,
-            .memory = given.memory
+            .memory = given.memory,
+            .validation = validation
         };
     }
 

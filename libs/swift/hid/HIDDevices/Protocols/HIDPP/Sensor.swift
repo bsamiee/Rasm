@@ -19,22 +19,22 @@ extension HIDPP {
         public var current: UInt16 { reading.word(1) }
 
         public var defaultDPI: UInt16? {
-            let stored = reading.feature.revision >= 1 && reading.width > 7 ? reading.word(3) : 0
+            let stored = reading.feature.revision >= 1 && reading.width == Frame.long.length ? reading.word(3) : 0
             return stored == 0 ? nil : stored
         }
 
         func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.sensor(at: index, layout: layout) }
 
         fileprivate static func resolutions(_ reading: Reading, layout: Layout) throws(DeviceError) -> [UInt16] {
-            let words = (0..<7).map { index in reading.word(1 + 2 * index) }.prefix { $0 != 0 }
+            let words = stride(from: 1, to: Frame.long.capacity - 1, by: 2).map { reading.word($0) }.prefix { $0 != 0 }
             try DeviceError.require(layout == .sevenWords || words.count <= 6, .unsupportedReport)
-            let values = try words.indexed().map { index, word throws(DeviceError) -> [UInt16] in
+            let values = try words.indexed().map { index, word throws(DeviceError) -> StrideThrough<UInt16> in
                 let (lower, upper) = (words[..<index].last, words[(index + 1)...].first)
                 let isBounded = word > 0xE000 && (lower ?? .max) <= (upper ?? 0) && (upper ?? .max) < 0xE000
-                try DeviceError.require(word < 0xE000 || isBounded, .malformed(reading.report.wireBytes, offset: 5 + 2 * index))
-                return word < 0xE000 ? [word] : Array(stride(from: lower ?? 0, to: upper ?? 0, by: Int(word & 0x1FFF)))
+                try DeviceError.require(word < 0xE000 || isBounded, .malformed(reading.report.wireBytes, offset: Frame.headerLength + 1 + 2 * index))
+                return word < 0xE000 ? stride(from: word, through: word, by: 1) : stride(from: lower ?? 0, through: upper ?? 0, by: Int(word & 0x1FFF))
             }
-            try DeviceError.require(!words.isEmpty, .malformed(reading.report.wireBytes, offset: 5))
+            try DeviceError.require(!words.isEmpty, .malformed(reading.report.wireBytes, offset: Frame.headerLength + 1))
             return Set(values.joined()).sorted()
         }
     }
@@ -81,12 +81,10 @@ extension HIDPP.Device {
             let changed = try live.difference(interval, expecting: value) { $0.active }
             try DeviceError.require(live.supported.contains(interval), .unsupportedReport)
             let onboard = changed == nil ? nil : try await turn.feature(0x8100)
-            let mode =
-                switch onboard {
-                case let feature?: try await turn.query(feature, 2)[0]
-                case nil: UInt8?.none
-                }
-            try DeviceError.require(mode == nil || mode == HIDPP.Onboard.Mode.host.rawValue, .unsupportedRoute)
+            switch onboard {
+            case let feature?: try DeviceError.require(try await turn.query(feature, 2)[0] == HIDPP.Onboard.Mode.host.rawValue, .unsupportedRoute)
+            case nil: ()
+            }
             return changed.map { [live.reading.feature.write(2, [$0], fields: [.reportInterval])] } ?? []
         }
     }
@@ -96,7 +94,7 @@ extension HIDConnection.Turn {
     fileprivate func sensor(at index: UInt8, layout: HIDPP.Sensor.Layout) async throws(DeviceError) -> HIDPP.Sensor {
         let feature = try await require(0x2201)
         try DeviceError.require(try await query(feature, 0)[0] > index, .unsupportedRoute)
-        let supported = try await query(feature, 1, [index], isLong: true)
+        let supported = try await query(feature, 1, [index], minimum: .long)
         let resolutions = try HIDPP.Sensor.resolutions(supported, layout: layout)
         return HIDPP.Sensor(reading: try await query(feature, 2, [index]), supported: supported, layout: layout, resolutions: resolutions)
     }

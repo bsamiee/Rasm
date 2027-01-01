@@ -6,22 +6,6 @@ internal import ImagingLayout
 public import Rendering
 internal import ShadingLayout
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-private final class RunningFilm: Sendable {
-    struct Shown: Sendable {
-        let process: imaging_film_process
-        let seconds: Double
-        let scene: Double
-    }
-
-    let stream = Pass.Plan.Stream()
-    let scene: any MTLTexture
-    let shown = SubmittedValue<Shown?>(nil)
-
-    init(scene: any MTLTexture) { self.scene = scene }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FilmPhotograph: ComputeEffect {
@@ -105,25 +89,20 @@ extension FilmPhotograph: ComputeEffect {
         _ photograph: Self, over light: any MTLTexture, reading given: [imaging_film_role: Pass.Plan.Resource?], into picture: any MTLTexture, making made: Set<imaging_film_role>,
         in textures: EffectTextures, at time: Double, into graph: inout PassGraph
     ) throws(RenderingError) -> Pass.Plan.Results {
-        let film = try textures.session.resources(of: Self.self, for: .init(light.width, light.height), in: graph) { allocator throws(RenderingError) in
-            RunningFilm(scene: try allocator.texture(width: light.width, height: light.height, pixelFormat: .rgba16Float, label: "Effects.Film.Scene"))
+        let (stream, held, shown) = try textures.session.resources(of: Self.self, for: .init(light.width, light.height), in: graph) { allocator throws(RenderingError) in
+            let scene = try allocator.texture(width: light.width, height: light.height, pixelFormat: .rgba16Float, label: "Effects.Film.Scene")
+            return (Pass.Plan.Stream(), scene, SubmittedValue<(process: imaging_film_process, seconds: Double, scene: Double)?>(nil))
         }
-        let reading = given.merging([.scene: .texture(film.scene)]) { _, scene in scene }
+        let reading = given.merging([.scene: .texture(held)]) { _, scene in scene }
         let (process, seconds, scene) = (photograph.process, photograph.seconds, sceneTime(at: time))
-        let last = film.shown.value(in: graph)
+        let last = shown.value(in: graph)
         let isHeld = last.map { last in last.scene == scene && last.seconds != seconds } ?? false
         let before = last.flatMap { last in last.process == process ? last.seconds : nil } ?? .infinity
-        try graph.encode(isHeld ? [] : ImagePresentation.copy(light, into: film.scene))
-        let results = try graph.encode(photograph.plan(reading: reading, writing: [.picture: .texture(picture)], making: made, stream: film.stream, after: before))
-        film.shown.keep(RunningFilm.Shown(process: process, seconds: seconds, scene: scene), in: &graph)
+        try graph.encode(isHeld ? [] : ImagePresentation.copy(light, into: held))
+        let results = try graph.encode(photograph.plan(reading: reading, writing: [.picture: .texture(picture)], making: made, stream: stream, after: before))
+        shown.keep((process, seconds, scene), in: &graph)
         return results
     }
 }
 
-extension imaging_light_leak {
-    var steady: Self? {
-        var leak = self
-        leak.flicker = 0
-        return place == .gate ? leak : nil
-    }
-}
+extension imaging_light_leak { var steady: Self? { place == .gate ? with { leak in leak.flicker = 0 } : nil } }

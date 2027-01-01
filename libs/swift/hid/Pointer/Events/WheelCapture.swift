@@ -1,3 +1,4 @@
+private import AppKit
 public import Encoding
 internal import MemberwiseInit
 
@@ -52,7 +53,7 @@ extension WheelEvent.Timing {
             let owner = admit(nil)
             return (capture, owner, owner != nil)
         case (.gesture(.began), _),
-            (.gesture(.changed), nil) where policy.admitsOrphanChange && hasChanged:
+            (.gesture(.changed), nil) where policy.admitsOrphanChange && direct.contains(.changed):
             let owner = admit(capture?.owner)
             return (owner.map { owner in WheelCapture(owner: owner, phase: .gesture, timestamp: timestamp) }, owner, owner != nil)
         case _ where isEarlier: return (capture, nil, false)

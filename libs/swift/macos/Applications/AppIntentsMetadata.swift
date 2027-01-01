@@ -52,21 +52,21 @@ extension Installation.AppIntent {
         let decoder = JSONDecoder()
         let folders = [application.builtInPlugInsURL, application.bundleURL.appending(components: "Contents", "Extensions", directoryHint: .isDirectory)].compactMap(\.self)
         let extensions = try folders.map { folder throws(ApplicationError) in try applicationExtensions(in: folder) }.joined()
-        let owners = OrderedDictionary(([application] + extensions).map { owner in (location(of: owner), owner) }) { first, _ in first }
+        let owners = OrderedDictionary(chain(CollectionOfOne(application), extensions).lazy.map { owner in (location(of: owner), owner) }) { first, _ in first }
         let batches = sequence(state: (owners: owners, next: 0)) { state -> Result<[Self], ApplicationError>? in
-            state.owners.values.elements.dropFirst(state.next).first.map { owner in
+            state.owners.values.dropFirst(state.next).first.map { owner in
                 state.next += 1
                 return Result { () throws(ApplicationError) in
                     try ApplicationError.checkCancellation()
                     let extracts = try Extract.read(owner, by: decoder)
-                    let folders = [owner, application].flatMap { bundle in [bundle.privateFrameworksURL, bundle.sharedFrameworksURL].compactMap(\.self) }
-                    let included = extracts.flatMap { extract in extract.includes ?? [] }.compactMap { include -> Bundle? in
+                    lazy var folders = OrderedSet([owner, application].flatMap { bundle in [bundle.privateFrameworksURL, bundle.sharedFrameworksURL] }.compactMap(\.self))
+                    let included = extracts.compactMap(\.includes).joined().uniqued().compactMap { include -> Bundle? in
                         let digits = include.prefix(while: \.isNumber)
                         let length = Int(digits) ?? 0
                         let bytes = include.dropFirst(digits.count).utf8.prefix(length)
                         return String(validating: bytes, as: UTF8.self).flatMap { name in
                             bytes.count == length && !name.isEmpty && !name.contains("/") && !name.contains("\0") && name != "." && name != ".."
-                                ? folders.lazy.compactMap { folder in Bundle(url: folder.appending(component: name).appendingPathExtension(for: .framework)) }.first : nil
+                                ? folders.firstNonNil { folder in Bundle(url: folder.appending(component: name).appendingPathExtension(for: .framework)) } : nil
                         }
                     }
                     state.owners.merge(included.map { framework in (location(of: framework), framework) }) { known, _ in known }
@@ -91,8 +91,8 @@ extension Installation.AppIntent {
 }
 
 private struct Extract: Decodable {
-    struct Action: Decodable {
-        struct Title: Decodable {
+    @DefaultedCodable struct Action {
+        struct Title: Codable {
             let key: String
             let table: String?
             let defaultValue: String?
@@ -102,24 +102,7 @@ private struct Extract: Decodable {
         let title: Title?
         let openAppWhenRun: Bool?
         let supportedModes: Int?
-        let parameters: [Installation.AppIntent.Parameter]
-
-        private enum CodingKeys: CodingKey {
-            case identifier
-            case title
-            case openAppWhenRun
-            case supportedModes
-            case parameters
-        }
-
-        init(from decoder: any Decoder) throws(any Error) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            identifier = try fields.decode(forKey: .identifier)
-            title = try fields.decode(forKey: .title)
-            openAppWhenRun = try fields.decode(forKey: .openAppWhenRun)
-            supportedModes = try fields.decode(forKey: .supportedModes)
-            parameters = try fields.decode(forKey: .parameters, default: [])
-        }
+        var parameters: [Installation.AppIntent.Parameter] = []
     }
 
     let actions: [String: Action]?

@@ -9,17 +9,23 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct HeldPicture: Sendable {
-    let entered = Deferred<Void, Never>()
-    let made = Deferred<Int, RenderingError>()
-
-    func prepared() async throws(RenderingError) -> Int {
-        entered.resolve()
-        return try await made.wait().get()
+extension RasterCache<Int, Int> {
+    fileprivate func preparing(_ key: Int, keeping: Keeping = .untilCritical, on executor: ManualExecutor? = nil) async -> (Task<Int, any Error>, Deferred<Int, RenderingError>) {
+        let entered = Deferred<Void, Never>()
+        let made = Deferred<Int, RenderingError>()
+        let task = Task.immediate(executorPreference: executor) {
+            try await prepare(key, keeping: keeping) { () async throws(RenderingError) in
+                entered.resolve()
+                return try await made.wait().get()
+            }
+        }
+        executor?.runUntilIdle()
+        _ = await entered.wait()
+        return (task, made)
     }
 }
 
-private func cache(_ limits: RasterCache<Int, Int>.Limits, clock: HeldClock = HeldClock()) -> RasterCache<Int, Int> { RasterCache(unobserved: limits, clock: clock) { raster in raster } }
+private func cache(_ limits: RasterCache<Int, Int>.Limits = .init(), clock: HeldClock = HeldClock()) -> RasterCache<Int, Int> { RasterCache(unobserved: limits, clock: clock) { $0 } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -62,14 +68,14 @@ struct RasterCacheTests {
     @Test(arguments: [(.normal, [1, 1, 1]), (.warning, [nil, 1, 1]), (.critical, [nil, nil, 1])] as [(MemoryPressure, [Int?])]) func pressureTakesWhatIsKeptLeastFirstAndPinnedRastersNever(
         level: MemoryPressure, kept: [Int?]
     ) {
-        let cache = cache(.init())
+        let cache = cache()
         zip([1, 2, 3], [.untilWarning, .untilCritical, .pinned] as [RasterCache<Int, Int>.Keeping]).forEach { key, keeping in cache.store(1, for: key, keeping: keeping) }
-        expectNoDifference(cache.applyMemoryPressure(level), 3 - kept.compactMap(\.self).count)
+        expectNoDifference(cache.applyMemoryPressure(level), kept.count { $0 == nil })
         expectNoDifference([1, 2, 3].map { key in cache[key] }, kept)
     }
 
     @Test func pressureOfTheSystemReachesTheCache() async {
-        let cache = cache(.init())
+        let cache = cache()
         cache.store(1, for: 1, keeping: .untilWarning)
         let (levels, system) = AsyncStream<MemoryPressure>.makeStream()
         let observing = cache.observePressure(levels)
@@ -82,13 +88,12 @@ struct RasterCacheTests {
     // --- [PREPARATIONS]
 
     @Test func aRasterChangedWhileItIsPreparedReachesTheCallersBeforeTheChangeAlone() async throws {
-        let (cache, picture) = (cache(.init()), HeldPicture())
-        let first = Task.immediate { try await cache.prepare(1, picture.prepared) }
-        _ = await picture.entered.wait()
+        let cache = cache()
+        let (first, picture) = await cache.preparing(1)
         let second = Task.immediate { try await cache.prepare(1) { () async throws(RenderingError) in throw RenderingError.renderFailed(nil) } }
         cache.remove { key in key == 1 }
         let later = try await cache.prepare(1) { () async throws(RenderingError) in 20 }
-        picture.made.resolve(10)
+        picture.resolve(10)
         let before = try await [first.value, second.value]
         expectNoDifference(before, [10, 10])
         expectNoDifference(later, 20)
@@ -98,11 +103,10 @@ struct RasterCacheTests {
     @Test(arguments: [(nil, .pinned, 20), (10, .untilCritical, nil)] as [(Int?, RasterCache<Int, Int>.Keeping, Int?)]) func aRasterStoredMeanwhileOutlivesThePreparationItOvertook(
         bytes: Int?, keeping: RasterCache<Int, Int>.Keeping, kept: Int?
     ) async throws {
-        let (cache, picture) = (cache(.init(bytes: bytes)), HeldPicture())
-        let waiting = Task.immediate { try await cache.prepare(1, keeping: .pinned, picture.prepared) }
-        _ = await picture.entered.wait()
+        let cache = cache(.init(bytes: bytes))
+        let (waiting, picture) = await cache.preparing(1, keeping: .pinned)
         cache.store(20, for: 1, keeping: keeping)
-        picture.made.resolve(10)
+        picture.resolve(10)
         let prepared = try await waiting.value
         expectNoDifference(prepared, 10)
         expectNoDifference(cache[1], kept)
@@ -114,11 +118,10 @@ struct RasterCacheTests {
             level: MemoryPressure, keeping: RasterCache<Int, Int>.Keeping, kept: Int?
         ) async throws
     {
-        let (cache, picture) = (cache(.init()), HeldPicture())
-        let waiting = Task.immediate { try await cache.prepare(1, keeping: keeping, picture.prepared) }
-        _ = await picture.entered.wait()
+        let cache = cache()
+        let (waiting, picture) = await cache.preparing(1, keeping: keeping)
         #expect(cache.applyMemoryPressure(level) == 0)
-        picture.made.resolve(10)
+        picture.resolve(10)
         let made = try await waiting.value
         #expect(made == 10)
         #expect(cache[1] == kept)
@@ -127,13 +130,12 @@ struct RasterCacheTests {
     @Test(arguments: [(.pinned, 0, 10), (.untilCritical, 1, 20)] as [(RasterCache<Int, Int>.Keeping, Int, Int)]) func aDelayedReaderSharesTheFirstAnswerEvenAfterEviction(
         keeping: RasterCache<Int, Int>.Keeping, evicted: Int, kept: Int
     ) async throws {
-        let (cache, picture, executor) = (cache(.init()), HeldPicture(), ManualExecutor())
+        let (cache, executor) = (cache(), ManualExecutor())
         defer { executor.release() }
-        let first = Task.immediate { try await cache.prepare(1, keeping: .untilWarning, picture.prepared) }
-        _ = await picture.entered.wait()
+        let (first, picture) = await cache.preparing(1, keeping: .untilWarning)
         let second = Task(executorPreference: executor) { try await cache.prepare(1, keeping: keeping) { () async throws(RenderingError) in throw .unmet(.requiredInput) } }
         executor.runUntilIdle()
-        picture.made.resolve(10)
+        picture.resolve(10)
         let published = try await first.value
         #expect(published == 10)
         #expect(cache.applyMemoryPressure(.critical) == evicted)
@@ -148,7 +150,7 @@ struct RasterCacheTests {
     // --- [CANCELLATION]
 
     @Test func lettingGoOfAPreparationEndsItsWork() async {
-        let cache = cache(.init())
+        let cache = cache()
         let (entered, ended) = (Deferred<Void, Never>(), Deferred<Bool, Never>())
         let waiting = Task.immediate {
             try await cache.prepare(1) { () async throws(RenderingError) in
@@ -167,11 +169,9 @@ struct RasterCacheTests {
     }
 
     @Test func aReaderThatLeavesBeforeItHearsItsAnswerStoresNothing() async {
-        let (cache, picture, executor) = (cache(.init()), HeldPicture(), ManualExecutor())
-        let waiting = Task(executorPreference: executor) { try await cache.prepare(1, picture.prepared) }
-        executor.runUntilIdle()
-        _ = await picture.entered.wait()
-        picture.made.resolve(10)
+        let (cache, executor) = (cache(), ManualExecutor())
+        let (waiting, picture) = await cache.preparing(1, on: executor)
+        picture.resolve(10)
         waiting.cancel()
         executor.release()
         await #expect(throws: RenderingError.cancelled) { try await waiting.value }
@@ -179,7 +179,7 @@ struct RasterCacheTests {
     }
 
     @Test func aCancelledTaskStartsNoPreparation() async {
-        let cache = cache(.init())
+        let cache = cache()
         let waiting = Task {
             Task.cancelCurrent()
             return try await cache.prepare(1) { () async throws(RenderingError) in

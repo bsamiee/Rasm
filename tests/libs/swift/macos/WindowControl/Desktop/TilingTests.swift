@@ -10,35 +10,23 @@ internal import WindowServer
 
 @testable internal import WindowControl
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let screen = CGRect(x: 0, y: 40, width: 1_920, height: 1_040)
-private let leftHalf = CGRect(x: 0, y: 40, width: 960, height: 1_040)
-private let rightHalf = CGRect(x: 960, y: 40, width: 960, height: 1_040)
-private let topHalf = CGRect(x: 0, y: 40, width: 1_920, height: 520)
-private let bottomHalf = CGRect(x: 0, y: 560, width: 1_920, height: 520)
-private let topLeft = CGRect(x: 0, y: 40, width: 960, height: 520)
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TilingTests {
     private func tiled(_ ids: [WindowSnapshot.ID], as mode: LayoutMode, policy: DesktopPolicy = .standard) -> DesktopState {
-        var state = DesktopFixtures.makeState(windows: ids.map { id in DesktopFixtures.makeWindow(id: id) }, policy: policy)
+        var state = DesktopState(ids.map { id in WindowSnapshot(id) }, policy: policy)
         state.run(.workspace(.setLayoutMode(mode: mode)))
         return state
     }
 
     // --- [TILING]
 
-    @Test func aWindowTakesHalfOfTheLastTileAcrossItsLongerSide() {
-        let quarter = CGRect(x: 960, y: 40, width: 960, height: 520)
-        expectNoDifference(tiled([1, 2, 3], as: .bsp).shown, [1: leftHalf, 2: quarter, 3: quarter.offsetBy(dx: 0, dy: 520)])
-    }
+    @Test func aWindowTakesHalfOfTheLastTileAcrossItsLongerSide() { expectNoDifference(tiled([1, 2, 3], as: .bsp).shown, [1: leftHalf, 2: topRight, 3: bottomRight]) }
 
     @Test(arguments: [LayoutMode.bsp, .dwindle, .containers]) func windowsThatAreOpenAreTiledAsIfTheyHadOpenedInTurn(mode: LayoutMode) {
         let ids: [WindowSnapshot.ID] = [1, 2, 3, 4, 5]
         var state = tiled([], as: mode)
-        ids.forEach { id in _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: id))) }
+        ids.forEach { id in _ = state.reduce(.windowObserved(WindowSnapshot(id))) }
         expectNoDifference(tiled(ids, as: mode).shown, state.shown)
     }
 
@@ -61,22 +49,22 @@ struct TilingTests {
     // --- [STRIP]
 
     @Test func aStripOpensWithTheFocusedWindowInView() {
-        let windows = ([1, 2, 3] as [WindowSnapshot.ID]).map { id in DesktopFixtures.makeWindow(id: id) }
-        var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: 3)
+        let windows = ([1, 2, 3] as [WindowSnapshot.ID]).map { id in WindowSnapshot(id) }
+        var state = DesktopState(windows, focusedWindowID: 3)
         state.run(.workspace(.setLayoutMode(mode: .strip)))
         expectNoDifference(state.shown, [2: leftHalf, 3: rightHalf])
     }
 
     @Test func aStripNamesTheWindowsOutOfView() {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2), DesktopFixtures.makeWindow(id: 3, title: "Music")])
+        var state = DesktopState([WindowSnapshot(1), WindowSnapshot(2), WindowSnapshot(3, title: "Music")])
         state.run(.workspace(.setLayoutMode(mode: .strip)))
-        expectNoDifference(state.overlays.navigation[DesktopFixtures.primaryUUID]?.peeks.map(\.titles), [["Music"]])
+        expectNoDifference(state.overlays.navigation[primaryDisplay.uuid]?.peeks.map(\.titles), [["Music"]])
     }
 
     @Test func aColumnTakesItsNeighborInBelowItsOwnWindowAndFocusesIt() {
         var state = tiled([1, 2, 3], as: .strip)
         state.run(.strip(.consume(direction: .right)))
-        expectNoDifference(state.shown, [1: topLeft, 2: topLeft.offsetBy(dx: 0, dy: 520), 3: rightHalf])
+        expectNoDifference(state.shown, [1: topLeft, 2: bottomLeft, 3: rightHalf])
         expectNoDifference(state.focusedWindowID, 2)
     }
 
@@ -87,7 +75,7 @@ struct TilingTests {
         expectNoDifference(state.shown, [2: leftHalf, 3: rightHalf])
         let parked = try #require(effects.compactMap { effect in effect[case: \.parkWindow] }.first)
         expectNoDifference(parked.window.id, 1)
-        expectNoDifference(parked.displayBounds, DesktopFixtures.primaryDisplay.bounds)
+        expectNoDifference(parked.displayBounds, primaryDisplay.bounds)
     }
 
     @Test func centeringAColumnEndsWithItInTheMiddle() throws {
@@ -116,7 +104,7 @@ struct TilingTests {
     @Test(
         arguments: [
             (CGPoint(x: 0, y: 560), false, [1: rightHalf, 2: leftHalf]), (CGPoint(x: 480, y: 40), false, [1: bottomHalf, 2: topHalf]), (CGPoint(x: 480, y: 1_080), false, [1: topHalf, 2: bottomHalf]),
-            (CGPoint(x: 480, y: 560), false, [1: rightHalf, 2: leftHalf]), (CGPoint(x: 480, y: 560), true, [1: screen, 2: screen])
+            (CGPoint(x: 480, y: 560), false, [1: rightHalf, 2: leftHalf]), (CGPoint(x: 480, y: 560), true, [1: usableScreen, 2: usableScreen])
         ] as [(CGPoint, Bool, [WindowSnapshot.ID: CGRect])]) func aWindowDroppedOnATileTakesThatSideOfItOrTheWholePlace(point: CGPoint, stacks: Bool, expected: [WindowSnapshot.ID: CGRect]) throws
     {
         var state = tiled([1, 2], as: .bsp)
@@ -127,7 +115,7 @@ struct TilingTests {
     }
 
     @Test func aDropIsPlannedAgainOnceTheLayoutChangedUnderAStillPointer() throws {
-        var state = DesktopFixtures.makeState(windows: (1...3).map { id in DesktopFixtures.makeWindow(id: id) })
+        var state = DesktopState((1...3).map { id in WindowSnapshot(id) })
         state.run(.workspace(.setLayoutMode(on: .space(id: 10), mode: .bsp)))
         let (dropped, dragged) = try (#require(state.windows[1]), #require(state.windows[2]))
         let point = CGPoint(x: dropped.frame.minX, y: dropped.frame.midY)

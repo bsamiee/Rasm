@@ -1,6 +1,6 @@
+internal import AsyncAlgorithms
 internal import CustomDump
 internal import Files
-internal import Foundation
 internal import Synchronization
 internal import System
 internal import TestSupport
@@ -12,26 +12,27 @@ internal import WindowServer
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class HeldList: Sendable {
-    private let state: Mutex<(listed: [ProcessSerial], removed: [ProcessSerial])>
+    private let state: Mutex<[ProcessSerial]>
     private let permanent: Set<ProcessSerial>
+    let removals = AsyncStream<(number: UInt64, remaining: Int)>.makeStream()
 
     init(_ serials: [UInt64] = [], permanent: Set<UInt64> = []) {
-        state = Mutex((serials.map(ProcessSerial.init(number:)), []))
+        state = Mutex(serials.map(ProcessSerial.init(number:)))
         self.permanent = Set(permanent.map(ProcessSerial.init(number:)))
     }
 
-    var listed: Set<UInt64> { Set(state.withLock(\.listed).map(\.number)) }
-    var removed: [UInt64] { state.withLock(\.removed).map(\.number) }
+    var listed: Set<UInt64> { Set(state.withLock(\.self).map(\.number)) }
 
     var list: PermittedFront {
         PermittedFront(
-            front: { ProcessSerial(number: 17) }, keyFocus: { ProcessSerial(number: 23) }, application: { _ in nil }, listed: { [self] in state.withLock(\.listed) },
-            add: { [self] serial in state.withLock { $0.listed.append(serial) } },
+            front: { ProcessSerial(number: 17) }, keyFocus: { ProcessSerial(number: 23) }, application: { _ in nil }, listed: { [self] in state.withLock(\.self) },
+            add: { [self] serial in state.withLock { $0.append(serial) } },
             remove: { [self] serial in
-                state.withLock { held in
-                    held.removed.append(serial)
-                    held.listed.removeAll { listed in listed == serial && !permanent.contains(serial) }
+                let remaining = state.withLock { held in
+                    held.removeAll { listed in listed == serial && !permanent.contains(serial) }
+                    return held.count
                 }
+                removals.continuation.yield((serial.number, remaining))
             }, running: { [] }, observe: { launches in { launches.finish() } })
     }
 }
@@ -40,10 +41,11 @@ private final class HeldList: Sendable {
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ForegroundGrantTests {
     private let path: FilePath
+    private let limit = Duration.seconds(30)
 
-    init() throws { path = try TemporaryFolder.current.url.appending(component: "lock").localPath }
+    init() throws { path = try TemporaryFolder.current.path.appending("lock") }
 
-    private func grant(_ held: HeldList, _ clock: HeldClock = .stopped) -> ForegroundGrant { ForegroundGrant(lockedAt: path, limit: .seconds(30), clock: clock, list: held.list) }
+    private func grant(_ held: HeldList, _ clock: HeldClock = .stopped) -> ForegroundGrant { ForegroundGrant(lockedAt: path, limit: limit, clock: clock, list: held.list) }
 
     // --- [RECOVERY]
 
@@ -67,19 +69,21 @@ private final class HeldList: Sendable {
         let hold = try await grant(held).holding(excluding: { _ in false }, { held.listed })
         expectNoDifference(hold.value.get(), [17, 23])
         expectNoDifference(hold.released, nil)
-        expectNoDifference(held.removed, [1, 23, 17])
+        held.removals.continuation.finish()
+        let removed = await Array(held.removals.stream)
+        expectNoDifference(removed.map(\.number), [1, 23, 17])
         expectNoDifference(held.listed, [])
     }
 
     @Test func aHoldAtItsLimitLeavesTheOtherStanding() async throws {
         let held = HeldList()
-        let (limits, limit) = Call<Duration, Void>.held()
-        let (bodies, body) = Call<Int, Void>.held()
-        let grant = grant(held, HeldClock(pause: limit))
-        async let first = grant.holding(excluding: { _ in false }, { try await body(1) })
-        let (firstLimit, firstBody) = try (#require(await limits.first { _ in true }), #require(await bodies.first { _ in true }))
-        async let second = grant.holding(excluding: { _ in false }, { try await body(2) })
-        let (secondLimit, secondBody) = try (#require(await limits.first { _ in true }), #require(await bodies.first { _ in true }))
+        let (limits, pause) = Call<Duration, Void>.held()
+        let (bodies, body) = Call<Void, Void>.held()
+        let grant = grant(held, HeldClock(pause: pause))
+        async let first = grant.holding(excluding: { _ in false }, { try await body(()) })
+        let (firstLimit, firstBody) = try await (limits.requireFirst(), bodies.requireFirst())
+        async let second = grant.holding(excluding: { _ in false }, { try await body(()) })
+        let (secondLimit, secondBody) = try await (limits.requireFirst(), bodies.requireFirst())
         firstLimit.answer()
         firstBody.answer()
         let expired = try await first
@@ -90,25 +94,17 @@ private final class HeldList: Sendable {
         let last = try await second
         expectNoDifference(last.released, nil)
         expectNoDifference(held.listed, [])
-        expectNoDifference([firstLimit.input, secondLimit.input], [.seconds(30), .seconds(30)])
+        expectNoDifference([firstLimit.input, secondLimit.input], [limit, limit])
     }
 
     @Test func aBodyThatRunsPastItsLimitLosesTheList() async throws {
         let (held, limits) = (HeldList(), Call<Duration, Void>.held())
-        let (bodies, body) = Call<Int, Void>.held()
-        let (emptied, empty) = AsyncStream<Void>.makeStream()
-        let list = held.list
-        let observed = PermittedFront(
-            front: list.front, keyFocus: list.keyFocus, application: list.application, listed: list.listed, add: list.add,
-            remove: { serial throws(WindowServerError) in
-                try list.remove(serial)
-                [empty].filter { _ in held.listed.isEmpty }.forEach { empty in empty.finish() }
-            }, running: list.running, observe: list.observe)
-        let grant = ForegroundGrant(lockedAt: path, limit: .seconds(30), clock: HeldClock(pause: limits.dependency), list: observed)
-        async let hold = grant.holding(excluding: { _ in false }, { try await body(1) })
-        let running = try #require(await bodies.first { _ in true })
-        try #require(await limits.calls.first { _ in true }).answer()
-        _ = await emptied.first { _ in true }
+        let (bodies, body) = Call<Void, Void>.held()
+        let grant = grant(held, HeldClock(pause: limits.dependency))
+        async let hold = grant.holding(excluding: { _ in false }, { try await body(()) })
+        let running = try await bodies.requireFirst()
+        try await limits.calls.requireFirst().answer()
+        try #require(await held.removals.stream.contains { $0.remaining == 0 })
         expectNoDifference(held.listed, [])
         running.answer()
         let ended = try await hold

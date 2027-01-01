@@ -39,7 +39,7 @@ extension Dictionary where Value == any MTLTexture { var resources: [Key: Pass.P
 
 extension RawRepresentable<UInt32> where Self: Hashable {
     package func resources(following pictures: [any MTLTexture], beside own: [Self: (any MTLTexture)?] = [:], limit: Int = .max) throws(RenderingError) -> [Self: Pass.Plan.Resource] {
-        try own.compactMapValues(\.self).merging(numbering(pictures, limit: limit)) { own, _ in own }.mapValues { texture in .texture(texture) }
+        try own.resources.merging(numbering(pictures, limit: limit).resources) { own, _ in own }
     }
 
     func numbering<Value>(_ values: [Value], limit: Int = .max) throws(RenderingError) -> [Self: Value] {

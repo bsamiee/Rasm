@@ -102,7 +102,7 @@ extension FilterCondition.Choice {
     }
 }
 
-public enum DatePeriod: Codable, Hashable, Sendable {
+@CasePathable public enum DatePeriod: Codable, Hashable, Sendable {
     public enum Unit: String, CaseIterable, Codable, Sendable {
         case day, week, month, year
 
@@ -118,7 +118,7 @@ public enum DatePeriod: Codable, Hashable, Sendable {
 
     case current(Unit)
     case previous(Unit)
-    case trailing(Int, Unit)
+    case trailing(Int = 7, Unit = .day)
 
     public func interval(at now: Date, in calendar: Calendar) -> DateInterval? {
         switch self {
@@ -214,11 +214,11 @@ public struct FilterField<Record, ID: Hashable & Sendable>: Identifiable, Sendab
     public let id: ID
     public let title: LocalizedStringResource
     public let kind: FilterCondition.Kind
-    public let systemImage: String?
+    public let icon: SymbolSource?
     let predicate: @Sendable (FilterCondition, Calendar, Locale, Date) -> Predicate<Record>
 
-    public init<Value: FilterValue>(_ title: LocalizedStringResource, id: ID, value: any KeyPath<Record, Value> & Sendable, kind: FilterCondition.Kind = Value.filterKind, systemImage: String? = nil) {
-        (self.id, self.title, self.kind, self.systemImage) = (id, title, kind, systemImage)
+    public init<Value: FilterValue>(_ title: LocalizedStringResource, id: ID, value: any KeyPath<Record, Value> & Sendable, kind: FilterCondition.Kind = Value.filterKind, icon: SymbolSource? = nil) {
+        (self.id, self.title, self.kind, self.icon) = (id, title, kind, icon)
         predicate = { condition, calendar, locale, now in
             Value.predicate(for: condition, in: calendar, locale: locale, at: now).map { test in
                 Predicate { record in PredicateExpressions.PredicateEvaluate(predicate: PredicateExpressions.Value(test), input: PredicateExpressions.build_KeyPath(root: record, keyPath: value)) }
@@ -275,7 +275,8 @@ public struct FilterQuery<FieldID: Hashable & Sendable>: Hashable, Sendable {
         calendar: Calendar = .current, locale: Locale = .current, now: Date = .now
     ) throws(any Error) -> [Record] {
         let locale = locale.fixedForSearch
-        let (matcher, predicate) = (SearchMatcher(searchText, locale: locale, matching: matching), predicate(over: fields, calendar: calendar, locale: locale, now: now))
+        let matcher = SearchMatcher(searchText, locale: locale, matching: matching, folding: .localizedSearch)
+        let predicate = predicate(over: fields, calendar: calendar, locale: locale, now: now)
         return try matcher.withMatching { matches, _ in try records.filter { record in try predicate.evaluate(record) && (matcher.isEmpty || matches(text(record))) } }
     }
 }

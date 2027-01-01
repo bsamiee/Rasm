@@ -15,30 +15,30 @@ public struct ViewportSplats: Sendable {
     public let count: Int
     public let degree: Int
     public let origin: SIMD3<Double>
+    fileprivate let colorBytes: Int
 
     public init(rows: any MTLBuffer, harmonics: any MTLBuffer, count: Int, degree: Int, from origin: SIMD3<Double> = .zero) throws(RenderingError) {
-        try RenderingError.require(none: effect_splats.refusals(of: Double(degree), at: \.degree))
         try RenderingError.require(rows.device === harmonics.device, .sameDevice)
-        let colors = Self.bands(to: degree) * SIMD3<Float>.scalarCount * MemoryLayout<Float16>.stride
-        try RenderingError.require((1...1 << 28).contains(count) && origin.isFinite && rows.length / MemoryLayout<effect_splat>.stride >= count && harmonics.length / colors >= count, .parameters)
+        colorBytes = try Self.coefficients(for: count, degree: degree) * MemoryLayout<[3 of Float16]>.stride
+        try RenderingError.require(origin.isFinite && rows.length / MemoryLayout<effect_splat>.stride >= count && harmonics.length >= colorBytes, .parameters)
         (self.rows, self.harmonics, self.count, self.degree, self.origin) = (rows, harmonics, count, degree, origin)
     }
 
-    public init(_ splats: [effect_splat], harmonics: [SIMD3<Float>], degree: Int, from origin: SIMD3<Double> = .zero, on device: any MTLDevice) throws(RenderingError) {
-        try RenderingError.require(none: effect_splats.refusals(of: Double(degree), at: \.degree))
-        let bands = Self.bands(to: degree)
-        try RenderingError.require((1...1 << 28).contains(splats.count) && harmonics.count == splats.count * bands && origin.isFinite, .parameters)
-        try RenderingError.require(splats.allSatisfy(\.isDrawable) && harmonics.allSatisfy { color in SIMD3<Float16>(color).isFinite }, .parameters)
-        let lanes = SIMD3<Float>.scalarCount
-        let colors = (0..<(lanes * harmonics.count)).lazy.map { index in Float16(harmonics[index / lanes][index % lanes]) }
+    public init(_ splats: [effect_splat], harmonics: [SIMD3<Float>], degree: Int? = nil, from origin: SIMD3<Double> = .zero, on device: any MTLDevice) throws(RenderingError) {
+        let degree = degree ?? (Int(Double(harmonics.count / max(splats.count, 1)).squareRoot()) - 1)
+        let count = try Self.coefficients(for: splats.count, degree: degree)
+        try RenderingError.require(harmonics.count == count && origin.isFinite && splats.allSatisfy(\.isDrawable) && harmonics.allSatisfy { color in SIMD3<Float16>(color).isFinite }, .parameters)
+        let colors = harmonics.lazy.map { color -> [3 of Float16] in [Float16(color.x), Float16(color.y), Float16(color.z)] }
         try self.init(
             rows: device.buffer(copying: splats.span, label: "Viewport.Splats"), harmonics: device.buffer(packing: colors, label: "Viewport.SplatHarmonics"), count: splats.count, degree: degree,
             from: origin)
     }
 
-    fileprivate var colorBytes: Int { count * Self.bands(to: degree) * SIMD3<Float>.scalarCount * MemoryLayout<Float16>.stride }
-
-    private static func bands(to degree: Int) -> Int { (degree + 1) * (degree + 1) }
+    private static func coefficients(for count: Int, degree: Int) throws(RenderingError) -> Int {
+        try RenderingError.require(none: effect_splats.refusals(of: Double(degree), at: \.degree))
+        try RenderingError.require((1...1 << 28).contains(count), .parameters)
+        return count * (degree + 1) * (degree + 1)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -60,7 +60,8 @@ extension ViewportSurfaces {
         let outputs: Set<effect_sprites_role> = [.picture, .nearest, .surface, .motion, .identity]
         try RenderingError.require(outputs.isSuperset(of: results.keys) && (results[.picture] == nil || results[.picture] === picture), .parameters)
         try RenderingError.require(cloud.rows.device === picture.device, .sameDevice)
-        try RenderingError.requireMatchingExtent([points.texture, scene].compactMap(\.self) + results.values, picture)
+        let inputs = [points.texture, scene].compactMap(\.self)
+        try RenderingError.requireMatchingExtent(inputs + results.values, picture)
         try RenderingError.require(all(SIMD3<Float>(splats.lower) .<= SIMD3<Float>(splats.upper)), .parameters)
         try RenderingError.require(none: effect_sprites.refusals(of: Double(sprites.tiles), at: \.tiles))
         try RenderingError.require(picture.extent.max() <= Int(shading_grid_longest_side), .region)
@@ -75,9 +76,9 @@ extension ViewportSurfaces {
         try targets[.motion]?.requireFormat(.rg16Float)
         try targets[.surface]?.requireFormat(.rgba16Float)
         try targets[.identity]?.requireFormat(.r32Uint)
-        try RenderingError.requireDisjoint([points.texture, scene].compactMap(\.self), from: picture)
+        try RenderingError.requireDisjoint(inputs, from: picture)
         let output = targets.mapValues { texture in Pass.Plan.Resource.texture(texture) }
-        let (view, capacity) = (try camera.measured(from: cloud.origin).views(over: picture.extent).local, UInt32(cloud.count))
+        let (view, capacity) = (try camera.views(over: picture.extent, from: cloud.origin).local, UInt32(cloud.count))
         let placed = try splats.with { splats throws(RenderingError) in
             (splats.capacity, splats.degree, splats.view) = (capacity, UInt32(cloud.degree), view)
             splats.cut = try section?.record(seen: view, from: cloud.origin).cut ?? splats.cut

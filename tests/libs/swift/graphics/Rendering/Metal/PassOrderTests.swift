@@ -106,7 +106,12 @@ private func expectPictures(of program: PassProgram, passesPerCommand: Int, on d
         let (passes, pictures) = try program.prepared(using: library)
         let commands = try await Array(passes.async.chunks(ofCount: passesPerCommand).map { passes in try await ring.submit { graph throws(RenderingError) in try graph.encode(passes) } })
         try await commands.async.forEach { command in _ = try await command.completion() }
-        let wrongTexels = try zip(pictures, expected).map { picture, wanted in try zip(picture.raster(.r32UInt).values, wanted.values).count { drawn, texel in drawn != texel } }
+        try #require(pictures.count == expected.count)
+        let wrongTexels = try zip(pictures, expected).map { picture, wanted in
+            let drawn = try picture.raster(.r32UInt)
+            #expect([drawn.width, drawn.height] == [wanted.width, wanted.height])
+            return zip(drawn.values, wanted.values).count { actual, expected in actual != expected }
+        }
         #expect(wrongTexels == expected.map { _ in 0 })
     }
 }

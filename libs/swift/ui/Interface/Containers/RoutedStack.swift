@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Encoding
 public import Foundation
 internal import MemberwiseInit
@@ -44,6 +45,16 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     var forward: [Value] = []
 
     func replacingPath(_ updated: [Value]) -> Self { Self(path: updated, forward: path.starts(with: updated) ? Array(path.dropFirst(updated.count)) + forward : []) }
+
+    func retaining(above base: Value? = nil, fallback: Value? = nil, admitting: (Value) -> Bool) -> Self {
+        func kept(_ routes: [Value], after previous: Value?) -> [Value] {
+            let admitted = routes.filter(admitting).drop { route in route == previous }
+            return admitted.chunked(by: ==).compactMap(\.first)
+        }
+        let retained = kept(path, after: base)
+        let path = retained.isEmpty ? fallback.map { [$0] } ?? [] : retained
+        return Self(path: path, forward: kept(forward, after: path.last ?? base))
+    }
 
     func stepping(_ direction: NavigationDirection, by count: Int = 1) -> Self? {
         switch direction {
@@ -140,16 +151,9 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     }
 
     func retainRoutes(above base: Route?, admitting: (Route) -> Bool) {
-        let path = retaining(state.history.path, after: base, admitting: admitting)
-        let forward = retaining(state.history.forward, after: path.last ?? base, admitting: admitting)
-        let sheet = presented.flatMap { shown in admitting(shown.route) && path == state.history.path ? shown : nil }
-        commit(NavigationHistory(path: path, forward: forward), presenting: sheet, ignoringLocks: true)
-    }
-
-    private func retaining(_ routes: [Route], after base: Route?, admitting: (Route) -> Bool) -> [Route] {
-        let valid = routes.filter(admitting)
-        let previous: [Route?] = [base] + valid
-        return zip(previous, valid).compactMap { (previous: Route?, route: Route) -> Route? in previous == route ? nil : route }
+        let history = state.history.retaining(above: base, admitting: admitting)
+        let sheet = presented.flatMap { shown in admitting(shown.route) && history.path == state.history.path ? shown : nil }
+        commit(history, presenting: sheet, ignoringLocks: true)
     }
 
     @discardableResult private func commit(_ history: NavigationHistory<Route>, presenting sheet: Entry? = nil, ignoringLocks: Bool = false) -> Result<Void, NavigationError> {
@@ -238,11 +242,8 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
         _ routes: NavigationRoutes<Route>, showsNativeBackButton: Bool = true, allowsSwipeNavigation: Bool = true, @ContentBuilder root: () -> Root,
         @ContentBuilder destination: @escaping (Route) -> Destination
     ) {
-        self.routes = routes
-        self.root = root()
-        self.destination = destination
-        self.showsNativeBackButton = showsNativeBackButton
-        self.allowsSwipeNavigation = allowsSwipeNavigation
+        (self.routes, self.root, self.destination) = (routes, root(), destination)
+        (self.showsNativeBackButton, self.allowsSwipeNavigation) = (showsNativeBackButton, allowsSwipeNavigation)
     }
 
     public var body: some View {

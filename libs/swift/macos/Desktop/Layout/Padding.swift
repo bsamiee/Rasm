@@ -45,14 +45,16 @@ extension Display {
             ? PaddingInsets(top: policy.outer.top + policy.externalBar, bottom: policy.outer.bottom, left: policy.outer.left + left, right: policy.outer.right + right).insetting(base) : base
     }
 
-    public func measuring(stageManagerWindows windows: [CGRect], minimumThumbnail: Double = 16, last: Double? = nil) -> Self {
+    public func measuring(stageManagerWindows windows: [CGRect], minimumThumbnail: Double = 16, maximumFraction: Double = 0.25, last: Double? = nil) -> Self {
         let bounds = configuration.bounds
         var measured = self
         measured.stageManagerExtent = stageManagerEdge.flatMap { edge in
             let limit = bounds.facing(edge)
+            let maximum = limit.width * min(max(0, maximumFraction), 1)
             let extents = windows.lazy.filter { window in window.isFiniteNonEmpty && bounds.contains(window) && min(window.width, window.height) >= minimumThumbnail }.compactMap { window -> Double? in
                 let strip = window.facing(edge)
-                return limit.maxX - strip.maxX < strip.width && limit.maxX - strip.minX <= limit.width / 4 ? limit.maxX - strip.minX : nil
+                let extent = limit.maxX - strip.minX
+                return limit.maxX - strip.maxX < strip.width && extent <= maximum ? extent : nil
             }
             return extents.max() ?? last
         }

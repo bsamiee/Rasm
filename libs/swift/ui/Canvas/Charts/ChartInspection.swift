@@ -48,14 +48,16 @@ extension ChartReadings {
 
 public struct ChartDimension<Value: Sendable>: Sendable {
     public let title: LocalizedStringResource
+    public var span: ClosedRange<Double>?
     let text: (@Sendable (Value, Locale) -> String)?
-    package var span: ClosedRange<Double>? = nil
 
-    public init(_ title: LocalizedStringResource, text: (@Sendable (Value, Locale) -> String)? = nil) { (self.title, self.text) = (title, text) }
+    public init(_ title: LocalizedStringResource, span: ClosedRange<Double>? = nil, text: (@Sendable (Value, Locale) -> String)? = nil) { (self.title, self.span, self.text) = (title, span, text) }
 
-    public init<Format: FormatStyle & Sendable>(_ title: LocalizedStringResource, format: Format) where Format.FormatInput == Value, Format.FormatOutput == String {
-        self.init(title) { value, locale in format.locale(locale).format(value) }
+    public init<Format: FormatStyle & Sendable>(_ title: LocalizedStringResource, span: ClosedRange<Double>? = nil, format: Format) where Format.FormatInput == Value, Format.FormatOutput == String {
+        self.init(title, span: span) { value, locale in format.locale(locale).format(value) }
     }
+
+    func axisLabel(in locale: Locale) -> ((AxisValue) -> String?)? where Value: Plottable { text.map { text in { tick in tick.as(Value.self).map { value in text(value, locale) } } } }
 }
 
 @MemberwiseInit(.public) public struct ChartReading: Equatable, Sendable {
@@ -118,7 +120,7 @@ struct ChartPlotFrames: Equatable, Sendable {
 }
 
 private struct ChartInspection<Readings: ChartReadings, Overlay: View>: ViewModifier {
-    @Environment(\.chartStyle) private var style
+    @Environment(\.chartStyle.inspection) private var style
     @Namespace private var space
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.isEnabled) private var isEnabled
@@ -141,12 +143,6 @@ private struct ChartInspection<Readings: ChartReadings, Overlay: View>: ViewModi
     private var pin: (position: Readings.Positions.Element, reading: ChartReading)? { selected.wrappedValue.flatMap { position in readings.reading(of: position, in: locale).map { (position, $0) } } }
     private var canHover: Bool { style.showsHover && appearsActive && isEnabled && !suppressesPointerHover }
 
-    private var keys: Set<KeyEquivalent> {
-        let horizontal: Set<KeyEquivalent> = readings.axes.contains(.horizontal) ? [.leftArrow, .rightArrow] : []
-        let vertical: Set<KeyEquivalent> = readings.axes.contains(.vertical) ? [.upArrow, .downArrow] : []
-        return horizontal.union(vertical).union([.home, .end, .escape])
-    }
-
     func body(content: Content) -> some View {
         let pin = pin
         let spoken = pin?.reading.spoken(in: locale)
@@ -154,13 +150,13 @@ private struct ChartInspection<Readings: ChartReadings, Overlay: View>: ViewModi
         content.chartGesture { proxy in
             isTappable
                 ? SpatialTapGesture().onEnded { tap in
-                    pointer.frames.flatMap { frames in frames.container.contains(frames.location(of: tap.location)) ? readings.position(at: tap.location, in: proxy) : nil }.map(toggle)
+                    pointer.frames.flatMap { frames in frames.includes(frames.location(of: tap.location)) ? readings.position(at: tap.location, in: proxy) : nil }.map(toggle)
                 } : nil
         }.chartOverlay { proxy in
             GeometryReader { geometry in
                 ChartInspectionOverlay(
-                    proxy: proxy, frames: ChartPlotFrames(proxy, in: geometry), readings: readings, pointer: pointer, selected: pin?.position, showsCallout: showsCallout && style.showsCallout,
-                    regions: regions, overlay: overlay)
+                    proxy: proxy, frames: ChartPlotFrames(proxy, in: geometry), readings: readings, pointer: pointer, pin: pin, showsCallout: showsCallout && style.showsCallout, regions: regions,
+                    overlay: overlay)
             }.allowsHitTesting(false).accessibilityHidden(true)
         }.onContinuousHover(coordinateSpace: .named(space)) { phase in
             pointer.location =
@@ -170,8 +166,9 @@ private struct ChartInspection<Readings: ChartReadings, Overlay: View>: ViewModi
                 }
         }.coordinateSpace(.named(space)).onChange(of: canHover) { (pointer.location, pointer.position) = (nil, nil) }.onDisappear {
             (pointer.location, pointer.position, pointer.frames, pointer.reversed) = (nil, nil, nil, [])
-        }.focusable(isEnabled, interactions: .edit).focused($focused).accessibilityValue(Text(verbatim: spoken ?? ""), isEnabled: spoken != nil).onFieldKey(keys, perform: move)
-            .accessibilityAdjustableAction { direction in step(forward: direction == .increment) { readings.adjacent(to: $0, direction: direction) } }.escapeAction(focused ? clear : nil)
+        }.focusable(isEnabled, interactions: .edit).focused($focused).accessibilityValue(Text(verbatim: spoken ?? ""), isEnabled: spoken != nil).onFieldKey(
+            KeyEquivalent.arrows.union([.home, .end, .escape]), perform: move
+        ).accessibilityAdjustableAction { direction in step(forward: direction == .increment) { readings.adjacent(to: $0, direction: direction) } }.escapeAction(focused ? clear : nil)
     }
 
     private func toggle(_ position: Readings.Positions.Element) {
@@ -196,15 +193,17 @@ private struct ChartInspection<Readings: ChartReadings, Overlay: View>: ViewModi
     }
 
     private func move(_ press: KeyPress) -> Bool {
-        let isVertical = [.upArrow, .downArrow].contains(press.key)
-        let isForward = [.rightArrow, .downArrow].contains(press.key) != pointer.reversed.contains(isVertical ? .vertical : .horizontal)
-        let direction: MoveCommandDirection = isVertical ? (isForward ? .down : .up) : isForward ? .right : .left
-        switch press.key {
+        switch (press.key, press.key.edge(in: .leftToRight)) {
         case _ where !isEnabled || !focused || pointer.frames == nil || !press.heldModifiers.isEmpty: return false
-        case .escape: return clear()
-        case .home: select(readings.positions.first)
-        case .end: select(readings.positions.last)
-        default: step(forward: isForward) { readings.neighbor(of: $0, toward: direction) }
+        case (.escape, _): return clear()
+        case (.home, _): select(readings.positions.first)
+        case (.end, _): select(readings.positions.last)
+        case (_, let edge?) where readings.axes.contains(edge.isHorizontal ? .horizontal : .vertical):
+            let axis: Axis.Set = edge.isHorizontal ? .horizontal : .vertical
+            let forward = (edge == .trailing || edge == .bottom) != pointer.reversed.contains(axis)
+            let direction: MoveCommandDirection = edge.isHorizontal ? (forward ? .right : .left) : (forward ? .down : .up)
+            step(forward: forward) { readings.neighbor(of: $0, toward: direction) }
+        default: return false
         }
         return true
     }
@@ -216,7 +215,7 @@ private struct ChartInspection<Readings: ChartReadings, Overlay: View>: ViewModi
 }
 
 private struct ChartInspectionOverlay<Readings: ChartReadings, Overlay: View>: View {
-    @Environment(\.chartStyle) private var chartStyle
+    @Environment(\.chartStyle.inspection) private var style
     @Environment(\.displayScale) private var displayScale
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
@@ -227,7 +226,7 @@ private struct ChartInspectionOverlay<Readings: ChartReadings, Overlay: View>: V
     let frames: ChartPlotFrames?
     let readings: Readings
     let pointer: ChartPointer<Readings.Positions.Element>
-    let selected: Readings.Positions.Element?
+    let pin: (position: Readings.Positions.Element, reading: ChartReading)?
     let showsCallout: Bool
     let regions: @MainActor (CGRect, CGRect) -> [CGRect]
     let overlay: @MainActor (Readings.Positions.Element?, Readings.Positions.Element?, ChartProxy, ChartPlotFrames?) -> Overlay
@@ -235,16 +234,16 @@ private struct ChartInspectionOverlay<Readings: ChartReadings, Overlay: View>: V
     var body: some View {
         let hovered = frames.flatMap { frames in
             pointer.location.flatMap { point in
-                let isInside = ([frames.container] + regions(frames.plot, frames.container)).contains { region in region.contains(point) }
+                let isInside = frames.includes(point) || regions(frames.plot, frames.container).contains { $0.contains(point) }
                 return isInside ? readings.position(at: frames.plotPoint(at: point), in: proxy) : nil
             }
         }
         ZStack {
-            Color.clear.onChange(of: frames, initial: true) { pointer.frames = frames }.onChange(of: hovered, initial: true) { pointer.position = hovered }.onChange(of: reversed, initial: true) {
-                pointer.reversed = reversed
-            }
-            overlay(hovered, selected, proxy, frames)
-            showsCallout && isEnabled ? frames.flatMap { frames in (selected ?? hovered).map { position in callout(for: position, in: frames) } } : nil
+            Color.clear.onChange(of: frames, initial: true) { _, value in pointer.frames = value }.onChange(of: hovered, initial: true) { _, value in pointer.position = value }.onChange(
+                of: reversed, initial: true
+            ) { _, value in pointer.reversed = value }
+            overlay(hovered, pin?.position, proxy, frames)
+            showsCallout && isEnabled ? frames.flatMap { frames in (pin?.position ?? hovered).map { position in callout(for: position, in: frames) } } : nil
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -258,11 +257,11 @@ private struct ChartInspectionOverlay<Readings: ChartReadings, Overlay: View>: V
 
     @ContentBuilder private func callout(for position: Readings.Positions.Element, in frames: ChartPlotFrames) -> some View {
         let anchor = readings.coordinate(of: position, in: proxy).map { coordinate in frames.anchor(coordinate, on: isHorizontal ? .horizontal : .vertical) }
-        switch (anchor, readings.reading(of: position, in: locale)) {
+        switch (anchor, pin?.reading ?? readings.reading(of: position, in: locale)) {
         case (let point?, let reading?) where frames.includes(point):
             let bounds = frames.container
-            let width = chartStyle.inspectionLineWidth ?? 1 / displayScale
-            Rectangle().fill(chartStyle.inspectionColor ?? theme.colors.secondary).frame(width: isHorizontal ? width : bounds.width, height: isHorizontal ? bounds.height : width).position(point)
+            let width = style.lineWidth ?? 1 / displayScale
+            Rectangle().fill(style.color ?? theme.colors.secondary).frame(width: isHorizontal ? width : bounds.width, height: isHorizontal ? bounds.height : width).position(point)
             ZStack { marks(of: position, at: point, in: frames) }.mask { Path(bounds) }
             label(reading, at: point, in: bounds)
         default: EmptyView()
@@ -271,23 +270,25 @@ private struct ChartInspectionOverlay<Readings: ChartReadings, Overlay: View>: V
 
     private func marks(of position: Readings.Positions.Element, at point: CGPoint, in frames: ChartPlotFrames) -> some View {
         ForEach(readings.marks(of: position, in: proxy).enumerated(), id: \.offset) { _, mark in
-            Circle().fill(mark.style).stroke(chartStyle.ringColor ?? theme.colors.canvas, lineWidth: chartStyle.inspectionRingWidth).frame(
-                width: chartStyle.inspectionMarkSize, height: chartStyle.inspectionMarkSize
-            ).position(x: isHorizontal ? point.x : frames.plot.minX + mark.coordinate, y: isHorizontal ? frames.plot.minY + mark.coordinate : point.y)
+            Circle().fill(mark.style).stroke(style.ringColor ?? theme.colors.canvas, lineWidth: style.ringWidth).frame(width: style.markSize, height: style.markSize).position(
+                x: isHorizontal ? point.x : frames.plot.minX + mark.coordinate, y: isHorizontal ? frames.plot.minY + mark.coordinate : point.y)
         }
     }
 
     private func label(_ reading: ChartReading, at point: CGPoint, in bounds: CGRect) -> some View {
-        let padding = theme.spacing.xs
+        let padding = max(0, style.calloutInset ?? theme.spacing.xs)
+        let anchor = style.calloutAnchor
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             Text(verbatim: reading.heading).fontWeight(.semibold).foregroundStyle(theme.colors.primary)
             ForEach(reading.entries.enumerated(), id: \.offset) { _, entry in Text(verbatim: entry.line(in: locale)).foregroundStyle(theme.colors.secondary) }
-        }.font(theme.typography.caption.monospacedDigit()).padding(theme.spacing.sm).surface(chartStyle.inspectionSurface, in: theme.surfaceShape(.control)).fixedSize(
-            horizontal: false, vertical: true
-        ).frame(maxWidth: bounds.width, maxHeight: bounds.height, alignment: .topLeading).fixedSize().clipped().visualEffect { [isHorizontal] content, geometry in
+        }.font(theme.typography.caption.monospacedDigit()).padding(theme.spacing.sm).surface(style.surface, in: theme.surfaceShape(.control)).fixedSize(horizontal: false, vertical: true).frame(
+            maxWidth: bounds.width, maxHeight: bounds.height, alignment: .topLeading
+        ).fixedSize().clipped().visualEffect { [isHorizontal] content, geometry in
             let dx = max(0, (bounds.width - geometry.size.width) / 2 - padding)
             let dy = max(0, (bounds.height - geometry.size.height) / 2 - padding)
-            return content.offset(x: isHorizontal ? min(max(point.x - bounds.midX, -dx), dx) : dx, y: isHorizontal ? -dy : min(max(point.y - bounds.midY, -dy), dy))
+            let x = anchor.map { (2 * $0.x - 1) * dx } ?? (isHorizontal ? point.x - bounds.midX : dx)
+            let y = anchor.map { (2 * $0.y - 1) * dy } ?? (isHorizontal ? -dy : point.y - bounds.midY)
+            return content.offset(x: x[within: -dx...dx], y: y[within: -dy...dy])
         }.position(x: bounds.midX, y: bounds.midY)
     }
 }
@@ -321,12 +322,12 @@ extension View {
     }
 
     @MainActor public func chartInspection<Readings: ChartReadings, Overlay: View>(
-        _ readings: Readings, selection: Binding<Readings.Positions.Element?>? = nil, pinsOnTap: Bool = true,
+        _ readings: Readings, selection: Binding<Readings.Positions.Element?>? = nil, pinsOnTap: Bool = true, showsCallout: Bool = false,
         regions: @escaping @MainActor (_ plot: CGRect, _ container: CGRect) -> [CGRect] = { _, _ in [] },
         @ContentBuilder overlay: @escaping @MainActor (_ hover: Readings.Positions.Element?, _ pin: Readings.Positions.Element?, _ proxy: ChartProxy, _ plot: CGRect, _ container: CGRect) -> Overlay
     ) -> some View {
         modifier(
-            ChartInspection(readings: readings, selection: selection, pinsOnTap: pinsOnTap, showsCallout: false, regions: regions) { hover, pin, proxy, frames in
+            ChartInspection(readings: readings, selection: selection, pinsOnTap: pinsOnTap, showsCallout: showsCallout, regions: regions) { hover, pin, proxy, frames in
                 frames.map { frames in overlay(hover, pin, proxy, frames.plot, frames.container) }
             })
     }

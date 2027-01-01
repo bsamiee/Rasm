@@ -41,7 +41,7 @@ struct EditorHost: NSViewRepresentable {
         var isRightToLeft: Bool { (configuration.writingDirection ?? layoutDirection) == .rightToLeft }
 
         var style: Style {
-            let base = mode.usesSourceTypography ? typography.code : typography.body
+            let base = mode.markdown == nil ? typography.code : typography.body
             let font = configuration.fontSize.map { size in base.scaled(by: size / base.resolve(in: fontContext).pointSize) } ?? base
             let native = font.resolve(in: fontContext).ctFont as NSFont
             let paragraph = NSMutableParagraphStyle()
@@ -57,29 +57,26 @@ struct EditorHost: NSViewRepresentable {
         case code(CodeHighlighter?)
         case markdown(MarkdownEditingConfiguration)
 
-        var usesSourceTypography: Bool { traits.usesSourceTypography }
-        var provider: CodeHighlighter.ID? { traits.provider }
-        var marks: MarkdownMarks { traits.marks }
-
-        @MainActor var readers: [EditorTextView.PasteboardReader] {
-            usesSourceTypography ? [] : [.init(type: .html, otherwise: .string) { board, insert in board.string(forType: .html).flatMap(HTMLNode.markdown).map(insert) }]
-        }
-
-        @MainActor var writers: [NSPasteboard.PasteboardType: @MainActor (String) -> String?] { usesSourceTypography ? [:] : [.html: { text in MarkdownNode.html(of: text) }] }
-
-        private var traits: (usesSourceTypography: Bool, provider: CodeHighlighter.ID?, marks: MarkdownMarks) {
+        var markdown: MarkdownEditingConfiguration? {
             switch self {
-            case .code(let provider): (true, provider?.id, .shown)
-            case .markdown(let configuration): (false, configuration.id, configuration.marks)
+            case .markdown(let configuration): configuration
+            case .code: nil
             }
         }
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.traits == rhs.traits }
+        var provider: CodeHighlighter.ID? {
+            switch self {
+            case .code(let provider): provider?.id
+            case .markdown(let configuration): configuration.id
+            }
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.provider == rhs.provider }
     }
 
     let title: LocalizedStringResource
     let session: EditorSession
-    let presentation: EditorSession.Presentation
+    var presentation: EditorSession.Presentation
     let mode: Mode
     let configuration: CodeEditorConfiguration
     var prompt: LocalizedStringResource?
@@ -111,9 +108,9 @@ struct EditorHost: NSViewRepresentable {
     }
 
     func open(_ link: MarkdownEditingConfiguration.Link) {
-        switch mode {
-        case .markdown(let configuration) where configuration.open != nil: _ = configuration.open?(link)
-        case .markdown, .code: openURL(link.url)
+        switch mode.markdown?.open {
+        case let open?: _ = open(link)
+        case nil: openURL(link.url)
         }
     }
 
@@ -125,7 +122,7 @@ struct EditorHost: NSViewRepresentable {
         switch behavior.height {
         case .fills: return nil
         case .fits(let limits):
-            let width = proposal.width.flatMap { width in width.isFinite && width > 0 ? width : nil } ?? nsView.bounds.width
+            let width = proposal.width?.positiveFinite ?? nsView.bounds.width
             return CGSize(width: width, height: min(max(nsView.height(fitting: width, limit: limits.upperBound), limits.lowerBound), limits.upperBound))
         }
     }
@@ -160,12 +157,7 @@ struct EditorView: View {
     }
 }
 
-@MainActor final class EditorTextController: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate, NSViewToolTipOwner {
-    private struct Mounted {
-        let host: EditorHost
-        var version: EditorDocumentVersion
-    }
-
+@MainActor final class EditorTextController: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate, NSViewToolTipOwner, NSAccessibilityCustomRotorItemSearchDelegate {
     private struct NativeEdit {
         private var proposal: (edit: EditorSourceEdit, result: String)?
         private(set) var recorded: EditorSourceEdit?
@@ -197,8 +189,9 @@ struct EditorView: View {
     let scrollView: EditorViewport
     private let rendering: EditorRendering
     private let gutterView: CodeLineGutterView
-    private let rotors = EditorRotors()
-    private var mounted: Mounted?
+    private lazy var rotors = Dictionary(
+        uniqueKeysWithValues: EditorBehavior.Rotor.allCases.map { kind in (kind, NSAccessibilityCustomRotor(rotorType: kind == .headings ? .heading : .custom, itemSearchDelegate: self)) })
+    private var editor: EditorHost?
     private var waiting: EditorHost?
     private var stage: Phase?
     private var native = NativeEdit()
@@ -225,18 +218,16 @@ struct EditorView: View {
         textView.minSize = .zero
         textView.maxSize = container.size
         textView.isVerticallyResizable = true
-        rotors.controller = self
     }
 
     var textView: EditorTextView { scrollView.textView }
-    private var editor: EditorHost? { mounted?.host }
     private var configuration: CodeEditorConfiguration { rendering.look?.configuration ?? CodeEditorConfiguration() }
     private var source: NSString { rendering.storage?.mutableString ?? "" }
-    private var isCurrent: Bool { mounted.map { mounted in mounted.version == mounted.host.document.version } ?? false }
+    private var isCurrent: Bool { editor.map { $0.presentation.version == $0.document.version } ?? false }
 
     private var phase: Phase {
         let input: Phase = textView.holdsInput ? .nativeInput : native.recorded == nil ? .ready : .pendingEdit
-        return stage ?? (mounted == nil ? .unmounted : input)
+        return stage ?? (editor == nil ? .unmounted : input)
     }
 
     // --- [SYNCHRONIZATION]
@@ -253,34 +244,36 @@ struct EditorView: View {
     }
 
     func detach() {
-        let finishing = stage == nil ? mounted : nil
+        let finishing = stage == nil ? editor : nil
         (stage, waiting) = (.closed, nil)
         fallback.take().map { observer in NotificationCenter.default.removeObserver(observer) }
         scrollView.detach()
         finishing.map { current in commit(current, isTyping: false) }
-        mounted.map(saveScroll)
+        editor.map(saveScroll)
         scrollView.leadingGutterView = nil
         editor?.document.endTyping()
         editor?.session.hasActiveInput = false
-        (mounted, gutterView.host) = (nil, nil)
+        (editor, gutterView.host) = (nil, nil)
         rendering.detach()
     }
 
-    private func mount(_ requested: EditorHost) {
-        let (session, document, previous) = (requested.session, requested.document, mounted)
-        let isKept = previous?.host.session === session
+    private func mount(_ host: EditorHost) {
+        let (session, document, previous) = (host.session, host.document, editor)
+        let isKept = previous?.session === session
         switch previous {
-        case let previous? where isKept && previous.version.isSameLineage(as: document.version): ()
+        case let previous? where isKept && previous.presentation.version.isSameLineage(as: document.version): ()
         case .some where isKept: scrollView.begin(at: .top)
         case .some, nil:
-            previous?.host.document.endTyping()
+            previous?.document.endTyping()
             previous.map(saveScroll)
             scrollView.begin(at: session.scrollPosition ?? .top)
         }
         (waiting, stage, native) = (nil, .updating, NativeEdit())
-        mounted = Mounted(host: requested, version: document.version)
+        var requested = host
+        requested.presentation = session.presentation
+        editor = requested
         connect(requested, isKept: isKept)
-        rendering.display(requested, from: previous?.version).map(restyle)
+        rendering.display(requested, from: previous?.presentation.version).map(restyle)
         textView.install(session.position.selections)
         rendering.reveal(session.selectedRanges)
         textView.findMark = rendering.find?.active.flatMap { range in range.length == 0 ? .init(range: range, color: requested.appearance.activeFindMatch.nsColor) : nil }
@@ -305,8 +298,10 @@ struct EditorView: View {
         textView.isIncrementalSearchingEnabled = behavior.find == nil
         textView.prompt = requested.prompt?.resolved(in: locale)
         textView.completionTriggers = behavior.completions?.triggers ?? []
-        textView.readers = requested.mode.readers + (behavior.files.map(EditorTextView.PasteboardReader.files) ?? [])
-        textView.writers = requested.mode.writers
+        let isMarkdown = requested.mode.markdown != nil
+        let html = EditorTextView.PasteboardReader(type: .html, otherwise: .string) { board, insert in board.string(forType: .html).flatMap(HTMLNode.markdown).map(insert) }
+        textView.readers = (isMarkdown ? [html] : []) + (behavior.files.map(EditorTextView.PasteboardReader.files) ?? [])
+        textView.writers = isMarkdown ? [.html: { text in MarkdownNode.html(of: text) }] : [:]
         textView.setAccessibilityPlaceholderValue(textView.prompt)
         textView.setAccessibilityLabel(requested.title.resolved(in: locale))
         textView.assist(behavior.assistance?.wrappedValue ?? requested.configuration.assistance, keepsChoice: isKept)
@@ -353,7 +348,7 @@ struct EditorView: View {
         showActiveLine()
     }
 
-    private func saveScroll(of mounted: Mounted) { mounted.host.session.scrollPosition = mounted.version.isSameLineage(as: mounted.host.document.version) ? scrollView.scrollPosition : nil }
+    private func saveScroll(of host: EditorHost) { host.session.scrollPosition = host.presentation.version.isSameLineage(as: host.document.version) ? scrollView.scrollPosition : nil }
 
     private func problems(at offset: Int) -> [String] { rendering.contents.problems.overlapping(offset..<offset).map(\.message) }
 
@@ -373,7 +368,27 @@ struct EditorView: View {
 
     // --- [ACCESSIBILITY]
 
-    var offeredRotors: [NSAccessibilityCustomRotor] { rotors.offered(in: editor?.locale ?? .current) }
+    var offeredRotors: [NSAccessibilityCustomRotor] {
+        (editor?.behavior.rotors ?? []).uniqued().compactMap { kind in
+            let rotor = landmarks(kind).isEmpty ? nil : rotors[kind]
+            rotor?.label = kind.label.resolved(in: editor?.locale ?? .current)
+            return rotor
+        }
+    }
+
+    func rotor(_ rotor: NSAccessibilityCustomRotor, resultFor parameters: NSAccessibilityCustomRotor.SearchParameters) -> NSAccessibilityCustomRotor.ItemResult? {
+        let current = parameters.currentItem
+        let kind = editor?.behavior.rotors.first { kind in rotors[kind] === rotor }
+        let found = kind.map(landmarks)?.next(
+            after: current?.targetRange.location, length: current?.targetRange.length, label: current?.customLabel, forward: parameters.searchDirection == .next, naming: parameters.filterString
+        ) { landmark in landmark.label ?? textView.accessibilityString(for: landmark.range) ?? "" }
+        return found.map { landmark in
+            let result = NSAccessibilityCustomRotor.ItemResult(targetElement: textView)
+            result.targetRange = landmark.range
+            result.customLabel = landmark.label
+            return result
+        }
+    }
 
     var offeredActions: [NSAccessibilityCustomAction] { acceptsCommands ? actions : [] }
 
@@ -393,7 +408,7 @@ struct EditorView: View {
         return commands + marks
     }
 
-    func landmarks(_ kind: EditorLandmark.Kind) -> AnyBidirectionalCollection<EditorLandmark> {
+    private func landmarks(_ kind: EditorBehavior.Rotor) -> AnyBidirectionalCollection<EditorLandmark> {
         let (contents, locale) = (rendering.contents, editor?.locale ?? .current)
         let (lines, numbers) = (contents.lines, 1...contents.lines.lineCount)
         func landmark(_ line: Int, _ label: LocalizedStringResource? = nil) -> EditorLandmark { EditorLandmark(range: lines.lineRange(forLine: line), label: label?.resolved(in: locale)) }
@@ -404,11 +419,12 @@ struct EditorView: View {
         case .changes:
             AnyBidirectionalCollection(
                 gutterView.diffMarkers.filter { line, _ in numbers.contains(line) }.sorted { left, right in left.key < right.key }.lazy.map { line, marker in landmark(line - 1, marker.mark.label) })
-        case .marks: AnyBidirectionalCollection(numbers.lazy.flatMap { [gutterView] line in gutterView.marks(on: line - 1).compactMap(\.label).map { label in landmark(line - 1, label) } })
+        case .marks:
+            editor?.behavior.gutter.map { marks in AnyBidirectionalCollection(numbers.lazy.flatMap { line in marks(line).compactMap { mark in mark.label.map { label in landmark(line - 1, label) } } })
+            } ?? AnyBidirectionalCollection([])
         case .folds: AnyBidirectionalCollection(contents.folds.map(\.lowerBound).sorted().lazy.map { start in landmark(lines.lineIndex(atUTF16Offset: start) - 1) })
         case .headings:
-            AnyBidirectionalCollection(
-                rendering.highlighting.markdownRuns.filter { run in run.level != nil }.map { run in lines.lineIndex(atUTF16Offset: run.range.location) }.uniqued().map { line in landmark(line) })
+            AnyBidirectionalCollection(rendering.highlighting.markdownRuns.lazy.filter { run in run.level != nil }.map { run in landmark(lines.lineIndex(atUTF16Offset: run.range.location)) })
         }
     }
 
@@ -452,7 +468,7 @@ struct EditorView: View {
 
     func textStorage(_ storage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
         textView.isBlank = storage.length == 0
-        switch mounted {
+        switch editor {
         case .some where stage != .updating && editedMask.contains(.editedCharacters):
             let text = storage.mutableString
             rendering.follow(native.record(range, changeInLength: delta, in: text), in: text)
@@ -477,21 +493,21 @@ struct EditorView: View {
 
     private func publish(isTyping: Bool) {
         editor?.session.hasActiveInput = textView.holdsInput
-        (phase == .ready || phase == .pendingEdit ? mounted : nil).map { current in
+        (phase == .ready || phase == .pendingEdit ? editor : nil).map { current in
             stage = .updating
             commit(current, isTyping: isTyping)
-            (waiting.take() ?? mounted?.host).map(mount)
+            (waiting.take() ?? editor).map(mount)
         }
     }
 
-    private func commit(_ current: Mounted, isTyping: Bool) {
-        let (document, contents) = (current.host.document, rendering.contents)
+    private func commit(_ current: EditorHost, isTyping: Bool) {
+        let (document, contents, version) = (current.document, rendering.contents, current.presentation.version)
         let edit = (isCurrent ? native.recorded : nil)?.effective(in: document.text) ?? EditorSourceEdit([])
         native = NativeEdit()
         let change = EditorChange(edit: edit, text: edit.isEmpty ? document.text : textView.string, lines: contents.lines)
         let position = EditorSession.Position(folds: contents.folds).selecting(textView.selections, in: change.text)
-        document.commit(change, at: current.version, selecting: position, in: current.host.session, actionName: textView.actionName.map { name in String(localized: name) }, isTyping: isTyping)
-        mounted?.version = !edit.isEmpty && document.lastDelta?.from == current.version ? document.version : current.version
+        document.commit(change, at: version, selecting: position, in: current.session, actionName: textView.actionName.map { name in String(localized: name) }, isTyping: isTyping)
+        editor?.presentation = !edit.isEmpty && document.lastDelta?.from == version ? current.session.presentation : current.presentation
     }
 
     // --- [INPUT]
@@ -499,7 +515,7 @@ struct EditorView: View {
     var placement: EditorTextView.Placement? {
         let range = textView.rangeForUserTextChange
         return acceptsCommands && configuration.isEditable && range.clamped(in: source.length) == range
-            ? mounted.map { current in .init(session: current.host.session, version: current.version, range: range, selections: textView.selections) } : nil
+            ? editor.map { current in .init(session: current.session, version: current.presentation.version, range: range, selections: textView.selections) } : nil
     }
 
     private var acceptsCommands: Bool { phase == .ready && isCurrent && editor?.isEnabled == true && editor?.document.hasActiveInput == false }
@@ -508,7 +524,7 @@ struct EditorView: View {
         let caret = textView.selectedRange().location
         let line = source.lineRange(for: NSRange(location: caret, length: 0))
         let isCode = rendering.highlighting.markdownRuns.overlapping(NSRange(location: line.location, length: 1), at: \.range).contains { run in run.intent == .code }
-        let opening = rendering.look?.mode.usesSourceTypography == false && !isCode ? MarkdownLineOpening(source.substring(with: line)[...]) : nil
+        let opening = rendering.look?.mode.markdown != nil && !isCode ? MarkdownLineOpening(source.substring(with: line)[...]) : nil
         return opening.flatMap { opening in caret >= line.location + opening.length ? (line, opening) : nil }
     }
 
@@ -519,7 +535,7 @@ struct EditorView: View {
         let keys = behavior == nil ? [] : event.keyboardShortcuts
         return switch keys.firstNonNil({ key in behavior?.shortcuts[key] }) {
         case let command?: perform(command)
-        case nil where !event.isARepeat && configuration.isEditable: keys.first { key in key.modifiers == .command }.flatMap { key in behavior?.onCommandKey?(key.key.character) } ?? false
+        case nil where !event.isARepeat && configuration.isEditable: keys.contains { key in behavior?.onCommandKey?(key) == true }
         case nil: false
         }
     }
@@ -556,14 +572,14 @@ struct EditorView: View {
 
     func textView(_: NSTextView, clickedOnLink _: Any, at index: Int) -> Bool {
         link(at: index)?()
-        return rendering.look?.mode.usesSourceTypography == false
+        return rendering.look?.mode.markdown != nil
     }
 
     private func performLineCommand(for selector: Selector) -> Bool {
-        let isSpanning = textView.selections.flatMap(\.ranges).contains { range in range.length > 0 }
         let command: CodeEditingCommand? =
             switch selector {
-            case #selector(NSResponder.insertTab(_:)) where isSpanning || opening != nil: .indentLines
+            case #selector(NSResponder.insertTab(_:)) where textView.selections.contains(where: { selection in selection.ranges.contains { range in range.length > 0 } }) || opening != nil:
+                .indentLines
             case #selector(NSResponder.insertBacktab(_:)): .outdentLines
             default: nil
             }

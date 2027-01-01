@@ -1,7 +1,3 @@
-#include <metal_stdlib>
-
-#include <SwiftUI/SwiftUI_Metal.h>
-
 #include "graphics/effects/sky/lightning.h"
 #include "graphics/effects/sky/stars.h"
 

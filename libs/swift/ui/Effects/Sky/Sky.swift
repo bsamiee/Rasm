@@ -23,8 +23,11 @@ internal import simd
         public var galaxy: FieldPicture? = nil
     }
 
-    @safe public struct Fog: Codable, Sendable {
-        private enum CodingKeys: CodingKey { case form, colors, glow, follows }
+    @safe @DefaultedCodable public struct Fog: Codable, Sendable {
+        private enum CodingKeys: String, CodingKey {
+            case stated = "form"
+            case colors, glow, follows
+        }
 
         fileprivate struct Bound: Sendable {
             let colors: UInt32
@@ -40,7 +43,7 @@ internal import simd
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            stated = try DesignParts.of(decoder.userInfo).record(fields.decode(forKey: .form), as: effect_sky_fog.self)
+            stated = try unsafe fields.record(.stated, as: effect_sky_fog.self)
             colors = try fields.decode(forKey: .colors)
             glow = try fields.decode(forKey: .glow, default: glow)
             follows = try fields.decode(forKey: .follows, default: follows)
@@ -66,14 +69,6 @@ internal import simd
         }
 
         fileprivate var refusals: [RenderingError.Refusal] { stated.refusals }
-
-        public func encode(to encoder: any Encoder) throws(any Error) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(stated, forKey: .form)
-            try fields.encode(colors, forKey: .colors)
-            try fields.encode(glow, forKey: .glow)
-            try fields.encode(follows, forKey: .follows)
-        }
 
         fileprivate func bound(at time: Double, among textures: inout SkyTextures) throws(RenderingError) -> Bound {
             let named = (colors: try textures.number(of: colors), glow: try glow.map { glow throws(RenderingError) in try textures.number(of: glow) } ?? 0)

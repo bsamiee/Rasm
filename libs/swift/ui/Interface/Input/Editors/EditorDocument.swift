@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 public import CoreGraphics
 public import Foundation
@@ -300,8 +301,7 @@ internal import Observation
             replaceIndentation(named: .outdentLines) { line in (line.first == "\t" ? 1 : line.prefix(width).prefix { character in character == " " }.count, "") }
         case .toggleFold: toggleFolds()
         case .unfoldAll: position.folds = []
-        case .nextProblem: selectProblem { ranges, caret in ranges.first { range in range.location > caret } ?? ranges.first }
-        case .previousProblem: selectProblem { ranges, caret in ranges.last { range in range.location < caret } ?? ranges.last }
+        case .nextProblem, .previousProblem: selectProblem(forward: command == .nextProblem)
         }
     }
 
@@ -347,9 +347,12 @@ internal import Observation
         move(to: Position(folds: next).selecting(shown, in: document.text))
     }
 
-    private func selectProblem(_ choose: ([NSRange], Int) -> NSRange?) {
-        choose(document.diagnostics.map(\.range), selectedRanges.first?.location ?? 0).map { range in
-            select([range])
+    private func selectProblem(forward: Bool) {
+        let (problems, caret) = (document.diagnostics, position.selections.first?.start ?? 0)
+        let index = problems.partitioningIndex { problem in forward ? problem.range.location > caret : problem.range.location >= caret }
+        let next = forward ? problems[index...].first ?? problems.first : problems[..<index].last ?? problems.last
+        next.map { problem in
+            select([problem.range])
             scroll(to: .selection)
         }
     }

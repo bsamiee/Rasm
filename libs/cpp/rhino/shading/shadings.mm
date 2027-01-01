@@ -161,11 +161,12 @@ public:
     using viewport::Pass_pipelines::device;
     using viewport::Pass_pipelines::prepare;
 
-    static auto open(id<MTLDevice> _Nonnull device) -> std::expected<std::shared_ptr<Engine>, values::Rhino_error> {
-        return viewport::library_of(device).and_then([device](id<MTLLibrary> library) {
-            const auto opened = graphics::scheduling::required<id<MTL4CommandQueue>>([device newMTL4CommandQueue], nil, "the device opened no command queue")
-                                    .and_then([&](id<MTL4CommandQueue> commands) { return graphics::scheduling::Queue::open(commands, {.libraries = std::span{&library, 1UZ}}); })
-                                    .transform_error(viewport::refusal_of);
+    static auto open(id<MTLDevice> _Nonnull device, bool validation) -> std::expected<std::shared_ptr<Engine>, values::Rhino_error> {
+        return viewport::library_of(device).and_then([device, validation](id<MTLLibrary> library) {
+            const auto opened =
+                graphics::scheduling::required<id<MTL4CommandQueue>>([device newMTL4CommandQueue], nil, "the device opened no command queue")
+                    .and_then([&](id<MTL4CommandQueue> commands) { return graphics::scheduling::Queue::open(commands, {.libraries = std::span{&library, 1UZ}, .validation = validation}); })
+                    .transform_error(viewport::refusal_of);
             MTLFunctionConstantValues* const constants = [MTLFunctionConstantValues new];
             constexpr bool composited{true};
             [constants setConstantValue:&composited type:MTLDataTypeBool atIndex:composited_constant];
@@ -313,6 +314,7 @@ struct Shading final : CRhinoDisplayConduit, values::Live_registration, std::ena
     std::uint32_t document;
     rhino_shading_flags flags;
     std::reference_wrapper<const events::Document_changes> changes;
+    bool validation;
     std::shared_ptr<Engine> engine{};
     std::shared_ptr<const std::vector<Surface>> surfaces{std::make_shared<const std::vector<Surface>>()};
     std::flat_set<std::uint32_t> slots{};
@@ -324,12 +326,14 @@ struct Shading final : CRhinoDisplayConduit, values::Live_registration, std::ena
     std::optional<Shown_viewport> awaited{};
     std::uint64_t generation{};
 
-    Shading(std::uint32_t shaded, rhino_shading_flags outputs, values::Registration<rhino_shading_callbacks> registration, std::reference_wrapper<const events::Document_changes> watched)
+    Shading(
+        std::uint32_t shaded, rhino_shading_flags outputs, values::Registration<rhino_shading_callbacks> registration, std::reference_wrapper<const events::Document_changes> watched, bool validate)
         : CRhinoDisplayConduit{CSupportChannels::SC_PREDRAWOBJECTS | CSupportChannels::SC_PREDRAWTRANSPARENTOBJECTS | CSupportChannels::SC_OBJECTDISPLAYATTRS},
           callbacks{std::move(registration)},
           document{shaded},
           flags{outputs},
-          changes{watched} {
+          changes{watched},
+          validation{validate} {
         EnableConstantBinding(true);
     }
 
@@ -646,7 +650,7 @@ auto Shading::update(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass
                 held.rows = nil;
             });
         };
-        return uses(device) ? all<values::Rhino_error>() : Engine::open(device).transform(keep);
+        return uses(device) ? all<values::Rhino_error>() : Engine::open(device, validation).transform(keep);
     };
     const auto laid = [&](const CRhinoDoc& shown) -> std::expected<std::shared_ptr<const Layout>, values::Rhino_error> {
         const bool waits = kind == rhino_shading_event_kind_show_before_return;
@@ -782,12 +786,12 @@ auto Shading::composite(const CRhinoDisplayPipeline& pipeline, const viewport::P
 
 // --- [REGISTRATION]
 
-auto Shadings::add(std::uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
+auto Shadings::add(std::uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks, bool validation) -> std::expected<rhino_handle, values::Rhino_error> {
     return all(values::require_callbacks(callbacks), values::flag_set_of(flags), values::open_document(document))
         .and_then(events::watch_documents)
         .and_then([&](std::reference_wrapper<const events::Document_changes> watched) {
             return shadings_.add([&] {
-                auto shading = std::make_shared<Shading>(document, flags, values::Registration{callbacks, closing_}, watched);
+                auto shading = std::make_shared<Shading>(document, flags, values::Registration{callbacks, closing_}, watched, validation);
                 shading->Enable(document);
                 return require(shading->IsEnabled(), values::Rhino_error::declined).and_then([&shading] { return values::Live_registration::adopt(std::move(shading)); });
             });

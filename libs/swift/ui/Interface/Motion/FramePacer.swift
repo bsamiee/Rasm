@@ -51,8 +51,8 @@ public import QuartzCore
         }
     }
 
-    public func attach(to view: NSView) { install { proxy, selector in view.displayLink(target: proxy, selector: selector) } }
-    public func attach(to screen: NSScreen) { install { proxy, selector in screen.displayLink(target: proxy, selector: selector) } }
+    public func attach(to view: NSView, mode: RunLoop.Mode = .common) { install(in: mode) { target, selector in view.displayLink(target: target, selector: selector) } }
+    public func attach(to screen: NSScreen, mode: RunLoop.Mode = .common) { install(in: mode) { target, selector in screen.displayLink(target: target, selector: selector) } }
 
     public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) { state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp).map { tick in onTick(tick) } }
 
@@ -61,7 +61,7 @@ public import QuartzCore
         state.reset()
     }
 
-    private func install(_ makeLink: (DisplayLinkTarget, Selector) -> CADisplayLink) {
+    private func install(in mode: RunLoop.Mode, _ makeLink: @MainActor (DisplayLinkTarget, Selector) -> CADisplayLink) {
         stop()
         let proxy = DisplayLinkTarget { [weak self] link in
             let owner = self?.displayLink === link ? self : nil
@@ -70,7 +70,7 @@ public import QuartzCore
         let link = makeLink(proxy, #selector(DisplayLinkTarget.handle(_:)))
         displayLink = link
         settle()
-        link.add(to: .main, forMode: .common)
+        link.add(to: .main, forMode: mode)
     }
 
     private func settle() {
@@ -79,16 +79,12 @@ public import QuartzCore
     }
 }
 
-struct FramePacerState: Equatable, Sendable {
-    var activity = RenderActivity.active { didSet { previousTarget = isResting ? nil : previousTarget } }
-    var preferredFrameRateRange: CAFrameRateRange?
-    var isPaused = false { didSet { previousTarget = isResting ? nil : previousTarget } }
-    private var elapsed: TimeInterval = 0
-    private var previousTarget: TimeInterval?
-
-    init(activity: RenderActivity = .active, preferredFrameRateRange: CAFrameRateRange? = nil, isPaused: Bool = false) {
-        (self.activity, self.preferredFrameRateRange, self.isPaused) = (activity, preferredFrameRateRange, isPaused)
-    }
+@MemberwiseInit struct FramePacerState: Equatable, Sendable {
+    var activity: RenderActivity = .active { didSet { previousTarget = isResting ? nil : previousTarget } }
+    var preferredFrameRateRange: CAFrameRateRange? = nil
+    var isPaused: Bool = false { didSet { previousTarget = isResting ? nil : previousTarget } }
+    @Init(.ignore) private var elapsed: TimeInterval = 0
+    @Init(.ignore) private var previousTarget: TimeInterval?
 
     var isResting: Bool { activity.isPaused || isPaused }
 

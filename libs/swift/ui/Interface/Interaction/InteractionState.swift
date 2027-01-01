@@ -56,7 +56,7 @@ public enum ValidationStatus: Hashable, CaseIterable, Sendable {
             case .running: .running
             case .failed: .failed
             }
-        let focus: ControlState = self.focus == .keyboard || self.focus == .accessibility ? .focused : []
+        let focus: ControlState = self.focus?.showsFocusRing(isFocused: true) == true ? .focused : []
         return [pointer, focus, selection, execution, isEnabled ? [] : .disabled]
     }
 }
@@ -155,11 +155,11 @@ private struct SurfaceInteractionScope<Outline: Shape>: ViewModifier {
     @State private var channel: SurfaceInteractionChannel?
 
     func body(content: Content) -> some View {
-        let hover: @MainActor (Bool, Bool) -> Void = { _, isHovered in onHover?(isHovered) }
-        content.modifier(HoverIntent(outline: shape, target: true, dwell: { dwell }, action: onHover == nil ? nil : hover)).modifier(
-            PointerSampling(outline: shape, space: .local, channel: channel, isEnabled: channel != nil || onPress != nil, followsPress: followsPress) { sample in
-                onPress?(sample.pressedButtons.contains(MouseButton.left))
-            }
+        content.modifier(
+            PointerSampling(
+                outline: shape, space: .local, channel: channel, isEnabled: channel != nil || onPress != nil, press: followsPress ? .init(isCancelledByEscape: false) : nil, dwell: dwell,
+                onHover: onHover
+            ) { sample in onPress?(sample.pressedButtons.contains(MouseButton.left)) }
         ).transformEnvironment(\.surfaceInteractionChannel) { inherited in inherited = channel ?? inherited }.onPreferenceChange(SurfaceInteractionDemand.self) { isDemanded in
             channel = isDemanded ? channel ?? SurfaceInteractionChannel(initial: SurfaceInteraction(phase: phase)) : nil
         }.transformPreference(SurfaceInteractionDemand.self) { isDemanded in isDemanded = false }.onChange(of: phase) { _, held in

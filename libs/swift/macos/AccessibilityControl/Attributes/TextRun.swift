@@ -134,7 +134,8 @@ private final class TextReader {
         let count: Int? = slice == nil ? try characterCount.get() : nil
         let offsets = slice ?? count.flatMap { $0 > 0 || !isUnderstated ? 0..<$0 : nil }
         let indexed = try offsets.flatMap { range throws(AccessibilityError) -> AttributedText<AXElementHandle>? in
-            range.isEmpty || !offers(.attributedStringForRange) ? nil : try element.projectedValue(.attributedStringForRange, passing: AXUIElement.encoded(range), projecting: \.attributedText)
+            range.isEmpty || !offers(.attributedStringForRange)
+                ? nil : try element.projectedValue(.attributedStringForRange, passing: AttributeValue<AXElementHandle>.characterRange(range).encoded(), projecting: \.attributedText)
         }
         return switch (indexed, offsets) {
         case (let styled?, _): try extract(styled, spanning: offsets)
@@ -247,7 +248,7 @@ private final class TextReader {
         let markers = offers(.boundsForTextMarkerRange) ? try markerRange(covering: piece, in: extract) : nil
         let marked = try markers.flatMap { markers throws(AccessibilityError) in try element.bounds(.boundsForTextMarkerRange, passing: markers) }
         let isIndexed = marked == nil && offers(.boundsForRange) ? try usesIndices(extract) : false
-        return isIndexed ? try element.bounds(.boundsForRange, passing: AXUIElement.encoded(piece)) : marked
+        return isIndexed ? try element.bounds(.boundsForRange, passing: AttributeValue<AXElementHandle>.characterRange(piece).encoded()) : marked
     }
 
     private func markerRange(covering piece: Range<Int>, in extract: Extract) throws(AccessibilityError) -> AXTextMarkerRange? {
@@ -280,10 +281,6 @@ extension Element {
 extension AXUIElement {
     package func textRuns(in requested: Range<Int>? = nil, includesBounds: Bool = true) throws(AccessibilityError) -> [TextRun<AXElementHandle>] {
         try unprotected { () throws(AccessibilityError) in try TextReader(self, in: requested).runs(includingBounds: includesBounds) } ?? []
-    }
-
-    fileprivate static func encoded(_ range: Range<Int>) throws(AccessibilityError) -> CFTypeRef {
-        try AttributeValue<AXElementHandle>.characterRange(range).accessibility.required(or: .init(.illegalArgument))
     }
 
     fileprivate func bounds(_ name: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) throws(AccessibilityError) -> CGRect? {

@@ -23,6 +23,10 @@ public import SwiftUI
     public var panels: PanelMetrics = .init()
     public var avatar: AvatarMetrics = .init()
     public var badge: BadgeMetrics = .init()
+    public var failureIcon: SymbolSource = .system("exclamationmark.circle")
+    public var statusSymbols: [SolvedColorScheme.Role: SymbolSource] = [
+        .info: .system("info.circle.fill"), .success: .system("checkmark.circle.fill"), .warning: .system("exclamationmark.triangle.fill"), .destructive: .system("xmark.octagon.fill")
+    ]
     public var marquee: Marquee = .init()
     public var notice: NoticeMetrics = .init()
     public var placeholder: PlaceholderMetrics = .init()

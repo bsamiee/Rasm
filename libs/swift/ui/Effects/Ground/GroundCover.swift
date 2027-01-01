@@ -38,9 +38,8 @@ internal import simd
         let eye = try packed_float3(simd_make_float3(seen.view(of: picture).camera.view_to_world.rows.3))
         let comparison: scheduling_comparison = camera.order == .forward ? .less_equal : .greater_equal
         let stated: [effect_ground_cover_role: FieldPicture?] = [.depth: .texture(depth), .terrain: terrain, .density: density, .sunlight: sunlight]
-        let fields = try stated.compactMapValues(\.self).mapValues { stated throws(RenderingError) in try open(stated.holding(.data), picture.device) }
-        return unsafe Pass.Plan(effect_ground_cover_plan, reading: fields.mapValues(Optional.some), writing: [.picture: .texture(picture)], library: EffectLibrary.planLibrary) {
-            [plants, cover, snow, light] arena in
+        let fields = try stated.mapValues { field throws(RenderingError) in try field.map { field throws(RenderingError) in try open(field.holding(.data), picture.device) } }
+        return unsafe Pass.Plan(effect_ground_cover_plan, reading: fields, writing: [.picture: .texture(picture)], library: EffectLibrary.planLibrary) { [plants, cover, snow, light] arena in
             var scene = unsafe effect_ground_cover_scene()
             unsafe (scene.storm, scene.time, scene.cover, scene.snow, scene.light) = (weather, time, cover, snow, light)
             unsafe (scene.plants, scene.plant_count) = (arena.buffer(plants), UInt32(plants.count))

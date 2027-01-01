@@ -8,9 +8,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectChainTests {
-    private static func resolution(_ chain: EffectChain, in context: EffectContext = .idle) -> EffectResolution {
-        EffectResolution(chain, in: EffectFrame(size: CGSize(width: 100, height: 100), context: context))
-    }
+    private static func resolution(_ chain: EffectChain, in context: EffectContext = .idle) -> EffectResolution { EffectResolution(chain, in: EffectFrame(size: .square(100), context: context)) }
 
     @EffectChain private static func layeredBackdrop(withRelief: Bool) -> EffectChain {
         EffectChain(BackdropBlur(saturation: 1), id: "background")
@@ -42,8 +40,8 @@ struct EffectChainTests {
 
     @Test func anEffectThatEndsAsksForFramesOnlyWhileItRunsAndNamesTheNextTimeItChanges() throws {
         let ripple = Ripple(waves: [Ripple.Wave(origin: CGPoint(x: 50, y: 50), startTime: 2)])
-        let window = try #require(ripple.animationWindows(in: EffectFrame(size: CGSize(width: 100, height: 100)))?.first)
-        let demands = [1, 2.5, window.upperBound + 1].map { time in Self.resolution(EffectChain.buildExpression(ripple), in: EffectContext(time: time)).demand }
+        let window = try #require(ripple.animationWindows(in: EffectFrame(size: .square(100)))?.first)
+        let demands = [1, 2.5, window.upperBound + 1].map { time in Self.resolution(EffectChain { ripple }, in: EffectContext(time: time)).demand }
         expectNoDifference(demands.map(\.ticks), [false, true, false])
         expectNoDifference(demands.map(\.boundary), [2, window.upperBound, nil])
     }

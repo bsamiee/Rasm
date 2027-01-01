@@ -31,8 +31,7 @@ private struct Permit: ~Copyable, Sendable {
         try await lock.withLock(for: "beta") { () async throws(CancellationError) in log.append("beta") }
         held.resolve()
         try await holder.value
-        try await queued[0].value
-        try await queued[1].value
+        try await queued.async.forEach { try await $0.value }
         expectNoDifference(log.elements, ["alpha 1 starts", "beta", "alpha 1 ends", "alpha 2", "alpha 3"])
     }
 

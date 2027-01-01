@@ -14,7 +14,6 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <new>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -390,7 +389,7 @@ public:
     auto write(std::span<std::byte> storage) const -> std::size_t {
         Arena arena{storage, sizeof(scheduling_plan)};
         const auto plan = written(arena);
-        const auto fits = arena.used() <= storage.size();
+        const auto fits = arena.used() != 0U && arena.used() <= storage.size();
         std::ranges::copy(std::as_bytes(std::span{&plan, 1UZ}).first(fits ? sizeof(plan) : 0U), storage.begin());
         return arena.used();
     }
@@ -430,8 +429,8 @@ private:
             const auto before = used_;
             const auto padding = (alignment - before % alignment) % alignment;
             const auto remaining = std::numeric_limits<std::size_t>::max() - before;
-            used_ = padding > remaining || bytes.size() > remaining - padding ? throw std::bad_alloc{} : before + padding + bytes.size();
-            const auto room = used_ <= room_.size() ? room_.subspan(before, used_ - before) : std::span<std::byte>{};
+            used_ = before != 0U && padding <= remaining && bytes.size() <= remaining - padding ? before + padding + bytes.size() : 0UZ;
+            const auto room = used_ != 0U && used_ <= room_.size() ? room_.subspan(before, used_ - before) : std::span<std::byte>{};
             const auto place = room.last(std::min(room.size(), bytes.size()));
             std::ranges::fill(room.first(room.size() - place.size()), std::byte{});
             std::ranges::copy(bytes.first(place.size()), place.begin());
@@ -850,11 +849,15 @@ auto tile_rows(std::span<const scheduling_region> boxes, std::array<std::size_t,
                 along(2U), [&](std::size_t z) { rows.append_range(along(1U) | std::views::transform([&](std::size_t y) { return std::array{z, y, across.front(), across.back() + 1U}; })); });
         });
         std::ranges::sort(rows);
-        std::size_t offset{};
+        std::optional<std::size_t> offset{0UZ};
         const auto emit = [&](const auto& row) {
             const auto& [z, y, x, end] = row;
-            const auto before = offset;
-            __builtin_add_overflow(before, end - x, &offset) ? throw std::bad_alloc{} : std::invoke(write, x, y, z, end - x, before);
+            const auto width = end - x;
+            const auto advance = [&](std::size_t before) {
+                std::invoke(write, x, y, z, width, before);
+                return before + width;
+            };
+            offset = offset && width <= std::numeric_limits<std::size_t>::max() - *offset ? offset.transform(advance) : std::nullopt;
         };
         const auto merged = std::ranges::fold_left_first(rows, [&](auto held, const auto& row) {
             const bool joins = held[0] == row[0] && held[1] == row[1] && row[2] <= held[3];
@@ -865,7 +868,7 @@ auto tile_rows(std::span<const scheduling_region> boxes, std::array<std::size_t,
             return joins ? std::array{held[0], held[1], held[2], std::max(held[3], row[3])} : separate();
         });
         std::ranges::for_each(merged, emit);
-        return offset;
+        return offset.value_or(0UZ);
     };
     return std::ranges::contains(tile, 0UZ) ? 0UZ : cover();
 }
@@ -1046,7 +1049,8 @@ auto stated(Operation operation, void* _Nullable storage, std::size_t size, sche
     };
     try {
         const auto made = std::invoke(std::move(operation));
-        return made ? made->write(data::outcomes::borrowed(static_cast<std::byte*>(storage), size)) : refused(made.error());
+        const auto bytes = made ? made->write(data::outcomes::borrowed(static_cast<std::byte*>(storage), size)) : 0UZ;
+        return bytes != 0U ? bytes : refused(made ? scheduling_refusal{} : made.error());
     } catch (const std::exception&) {
         return refused({});
     }

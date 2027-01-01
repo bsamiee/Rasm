@@ -71,45 +71,32 @@ extension HIDConnection {
         let timing: Timing?
 
         public func duration(to end: Self) -> Duration? {
-            timing.flatMap { start in
-                end.timing.flatMap { finish in
-                    connectionID == end.connectionID && ordinal < end.ordinal && start.source == finish.source && (start.series == finish.series || finish.reversed == ordinal)
-                        ? start.stamp.duration(to: finish.stamp, timebase: timebase) : nil
-                }
+            switch (timing, end.timing) {
+            case (let start?, let finish?)
+            where connectionID == end.connectionID && ordinal < end.ordinal && start.source == finish.source && (start.series == finish.series || finish.reversed == ordinal):
+                start.stamp.duration(to: finish.stamp, timebase: timebase)
+            default: nil
             }
         }
     }
 
     struct Receipt: Sendable {
         let ordinal: UInt64
+        fileprivate let position: Int
         let receivedAt: ContinuousClock.Instant
         fileprivate let replies: [Route: [UUID: Reservation]]
     }
 
     struct Capture: Sendable {
         var selection: Selection?
-        final class Buffer: Sendable {
-            let events: Mutex<RigidDeque<Event>>
-
-            init(capacity: Int) { events = Mutex(RigidDeque(capacity: capacity)) }
-        }
-
-        var buffer: Buffer?
+        var buffer = Deque<Event>()
         var claimed = false
         var signal: Deferred<Void, Never>?
         var lastAccessChange: Event?
         private(set) var ordinal: UInt64 = 0
         var timing: [Event.Source: Event.Timing] = [:]
-        var arrivals = Deque<UInt64>()
-        var pending: [UInt64: @Sendable (HIDConnection) -> Void] = [:]
+        var arrivals = SerialQueue<@Sendable (HIDConnection) -> Void>()
         var waiting: Deferred<Void, DeviceError>?
-
-        init() {}
-
-        init(_ selection: Selection) {
-            self.selection = selection
-            buffer = Buffer(capacity: selection.capacity)
-        }
 
         func observes(_ id: UInt8) -> Bool { claimed && HIDReportID(rawValue: id).map { selection?.contains($0) == true } == true }
 
@@ -137,30 +124,11 @@ extension HIDConnection {
         return Reader<Event, DeviceError>(busy: .busy, read: read) { cancelled in self.stop(cancelled ? .cancelled : nil) }
     }
 
-    private func read() -> Reader<Event, DeviceError>.Read {
-        state.withLock { state in
-            switch (state.interruption.take(), state.stopped) {
-            case (let error?, _): return .ready(.failure(error))
-            case (nil, .some): return .ready(.success(nil))
-            case (nil, nil):
-                switch state.capture.buffer?.events.withLock({ $0.popFirst() }) {
-                case let event?: return .ready(.success(event))
-                case nil:
-                    let signal = Deferred<Void, Never>()
-                    state.capture.signal = signal
-                    return .waiting(signal)
-                }
-            }
-        }
-    }
+    private func read() -> Reader<Event, DeviceError>.Read { state.withLock { .init(&$0.capture.buffer, ended: $0.stopped != nil, failure: &$0.interruption, signal: &$0.capture.signal) } }
 
     func beginReceipt() -> Receipt {
         watch.registry.state.withLock { registry in
-            state.withLock { state in
-                let ordinal = state.capture.next()
-                state.capture.arrivals.append(ordinal)
-                return Receipt(ordinal: ordinal, receivedAt: watch.now(), replies: registry.replies)
-            }
+            state.withLock { state in Receipt(ordinal: state.capture.next(), position: state.capture.arrivals.reserve(), receivedAt: watch.now(), replies: registry.replies) }
         }
     }
 
@@ -183,20 +151,15 @@ extension HIDConnection {
             case .failure(let error): connection.stop(error)
             }
         }
-        let first = state.withLock { state -> UInt64? in
-            state.capture.pending[receipt.ordinal] = commit
-            return state.capture.arrivals.first == receipt.ordinal ? receipt.ordinal : nil
-        }
-        var next = first
-        while let publish = state.withLock({ state in next.flatMap { state.capture.pending.removeValue(forKey: $0) } }) {
-            publish(self)
-            let (ready, waiting) = state.withLock { state in
-                _ = state.capture.arrivals.popFirst()
-                return (state.capture.arrivals.first, state.capture.arrivals.isEmpty ? state.capture.waiting.take() : nil)
-            }
-            waiting?.resolve()
-            next = ready
-        }
+        var arrival: (Int, @Sendable (HIDConnection) -> Void)? = (receipt.position, commit)
+        var owns = false
+        var waiting: Deferred<Void, DeviceError>?
+        while let publish = state.withLock({ state in
+            let publish = state.capture.arrivals.next(&owns, completing: arrival.take())
+            waiting = state.capture.arrivals.isIdle ? state.capture.waiting.take() : nil
+            return publish
+        }) { publish(self) }
+        waiting?.resolve()
     }
 
     private func commit(_ report: HIDReport, receivedID: HIDReportID?, timestamp: Event.Timestamp, timebase: (numerator: UInt32, denominator: UInt32)?, receipt: Receipt) {
@@ -241,9 +204,14 @@ extension HIDConnection {
 
     private func deliver(_ event: Event, when isSelected: (Selection) -> Bool) {
         let (end, signal) = state.withLock { state -> ((@Sendable () -> Void)?, Deferred<Void, Never>?) in
-            let selected = state.capture.selection.map(isSelected) == true
-            let overflow = selected && state.capture.buffer?.events.withLock { $0.pushLast(event) } != nil
-            return overflow ? (stop(&state, .inputLost, at: event.receivedAt), nil) : (nil, selected ? state.capture.signal.take() : nil)
+            let capacity = state.capture.selection.flatMap { state.stopped == nil && isSelected($0) ? $0.capacity : nil }
+            switch capacity {
+            case nil: return (nil, nil)
+            case let capacity? where state.capture.buffer.count == capacity: return (stop(&state, .inputLost, at: event.receivedAt), nil)
+            case .some:
+                state.capture.buffer.append(event)
+                return (nil, state.capture.signal.take())
+            }
         }
         end?()
         signal?.resolve()

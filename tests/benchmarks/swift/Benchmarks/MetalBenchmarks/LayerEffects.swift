@@ -19,13 +19,6 @@ private let joined = LayerOutline.joined(
     [CGFloat(0.1), 0.3].map { origin in effect_layer_region(CGRect(x: canvas.width * origin, y: canvas.height * origin, width: canvas.width * 0.3, height: canvas.height * 0.3), radius: 12) }, flow: 64
 )
 
-private func clearGlass(frost: EffectLength, lamps: [LayerLamp]) -> LayerBody {
-    .clearGlass.with { body in
-        body.surface?.backing.frost = frost
-        body.surface?.lighting = LayerLighting(lamps: lamps)
-    }
-}
-
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 extension Workload {
@@ -33,10 +26,17 @@ extension Workload {
 
         // --- [FORMS]
 
-        Self(clearGlass(frost: 0, lamps: [.key]), "clear-glass-1-lamp").shows(light: 0.6...1.8, detail: 0.1...1.6, changed: 0.4...1)
-        Self(clearGlass(frost: 0, lamps: [.key, .fill, LayerLamp(placement: .near(.sphere(radius: 24), at: .fixed(.center), height: 160), intensity: 1), .fill]), "clear-glass-4-lamps").shows(
-            light: 0.6...1.8, detail: 0.1...1.6, changed: 0.4...1)
-        Self(clearGlass(frost: 12, lamps: [.key]), "frosted-glass").shows(light: 0.6...1.8, detail: 0...0.5, changed: 0.4...1)
+        let sphere = LayerLamp(placement: .near(.sphere(radius: 24), at: .fixed(.center), height: 160), intensity: 1)
+        let glass: KeyValuePairs<String, (frost: EffectLength, lamps: [LayerLamp], detail: ClosedRange<Double>)> = [
+            "clear-glass-1-lamp": (0, [.key], 0.1...1.6), "clear-glass-4-lamps": (0, [.key, .fill, sphere, .fill], 0.1...1.6), "frosted-glass": (12, [.key], 0...0.5)
+        ]
+        glass.map { name, setup in
+            let layer = LayerBody.clearGlass.with { body in
+                body.surface?.backing.frost = setup.frost
+                body.surface?.lighting = LayerLighting(lamps: setup.lamps)
+            }
+            return Self(layer, name).shows(light: 0.6...1.8, detail: setup.detail, changed: 0.4...1)
+        }
         Self(LayerBody.liquidLens, "liquid-lens").shows(light: 0.6...1.8, detail: 0.2...1.6, changed: 0.2...1)
         Self(LayerBody.enclosureBevel, "bevel").shows(light: 0.7...1.6, detail: 0.5...1.5, changed: 0.2...1)
         Self(LayerBody.reliefSurface, "embossed").shows(.cutout, light: 0.7...1.8, detail: 0.7...1.6, changed: 0.0005...1)
@@ -98,11 +98,12 @@ extension Workload {
         ).shows(light: 0.4...1.6, detail: 1e-5...0.5)
         Self(Limited<PointGradient>.ambientWash, "wash").shows(light: 0.75...1.4, detail: 0.7...0.8, changed: 0.8...1)
         Self(Backdrop<effect_background_studio>.studioSweep, "sweep").shows(light: 0.4...2, detail: 1e-5...0.5)
-        Self(Backdrop<effect_background_curtains>.aurora, "aurora").shows(light: 0.02...4, detail: 1e-5...4)
-        Self(Backdrop<effect_background_silk>.silk, "satin").shows(light: 0.02...4, detail: 1e-5...4)
-        Self(Backdrop<effect_background_silk>.foldedColor.with { silk in silk.scale = 9 }, "folded-color").shows(light: 0.02...4, detail: 1e-5...4)
-        Self(Backdrop<effect_background_strands>.lightThreads, "threads").shows(light: 0.02...4, detail: 1e-5...4)
-        Self(Backdrop<effect_background_ridges>.layeredRidges, "mountains").shows(light: 0.02...4, detail: 1e-5...4)
+        let backdrops = [
+            Self(Backdrop<effect_background_curtains>.aurora, "aurora"), Self(Backdrop<effect_background_silk>.silk, "satin"),
+            Self(Backdrop<effect_background_silk>.foldedColor.with { silk in silk.scale = 9 }, "folded-color"), Self(Backdrop<effect_background_strands>.lightThreads, "threads"),
+            Self(Backdrop<effect_background_ridges>.layeredRidges, "mountains")
+        ]
+        backdrops.map { $0.shows(light: 0.02...4, detail: 1e-5...4) }
         Self(Ornament(), "fine-stars").shows(moving: [.timed, .instructions], light: 0.02...4, detail: 1e-3...4)
         Self(Ornament.truchet, "truchet").shows(light: 0.02...4, detail: 1e-3...4)
         Self(Ornament.hexPulse.with { ornament in ornament.pulses = [Float(0), 0.2].map { time in Ornament.Pulse(origin: SIMD2(0.3 + time, 0.7 - time), time: Double(time)) } }, "2-waves").shows(

@@ -22,11 +22,11 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/members.hxx"
 #include "graphics/shading/fields/pictures.h"
 
-#include "domain.h"
 #include "fields.h"
 
 #pragma clang assume_nonnull begin
@@ -47,7 +47,7 @@ public:
 
     auto nodes(std::span<const field_node> stated, std::span<const std::size_t> sizes) -> std::span<const field_node> {
         const auto held = rows(stated);
-        std::ranges::for_each(held, [&](field_node& node) { capture(node, sizes[node.type]); });
+        std::ranges::for_each(held, [&](field_node& node) { capture(node, copied(node.record, sizes[node.type])); });
         return held;
     }
 
@@ -65,11 +65,9 @@ private:
         return held;
     }
 
-    auto capture(field_node& node, std::size_t size) -> std::span<std::byte> {
-        const auto record = copied(node.record, size);
+    auto capture(field_node& node, std::span<const std::byte> record) -> void {
         node.record = record.data();
         node.controls = controls(node.controls, node.control_count).data();
-        return record;
     }
 
     auto copied(const void* _Nullable bytes, std::size_t size) -> std::span<std::byte> {
@@ -92,7 +90,7 @@ struct Rows {
     std::vector<std::byte> bytes{};
     std::vector<Picture> pictures{};
     std::uint32_t count{};
-    bool follows{};
+    std::uint32_t kinds{};
     bool moving{};
 
     auto add(const field_graph& graph, std::span<const std::byte> record, std::uint32_t type = 0U, std::size_t minimum = 0UZ) -> std::expected<std::size_t, field_lowered>;
@@ -116,7 +114,7 @@ public:
             [](const Rows& held) static { return held.bytes.empty() ? scheduling::Record{simulation_row{}} : scheduling::Record{held.bytes}; },
             [](const auto& value) static { return scheduling::Record{value}; }
         };
-        scheduling::Reads made{.resources = std::move(resources), .constants = {scheduling::constant(simulation_constant_followed, rows.follows ? 1U : 0U)}, .handles = handles(rows, index)};
+        scheduling::Reads made{.resources = std::move(resources), .constants = {scheduling::constant(field_kinds_constant, rows.kinds)}, .handles = handles(rows, index)};
         made.records.reserve(sizeof...(Records));
         (made.records.push_back(record(records)), ...);
         return made;

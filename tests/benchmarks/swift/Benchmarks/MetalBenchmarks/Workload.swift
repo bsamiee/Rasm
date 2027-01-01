@@ -47,13 +47,14 @@ extension Workload {
 
     init(_ effect: some ComputeEffect, _ regime: String, from start: Double = 0) { self.init(regime, from: start) { _ in effect } }
 
-    func shows(
+    consuming func shows(
         _ subject: Stage.Subject? = nil, size: SIMD2<Int>? = nil, moving costs: Set<BenchmarkSupport.Measurement>? = nil, light: ClosedRange<Double>? = nil, detail: ClosedRange<Double>? = nil,
         changed: ClosedRange<Double>? = nil, answer: (@Sendable (Stage, Raster<SIMD4<Float16>>, Int) async throws(any Error) -> Bool)? = nil
     ) -> Self {
-        Self(
-            operation: operation, regime: regime, prepare: prepare, costs: costs ?? self.costs, size: size ?? self.size, subject: subject ?? self.subject, timedPasses: timedPasses,
-            answer: answer ?? self.answer, ranges: (light ?? ranges.light, detail ?? ranges.detail, changed ?? ranges.changed))
+        (self.subject, self.size, self.costs) = (subject ?? self.subject, size ?? self.size, costs ?? self.costs)
+        ranges = (light ?? ranges.light, detail ?? ranges.detail, changed ?? ranges.changed)
+        self.answer = answer ?? self.answer
+        return self
     }
 
     func register() {
@@ -102,8 +103,7 @@ private actor Frames {
             case nil: throw RenderingError.unavailable(.device)
             }
         supplied = stage.device.currentAllocatedSize
-        do { settled = try await settledAllocation(samples: 8, retries: 64) } catch {
-            let failure = error
+        do { settled = try await settledAllocation(samples: 8, retries: 64) } catch let failure {
             do throws(RenderingError) { try await close() } catch { throw Fault.cleanup(failure, error) }
             throw failure
         }
@@ -169,7 +169,7 @@ private actor Frames {
 
     func check() async throws(any Error) -> Bool {
         _ = try await finish()
-        _ = try await stage.renderer.run([.copy(from: stage.picture(.rgba16) { _ in SIMD4(repeating: .nan) }, to: stage.output)])
+        try await stage.clear()
         let step = submitted
         let source = stage.photograph(at: step)
         pending = try await submit()

@@ -29,6 +29,7 @@ internal import simd
     public var gravity: Double = 900
     public var wavesPerSecond: SIMD2<Double>? = nil
     public var backWavesPerSecond: SIMD2<Double>? = nil
+    public var backWaveRate: Double = -0.72
     public var backWave: SIMD2<Float> = SIMD2(0.85, 0.42)
     public var phase: Double? = nil
     public var meniscus: EffectLength = 2
@@ -49,7 +50,7 @@ internal import simd
     private func filled(in frame: EffectFrame) -> EffectDraw {
         let context = frame.context
         let (isStill, isIncreased) = (frame.budget.prefersTransitionCrossfade, context.contrast == .increased)
-        let edge = outline.edge(in: frame)
+        let capacity = Capacity(outline, in: frame, depth: depth)
         let (pixel, lean) = (Double(frame.pixelSpan), tilt.radians + (isStill ? 0 : sway.radians))
         let lengths = SIMD2(max(frame.points(wavelength), pixel), max(frame.points(ripple), pixel))
         let falling = (max(gravity, 0) / (2 * Double.pi * lengths)).squareRoot()
@@ -61,17 +62,15 @@ internal import simd
             return context.reduceTransparency && light.sRGB.w > 0 ? light.opaque : light
         }
         var record = effect_level()
-        let unmeasured = RenderingError.failure { () throws(RenderingError) in
-            record.surface = try Capacity.measured(of: edge, in: frame, isRound: depth == .round).surface(holding: Double(level).unitClamped, falling: SIMD2(sin(lean), cos(lean)))
-        }
+        let unmeasured = RenderingError.failure { () throws(RenderingError) in record.surface = try capacity.surface(holding: Double(level).unitClamped, falling: SIMD2(sin(lean), cos(lean))) }
         record.rim = isIncreased && line.w > 0 ? SIMD4(line.x, line.y, line.z, 1) : line
         record.width = Float(max(frame.points(rimWidth), (isIncreased ? 2 : 1) * pixel))
         (record.lengths, record.phase) = (SIMD2<Float>(lengths), turned(rates))
-        (record.back_phase, record.back) = (turned(backWavesPerSecond ?? -0.72 * rates), backWave)
+        (record.back_phase, record.back) = (turned(backWavesPerSecond ?? backWaveRate * rates), backWave)
         (record.amplitude, record.meniscus) = (isStill ? 0 : Float(frame.points(amplitude)), Float(frame.points(meniscus)))
         (record.noise, record.crest, record.seed, record.colors) = (Float(noise), Float(crest), seed, UInt32(palette.count))
-        record.shape = edge.shape
-        return EffectDraw(record, payload: edge.rows(), palette: palette, picture: edge.picture, refusal: edge.refusal ?? unmeasured)
+        record.shape = capacity.edge.shape
+        return EffectDraw(record, payload: capacity.rows, palette: palette, picture: capacity.edge.picture, refusal: capacity.edge.refusal ?? unmeasured)
     }
 }
 

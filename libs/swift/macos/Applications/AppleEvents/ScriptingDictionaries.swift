@@ -263,11 +263,8 @@ public final class ScriptingDictionaries: Sendable {
     static func command(
         _ query: ScriptingDictionary.Command.Query, taking arguments: Set<String>, in dictionary: (_ refreshing: Bool) async throws(ApplicationError) -> ScriptingDictionary
     ) async throws(ApplicationError) -> (dictionary: ScriptingDictionary, command: ScriptingDictionary.Command) {
-        let known =
-            switch await Result(catching: { () async throws(ApplicationError) in try await dictionary(false) }) {
-            case .failure(.undeclared): ScriptingDictionary.undeclared
-            case let result: try result.get()
-            }
+        let initial = await Result { () async throws(ApplicationError) in try await dictionary(false) }
+        let known = try initial.failure == .undeclared ? ScriptingDictionary.undeclared : initial.get()
         do throws(ApplicationError) { return (known, try known.command(query, taking: arguments)) } catch .unmatched(let miss) where known.isDynamic && miss.reason == .missing {
             let current = try await dictionary(true)
             return (current, try current.command(query, taking: arguments))
@@ -327,9 +324,8 @@ extension RunningApplication {
             to application: RunningApplication, by deadline: ContinuousClock.Instant?, dictionaries: ScriptingDictionaries, delivered: @escaping @Sendable ([URL]) async -> Void = { _ in }
         ) async throws(ApplicationError) -> AppleEventValue {
             var replies: [AppleEventValue] = []
-            try await requests.indices.async.forEach { index async throws(ApplicationError) in
+            try await requests.async.forEach { request async throws(ApplicationError) in
                 try ApplicationError.checkDeadline(deadline)
-                let request = requests[index]
                 let keys = Set(request.arguments.keys)
                 let (dictionary, command): (ScriptingDictionary, ScriptingDictionary.Command) =
                     switch standard {

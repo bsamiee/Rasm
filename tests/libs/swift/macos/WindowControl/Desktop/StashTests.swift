@@ -11,21 +11,17 @@ internal import WindowServer
 
 @testable internal import WindowControl
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let home = CGRect(x: 300, y: 200, width: 500, height: 400)
-private let revealed = CGRect(x: 0, y: 200, width: 500, height: 400)
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct StashTests {
-    private let dragged = DesktopFixtures.makeWindow(id: 41, pid: 401, bundleID: "com.example.Finder", frame: CGRect(x: 600, y: 200, width: 400, height: 300))
+    private let notes = WindowSnapshot(40, pid: 400, bundleID: "com.example.Notes", frame: CGRect(x: 300, y: 200, width: 500, height: 400))
+    private let dragged = WindowSnapshot(41, pid: 401, bundleID: "com.example.Finder", frame: CGRect(x: 600, y: 200, width: 400, height: 300))
+    private var revealed: CGRect { notes.frame.offsetBy(dx: -notes.frame.minX, dy: 0) }
 
     private func stashed(_ configure: (inout StashInteractionPolicy) -> Void = { _ in }) -> DesktopState {
         var policy = DesktopPolicy.standard
         configure(&policy.stash)
-        let windows = [DesktopFixtures.makeWindow(id: 40, pid: 400, bundleID: "com.example.Notes", frame: home), dragged]
-        var state = DesktopFixtures.makeState(windows: windows, policy: policy)
+        var state = DesktopState([notes, dragged], policy: policy)
         state.run(.stash(edge: .left))
         return state
     }
@@ -41,20 +37,20 @@ struct StashTests {
         var state = state
         return events.map { event in
             _ = state.reduce(event)
-            return state.windows[40]?.frame
+            return state.windows[notes.id]?.frame
         }
     }
 
     @Test func aPointerThatRestsAtTheEdgeBringsAStashedWindowOutUntilItLeaves() throws {
         let state = stashed()
-        let window = try #require(state.windows[40])
+        let window = try #require(state.windows[notes.id])
         let hidden = window.frame
         expectNoDifference(frames(of: state, after: [pointer(4, at: 100), .stashRevealDue(window: window), pointer(900, at: 200)]), [hidden, revealed, hidden])
     }
 
     @Test func aPointerThatOnlyPassesTheEdgeBringsNothingOut() throws {
         let state = stashed()
-        let window = try #require(state.windows[40])
+        let window = try #require(state.windows[notes.id])
         let hidden = window.frame
         expectNoDifference(frames(of: state, after: [pointer(4, at: 100), pointer(900, at: 200), .stashRevealDue(window: window)]), [hidden, hidden, hidden])
     }
@@ -67,39 +63,39 @@ struct StashTests {
 
     @Test func aDragBringsAStashedWindowOutWhileItIsOverIt() {
         let state = stashed()
-        let hidden = state.windows[40]?.frame
+        let hidden = state.windows[notes.id]?.frame
         expectNoDifference(frames(of: state, after: drag(through: [(4, .changed), (800, .changed)])), [hidden, revealed, hidden])
     }
 
     @Test func aWindowDroppedOnAStashedOneFocusesIt() {
         var state = stashed()
-        expectNoDifference(drag(through: [(4, .changed), (4, .ended)]).flatMap { event in state.reduce(event) }.focused, [40])
+        expectNoDifference(drag(through: [(4, .changed), (4, .ended)]).flatMap { event in state.reduce(event) }.focused, [notes.id])
     }
 
     @Test(arguments: [(true, [true, false]), (false, [false, false])] as [(Bool, [Bool])]) func anAppInFrontHasItsStashedWindowOutWhereAsked(follows: Bool, expected: [Bool]) {
         let state = stashed { stash in stash.revealOnApplicationActivate = follows }
-        let activations = ([400, 401] as [pid_t]).map { pid in DesktopEvent.windowServer(.frontmostApplicationChanged(pid: pid)) }
+        let activations = [notes, dragged].map { DesktopEvent.windowServer(.frontmostApplicationChanged(pid: $0.pid)) }
         expectNoDifference(frames(of: state, after: activations).map { frame in frame == revealed }, expected)
     }
 
     @Test func aWindowReleasedOnAnotherSpaceGoesHomeOnceThatSpaceShows() {
         var state = stashed()
-        state.activeSpaceByDisplay[DesktopFixtures.primaryUUID] = 99
+        state.activeSpaceByDisplay[primaryDisplay.uuid] = 99
         expectNoDifference(state.run(.unstash(edge: .left)), [])
-        state.activeSpaceByDisplay[DesktopFixtures.primaryUUID] = 10
-        expectNoDifference(state.reduce(.windowServer(.activeSpaceChanged)).written, [40: home])
+        state.activeSpaceByDisplay[primaryDisplay.uuid] = primarySurface.spaceID
+        expectNoDifference(state.reduce(.windowServer(.activeSpaceChanged)).written, [notes.id: notes.frame])
     }
 
-    @Test(arguments: [(true, [.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: home, ownerConnection: 8, animates: false)])]), (false, [])] as [(Bool, [DesktopEffect])])
-    func endingTheControllerPutsStashedWindowsBackAtOnceWhereAsked(restores: Bool, effects: [DesktopEffect]) {
+    @Test(arguments: [true, false]) func endingTheControllerPutsStashedWindowsBackAtOnceWhereAsked(restores: Bool) {
         var state = stashed { stash in stash.restoreOnShutdown = restores }
-        expectNoDifference(state.reduce(.shutdown), effects)
+        let restore = FrameWriteRequest(notes.record(), to: notes.frame, animates: false, expectedProcess: notes.process)
+        expectNoDifference(state.reduce(.shutdown), restores ? [.writeFrames([restore])] : [])
     }
 
     @Test func theOthersFillThePlaceOfAStashedWindowAndGiveItBack() {
-        let bounds = DesktopFixtures.primaryDisplay.usableBounds
-        var state = DesktopFixtures.makeState()
-        _ = state.reduce(.windowsObserved([1, 2].map { id in DesktopFixtures.makeWindow(id: id) }))
+        let bounds = primaryDisplay.usableBounds
+        var state = DesktopState([])
+        _ = state.reduce(.windowsObserved([1, 2].map { id in WindowSnapshot(id) }))
         state.run(.workspace(.setLayoutMode(mode: .bsp)))
         let halves = state.windows.mapValues(\.frame)
 

@@ -38,15 +38,16 @@ public import ShadingLayout
     }
 
     private func shot(_ reading: Reading, in frame: EffectFrame, by session: ComputeEffectSession, _ graph: borrowing PassGraph) throws(RenderingError) -> ClipEdit.Shot? {
-        let (asked, time, eye): (ClipEdit.Reading, Duration, ImageFrame.Eye?) = (reading == .motion ? .motion : .light, try .frame(at: frame.context.time), frame.context.eye)
+        let channel = ClipEdit.Channel(reading == .motion ? .motion : .light, eye: frame.context.eye)
+        let time = try Duration.frame(at: frame.context.time)
         switch SubmissionWaits.current {
         case let submission?:
-            return try edit.source(of: asked, at: time, eye: eye).map { source throws(RenderingError) -> ClipEdit.Shot in
+            return try edit.source(on: channel, at: time).map { source throws(RenderingError) -> ClipEdit.Shot in
                 try submission.value(for: source) { () async throws(RenderingError) in try await source.shot() }
             }
         case nil:
             let player = try session.resources(of: ClipPlayer.self, for: .init(edit), in: graph) { _ in ClipPlayer(edit) }
-            let played = try player.shot(asked, at: time, eye: eye)
+            let played = try player.shot(channel, at: time)
             session.requestFrame(while: !played.isExact)
             return played.shot
         }

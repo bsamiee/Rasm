@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
 internal import OrderedCollections
@@ -77,10 +78,8 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Identifiable, Sendable {
     let bucketName: String?
 
     init(kind: RateLimitKind, percent: Double, resetsAt: Date?, observedAt: Date, bucketName: String? = nil) throws(AccountError) {
-        switch percent {
-        case Self.validPercent: (self.kind, self.percent, self.resetsAt, self.observedAt, self.bucketName) = (kind, percent, resetsAt, observedAt, bucketName)
-        default: throw AccountError.outOfRange(kind, percent: percent)
-        }
+        try AccountError.require(Self.validPercent.contains(percent), .outOfRange(kind, percent: percent))
+        (self.kind, self.percent, self.resetsAt, self.observedAt, self.bucketName) = (kind, percent, resetsAt, observedAt, bucketName)
     }
 
     init(from decoder: any Decoder) throws(any Error) {
@@ -199,19 +198,18 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     private(set) var reportedWindowCount: Int?
 
     var reportedRestriction: Restriction? { Restriction.allCases.first { restriction in blocks[restriction] == true } }
+    var reportedWindows: some Sequence<RateLimitWindow> { windows.lazy.filter(isCurrent) }
 
     func nextReset(after attempt: Date?) -> Date? {
         let read = max(observedAt, attempt ?? observedAt)
-        return windows.lazy.filter(isCurrent).compactMap(\.resetsAt).filter { reset in reset > read }.min()
+        return reportedWindows.lazy.compactMap(\.resetsAt).filter { reset in reset > read }.min()
     }
 
     func isCurrent(_ window: RateLimitWindow) -> Bool { window.observedAt == observedAt && (windows.index(id: window.kind) ?? windows.count) < (reportedWindowCount ?? windows.count) }
-    func isCurrent(_ window: RateLimitWindow, at now: Date) -> Bool { isCurrent(window) && !window.hasReset(at: now) }
-    func currentWindows(at now: Date) -> [RateLimitWindow] { displayedWindows(at: now).filter { window in isCurrent(window, at: now) } }
-    func usedFraction(at now: Date) -> Double? { currentWindows(at: now).lazy.map(\.fraction).max() }
+    func usedFraction(at now: Date) -> Double? { displayedWindows(at: now).lazy.filter { isCurrent($0) && !$0.hasReset(at: now) }.map(\.fraction).max() }
 
     func displayedWindows(at now: Date) -> [RateLimitWindow] {
-        let long = windows.lazy.filter { window in isCurrent(window) && window.kind.isWeeklyOrLonger == true }.map { window in (window.kind.scope, !window.hasReset(at: now)) }
+        let long = reportedWindows.lazy.filter { $0.kind.isWeeklyOrLonger == true }.map { window in (window.kind.scope, !window.hasReset(at: now)) }
         let longScopes = Dictionary(long, uniquingKeysWith: { lhs, rhs in lhs || rhs })
         let shown = windows.lazy.filter { window in
             switch (window.kind.isWeeklyOrLonger, longScopes[window.kind.scope]) {
@@ -230,7 +228,7 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
 
     func retainingWindows(from previous: Self?) -> Self {
         var retaining = self
-        retaining.windows.append(contentsOf: previous?.windows.filter { window in windows[id: window.kind] == nil && (unlimitedSpend == nil || window.kind.scope != .spendControl(nil)) } ?? [])
+        retaining.windows.append(contentsOf: (previous?.windows ?? []).lazy.filter { unlimitedSpend == nil || $0.kind.scope != .spendControl(nil) })
         retaining.reportedWindowCount = retaining.windows.count == windows.count ? reportedWindowCount : reportedWindowCount ?? windows.count
         retaining.retainedRestriction =
             switch previous?.reportedRestriction ?? previous?.retainedRestriction {

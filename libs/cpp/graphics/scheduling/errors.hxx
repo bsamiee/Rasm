@@ -219,7 +219,7 @@ inline auto fault_of(NSError* root) -> std::optional<Fault> {
             path.push_back(enter(frame.causes[at]));
         };
         const auto finish = [&] {
-            worst = frame.next == 0U ? std::max(worst, reported_fault(frame.held)) : worst;
+            worst = std::max(worst, frame.next == 0U ? reported_fault(frame.held) : std::nullopt);
             active.erase((__bridge const void*)frame.held);
             path.pop_back();
         };

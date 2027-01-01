@@ -34,12 +34,17 @@ public struct RecordLayout: Equatable, Sendable {
         let row: RecordLayout
     }
 
-    struct Condition: Equatable, Sendable {
+    struct Condition: Hashable, Sendable {
         let name: String
         let place: Range<Int>
         let values: ClosedRange<Int128>
 
         fileprivate func holds(in record: RawSpan) -> Bool { values.contains(Field.whole(in: record, at: place, isSigned: values.lowerBound < 0)) }
+    }
+
+    struct Group: Hashable, Sendable {
+        let place: Range<Int>
+        let required: Condition?
     }
 
     package struct Field: Editable, Equatable, Sendable {
@@ -50,12 +55,16 @@ public struct RecordLayout: Equatable, Sendable {
         var parameter: RecordParameter?
         var rows: Rows?
         var slot: Int?
-        var groups: [Range<Int>] = []
+        var groups: [Group] = []
         var conditions: [Condition] = []
 
         var place: Range<Int> { offset..<(offset + length) }
         var cases: [RecordParameter.Case] { parameter?.cases ?? [] }
         var isFigure: Bool { scalar.isNumber && slot == nil }
+
+        fileprivate func borrows(in record: RawSpan) -> Bool { conditions.allSatisfy { condition in condition.holds(in: record) } && record.load(fromByteOffset: offset, as: UInt.self) != 0 }
+
+        fileprivate func unowned(in type: String, row: Int) -> RenderingError.Refusal { .init(.unfit, at: "\(type).\(name)", row: row, stating: "\(name) borrows memory this record cannot keep") }
 
         var isNamed: Bool {
             switch (scalar, parameter?.kind) {
@@ -89,15 +98,21 @@ public struct RecordLayout: Equatable, Sendable {
             }
         }
 
-        fileprivate func placed(in record: String, at start: Int) -> Self {
-            with { field in
-                field.name = RecordLayout.joined(record, field.name)
+        fileprivate func placed(in member: Member) -> Self {
+            let start = member.offset
+            func shifted(_ range: Range<Int>) -> Range<Int> { (range.lowerBound + start)..<(range.upperBound + start) }
+            func nested(_ condition: Condition) -> Condition { Condition(name: RecordLayout.joined(member.name, condition.name), place: shifted(condition.place), values: condition.values) }
+            let counted = member.countedBy.map { count in Condition(name: count.name, place: count.place, values: (Int128(offset / count.stride) + 1)...Int128.max) }
+            return with { field in
+                field.name = RecordLayout.joined(member.name, name)
                 field.offset += start
-                field.slot = slot.map { slot in slot + start }
-                field.groups = groups.map { part in (part.lowerBound + start)..<(part.upperBound + start) }
-                field.conditions = conditions.map { condition in
-                    Condition(name: RecordLayout.joined(record, condition.name), place: (condition.place.lowerBound + start)..<(condition.place.upperBound + start), values: condition.values)
+                field.slot = slot.map { $0 + start }
+                let group = member.optional.map { stride, required in
+                    let first = field.offset - offset % stride
+                    return Group(place: first..<(first + stride), required: required)
                 }
+                field.groups = groups.map { group in Group(place: shifted(group.place), required: group.required.map(nested)) } + [group].compactMap(\.self)
+                field.conditions = [member.condition, counted].compactMap(\.self) + conditions.map(nested)
             }
         }
 
@@ -211,7 +226,7 @@ public struct RecordLayout: Equatable, Sendable {
         let layout: RecordLayout
         var condition: Condition? = nil
         var countedBy: (name: String, place: Range<Int>, stride: Int)?
-        var optionalStride: Int?
+        var optional: (stride: Int, required: Condition?)?
     }
 
     let size: Int
@@ -219,19 +234,22 @@ public struct RecordLayout: Equatable, Sendable {
     let alignment: Int
     let isRecord: Bool
     package let refusal: RenderingError.Refusal?
-    let fields: [Field]
+    private(set) var fields: [Field]
     let leaves: [Field]
     let occupied: [Range<Int>]
-    private let groups: Set<Range<Int>>
+    private let addresses: [Field]
+    private let groups: Set<Group>
     private let hasFixedIdentity: Bool
     private(set) var parameters: OrderedDictionary<String, RecordParameter> = [:]
 
-    init(size: Int, stride: Int, alignment: Int, isRecord: Bool, fields: [Field], leaves: [Field], refusal: RenderingError.Refusal? = nil) {
+    init(size: Int, stride: Int, alignment: Int, isRecord: Bool, fields: [Field], leaves: [Field]? = nil, refusal: RenderingError.Refusal? = nil) {
         (self.size, self.stride, self.alignment, self.isRecord, self.refusal) = (size, stride, alignment, isRecord, refusal)
         func ordered(_ fields: [Field]) -> [Field] { refusal == nil ? fields.sorted { one, other in one.offset < other.offset } : [] }
-        self.fields = ordered(fields)
-        self.leaves = fields == leaves ? self.fields : ordered(leaves)
+        let fields = ordered(fields)
+        self.fields = fields
+        self.leaves = leaves.map(ordered) ?? fields
         occupied = Array(RangeSet(self.leaves.lazy.map(\.place)).ranges)
+        addresses = self.leaves.filter { $0.scalar == .address }
         groups = Set(self.leaves.lazy.flatMap(\.groups))
         hasFixedIdentity = self.leaves.allSatisfy { leaf in leaf.conditions.isEmpty && leaf.scalar != .address && leaf.scalar != .opaque && leaf.scalar != .unreflected }
     }
@@ -242,43 +260,32 @@ public struct RecordLayout: Equatable, Sendable {
 extension RecordLayout {
     init(_ scalar: Scalar, width: Int, count: Int = 1, size: Int? = nil, alignment: Int? = nil) {
         let lanes = (0..<count).map { lane in Field(offset: lane * width, length: width, scalar: scalar) }
-        self.init(size: size ?? width * count, stride: size ?? width * count, alignment: alignment ?? max(width, 1), isRecord: false, fields: lanes, leaves: lanes)
+        self.init(size: size ?? width * count, stride: size ?? width * count, alignment: alignment ?? max(width, 1), isRecord: false, fields: lanes)
     }
 
     init(refused refusal: RenderingError.Refusal, size: Int = 0, stride: Int = 0, alignment: Int = 1) {
-        self.init(size: size, stride: stride, alignment: alignment, isRecord: false, fields: [], leaves: [], refusal: refusal)
+        self.init(size: size, stride: stride, alignment: alignment, isRecord: false, fields: [], refusal: refusal)
     }
 
     init(members: [Member], size: Int? = nil, stride: Int, alignment: Int = 1) {
-        func placed(_ fields: KeyPath<Self, [Field]>) -> [Field] {
-            members.flatMap { member in
-                member.layout[keyPath: fields].map { field in
-                    field.placed(in: member.name, at: member.offset).with { field in
-                        let counted = member.countedBy.map { count in
-                            let first = Int128((field.offset - member.offset) / count.stride) + 1
-                            return Condition(name: count.name, place: count.place, values: first...Int128.max)
-                        }
-                        field.conditions.insert(contentsOf: [member.condition, counted].compactMap(\.self), at: 0)
-                        switch member.optionalStride {
-                        case let stride?:
-                            let first = field.offset - (field.offset - member.offset) % stride
-                            field.groups.append(first..<(first + stride))
-                        case nil: break
-                        }
-                    }
-                }
-            }
-        }
+        func placed(_ fields: KeyPath<Self, [Field]>) -> [Field] { members.flatMap { member in member.layout[keyPath: fields].map { field in field.placed(in: member) } } }
+        let separate = members.contains { member in member.layout.fields != member.layout.leaves }
         self.init(
-            size: size ?? stride, stride: stride, alignment: alignment, isRecord: true, fields: placed(\.fields), leaves: placed(\.leaves),
+            size: size ?? stride, stride: stride, alignment: alignment, isRecord: true, fields: placed(\.fields), leaves: separate ? placed(\.leaves) : nil,
             refusal: members.firstNonNil { member in member.layout.refusal.map { refusal in refusal.under(member.name) } })
     }
 
     init(repeating element: Self, count: Int, stride: Int? = nil) {
         let stride = stride ?? element.stride
-        func repeated(_ fields: [Field]) -> [Field] { product(0..<count, fields).map { index, field in field.placed(in: "[\(index)]", at: index * stride) } }
+        func repeated(_ fields: [Field]) -> [Field] {
+            (0..<count).flatMap { index in
+                let member = Member(name: "[\(index)]", offset: index * stride, layout: element)
+                return fields.map { field in field.placed(in: member) }
+            }
+        }
         self.init(
-            size: count * stride, stride: count * stride, alignment: element.alignment, isRecord: false, fields: repeated(element.fields), leaves: repeated(element.leaves), refusal: element.refusal)
+            size: count * stride, stride: count * stride, alignment: element.alignment, isRecord: false, fields: repeated(element.fields),
+            leaves: element.fields == element.leaves ? nil : repeated(element.leaves), refusal: element.refusal)
     }
 
     init(checking members: [Member], size: Int, stride: Int, alignment: Int) throws(RenderingError) {
@@ -305,7 +312,8 @@ extension RecordLayout {
     func described(by listed: [RecordParameter]) -> Self {
         let named = OrderedDictionary(listed.map { parameter in (parameter.name, parameter) }) { first, _ in first }
         func described(_ field: Field) -> Field { field.with { $0.parameter = named[field.name] ?? named[field.name.replacing(/(\[\d+\])+$/, with: "")] } }
-        var layout = Self(size: size, stride: stride, alignment: alignment, isRecord: isRecord, fields: fields.map(described), leaves: leaves, refusal: refusal)
+        var layout = self
+        layout.fields = fields.map(described)
         layout.parameters = named
         return layout
     }
@@ -325,20 +333,32 @@ extension RecordLayout {
         self[keyPath: fields].filter { field in field.conditions.allSatisfy { condition in condition.holds(in: record) } }
     }
 
-    func unused(in record: RawSpan) -> Set<Range<Int>> {
-        groups.isEmpty ? [] : groups.subtracting(active(in: record, among: \.leaves).filter { leaf in !leaf.groups.isEmpty && leaf.place.contains { offset in record[offset] != 0 } }.flatMap(\.groups))
+    func unused(in record: RawSpan) -> Set<Group> {
+        groups.isEmpty
+            ? []
+            : groups.subtracting(
+                active(in: record, among: \.leaves).flatMap { leaf in
+                    let populated = !leaf.groups.isEmpty && leaf.place.contains { offset in record[offset] != 0 }
+                    return populated ? leaf.groups : leaf.groups.filter { group in group.required?.holds(in: record) == true }
+                })
     }
 
     package func unowned<Element: BitwiseCopyable>(in values: Span<Element>, supplying supplied: Set<Int> = []) -> [RenderingError.Refusal] {
-        let borrowed = leaves.filter { leaf in leaf.scalar == .address && !supplied.contains(leaf.slot ?? leaf.offset) }
+        let borrowed = addresses.filter { leaf in !supplied.contains(leaf.slot ?? leaf.offset) }
         return borrowed.isEmpty
             ? []
             : product(0..<values.count, borrowed).compactMap { index, leaf in
                 let start = index * MemoryLayout<Element>.stride
                 let record = unsafe values.bytes.extracting(start..<(start + size))
-                let isEmpty = !leaf.conditions.allSatisfy { condition in condition.holds(in: record) } || record.load(fromByteOffset: leaf.offset, as: UInt.self) == 0
-                return isEmpty ? nil : .init(.unfit, at: "\(Element.self).\(leaf.name)", row: index, stating: "\(leaf.name) borrows memory this record cannot keep")
+                return leaf.borrows(in: record) ? leaf.unowned(in: String(describing: Element.self), row: index) : nil
             }
+    }
+
+    func clearAddresses(in record: inout Data, named type: String, supplying offsets: @autoclosure () -> Set<Int>) -> [RenderingError.Refusal] {
+        let borrowed = addresses.filter { leaf in leaf.borrows(in: record.bytes) }
+        let supplied = borrowed.isEmpty ? [] : offsets()
+        borrowed.forEach { leaf in record.store(UInt.zero, at: leaf.offset) }
+        return borrowed.compactMap { leaf in supplied.contains(leaf.slot ?? leaf.offset) ? nil : leaf.unowned(in: type, row: 0) }
     }
 
     // --- [COPIES]

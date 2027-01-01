@@ -69,6 +69,7 @@ private final class Person: Sendable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct PermissionTests {
+    private let person = Person()
 
     // --- [STATUS]
 
@@ -87,7 +88,7 @@ private final class Person: Sendable {
     }
 
     @Test(arguments: preflights) func aRestrictionReplacesOnlyARefusalOrAnOpenQuestion(access: tcc_access_preflight_result?, isRestricted: Bool, status: Permission.Status) {
-        let permission = Person().permission("camera", service: "camera-service")
+        let permission = person.permission("camera", service: "camera-service")
         let answer = permission.status(
             for: audit_token_t(),
             preflight: { service, _ in
@@ -103,11 +104,13 @@ private final class Person: Sendable {
     }
 
     @Test func recoveryNamesTheSettingAndTheApplicationAndNoIdentifier() throws {
-        let suggestion = try #require(Person().permission("camera", .denied).missing(to: "Studio")?.recoverySuggestion)
+        let camera = person.permission("camera", .denied)
+        let suggestion = try #require(camera.missing(to: "Studio")?.recoverySuggestion)
         #expect(suggestion.contains("Tests"))
         #expect(suggestion.contains("Studio"))
         expectNoDifference(["camera", "x-apple"].filter { suggestion.contains($0) }, [])
-        expectNoDifference(Person().permission("camera", .unavailable).missing(to: "Studio")?.recoverySuggestion, nil)
+        person.answer(camera.id, .unavailable)
+        expectNoDifference(camera.missing(to: "Studio")?.recoverySuggestion, nil)
     }
 
     @Test(arguments: [(true, .denied, .notDetermined), (false, .denied, .denied), (false, .granted, .notDetermined)] as [(Bool, Permission.Status, Permission.Status)])
@@ -170,7 +173,6 @@ private final class Person: Sendable {
     // --- [OBSERVATION]
 
     @Test func aSharedNotificationReadsEveryPermissionAgain() async throws {
-        let person = Person()
         let permissions = [person.permission("a", .granted, service: "one"), person.permission("b", .denied, service: "one"), person.permission("c", service: "two"), person.permission("d")]
         let names = Recorded<Set<String>>()
         let (wakes, wake) = AsyncStream<Void>.makeStream()
@@ -202,7 +204,7 @@ private final class Person: Sendable {
         let registered = Recorded<Set<String>>()
         #expect(throws: failure) {
             try Permission.observe(
-                [Person().permission("a", service: "one")], requiringAll: requiringAll, name: { _ in name }, restricted: { _ in false },
+                [person.permission("a", service: "one")], requiringAll: requiringAll, name: { _ in name }, restricted: { _ in false },
                 readings: { names, _ throws(HostError) -> AsyncStream<[Permission: Permission.Status]> in
                     registered.append(names)
                     throw .absent(.notification("notify.one"))
@@ -222,7 +224,6 @@ private final class Person: Sendable {
     // --- [REQUESTS]
 
     @Test func asksOnceForEachUndecidedPermissionInTheOrderGiven() async {
-        let person = Person()
         let permissions = [person.permission("second", answering: .denied), person.permission("refused", .denied), person.permission("held", .granted), person.permission("first")]
         let missing = await person.request(permissions + permissions)
         let repeated = await person.request(permissions)
@@ -234,16 +235,15 @@ private final class Person: Sendable {
     @Test(arguments: [(0, false, ["camera"]), (1, false, []), (1, true, ["camera"]), (nil, false, [])] as [(pid_t?, Bool, [String])]) func anotherProcessIsAskedForOnlyWhereTheCallerSaysSo(
         distance: pid_t?, forResponsibleProcess: Bool, asked: [String]
     ) async {
-        let person = Person()
         let camera = person.permission("camera", answering: .denied)
-        let missing = await Permission.request(
-            [camera], forResponsibleProcess: forResponsibleProcess, caller: 41, responsiblePID: { distance.map { 41 + $0 } }, responsibleName: { distance.map { _ in "Host" } })
+        let caller: pid_t = 41
+        let host = distance.map { _ in "Host" }
+        let missing = await Permission.request([camera], forResponsibleProcess: forResponsibleProcess, caller: caller, responsiblePID: { distance.map { caller + $0 } }, responsibleName: { host })
         expectNoDifference(person.asked, asked)
-        expectNoDifference(missing, [asked.isEmpty ? .notDetermined(camera, to: distance.map { _ in "Host" }) : .denied(camera, to: "Host")])
+        expectNoDifference(missing, [asked.isEmpty ? .notDetermined(camera, to: host) : .denied(camera, to: host)])
     }
 
     @Test func callersOpenOnePromptAtATime() async {
-        let person = Person()
         let (questions, ask) = Call<String, Void>.held()
         let batches = (0..<4).map { caller in (0..<3).map { index in "\(caller).\(index)" } }
         let asked = await withDiscardingTaskGroup { group in
@@ -263,7 +263,6 @@ private final class Person: Sendable {
     }
 
     @Test(arguments: [Permission.Status.granted, .notDetermined]) func cancellingAnOpenPromptAsksNothingMoreAndStillReadsEveryAnswer(answer: Permission.Status) async {
-        let person = Person()
         let open = person.permission("open", answering: answer) { Task.cancelCurrent() }
         let waiting = person.permission("waiting")
         let missing = await Task { await person.request([open, waiting]) }.value
@@ -275,7 +274,7 @@ private final class Person: Sendable {
     // --- [RESETTING]
 
     @Test(arguments: resets) func aResetNamesOneServiceAndOneApplication(service: String?, application: String, result: Result<[String], Errno>) throws {
-        let permission = Person().permission("camera", .denied, service: service)
+        let permission = person.permission("camera", .denied, service: service)
         switch result {
         case .success(let arguments): expectNoDifference(try permission.resetArguments(for: application), arguments)
         case .failure(let expected):

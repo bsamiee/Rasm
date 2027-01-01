@@ -15,9 +15,7 @@ internal import Testing
 
 private func withApplication(_ native: RecordedObserver, exit: Deferred<Void, Errno> = .init(), clock: HeldClock = .stopped, _ body: (Element, ProcessRequests) async throws -> Void) async throws {
     let process = ProcessInstance(pid: 601, started: 100)
-    var calls = HostCalls.synthetic(process, exit: exit)
-    calls.observers = native.pool
-    let client = AccessibilityClient(clock: clock, calls: calls)
+    let client = AccessibilityClient(clock: clock, calls: .synthetic(process, exit: exit, observer: native))
     defer { await client.finish() }
     try await body(client.application(process), client.worker(for: process))
 }
@@ -54,7 +52,7 @@ private func withApplication(_ native: RecordedObserver, exit: Deferred<Void, Er
             let renewed = await received.next(isolation: #isolation)
             expectNoDifference(renewed, ["third", NSAccessibility.Notification.created.rawValue])
             expectNoDifference(native.calls, [.attach, .add(.created), .remove(.created), .detach, .attach, .add(.created)])
-            withExtendedLifetime(third) {}
+            extendLifetime(third)
         }
     }
 
@@ -229,7 +227,7 @@ private func withApplication(_ native: RecordedObserver, exit: Deferred<Void, Er
             expectNoDifference(renewals, ["1", "3"])
             expectNoDifference(all, ["1", "2", "3"])
             expectNoDifference(native.calls, [.attach, .add(.created)])
-            withExtendedLifetime((first, second)) {}
+            extendLifetime((first, second))
         }
     }
 
@@ -246,11 +244,11 @@ private func withApplication(_ native: RecordedObserver, exit: Deferred<Void, Er
                 }
                 let missed = try await [publish(0), publish(1), publish(2), publish(3)]
                 expectNoDifference(missed, [0, 0, 0, 0])
-                let late = try #require(await slow.next())
+                let late = try await slow.requireNext()
                 let index = try #require(names.firstIndex(of: late.name))
                 #expect(names.suffix(2).contains(late.name))
                 #expect(late.missed == index)
-                let latest = if late.name == names.last { late } else { try #require(await slow.next()) }
+                let latest = if late.name == names.last { late } else { try await slow.requireNext() }
                 expectNoDifference(latest.name, names[3])
                 expectNoDifference(slow.missed, index)
             }

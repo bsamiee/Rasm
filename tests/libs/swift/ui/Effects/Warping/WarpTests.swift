@@ -15,7 +15,7 @@ struct WarpTests {
         let quarter = lattice.points[32 * 65 + 16]
         #expect(quarter == SIMD2(0.25, 0.5))
         #expect(lattice.points.last == .one)
-        let maps = lattice.maps(in: EffectFrame(size: CGSize(width: 64, height: 64)))
+        let maps = lattice.maps(in: EffectFrame(size: .square(64)))
         try #require(maps.count == 1)
         #expect(maps[0].refusal == nil)
     }

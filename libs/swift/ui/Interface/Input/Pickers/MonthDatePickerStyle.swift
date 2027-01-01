@@ -97,7 +97,7 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
     var body: some View {
         let metrics = theme.calendar
         let current = calendar.startOfDay(for: cursor ?? selected.lowerBound)[within: bounds]
-        let midnight = today == nil ? calendar.dateInterval(of: .day, for: now)?.end : nil
+        let midnight = today == nil ? calendar.day(after: now) : nil
         calendar.month(containing: current).map { month in
             LabeledContent {
                 VStack(alignment: .leading, spacing: metrics.spacing ?? theme.spacing.sm) {
@@ -129,11 +129,9 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
 
     private func header(_ month: Range<Date>, current: Date) -> some View {
         HStack(spacing: theme.spacing.xs) {
-            Button(.previousMonth, systemImage: "chevron.backward") { cursor = RovingDelta.pageUp().day(from: current, in: calendar) }.help(Text(.previousMonth)).disabled(
-                month.lowerBound <= bounds.lowerBound)
+            NavigationDirection.back.button(.previousMonth) { cursor = RovingDelta.pageUp().day(from: current, in: calendar) }.disabled(month.lowerBound <= bounds.lowerBound)
             Text(month.lowerBound, format: format.month(.wide).year()).textRole(.headline).foregroundStyle(.theme(.primary)).frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
-            Button(.nextMonth, systemImage: "chevron.forward") { cursor = RovingDelta.pageDown().day(from: current, in: calendar) }.help(Text(.nextMonth)).disabled(
-                bounds.upperBound < month.upperBound)
+            NavigationDirection.forward.button(.nextMonth) { cursor = RovingDelta.pageDown().day(from: current, in: calendar) }.disabled(bounds.upperBound < month.upperBound)
         }.labelStyle(.iconOnly).buttonStyle(.surface)
     }
 
@@ -148,7 +146,7 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
                 }
             }
             ForEach(weeks, id: \.self) { week in
-                let days = Dictionary(week.map { (calendar.component(.weekday, from: $0), $0) }) { first, _ in first }
+                let days = Dictionary(uniqueKeysWithValues: week.lazy.map { (calendar.component(.weekday, from: $0), $0) })
                 GridRow {
                     ForEach(weekdays, id: \.self) { weekday in
                         switch days[weekday] {
@@ -222,8 +220,8 @@ extension Calendar {
 
     func month(containing date: Date) -> (days: Range<Date>, weeks: [[Date]])? {
         dateInterval(of: .month, for: date).map { month in
-            let starts = sequence(first: month.start) { start in dateInterval(of: .weekOfYear, for: start).flatMap { week in week.end > start ? week.end : nil } }
-            return (month.start..<month.end, starts.prefix { start in start < month.end }.map(days(inWeekContaining:)))
+            let weeks = sequence(first: days(inWeekContaining: month.start)) { week in week.last.flatMap(day(after:)).flatMap { $0 < month.end ? days(inWeekContaining: $0) : nil } }
+            return (month.start..<month.end, Array(weeks))
         }
     }
 
@@ -232,21 +230,23 @@ extension Calendar {
         let moved = self.date(bySettingHour: time.hour ?? 0, minute: time.minute ?? 0, second: time.second ?? 0, of: day)
         return moved?.addingTimeInterval(Double(time.nanosecond ?? 0) * 1e-9) ?? day
     }
-
-    fileprivate func day(matching day: Date, inWeekContaining date: Date) -> Date? { days(inWeekContaining: date).first { component(.weekday, from: $0) == component(.weekday, from: day) } }
 }
 
 extension RovingDelta {
     func day(from day: Date, in calendar: Calendar) -> Date? {
-        switch self {
-        case .left: calendar.dateInterval(of: .day, for: day).flatMap { today in calendar.dateInterval(of: .day, for: today.start.addingTimeInterval(-1)) }?.start
-        case .right: calendar.dateInterval(of: .day, for: day)?.end
-        case .up: calendar.dateInterval(of: .weekOfYear, for: day).flatMap { week in calendar.day(matching: day, inWeekContaining: week.start.addingTimeInterval(-1)) }
-        case .down: calendar.dateInterval(of: .weekOfYear, for: day).flatMap { week in calendar.day(matching: day, inWeekContaining: week.end) }
+        func matchingWeekday(inWeekContaining date: Date) -> Date? {
+            let weekday = calendar.component(.weekday, from: day)
+            return calendar.days(inWeekContaining: date).first { calendar.component(.weekday, from: $0) == weekday }
+        }
+        return switch self {
+        case .left: calendar.day(before: day)
+        case .right: calendar.day(after: day)
+        case .up: calendar.days(inWeekContaining: day).first.flatMap(calendar.day(before:)).flatMap(matchingWeekday(inWeekContaining:))
+        case .down: calendar.days(inWeekContaining: day).last.flatMap(calendar.day(after:)).flatMap(matchingWeekday(inWeekContaining:))
         case .pageUp: calendar.date(byAdding: .month, value: -1, to: day)
         case .pageDown: calendar.date(byAdding: .month, value: 1, to: day)
         case .home: calendar.dateInterval(of: .month, for: day)?.start
-        case .end: calendar.dateInterval(of: .month, for: day).flatMap { month in calendar.date(byAdding: .day, value: -1, to: month.end) }
+        case .end: calendar.dateInterval(of: .month, for: day).flatMap { calendar.day(before: $0.end) }
         }
     }
 }

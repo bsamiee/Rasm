@@ -1,5 +1,4 @@
 internal import Foundation
-internal import IdentifiedCollections
 internal import UserNotifications
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,16 +31,17 @@ extension AccountNotice {
     }
 
     static func resets(of accounts: some Sequence<AccountModel>, at now: Date) -> [Self] {
-        accounts.flatMap { model -> [Self] in
-            let blocked = model.currentUsage(at: now).map { usage in usage.windows.lazy.filter { usage.isCurrent($0) && $0.blocks(at: usage.observedAt) } }
-            return blocked?.compactMap { window -> Self? in
-                window.resetsAt.flatMap { reset in
+        accounts.flatMap { model in
+            model.currentUsage(at: now)?.reportedWindows.compactMap { window -> Self? in
+                switch window.resetsAt {
+                case let reset? where window.blocks(at: window.observedAt):
                     let time = reset.timeIntervalSinceReferenceDate
                     let trigger = Date(timeIntervalSinceReferenceDate: time.rounded(.up))
                     return trigger > now
                         ? Self(
                             name: "\(model.id).\(window.kind.identifier).\(time.bitPattern)", title: "\(model.provider.name) limit reset", body: "\(window.name) usage is available again.",
                             account: model.id, provider: model.provider, deliversAt: trigger, offersSwitch: !model.isActive) : nil
+                case .some, nil: return nil
                 }
             } ?? []
         }

@@ -353,8 +353,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
             let process = worker.map(ApplicationAssistance.init) ?? ApplicationAssistance(self, pid: pid)
             let isHeld = try await batch.policy.enhancedUserInterface == .kept ? false : suspend(process, through: worker, for: owned, in: batch)
             let placed = await move(owned, of: process, in: batch, motion: motion, clock: clock)
-            let landed = await awaitSizes(placed, of: owned, for: process, in: batch, within: batch.policy.settlingDelays[...], clock: clock)
-            let narrowed = await narrow(owned, of: process, in: batch, after: landed.mapValues(\.outcome))
+            let narrowed = await narrow(owned, of: process, in: batch, after: placed)
             return await withTaskCancellationShield { [self, batch] in
                 let observed = await reconcile(owned, of: process, in: batch, after: narrowed)
                 let failure = await isHeld ? resume(process, in: batch) : nil
@@ -388,7 +387,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
 
     // --- [MOTION]
 
-    private func move(_ requests: [FrameWriteRequest], of process: ApplicationAssistance, in batch: Batch, motion: FrameMotion, clock: some Clock<Duration>) async -> [CGWindowID: Landing] {
+    private func move(_ requests: [FrameWriteRequest], of process: ApplicationAssistance, in batch: Batch, motion: FrameMotion, clock: some Clock<Duration>) async -> [CGWindowID: FrameWriteOutcome] {
         func write(_ requests: [FrameWriteRequest], steppingFrom previous: [CGWindowID: CGRect]? = nil) async -> [CGWindowID: Landing] {
             await apply(requests, of: process, in: batch) { [self] request throws(WindowServerError) in try place(request, in: batch, steppingFrom: previous?[request.windowID]) }
         }
@@ -403,38 +402,28 @@ package struct ApplicationAssistance: Hashable, Sendable {
             landings.merge(written.filter { previous[$0.key] == nil }) { _, latest in latest }
             active = active.filter { previous[$0.windowID] != nil }
         }
-        return landings.merging(await write(active)) { _, latest in latest }
-    }
-
-    // --- [LATE_SIZES]
-
-    private func awaitSizes(
-        _ landings: [CGWindowID: Landing], of requests: [FrameWriteRequest], for process: ApplicationAssistance, in batch: Batch, within delays: ArraySlice<Duration>, clock: some Clock<Duration>
-    ) async -> [CGWindowID: Landing] {
-        let pending = requests.filter { request in landings[request.windowID]?.is(\.pending) == true }
-        switch delays.first {
-        case let delay? where !pending.isEmpty:
-            let isLast = delays.count == 1
-            let interruption = await WindowServerError.failure { () async throws(WindowServerError) in try await WindowServerError.catching { try await clock.sleep(for: delay) } }
-            let read =
-                switch interruption {
-                case let error?: failures(pending, in: batch, error)
-                case nil:
-                    await apply(pending, of: process, in: batch) { [self] request throws(WindowServerError) in
-                        let shown = try observe(request, in: batch)
-                        switch landings[request.windowID] {
-                        case .pending? where isLast || batch.policy.matches(shown.size, expected: request.targetFrame.size): return try .settled(.applied(settle(shown, for: request, in: batch)))
-                        case .pending(_, false)? where batch.awaitsSize(of: request, showing: shown):
-                            try send(.size(request.targetFrame.size), to: request, in: batch)
-                            return .pending(shown, progressed: false)
-                        default: return .pending(shown, progressed: true)
-                        }
+        landings.merge(await write(active)) { _, latest in latest }
+        let delays = batch.policy.settlingDelays
+        var pending = delays.isEmpty ? [] : requests.filter { landings[$0.windowID]?.is(\.pending) == true }
+        func replacing(_ previous: Landing, _ current: Landing) -> Landing { current.is(\.pending) ? current : .settled(keepingReadBack(previous.outcome, current.outcome)) }
+        do throws(WindowServerError) {
+            for (index, delay) in delays.enumerated().lazy.prefix(while: { _ in !pending.isEmpty }) {
+                try await WindowServerError.catching { try await clock.sleep(for: delay) }
+                let read = await apply(pending, of: process, in: batch) { [self, landings, isLast = index == delays.indices.last] request throws(WindowServerError) in
+                    let shown = try observe(request, in: batch)
+                    switch landings[request.windowID] {
+                    case .pending? where isLast || batch.policy.matches(shown.size, expected: request.targetFrame.size): return try .settled(.applied(settle(shown, for: request, in: batch)))
+                    case .pending(_, false)? where batch.awaitsSize(of: request, showing: shown):
+                        try send(.size(request.targetFrame.size), to: request, in: batch)
+                        return .pending(shown, progressed: false)
+                    default: return .pending(shown, progressed: true)
                     }
                 }
-            let latest = landings.merging(read) { previous, current in current.is(\.pending) ? current : .settled(keepingReadBack(previous.outcome, current.outcome)) }
-            return await awaitSizes(latest, of: pending, for: process, in: batch, within: delays.dropFirst(), clock: clock)
-        default: return landings
-        }
+                landings.merge(read, uniquingKeysWith: replacing)
+                pending.removeAll { read[$0.windowID]?.is(\.pending) != true }
+            }
+        } catch { landings.merge(failures(pending, in: batch, error), uniquingKeysWith: replacing) }
+        return landings.mapValues(\.outcome)
     }
 
     private func keepingReadBack(_ previous: FrameWriteOutcome, _ current: FrameWriteOutcome) -> FrameWriteOutcome {
@@ -558,22 +547,19 @@ package struct ApplicationAssistance: Hashable, Sendable {
 
     private func settle(_ shown: CGRect, for request: FrameWriteRequest, in batch: Batch, repairing: Bool = true) throws(WindowServerError) -> CGRect {
         let policy = batch.policy
-        switch request.placement {
-        case nil:
+        switch (request.placement, request.placement?.frame(accepting: shown.size)) {
+        case (nil, _):
             try WindowServerError.require(repairing && !policy.verifiesReadBack || policy.matches(shown, expected: request.targetFrame), .readBack(.rect(shown)))
             return shown
-        case let placement?:
-            let aligned = try WindowServerError.require(placement.frame(accepting: shown.size), or: .readBack(.rect(shown)))
-            switch policy.matches(shown.origin, expected: aligned.origin) ? nil : aligned.origin {
-            case nil: return shown
-            case let origin?:
-                try WindowServerError.require(repairing, .readBack(.rect(shown)))
-                try send(.position(origin), to: request, in: batch)
-                let repaired = try WindowServerError.catching(try observe(request, in: batch)) { (error: WindowServerError) in .recoveryPending(error.errors) }
-                let final = try WindowServerError.require(placement.frame(accepting: repaired.size), or: .readBack(.rect(repaired)))
-                try WindowServerError.require(!policy.verifiesReadBack || policy.matches(repaired.origin, expected: final.origin), .readBack(.rect(repaired)))
-                return repaired
-            }
+        case (.some, nil): throw .readBack(.rect(shown))
+        case (.some, let aligned?) where policy.matches(shown.origin, expected: aligned.origin): return shown
+        case (let placement?, let aligned?):
+            try WindowServerError.require(repairing, .readBack(.rect(shown)))
+            try send(.position(aligned.origin), to: request, in: batch)
+            let repaired = try WindowServerError.catching(try observe(request, in: batch)) { (error: WindowServerError) in .recoveryPending(error.errors) }
+            let final = try WindowServerError.require(placement.frame(accepting: repaired.size), or: .readBack(.rect(repaired)))
+            try WindowServerError.require(!policy.verifiesReadBack || policy.matches(repaired.origin, expected: final.origin), .readBack(.rect(repaired)))
+            return repaired
         }
     }
 

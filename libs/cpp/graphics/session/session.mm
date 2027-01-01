@@ -32,6 +32,7 @@ using graphics::scheduling::Opening;
 using graphics::scheduling::Operation;
 using graphics::scheduling::Queue;
 using graphics::scheduling::reported;
+using graphics::scheduling::shader_validation;
 using graphics::scheduling::Stream;
 using graphics::scheduling::valid;
 
@@ -101,7 +102,7 @@ auto graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const schedulin
         const auto* const embedded = getsectiondata(&_mh_dylib_header, SEG_TEXT, "__metallib", &size);
         const scheduling_shaders shaders{.path = nullptr, .bytes = embedded, .size = size};
         return valid({{.holds = queue != nil, .reason = "a session needs a command queue"}})
-            .and_then([&] { return Queue::open(queue, Opening::of(borrowed(opening), std::span{&shaders, 1UZ})); })
+            .and_then([&] { return Queue::open(queue, Opening::of(borrowed(opening), std::span{&shaders, 1UZ}, shader_validation(NSProcessInfo.processInfo))); })
             .transform([&](std::shared_ptr<Queue> opened) { *session = std::make_unique<graphics_session>(std::move(opened)).release(); });
     });
 }

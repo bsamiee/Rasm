@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import SchedulingLayout
@@ -50,12 +51,6 @@ public struct FunctionConstantValue: Hashable, Sendable {
             let next = steps.count > 1 ? advance.map { name in Step(name) } : nil
             return Array((steps + [next].compactMap(\.self)).uniqued())
         }
-
-        fileprivate func symbols(beside linked: [String]) -> [Step: String] {
-            let longest = (linked + [name] + functions.map(\.name)).lazy.map(\.utf8.count).max() ?? 0
-            let specialized = functions.filter { step in !step.constants.isEmpty }
-            return Dictionary(uniqueKeysWithValues: specialized.enumerated().map { index, step in (step, "f\(index)" + String(repeating: "_", count: longest)) })
-        }
     }
 
     @Init(label: "_") public var functions: [String] = []
@@ -66,14 +61,18 @@ public struct FunctionConstantValue: Hashable, Sendable {
     fileprivate func descriptor(in library: PipelineLibrary) -> MTL4StaticLinkingDescriptor? {
         let stitched = chain.map { chain -> MTL4FunctionDescriptor in
             let descriptor = MTL4StitchedFunctionDescriptor()
-            let symbols = chain.symbols(beside: functions)
+            let steps = chain.functions
+            let longest = max(chain.name.utf8.count, functions.lazy.map(\.utf8.count).max() ?? 0, steps.lazy.map(\.name.utf8.count).max() ?? 0)
+            let suffix = String(repeating: "_", count: longest)
+            let specialized = steps.lazy.filter { step in !step.constants.isEmpty }
+            let symbols = Dictionary(uniqueKeysWithValues: specialized.enumerated().map { index, step in (step, "f\(index)" + suffix) })
             descriptor.functionGraph = scheduling_stitching_graph(chain.name, chain.steps.map { step in symbols[step] ?? step.name }, chain.advance, UInt(chain.inputs))
-            descriptor.functionDescriptors = chain.functions.map { step in library.descriptor(of: step.name, constants: step.constants, specializedName: symbols[step]) }
+            descriptor.functionDescriptors = steps.map { step in library.descriptor(of: step.name, constants: step.constants, specializedName: symbols[step]) }
             return descriptor
         }
-        let descriptor = MTL4StaticLinkingDescriptor()
-        descriptor.functionDescriptors = functions.map { name in library.descriptor(of: name) } + [stitched].compactMap(\.self)
-        return names.isEmpty ? nil : descriptor
+        let descriptor = functions.isEmpty && stitched == nil ? nil : MTL4StaticLinkingDescriptor()
+        descriptor?.functionDescriptors = functions.map { name in library.descriptor(of: name) } + [stitched].compactMap(\.self)
+        return descriptor
     }
 }
 
@@ -119,17 +118,14 @@ public struct FunctionConstantValue: Hashable, Sendable {
     public var reflects: Bool = true
 
     func descriptor(in library: PipelineLibrary) throws(RenderingError) -> sending MTL4MachineLearningPipelineDescriptor {
-        let extents = try inputDimensions.map { index, dimensions throws(RenderingError) -> (index: Int, extents: MTLTensorExtents) in
-            switch (0..<ArgumentTablePool.limits.x).contains(index) && dimensions.allSatisfy({ $0 > 0 }) ? MTLTensorExtents(dimensions) : nil {
-            case let extents?: (index, extents)
-            case nil: throw .unmet(.argument(.buffer(index)))
-            }
-        }
         let descriptor = MTL4MachineLearningPipelineDescriptor()
+        try inputDimensions.forEach { index, dimensions throws(RenderingError) in
+            let extents = (0..<ArgumentTablePool.limits.x).contains(index) && dimensions.allSatisfy({ $0 > 0 }) ? MTLTensorExtents(dimensions) : nil
+            descriptor.setInputDimensions(try RenderingError.require(extents, or: .unmet(.argument(.buffer(index)))), bufferIndex: index)
+        }
         descriptor.label = function
         descriptor.machineLearningFunctionDescriptor = library.descriptor(of: function)
         descriptor.options = MTL4PipelineOptions(reflection: reflects ? .bindingInfo : [])
-        extents.forEach { index, extents in descriptor.setInputDimensions(extents, bufferIndex: index) }
         return descriptor
     }
 }
@@ -202,9 +198,10 @@ public struct FunctionConstantValue: Hashable, Sendable {
         func function(_ name: String, _ constants: [Int: FunctionConstantValue]) -> MTL4FunctionDescriptor { library.descriptor(of: name, constants: constants) }
         func fill(_ targets: MTL4RenderPipelineColorAttachmentDescriptorArray) {
             attachments.enumerated().forEach { index, stated in
-                targets[index]?.pixelFormat = stated.format
-                targets[index]?.writeMask = stated.writeMask
-                targets[index].map(stated.blend.apply)
+                let target = targets[index]
+                target?.pixelFormat = stated.format
+                target?.writeMask = stated.writeMask
+                target.map(stated.blend.apply)
             }
         }
         let geometry = geometryConstants ?? constants

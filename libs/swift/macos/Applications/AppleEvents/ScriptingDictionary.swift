@@ -73,6 +73,13 @@ public struct ScriptingDictionary: Encodable, Sendable {
             Self(name: "direct", code: AEKeyword(keyDirectObject), types: type.types, isList: type.list, isOptional: optional)
         }
 
+        static func resolve(_ name: String, among terms: [Self], subject: String, fallback: FourCharCode? = nil, candidates: @autoclosure () -> [String]) -> Result<Self, ApplicationError> {
+            let codes = terms.isEmpty ? [fallback].compactMap(\.self) : OrderedSet(terms.lazy.map(\.code)).elements
+            return SearchError.single(codes, subject: subject, query: name, candidates: candidates(), named: \.codeString).map { code in
+                Self(name: name, code: code, types: Set(terms.lazy.flatMap(\.types)), isList: terms.contains(where: \.isList))
+            }.mapError(ApplicationError.unmatched)
+        }
+
         fileprivate func encodeType(to container: KeyedEncodingContainer<Field>) throws(any Error) {
             var fields = container
             try fields.encode(types.sorted().map(\.rawValue), forKey: .types)
@@ -145,18 +152,13 @@ public struct ScriptingDictionary: Encodable, Sendable {
             try result?.encodeType(to: fields.nestedContainer(keyedBy: Field.self, forKey: .result))
         }
 
-        fileprivate func parameter(_ name: String) -> Result<Term, ApplicationError> {
-            let code = FourCharCode(codeString: name)
-            let rankings: [(Term) -> Bool] = [{ $0.name == name }, { $0.synonyms.contains(name) }, { $0.code == code }, { term in code.map(term.codes.contains) == true }]
-            let terms = rankings.lazy.map { matches in parameters.filter(matches) }.first { !$0.isEmpty } ?? []
-            let keys = OrderedSet(terms.map(\.code))
-            return SearchError.single(keys, subject: "parameter", query: name, candidates: parameters.filter { !$0.isHidden }.map(\.name), named: \.codeString).map { key in
-                Term(name: name, code: key, types: Set(terms.flatMap(\.types)), isList: terms.contains(where: \.isList))
-            }.mapError(ApplicationError.unmatched)
-        }
-
         fileprivate func accepts(_ arguments: Set<String>) -> Bool {
-            let supplied = Set(arguments.compactMap { name in parameter(name).success?.code })
+            lazy var scope = Scope(parameters)
+            let supplied = Set(
+                arguments.compactMap { name in
+                    let matches = scope.matches(name) ?? []
+                    return matches.first.flatMap { first in matches.dropFirst().allSatisfy { $0.code == first.code } ? first.code : nil }
+                })
             return supplied.count == arguments.count && parameters.allSatisfy { term in term.isOptional || term.isDirect || supplied.contains(term.code) }
         }
     }
@@ -314,10 +316,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
     static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, ApplicationError> {
         let code = FourCharCode(codeString: name)
         let terms = scopes.firstNonNil { scope in scope.byName[name] } ?? code.flatMap { code in scopes.firstNonNil { scope in scope.byCode[code] } } ?? []
-        let matches = terms.isEmpty ? [code].compactMap(\.self) : OrderedSet(terms.map(\.code)).elements
-        return SearchError.single(matches, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString).map { code in
-            Term(name: name, code: code, types: Set(terms.flatMap(\.types)), isList: terms.contains(where: \.isList))
-        }.mapError(ApplicationError.unmatched)
+        return Term.resolve(name, among: terms, subject: "term", fallback: code, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements)
     }
 
     static func name(of code: FourCharCode, in scopes: [Scope]) -> String {
@@ -352,7 +351,12 @@ public struct ScriptingDictionary: Encodable, Sendable {
         let (named, kind, text): ([[Command]], String, String?) =
             switch query {
             case .name(let name):
-                (matching { $0.name == name || $0.synonyms.contains(name) }.flatMap { group in [group.filter { $0.name == name }, group.filter { $0.name != name }] }, "command", query.description)
+                (
+                    matching { $0.name == name || $0.synonyms.contains(name) }.flatMap { group in
+                        let (exact, synonyms) = group.partitioned { $0.name != name }
+                        return [exact, synonyms]
+                    }, "command", query.description
+                )
             case .event(let eventClass, let eventID): (matching { $0.eventClass == eventClass && $0.eventID == eventID }, "command", query.description)
             case .script: (scripts, query.description, nil)
             }
@@ -368,8 +372,9 @@ public struct ScriptingDictionary: Encodable, Sendable {
     }
 
     func event(_ resolved: Command, _ arguments: [String: AppleEventValue], to pid: pid_t, activation: Activation) throws(ApplicationError) -> sending NSAppleEventDescriptor {
+        lazy var scope = Scope(resolved.parameters)
         let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try arguments.sorted { left, right in left.key < right.key }.mapCollectingErrors { key, value throws(ApplicationError) in
-            let term = try resolved.parameter(key).get()
+            let term = try Term.resolve(key, among: scope.matches(key) ?? [], subject: "parameter", candidates: scope.visibleNames).get()
             return (term.code, try value.descriptor(as: term.types, in: self))
         }
         let requiresDirect = resolved.parameters.contains { $0.isDirect && !$0.isOptional }

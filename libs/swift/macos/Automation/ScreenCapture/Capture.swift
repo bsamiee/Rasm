@@ -22,8 +22,6 @@ public struct PositiveInteger: RawRepresentable, Decodable, Hashable, Sendable {
         default: return nil
         }
     }
-
-    public init(from decoder: any Decoder) throws(any Error) { rawValue = try decoder.decode(within: 1...) }
 }
 
 public struct Capture: Encodable, Sendable {
@@ -39,10 +37,15 @@ public struct Capture: Encodable, Sendable {
         public let window: CGWindowID?
     }
 
+    struct Image: Encodable, Sendable {
+        let png: Data
+        let width: Int
+        let height: Int
+
+        init(_ image: CGImage) throws(AutomationError) { (png, width, height) = try (Capture.png(of: image), image.width, image.height) }
+    }
+
     private enum CodingKeys: CodingKey {
-        case png
-        case width
-        case height
         case frame
         case windows
         case backingStore
@@ -65,9 +68,7 @@ public struct Capture: Encodable, Sendable {
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(Self.png(of: image), forKey: .png)
-        try fields.encode(image.width, forKey: .width)
-        try fields.encode(image.height, forKey: .height)
+        try Image(image).encode(to: encoder)
         try fields.encode(frame, forKey: .frame)
         try fields.encode(windows, forKey: .windows)
         try fields.encode(backingStore, forKey: .backingStore)
@@ -122,8 +123,10 @@ extension ApplicationSession {
         let spoken: Locale.Language = language
         let readsPixels = recognizeText || nameControls
         let captureSide = readsPixels ? nil : longestSide
-        let (shots, activation, restored) = try await withCaptureSource(source) {
-            let targets = await capturePlan(source, showing: true).map { entry in entry.map { plan in (plan, nameControls ? unlabeledControls(in: plan.windows) : []) } }
+        let order = source.windowOrder
+        let unique = order.map { Capture.Source.windows(numbers: $0.numbers) } ?? source
+        let (shots, activation, restored) = try await withCaptureSource(unique) {
+            let targets = await capturePlan(unique, showing: true).map { entry in entry.map { plan in (plan, nameControls ? unlabeledControls(in: plan.windows) : []) } }
             return await targets.concurrentMap { entry in
                 await Result { () async throws(AutomationError) in
                     let (plan, controls) = try entry.get()
@@ -155,7 +158,7 @@ extension ApplicationSession {
                     backingStore: captured.backingStore, document: windows.firstNonNil { number in shown[number] }, activation: activation, recognized: recognized, generatedNames: names)
             }
         }
-        return (frames, activation, restored)
+        return (order?.offsets.map { frames[$0] } ?? frames, activation, restored)
     }
 
     func still(_ source: Capture.Source) async throws(AutomationError) -> CGImage {
@@ -205,4 +208,4 @@ extension ApplicationSession {
     }
 }
 
-extension Collection { fileprivate var nonEmpty: Self? { isEmpty ? nil : self } }
+extension Collection { var nonEmpty: Self? { isEmpty ? nil : self } }

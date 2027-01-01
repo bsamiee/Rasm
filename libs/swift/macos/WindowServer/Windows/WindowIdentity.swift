@@ -45,7 +45,7 @@ struct TabGroups<Element: Hashable & Sendable>: Sendable {
 
     mutating func settle(_ read: [CGWindowID: Bar], of listed: Set<CGWindowID>) -> [Set<CGWindowID>] {
         let previous = bars(of: listed)
-        let changed = Set(read.filter { previous[$0.key] != $0.value }.keys)
+        let changed = Set(read.lazy.compactMap { previous[$0.key] != $0.value ? $0.key : nil })
         bars = (listed, read)
         let showing = Dictionary(grouping: read.compactMapValues { $0[case: \.shown] }, by: \.value).mapValues { Set($0.lazy.map(\.key)) }
         let left = members.removeAll { group, held in showing[group] != nil || !held.isDisjoint(with: changed) }.map { group, held in (group, held.subtracting(read.keys)) }
@@ -64,7 +64,7 @@ struct TabGroups<Element: Hashable & Sendable>: Sendable {
     static func keys(of shown: [Set<CGWindowID>], apart separate: Set<CGWindowID>, in desired: Set<CGWindowID>, retaining prior: [CGWindowID: String]) -> [CGWindowID: String] {
         let prior = prior.filter { desired.contains($0.key) }
         let shown = shown.map { group in group.intersection(desired) }.filter { group in !group.isEmpty }
-        let visible = Dictionary(shown.enumerated().flatMap { index, group in group.map { ($0, index) } }) { first, _ in first }
+        let visible = Dictionary(shown.enumerated().lazy.flatMap { index, group in group.lazy.map { ($0, index) } }) { first, _ in first }
         let free = Dictionary(grouping: prior, by: \.value).values.compactMap { entries -> (group: Int?, members: Set<CGWindowID>)? in
             let members = Set(entries.lazy.map(\.key).filter { visible[$0] == nil && !separate.contains($0) })
             let holders = Set(entries.compactMap { visible[$0.key] })
@@ -77,14 +77,20 @@ struct TabGroups<Element: Hashable & Sendable>: Sendable {
             lhs.count > rhs.count || (lhs.count == rhs.count && lhs.lexicographicallyPrecedes(rhs))
         }
         let reserved = Set(prior.values)
-        return ordered.reduce((used: Set<String>(), keys: [CGWindowID: String]())) { settled, members in
-            let claims = members.compactMap { prior[$0] }.filter { !settled.used.contains($0) }
-            let counts = Dictionary(claims.lazy.map { ($0, 1) }, uniquingKeysWith: +)
-            let winner = counts.min { lhs, rhs in (rhs.value, lhs.key) < (lhs.value, rhs.key) }?.key
-            let fresh = members.map { String($0) }.joined(separator: "-")
-            let key = winner ?? sequence(first: fresh) { $0 + "'" }.first { !reserved.contains($0) && !settled.used.contains($0) } ?? fresh
-            return (settled.used.union([key]), settled.keys.merging(members.map { ($0, key) }) { _, assigned in assigned })
-        }.keys
+        let assigned = sequence(state: (groups: ordered.makeIterator(), used: Set<String>())) { state -> [(CGWindowID, String)]? in
+            state.groups.next().map { members in
+                let claims = Dictionary(members.lazy.compactMap { prior[$0].map { ($0, 1) } }, uniquingKeysWith: +)
+                let winner = claims.filter { !state.used.contains($0.key) }.min { lhs, rhs in (rhs.value, lhs.key) < (lhs.value, rhs.key) }?.key
+                func fresh() -> String {
+                    let base = members.map { String($0) }.joined(separator: "-")
+                    return sequence(first: base) { $0 + "'" }.first { !reserved.contains($0) && !state.used.contains($0) } ?? base
+                }
+                let key = winner ?? fresh()
+                state.used.insert(key)
+                return members.map { ($0, key) }
+            }
+        }
+        return Dictionary(assigned.joined()) { _, assigned in assigned }
     }
 }
 
@@ -148,12 +154,12 @@ final class ProcessWindows: Sendable {
     func invalidate(_ id: CGWindowID) { state.withLock { $0?.invalidate(id) }?.cancel() }
 
     func retire() {
-        switch state.withLock({ $0.take() })?.observations.values {
+        switch state.withLock({ $0.take() })?.observations.values.map(\.task) {
         case nil: ()
-        case let observations?:
-            observations.forEach { $0.task.cancel() }
+        case let tasks?:
+            tasks.forEach { $0.cancel() }
             Task.detached { [retired] in
-                await observations.async.forEach { await $0.task.value }
+                await tasks.async.forEach { await $0.value }
                 retired.resolve()
             }
         }
@@ -317,9 +323,10 @@ final class ProcessWindows: Sendable {
         try resolving(desired) { lookup throws(AccessibilityError) in
             let (candidates, listing) = try worker.application.windows().windowCandidates
             let associations = candidates.map { handle in (handle: handle, window: Result { () throws(AccessibilityError) in try association(handle.element, worker.pid) }) }
-            let windows = OrderedDictionary(associations.compactMap { entry in entry.window.success.flatMap(\.self).map { ($0, entry.handle) } }) { first, _ in first }
-            let reads = windows.filter { desired.contains($0.key) }.map { id, handle in
-                (id: id, attributes: handle.element.attributes([.role, .subrole, .document, .title]), bar: Result { () throws(AccessibilityError) in try tabBar(of: handle.element) })
+            let windows = OrderedDictionary(associations.lazy.compactMap { entry in entry.window.success.flatMap(\.self).map { ($0, entry.handle) } }) { first, _ in first }
+            let reads = windows.compactMap { id, handle in
+                desired.contains(id)
+                    ? (id: id, attributes: handle.element.attributes([.role, .subrole, .document, .title]), bar: Result { () throws(AccessibilityError) in try tabBar(of: handle.element) }) : nil
             }
             try AccessibilityError.checkCancellation()
             let failure =
@@ -360,22 +367,22 @@ extension ServerConnection {
     public func identities(
         of windows: IdentifiedArrayOf<WindowRecord>, retaining previous: [CGWindowID: WindowIdentity] = [:]
     ) async -> (identities: [CGWindowID: WindowIdentity], failures: [pid_t: WindowServerError]) {
-        let retained = previous.filter { id, known in windows[id: id].map { $0.ownerPID == known.ownerPID } ?? true }
-        let prior = Dictionary(grouping: retained, by: \.value.ownerPID).mapValues { records in Dictionary(uniqueKeysWithValues: records.map { ($0.key, $0.value) }) }
+        let retained = previous.lazy.filter { id, known in windows[id: id].map { $0.ownerPID == known.ownerPID } ?? true }
+        let prior = Dictionary(grouping: retained, by: \.value.ownerPID)
         let batches: [(pid_t, [CGWindowID: WindowIdentity], WindowServerError?)] = await Dictionary(grouping: windows, by: \.ownerPID).concurrentMap { [self] entry in
             let (pid, owned) = (entry.key, entry.value)
-            let (identities, failure) = await identities(in: Set(owned.map(\.id)), owner: pid, retaining: prior[pid] ?? [:])
+            let (identities, failure) = await identities(in: Set(owned.lazy.map(\.id)), owner: pid, retaining: prior[pid] ?? [])
             return (pid, identities, failure)
         }
         return (Dictionary(batches.flatMap { $0.1 }) { first, _ in first }, Dictionary(uniqueKeysWithValues: batches.compactMap { pid, _, failure in failure.map { failure in (pid, failure) } }))
     }
 
     private func identities(
-        in observed: Set<CGWindowID>, owner pid: pid_t, retaining previous: [CGWindowID: WindowIdentity]
+        in observed: Set<CGWindowID>, owner pid: pid_t, retaining previous: [(key: CGWindowID, value: WindowIdentity)]
     ) async -> (identities: [CGWindowID: WindowIdentity], failure: WindowServerError?) {
         let owner = Result { () throws(WindowServerError) in try transport.processInstance(pid) }
         let process = owner.success
-        let prior = previous.filter { process != nil && $0.value.process == process }
+        let prior = Dictionary(uniqueKeysWithValues: previous.lazy.filter { process != nil && $0.value.process == process }.map { ($0.key, $0.value) })
         let desired = observed.union(prior.keys)
         let outcome = await Result { () async throws(WindowServerError) -> WindowReads? in
             let worker = try WindowServerError.catching { try accessibility.worker(for: owner.get()) }

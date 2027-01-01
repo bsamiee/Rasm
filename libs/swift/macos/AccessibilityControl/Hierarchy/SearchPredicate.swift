@@ -31,7 +31,7 @@ internal import MemberwiseInit
 
     fileprivate func parameter(limit: Int?) throws(AccessibilityError) -> CFDictionary {
         let maximum = try limit.map { value throws(AccessibilityError) in try UInt32(exactly: value).required(or: .init(.illegalArgument)) }
-        let currentRange = try range.map { range throws(AccessibilityError) in try AttributeValue<AXElementHandle>.characterRange(range).accessibility.required(or: .init(.illegalArgument)) }
+        let currentRange = try range.map { range throws(AccessibilityError) in try AttributeValue<AXElementHandle>.characterRange(range).encoded() }
         let current = try start.map { first throws(AccessibilityError) in try ProcessRequests.currentWorker.required(or: .notOpen).timed(first.element) }
         let fields: [String: Any?] = [
             NSAccessibilitySearchIdentifiersKey: keys.map(\.rawValue), NSAccessibilitySearchCurrentElementKey: current, NSAccessibilitySearchCurrentRangeKey: currentRange,

@@ -21,10 +21,9 @@ public import SwiftUI
     public var alternation: Float = 0
     public var skew: Angle = .zero
 
-    public static func shouldered(_ share: Float) -> [field_section_corner] {
-        let (width, widest) = (min(max(share, 0), 1) / 2, Float(1024))
-        let top = [field_section_corner(place: width, height: 1, radius: widest), field_section_corner(place: 1 - width, height: 1, radius: widest)]
-        return [field_section_corner(place: 0, height: 0, radius: widest)] + (width < 0.5 ? top : Array(top.prefix(1)))
+    public static func shouldered(_ share: Float, radius: Float = 1024) -> [field_section_corner] {
+        let width = min(max(share, 0), 1) / 2
+        return prism(width, radius: radius) + (width < 0.5 ? [field_section_corner(place: 1 - width, height: 1, radius: radius)] : [])
     }
 
     public static func prism(_ crest: Float = 0.5, radius: Float = 0) -> [field_section_corner] {

@@ -28,37 +28,37 @@ public struct PointerFilter: Equatable, Sendable {
         case tracking
         case scrolling
 
-        fileprivate var keys:
-            (
-                type: String, support: String, algorithm: String, reportRate: String, resolution: String, driverCurves: String, userCurves: String, table: String, destinations: [Destination: String],
-                settings: [String]
-            )
-        {
+        fileprivate var keys: (type: String, support: String, algorithm: String, reportRate: String, resolution: String, driverCurves: String, userCurves: String, table: String) {
             switch self {
             case .tracking:
                 (
                     kIOHIDPointerAccelerationTypeKey, kIOHIDPointerAccelerationSupportKey, kIOHIDPointerAccelerationAlgorithmKey, kHIDPointerReportRateKey, kIOHIDPointerResolutionKey,
-                    kHIDAccelParametricCurvesKey, kIOHIDUserPointerAccelCurvesKey, kIOHIDPointerAccelerationTableKey,
-                    [.mouse: kIOHIDMouseAccelerationTypeKey, .trackpad: kIOHIDTrackpadAccelerationType, .shared: kIOHIDPointerAccelerationKey],
-                    [kIOHIDPointerAccelerationMultiplierKey, kIOHIDPointerAccelerationMinimumKey, kIOHIDUseLinearScalingMouseAccelerationKey]
+                    kHIDAccelParametricCurvesKey, kIOHIDUserPointerAccelCurvesKey, kIOHIDPointerAccelerationTableKey
                 )
             case .scrolling:
                 (
                     kIOHIDScrollAccelerationTypeKey, kIOHIDScrollAccelerationSupportKey, kIOHIDScrollAccelerationAlgorithmKey, kIOHIDScrollReportRateKey, kIOHIDScrollResolutionKey,
-                    kHIDScrollAccelParametricCurvesKey, kIOHIDUserScrollAccelCurvesKey, kIOHIDScrollAccelerationTableKey,
-                    [.mouse: kIOHIDMouseScrollAccelerationKey, .trackpad: kIOHIDTrackpadScrollAccelerationKey, .shared: kIOHIDScrollAccelerationKey],
-                    [
-                        kIOHIDScrollResolutionXKey, kIOHIDScrollResolutionYKey, kIOHIDScrollResolutionZKey, kIOHIDScrollAccelerationTableXKey, kIOHIDScrollAccelerationTableYKey,
-                        kIOHIDScrollAccelerationTableZKey
-                    ]
+                    kHIDScrollAccelParametricCurvesKey, kIOHIDUserScrollAccelCurvesKey, kIOHIDScrollAccelerationTableKey
                 )
+            }
+        }
+
+        fileprivate subscript(destination: Destination) -> String {
+            switch destination {
+            case .mouse: self == .tracking ? kIOHIDMouseAccelerationTypeKey : kIOHIDMouseScrollAccelerationKey
+            case .trackpad: self == .tracking ? kIOHIDTrackpadAccelerationType : kIOHIDTrackpadScrollAccelerationKey
+            case .shared: self == .tracking ? kIOHIDPointerAccelerationKey : kIOHIDScrollAccelerationKey
             }
         }
 
         fileprivate var addresses: [Address] {
             let keys = keys
             let shared = [keys.type, keys.support, keys.algorithm, keys.reportRate, keys.resolution, keys.driverCurves, keys.userCurves, keys.table, kIOHIDServiceFilterDebugKey]
-            return (shared + keys.destinations.values + keys.settings).map(Address.service) + [.registry(keys.userCurves)]
+            let settings =
+                self == .tracking
+                ? [kIOHIDPointerAccelerationMultiplierKey, kIOHIDPointerAccelerationMinimumKey, kIOHIDUseLinearScalingMouseAccelerationKey]
+                : Snapshot.Axis.allCases.flatMap { axis in [axis.keys.resolution, axis.keys.table] }
+            return (shared + Destination.allCases.map { self[$0] } + settings).map(Address.service) + [.registry(keys.userCurves)]
         }
     }
 
@@ -127,9 +127,18 @@ public struct PointerFilter: Equatable, Sendable {
     }
 
     public struct Snapshot: Equatable, Sendable {
-        public enum Axis: Sendable {
+        public enum Axis: CaseIterable, Sendable {
             case horizontal
             case vertical
+            case depth
+
+            fileprivate var keys: (resolution: String, table: String, coordinate: String) {
+                switch self {
+                case .horizontal: (kIOHIDScrollResolutionXKey, kIOHIDScrollAccelerationTableXKey, "X")
+                case .vertical: (kIOHIDScrollResolutionYKey, kIOHIDScrollAccelerationTableYKey, "Y")
+                case .depth: (kIOHIDScrollResolutionZKey, kIOHIDScrollAccelerationTableZKey, "Z")
+                }
+            }
         }
 
         public struct Diagnostic: Equatable, Sendable {
@@ -152,55 +161,46 @@ public struct PointerFilter: Equatable, Sendable {
         public var registryCurves: Observation { self[.registry(subject.keys.userCurves)] }
         public var diagnostic: Observation { self[.service(kIOHIDServiceFilterDebugKey)] }
         public var destination: String? { service(subject.keys.type)?.string }
-        public var index: Double? {
-            let keys = subject.keys
-            return [service(keys.type)?.string, keys.destinations[.mouse], keys.destinations[.shared]].firstNonNil { name in name.flatMap(service)?.fixed }
-        }
+        public var index: Double? { destination.flatMap(service)?.fixed ?? service(subject[.mouse])?.fixed ?? service(subject[.shared])?.fixed }
 
         public subscript(address: Address) -> Observation { observations[address] ?? .unavailable(nil) }
 
         public func diagnostic(along axis: Axis) -> Diagnostic? {
             diagnostic.value?.dictionary.flatMap { fields in
                 let pointer = subject == .tracking
-                let scroll = axis == .horizontal ? "Scroll Accelerator ( axis: X)" : "Scroll Accelerator ( axis: Y)"
-                let accelerator = fields[pointer ? "Pointer Accelerator" : scroll]?.dictionary
+                let accelerator = fields[pointer ? "Pointer Accelerator" : "Scroll Accelerator ( axis: \(axis.keys.coordinate))"]?.dictionary
                 let algorithm = accelerator?["Accelerator"]?.dictionary
-                let keys: [ParametricCurve.Term: String] = [
-                    .linear: "GainLinear", .parabolic: "GainParabolic", .cubic: "GainCubic", .quartic: "GainQuartic", .knee: "TangentSpeedLinear", .rollOff: "TangentSpeedParabolicRoot"
-                ]
+                let terms = ParametricCurve.Term.allCases.compactMap { term in algorithm?[String(term.key.dropFirst("HIDAccel".count))]?.fixed.map { (term, $0) } }
                 return fields["Class"]?.string == "IOHIDPointerScrollFilter"
                     ? Diagnostic(
                         submitted: fields["Property"]?.dictionary, selectedIndex: fields[pointer ? "PointerAccelerationValue" : "ScrollAccelerationValue"]?.fixed,
                         accelerator: accelerator?["Class"]?.string, resolution: accelerator?["Resolution"]?.fixed, rate: accelerator?["Rate"]?.fixed, multiplier: accelerator?["Multiplier"]?.fixed,
-                        algorithm: algorithm?["Class"]?.string, index: algorithm?["AccelIndex"]?.fixed, terms: keys.compactMapValues { algorithm?[$0]?.fixed }) : nil
+                        algorithm: algorithm?["Class"]?.string, index: algorithm?["AccelIndex"]?.fixed, terms: Dictionary(uniqueKeysWithValues: terms)) : nil
             }
         }
 
-        public func pointerTransfer() throws(PointerError) -> PointerTransfer? {
+        public func pointerTransfer(scale: AccelerationCurve.Scale = .init()) throws(PointerError) -> PointerTransfer? {
             let keys = subject.keys
             let resolution = subject == .tracking ? service(keys.resolution)?.fixed : nil
-            let isLinear = destination == keys.destinations[.mouse] && service(kIOHIDUseLinearScalingMouseAccelerationKey)?.flag == true
+            let isLinear = destination == subject[.mouse] && service(kIOHIDUseLinearScalingMouseAccelerationKey)?.flag == true
             let rate = service(keys.reportRate)?.integer.flatMap { rate in rate > 0 && !isLinear ? Double(rate) : nil }
             let multiplier = service(kIOHIDPointerAccelerationMultiplierKey)?.fixed.flatMap { multiplier in multiplier != 0 && !isLinear ? multiplier : nil }
             let gain = isLinear ? index.flatMap { index in index == 0 ? service(kIOHIDPointerAccelerationMinimumKey)?.fixed : index }.flatMap { $0 > 0 ? $0 : nil } : nil
             return try resolution.flatMap { resolution throws(PointerError) in
-                let scaling = try gain.map { gain throws(PointerError) in AccelerationCurve.parametric(try ParametricCurve(linear: gain * resolution / PointerTransfer.pointRate)) }
+                let scaling = try gain.map { gain throws(PointerError) in AccelerationCurve.parametric(try ParametricCurve(linear: gain * resolution / scale.pointsPerInch)) }
                 let curve = try isLinear ? scaling : curve(tables: [keys.table])
-                return try curve.map { curve throws(PointerError) in try PointerTransfer(curve, resolution: resolution, reportRate: rate, fixedMultiplier: multiplier ?? 1) }
+                return try curve.map { curve throws(PointerError) in try PointerTransfer(curve, resolution: resolution, reportRate: rate, fixedMultiplier: multiplier ?? 1, scale: scale) }
             }
         }
 
-        public func wheelTransfer(along axis: Axis) throws(PointerError) -> WheelTransfer? {
+        public func wheelTransfer(along axis: Axis, scale: AccelerationCurve.Scale = .init(), linesPerUnit: Double? = nil) throws(PointerError) -> WheelTransfer? {
             let keys = subject.keys
-            let (resolutionKey, tableKey) =
-                switch axis {
-                case .horizontal: (kIOHIDScrollResolutionXKey, kIOHIDScrollAccelerationTableXKey)
-                case .vertical: (kIOHIDScrollResolutionYKey, kIOHIDScrollAccelerationTableYKey)
-                }
-            let resolution = subject == .scrolling ? [resolutionKey, keys.resolution].firstNonNil { key in service(key)?.fixed } : nil
-            let rate = service(keys.reportRate)?.fixed.flatMap { rate in rate > 0 ? rate : nil } ?? PointerTransfer.normalizationRate
+            let resolution = subject == .scrolling ? service(axis.keys.resolution)?.fixed ?? service(keys.resolution)?.fixed : nil
+            let rate = service(keys.reportRate)?.fixed.flatMap { rate in rate > 0 ? rate : nil } ?? scale.frameRate
             return try resolution.flatMap { resolution throws(PointerError) in
-                try curve(tables: [tableKey, keys.table]).map { curve throws(PointerError) in try WheelTransfer(curve, resolution: resolution, reportRate: rate) }
+                try curve(tables: [axis.keys.table, keys.table]).map { curve throws(PointerError) in
+                    try WheelTransfer(curve, resolution: resolution, reportRate: rate, scale: scale, linesPerUnit: linesPerUnit)
+                }
             }
         }
 
@@ -240,8 +240,8 @@ public struct PointerFilter: Equatable, Sendable {
 
         fileprivate func writes(for change: Change) throws(PointerError) -> (writes: [(address: Address, value: Value)], context: [Address]) {
             let keys = subject.keys
-            let requested = change.destination.flatMap { destination in keys.destinations[destination] }
-            let selected = requested ?? destination.flatMap { name in keys.destinations.values.contains(name) ? name : nil }
+            let requested = change.destination.map { subject[$0] }
+            let selected = requested ?? destination.flatMap { name in Destination.allCases.contains { subject[$0] == name } ? name : nil }
             let rows = try change.curves.map { curves throws(PointerError) -> (address: Address, value: Value) in
                 let words = try curves.map { curve throws(PointerError) in try PointerError.require(curve.index.fixedPointWord, or: .unrepresentable(curve.index)) }
                 let misplaced = words.indices.dropFirst().first { row in words[row] <= words[row - 1] }
@@ -465,7 +465,7 @@ extension ParametricCurve {
             }
         }
         let terms = try Term.allCases.map { term throws(PointerError) in try number(term.key, term) }
-        return (try number(kHIDAccelIndexKey, nil), try Self(SIMD8<Double>(terms + [0, 0]), row: position))
+        return (try number(kHIDAccelIndexKey, nil), try Self(SIMD8<Double>(chain(terms, repeatElement(0, count: SIMD8<Double>.scalarCount - terms.count))), row: position))
     }
 
     fileprivate func row(at index: Int32) throws(PointerError) -> PointerFilter.Value {

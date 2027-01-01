@@ -36,19 +36,20 @@ public enum RovingDelta: Hashable, Sendable {
     }
 }
 
-private struct RovingMoveModifier: ViewModifier {
-    let axes: Axis.Set
-    let pageSize: Int?
-    let perform: @MainActor (RovingDelta) -> Bool
+struct RovingMoveModifier: ViewModifier {
+    var axes: Axis.Set = [.horizontal, .vertical]
+    var pageSize: Int?
+    let excluding: EventModifiers
+    let perform: @MainActor (RovingDelta, EventModifiers) -> Bool
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
 
     func body(content: Content) -> some View {
         content.onFieldKey(RovingDelta.keys) { press in
-            let allowed = isEnabled && press.modifiers.isDisjoint(with: [.command, .control, .option])
+            let allowed = isEnabled && press.modifiers.isDisjoint(with: excluding)
             let delta = allowed ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection, pageSize: pageSize) : nil
-            return delta.map(perform) == true
+            return delta.map { perform($0, press.modifiers) } == true
         }
     }
 }
@@ -91,14 +92,13 @@ public enum RovingFocus: Sendable {
     }
 
     public static func reconcile<ID: Hashable>(in eligible: [ID], current: ID?, previousOrder: [ID] = []) -> ID? {
-        let membership = Set(eligible)
-        return switch current {
-        case let current? where membership.contains(current): current
+        switch current {
+        case let current? where eligible.contains(current): current
         case let missing?:
-            previousOrder.firstIndex(of: missing).flatMap { priorIndex in
-                let after = previousOrder.dropFirst(priorIndex + 1).first(where: membership.contains)
-                let before = previousOrder.prefix(priorIndex).reversed()
-                return after ?? before.first(where: membership.contains)
+            previousOrder.firstIndex(of: missing).flatMap { index in
+                let available = Set(eligible)
+                let successor = previousOrder.dropFirst(index + 1).first(where: available.contains)
+                return successor ?? previousOrder.prefix(index).last(where: available.contains)
             } ?? eligible.first
         case nil: nil
         }
@@ -135,18 +135,15 @@ public enum RovingFocus: Sendable {
         }
     }
 
-    static func step2D(in indices: Range<Int>, columns: Int, current: Int?, delta: RovingDelta) -> Int? {
+    public static func step2D(in indices: Range<Int>, columns: Int, current: Int?, delta: RovingDelta, boundary: RovingBoundary = .clamp, layoutDirection: LayoutDirection = .leftToRight) -> Int? {
         let width = columns > 0 && !indices.isEmpty ? columns : nil
         return width.map { columns in
-            let origin = current.flatMap { index -> (row: Int, column: Int)? in
-                let offset = indices.contains(index) ? index - indices.lowerBound : nil
-                return offset.map { position in
-                    let (row, column) = position.quotientAndRemainder(dividingBy: columns)
-                    return (row, column)
-                }
+            let origin = current.flatMap(indices.firstIndex(of:)).map { index in
+                let (row, column) = (index - indices.lowerBound).quotientAndRemainder(dividingBy: columns)
+                return (row: row, column: column)
             }
             let rows = 1 + (indices.count - 1) / columns
-            let result = destination(from: origin, delta: delta, boundary: .clamp, layoutDirection: .leftToRight, rows: rows) { row in min(columns, indices.count - row * columns) }
+            let result = destination(from: origin, delta: delta, boundary: boundary, layoutDirection: layoutDirection, rows: rows) { row in min(columns, indices.count - row * columns) }
             return indices.lowerBound + result.row * columns + result.column
         }
     }
@@ -196,7 +193,7 @@ extension MoveCommandDirection {
 extension KeyPress { public var heldModifiers: EventModifiers { modifiers.intersection([.shift, .control, .option, .command]) } }
 
 extension View {
-    public func onRovingMoveCommand(axes: Axis.Set = [.vertical, .horizontal], pageSize: Int? = nil, perform: @escaping @MainActor (RovingDelta) -> Bool) -> some View {
-        modifier(RovingMoveModifier(axes: axes, pageSize: pageSize, perform: perform))
-    }
+    public func onRovingMoveCommand(
+        axes: Axis.Set = [.vertical, .horizontal], pageSize: Int? = nil, excluding modifiers: EventModifiers = [.command, .control, .option], perform: @escaping @MainActor (RovingDelta) -> Bool
+    ) -> some View { modifier(RovingMoveModifier(axes: axes, pageSize: pageSize, excluding: modifiers) { delta, _ in perform(delta) }) }
 }

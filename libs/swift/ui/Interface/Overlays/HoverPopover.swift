@@ -73,8 +73,11 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
 
     let dwell: HoverDwell
     let stated: Binding<Bool>?
+    let attachment: PopoverAttachmentAnchor
     let arrowEdge: Edge?
-    let maxWidth: CGFloat?
+    let maxWidth: Extent?
+    let maxHeight: Extent?
+    let alignment: HorizontalAlignment
     let padding: CGFloat?
     let card: () -> Card
 
@@ -85,10 +88,9 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
         source(content, presentation).windowAnchor(pointer.label.follow).onHoverIntent(dwell: { HoverDwell(enterDelay: session.dwell(dwell).enterDelay) }, isEnabled: true) { isInside in
             presentation.commit(presentation.wrappedValue || isInside)
             settle()
-        }.popover(isPresented: presentation, arrowEdge: arrowEdge) {
-            FittedLayout(maxWidth: .points(maxWidth ?? theme.panels.popoverIdealWidth), maxHeight: nil) { VStack(alignment: .leading) { card() }.padding(padding ?? theme.spacing.sm) }.windowAnchor(
-                pointer.card.follow
-            ).onHover { _ in settle() }
+        }.popover(isPresented: presentation, attachmentAnchor: attachment, arrowEdge: arrowEdge) {
+            let layout = FittedContent.bounded(width: maxWidth ?? .points(theme.panels.popoverIdealWidth), height: maxHeight)
+            layout { VStack(alignment: alignment) { card() }.padding(padding ?? theme.spacing.sm) }.windowAnchor(pointer.card.follow).onHover { _ in settle() }
         }.onChange(of: presentation.wrappedValue, initial: true) { _, isShown in
             (isShown ? { pointer.open(in: session) } : pointer.end)()
             settle()
@@ -115,7 +117,11 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
 
 extension View {
     public func hoverPopover<Card: View>(
-        isPresented: Binding<Bool>? = nil, dwell: HoverDwell = HoverDwell(enterDelay: .milliseconds(250)), arrowEdge: Edge? = nil, maxWidth: CGFloat? = nil, padding: CGFloat? = nil,
-        @ContentBuilder content: @escaping () -> Card
-    ) -> some View { modifier(HoverPopoverModifier(dwell: dwell, stated: isPresented, arrowEdge: arrowEdge, maxWidth: maxWidth, padding: padding, card: content)) }
+        isPresented: Binding<Bool>? = nil, dwell: HoverDwell = HoverDwell(enterDelay: .milliseconds(250)), attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge? = nil,
+        maxWidth: Extent? = nil, maxHeight: Extent? = nil, alignment: HorizontalAlignment = .leading, padding: CGFloat? = nil, @ContentBuilder content: @escaping () -> Card
+    ) -> some View {
+        modifier(
+            HoverPopoverModifier(
+                dwell: dwell, stated: isPresented, attachment: attachmentAnchor, arrowEdge: arrowEdge, maxWidth: maxWidth, maxHeight: maxHeight, alignment: alignment, padding: padding, card: content))
+    }
 }

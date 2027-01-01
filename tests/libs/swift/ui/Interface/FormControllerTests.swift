@@ -9,44 +9,40 @@ internal import Testing
 
 private enum Field: Hashable, Sendable { case name, age }
 
-@MainActor private final class Draft {
-    var name = ""
-    var age = 12
-    let form = FormController<Field>()
-    private var registrations: [FormRegistration] = []
+// --- [TESTS] ---------------------------------------------------------------------------
+
+@MainActor final class FormControllerTests {
+    private var name = ""
+    private var age = 12
+    private let form = FormController<Field>()
+    private var registrations: [Field: FormRegistration] = [:]
 
     init() {
         registrations = [
-            form.register(.name) { [weak self] in FieldRule<String>.nonEmpty().evaluate(self?.name ?? "") },
-            form.register(.age) { [weak self] in FieldRule<Int>.range(18...120).evaluate(self?.age ?? 0) }
+            .name: form.register(.name) { [weak self] in FieldRule<String>.nonEmpty().evaluate(self?.name ?? "") },
+            .age: form.register(.age) { [weak self] in FieldRule<Int>.range(18...120).evaluate(self?.age ?? 0) }
         ]
     }
 
-    func leave(_ index: Int) { registrations.remove(at: index) }
-}
-
-// --- [TESTS] ---------------------------------------------------------------------------
-
-@MainActor struct FormControllerTests {
-    @Test(arguments: [("", true), (" \n", true), ("a", false)]) nonisolated func aRequiredTextHoldsMoreThanBlanks(text: String, isInvalid: Bool) {
+    @Test(arguments: [("", true), (" \n", true), ("a", false)]) nonisolated static func aRequiredTextHoldsMoreThanBlanks(text: String, isInvalid: Bool) {
         expectNoDifference(FieldRule<String>.nonEmpty().evaluate(text).isInvalid, isInvalid)
     }
 
-    @Test(arguments: [("ab", true), ("abc", false), ("abcde", false), ("abcdef", true), ("   ", true)]) nonisolated func bothRulesOfAPairHold(text: String, isInvalid: Bool) {
+    @Test(arguments: [("ab", true), ("abc", false), ("abcde", false), ("abcdef", true), ("   ", true)]) nonisolated static func bothRulesOfAPairHold(text: String, isInvalid: Bool) {
         let rule: FieldRule<String> = .length(in: 3...5) && .nonEmpty()
         expectNoDifference(rule.evaluate(text).isInvalid, isInvalid)
     }
 
-    @Test(arguments: [("ab", false), ("abcd", true), ("abcde", false)]) nonisolated func oneRuleOfAChoiceIsEnough(text: String, isInvalid: Bool) {
+    @Test(arguments: [("ab", false), ("abcd", true), ("abcde", false)]) nonisolated static func oneRuleOfAChoiceIsEnough(text: String, isInvalid: Bool) {
         let rule: FieldRule<String> = .length(in: 2...2) || .length(in: 5...6)
         expectNoDifference(rule.evaluate(text).isInvalid, isInvalid)
     }
 
-    @Test(arguments: [("short", true), ("longer", false)]) nonisolated func aRuleReadsAPartOfItsValue(text: String, isInvalid: Bool) {
+    @Test(arguments: [("short", true), ("longer", false)]) nonisolated static func aRuleReadsAPartOfItsValue(text: String, isInvalid: Bool) {
         expectNoDifference(FieldRule<Int>.range(6...).pullback(\.count).evaluate(text).isInvalid, isInvalid)
     }
 
-    @Test nonisolated func anErrorIsNeverHiddenByAWarning() {
+    @Test nonisolated static func anErrorIsNeverHiddenByAWarning() {
         let (warning, refusal) = (FieldValidation.warning(Text(verbatim: "Weak")), FieldValidation.invalid(Text(verbatim: "Taken")))
         let pairs = [(FieldValidation.valid, warning), (warning, .valid), (warning, refusal), (refusal, warning), (.valid, refusal)]
         expectNoDifference(pairs.map { first, second in first.merging(with: second) }, [warning, warning, refusal, refusal, refusal])
@@ -55,51 +51,47 @@ private enum Field: Hashable, Sendable { case name, age }
     }
 
     @Test func errorsShowOnceAFieldWasLeftOrTheFormSubmitted() async {
-        let draft = Draft()
-        expectNoDifference(draft.form.invalidFields, [.name, .age])
-        #expect(!draft.form.visibleValidation(for: .name).isInvalid)
-        draft.form.record(.change, for: .name)
-        #expect(!draft.form.visibleValidation(for: .name).isInvalid)
-        draft.form.record(.blur, for: .name)
-        #expect(draft.form.visibleValidation(for: .name).isInvalid)
-        #expect(!draft.form.visibleValidation(for: .age).isInvalid)
-        await draft.form.submit {}
-        #expect(draft.form.visibleValidation(for: .age).isInvalid)
+        expectNoDifference(form.invalidFields, [.name, .age])
+        #expect(!form.visibleValidation(for: .name).isInvalid)
+        form.record(.change, for: .name)
+        #expect(!form.visibleValidation(for: .name).isInvalid)
+        form.record(.blur, for: .name)
+        #expect(form.visibleValidation(for: .name).isInvalid)
+        #expect(!form.visibleValidation(for: .age).isInvalid)
+        await form.submit {}
+        #expect(form.visibleValidation(for: .age).isInvalid)
     }
 
     @Test func onlyAValidFormSubmitsAndNeverTwiceAtOnce() async {
-        let draft = Draft()
         var orders = 0
-        let refused = await draft.form.submit { orders += 1 }
-        (draft.name, draft.age) = ("Ada", 36)
-        let accepted = await draft.form.submit {
+        let refused = await form.submit { orders += 1 }
+        (name, age) = ("Ada", 36)
+        let accepted = await form.submit {
             orders += 1
-            let overlapping = await draft.form.submit { orders += 1 }
+            let overlapping = await form.submit { orders += 1 }
             #expect(!overlapping)
         }
-        let again = await draft.form.submit { orders += 1 }
+        let again = await form.submit { orders += 1 }
         expectNoDifference([refused, accepted, again], [false, true, true])
         expectNoDifference(orders, 2)
     }
 
     @Test func anAnswerFromAServerStandsUntilTheFieldChanges() {
-        let draft = Draft()
-        draft.name = "Ada"
-        draft.form.setValidation(.invalid(Text(verbatim: "Taken")), for: .name)
-        draft.form.record(.blur, for: .name)
-        #expect(draft.form.visibleValidation(for: .name).isInvalid)
-        draft.form.record(.change, for: .name)
-        #expect(!draft.form.visibleValidation(for: .name).isInvalid)
-        #expect(draft.form.isDirty)
-        draft.form.reset()
-        #expect(!draft.form.isDirty)
-        expectNoDifference(draft.form.invalidFields, [.age])
+        name = "Ada"
+        form.setValidation(.invalid(Text(verbatim: "Taken")), for: .name)
+        form.record(.blur, for: .name)
+        #expect(form.visibleValidation(for: .name).isInvalid)
+        form.record(.change, for: .name)
+        #expect(!form.visibleValidation(for: .name).isInvalid)
+        #expect(form.isDirty)
+        form.reset()
+        #expect(!form.isDirty)
+        expectNoDifference(form.invalidFields, [.age])
     }
 
     @Test func aFieldLeavesTheFormWithItsRegistration() {
-        let draft = Draft()
-        draft.leave(1)
-        expectNoDifference(draft.form.invalidFields, [.name])
-        expectNoDifference(Array(draft.form.fields.keys), [.name])
+        registrations[.age] = nil
+        expectNoDifference(form.invalidFields, [.name])
+        expectNoDifference(Array(form.fields.keys), [.name])
     }
 }

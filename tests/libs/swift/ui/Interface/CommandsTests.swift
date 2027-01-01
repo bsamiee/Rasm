@@ -2,7 +2,6 @@ internal import Algorithms
 internal import AppKit
 internal import CustomDump
 internal import Foundation
-internal import IOKit.hidsystem
 internal import Keyboard
 internal import SwiftUI
 internal import Tagged
@@ -13,7 +12,11 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let rightCommand = NSEvent.ModifierFlags(rawValue: UInt(NX_COMMANDMASK | NX_DEVICERCMDKEYMASK))
+extension PhysicalShortcut {
+    fileprivate init(_ keys: Key.Special..., modifiers: NSEvent.ModifierFlags = .command, sourceLocation: SourceLocation = #Testing::sourceLocation) throws {
+        self = try #require(Self(keyCodes: Set(keys.map { $0.codes.key }), modifiers: modifiers), sourceLocation: sourceLocation)
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -36,11 +39,11 @@ struct CommandsTests {
     @Test func secondCommandKeyActivatesItsOwnBindingWithoutRepeatingTheGenericCommand() throws {
         let modifier = Keyboard::Modifier.command
         let rightKey = try #require(modifier.rightKey)
-        let left = NSEvent.ModifierFlags(rawValue: UInt(modifier.key.flag.rawValue))
-        let right = NSEvent.ModifierFlags(rawValue: UInt(rightKey.flag.rawValue))
-        let generic = try #require(PhysicalShortcut(keyCodes: [], modifiers: [.command]))
-        let sided = try #require(PhysicalShortcut(keyCodes: [], modifiers: right))
-        let held = try #require(PhysicalShortcut(keyCodes: [], modifiers: left.union(right)))
+        let left = NSEvent.ModifierFlags(modifier.key.flag)
+        let right = NSEvent.ModifierFlags(rightKey.flag)
+        let generic = try PhysicalShortcut(modifiers: .command)
+        let sided = try PhysicalShortcut(modifiers: right)
+        let held = try PhysicalShortcut(modifiers: left.union(right))
         let gain = right.subtracting(left)
         let commands = [Command("generic", "Toggle", shortcuts: [.physical(generic)]) {}, Command("right", "Inspect", shortcuts: [.physical(sided)]) {}]
         let inventory = CommandInventory(commands)
@@ -51,8 +54,7 @@ struct CommandsTests {
     }
 
     @Test func aSharedShortcutRunsTheFirstCommandAndNamesTheOthers() throws {
-        let space = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command]))
-        let tab = try #require(PhysicalShortcut(keyCodes: [Key.Special.tab.codes.key], modifiers: [.command]))
+        let (space, tab) = try (PhysicalShortcut(.space), PhysicalShortcut(.tab))
         let inventory = CommandInventory([
             Command("open", "Open", shortcuts: [.key("o"), .physical(space), .key("s")]) {}, Command("reopen", "Reopen", shortcuts: [.key("o"), .physical(space)]) {},
             Command("save", "Save", shortcuts: [.key("s"), .physical(tab)]) {}
@@ -68,9 +70,7 @@ struct CommandsTests {
     }
 
     @Test func commandIsLabeledWithTheShortcutThatRunsIt() throws {
-        let (space, tab) = (
-            try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command])), try #require(PhysicalShortcut(keyCodes: [Key.Special.tab.codes.key], modifiers: [.command]))
-        )
+        let (space, tab) = try (PhysicalShortcut(.space), PhysicalShortcut(.tab))
         let commands = [
             Command("find", "Find", shortcuts: [.key("k")]) {}, Command("link", "Add Link", shortcuts: [.key("k")]) {}, Command("open", "Open", shortcuts: [.physical(space)]) {},
             Command("look", "Quick Look", shortcuts: [.physical(space), .physical(tab)]) {}, Command("play", "Play", shortcuts: [.physical(space)]) {}
@@ -81,7 +81,7 @@ struct CommandsTests {
 
     @Test func aChangedShortcutLeavesItsOldKeyToAnotherCommandAndSurvivesItsFile() throws {
         let commands = [Command("find", "Find", shortcuts: [.key("f")]) {}, Command("filter", "Filter", shortcuts: [.key("f")]) {}, Command("close", "Close", shortcuts: [.key("w")]) {}]
-        let space = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command]))
+        let space = try PhysicalShortcut(.space)
         let changed: [Command.ID: [CommandShortcut]] = ["find": [.key("k", modifiers: [.command, .shift]), .physical(space)], "close": []]
         let inventory = try CommandInventory(commands, shortcuts: JSONDecoder().decode([Command.ID: [CommandShortcut]].self, from: JSONEncoder().encode(changed)))
         expectNoDifference([.key("f"), .key("k", modifiers: [.command, .shift]), .physical(space), .key("w")].map { inventory.command(runBy: $0)?.id }, ["filter", "find", "find", nil])
@@ -89,7 +89,8 @@ struct CommandsTests {
     }
 
     @Test func sideRestrictedShortcutRefusesConversionToAggregateSystemShortcut() throws {
-        let sided = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: rightCommand))
+        let right = try #require(Keyboard::Modifier.command.rightKey)
+        let sided = try PhysicalShortcut(.space, modifiers: NSEvent.ModifierFlags(right.flag))
         expectNoDifference(sided.systemShortcut, nil)
     }
 

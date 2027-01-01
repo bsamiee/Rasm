@@ -50,7 +50,7 @@ private func transaction<Value>(_ operation: () async throws -> Value) async thr
 
 private func exchange(receivedAfter receipt: Int, submittedAfter submission: Int) async throws -> HIDConnection.Event {
     let fixture = DeviceFixture()
-    let setter = Exchange("10 02 40 03").then { connection in
+    let setter = Exchange("10 02 40 03").then { connection, _ in
         fixture.clock.advance(by: .milliseconds(receipt))
         connection.deliver("10 02 A5")
         fixture.clock.advance(by: .milliseconds(submission - receipt))
@@ -59,7 +59,7 @@ private func exchange(receivedAfter receipt: Int, submittedAfter submission: Int
 }
 
 private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
-    let lost = Exchange("10 02 40 03").then { _ in fixture.clock.advance(by: .milliseconds(100)) }
+    let lost = Exchange("10 02 40 03").then { _, _ in fixture.clock.advance(by: .milliseconds(100)) }
     let expired = try await transaction {
         try await Conversation(with: unit(serial), [lost], on: fixture).open { connection in
             try await connection.exchange(command, matching: [success, refusal], until: fixture.clock.now + .milliseconds(100))
@@ -68,9 +68,12 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
     #expect(expired.cause == .deadline)
 }
 
+extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").then { _, _ async throws(DeviceError) in try await wait() } } }
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1))) struct TransactionTests {
+@Suite(.timeLimit(.minutes(1))) struct TransactionTests: Sendable {
+    private let fixture = DeviceFixture()
 
     // --- [FRAMING]
 
@@ -92,8 +95,9 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
     }
 
     @Test(arguments: [7, 19]) func aSuccessfulGETStillNeedsEveryDeclaredByte(count: Int) async throws {
-        try await Conversation(with: unit(), ["get 11 > 11 11 02 @\(count) !"]).open { connection in
-            await #expect(throws: DeviceError.malformed(wire("11 11 02 @\(count)"), offset: count)) { try await connection.report(.feature, id: HIDReportID(rawValue: 0x11), until: deadline) }
+        let reply = "11 11 02 @\(count)"
+        try await Conversation(with: unit(), [.init(reading: 0x11, reply: reply, padded: false)]).open { connection in
+            await #expect(throws: DeviceError.malformed(wire(reply), offset: count)) { try await connection.report(.feature, id: HIDReportID(rawValue: 0x11), until: deadline) }
         }
     }
 
@@ -166,16 +170,16 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
     // --- [HANDOFF]
 
     @Test func cancellingASendCannotReleaseTheNextOneAheadOfAnIncomingReport() async throws {
-        let conversation = Conversation(with: unit(), ["10 02 40 03"])
+        let conversation = Conversation(with: unit(), ["10 02 40 03"], on: fixture)
         try await conversation.open { connection in
             let receipt = connection.beginReceipt()
             @Sendable func waiting() -> Bool { connection.state.withLock { state in state.capture.waiting?.isResolved == false } }
-            let first = Task { try await connection.send(command, until: conversation.fixture.clock.now + .seconds(1)) }
-            await conversation.fixture.reached(.seconds(1), when: waiting)
+            let first = Task { try await connection.send(command, until: fixture.clock.now + .seconds(1)) }
+            try await fixture.reached(.seconds(1), when: waiting)
             first.cancel()
             await #expect(throws: DeviceError.cancelled) { try await first.value }
-            let second = Task { try await connection.send(command, until: conversation.fixture.clock.now + .seconds(2)) }
-            await conversation.fixture.reached(.seconds(2), when: waiting)
+            let second = Task { try await connection.send(command, until: fixture.clock.now + .seconds(2)) }
+            try await fixture.reached(.seconds(2), when: waiting)
             #expect(conversation.count == 0)
             connection.deliver("10 02 A5", receipt: receipt)
             let sent = try await second.value
@@ -186,7 +190,7 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
     @Test(arguments: interruptions) func anInterruptionBeforeFinalAdmissionLeavesTheSameExchangeAvailable(
         error: DeviceError, interrupt: @escaping @Sendable (DeviceFixture, Task<Void, any Error>) async -> Void
     ) async throws {
-        let (fixture, admission) = (DeviceFixture(), Hold())
+        let admission = Hold()
         defer { admission.release.resolve() }
         let conversation = Conversation(with: unit(), ["10 02 40 03 > 10 02 A5"], on: fixture) { _, _ in
             admission.entered.resolve()
@@ -231,9 +235,9 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
     }
 
     @Test func anExpiredQueuedRequestNeverReachesTheClient() async throws {
-        let (fixture, native) = (DeviceFixture(), Hold())
+        let native = Hold()
         defer { native.release.resolve() }
-        try await Conversation(with: unit(), [Exchange("10 02 40 03").then { _ async throws(DeviceError) in try await native.wait() }], on: fixture).open { connection in
+        try await Conversation(with: unit(), [native.blocked], on: fixture).open { connection in
             let head = Task { try await connection.send(command, until: deadline) }
             try await native.entered.value()
             let limit = fixture.clock.now + .milliseconds(40)
@@ -247,10 +251,9 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
     @Test(arguments: interruptions) func aBlockedSetterHasOneLogicalResultAndHoldsBackOnlyItsOwnDevice(
         error: DeviceError, interrupt: @escaping @Sendable (DeviceFixture, Task<Void, any Error>) async -> Void
     ) async throws {
-        let (fixture, native) = (DeviceFixture(), Hold())
+        let native = Hold()
         defer { native.release.resolve() }
-        let blocked = Exchange("10 02 40 03").then { _ async throws(DeviceError) in try await native.wait() }
-        try await Conversation(with: unit("A"), [blocked, "10 02 40 03"], on: fixture).open { connection in
+        try await Conversation(with: unit("A"), [native.blocked, "10 02 40 03"], on: fixture).open { connection in
             let limit = fixture.clock.now + .milliseconds(40)
             let waiting = Task { _ = try await connection.exchange(command, matching: [success], until: limit) }
             try await native.entered.value()
@@ -271,9 +274,9 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
     }
 
     @Test func leavingABlockedWriteReturnsItsAttemptBesideTheOutstandingRelease() async throws {
-        let (fixture, native) = (DeviceFixture(), Hold())
+        let native = Hold()
         defer { native.release.resolve() }
-        let conversation = Conversation(with: unit(), [Exchange("10 02 40 03").then { _ async throws(DeviceError) in try await native.wait() }], on: fixture)
+        let conversation = Conversation(with: unit(), [native.blocked], on: fixture)
         let limit = fixture.clock.now + .milliseconds(40)
         let opening = Task { try await conversation.open { connection in try await connection.send(command, until: limit) } }
         try await native.entered.value()
@@ -289,7 +292,6 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
     // --- [LATE_REPLIES]
 
     @Test func anUnattributedTerminalFreesNeitherProvenUnit() async throws {
-        let fixture = DeviceFixture()
         try await expire("A", on: fixture)
         try await expire("B", on: fixture)
         let disjoint = HIDReport.Reply.answer(id: command.id, length: 7, offset: 2, bytes: wire("C0"), mask: wire("F0"))
@@ -312,7 +314,6 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
     }
 
     @Test func anOldRefusalBlocksANewAnswerWithItsBytesUntilItArrives() async throws {
-        let fixture = DeviceFixture()
         try await expire("A", on: fixture)
         let answer = HIDReport.Reply.answer(id: command.id, length: 7, offset: 1, bytes: wire("02 B5"), mask: wire("FF FF"))
         try await Conversation(with: unit("A"), ["10 02 40 03 > 10 02 B5"], on: fixture).open { connection in
@@ -324,12 +325,11 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
     }
 
     @Test(arguments: ["10 02 A5", "10 02 B5"]) func anEarlierReceiptCannotAnswerAReplacementExchange(packet: String) async throws {
-        let fixture = DeviceFixture()
         try await expire("A", on: fixture)
         try await fixture.open(unit("A"), id: 42) { copying in
             let receipt = copying.beginReceipt()
             try await fixture.open(unit("A"), id: 43) { other in other.deliver(packet) }
-            let setter = Exchange("10 02 40 03").then { connection in
+            let setter = Exchange("10 02 40 03").then { connection, _ in
                 copying.deliver(packet, receipt: receipt)
                 connection.deliver("10 02 A6")
             }

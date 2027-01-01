@@ -17,7 +17,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EditorsTests {
-    @MainActor private func withEditor(_ text: String, find: Binding<FindQuery>? = nil, _ body: (EditorTextController, EditorSession) -> Void) throws {
+    @MainActor private func withEditor(_ text: String, find: Binding<FindQuery>? = nil, _ body: (EditorTextView, EditorSession) throws -> Void) throws {
         func viewport(in root: NSView) -> EditorViewport? { root as? EditorViewport ?? root.subviews.firstNonNil { viewport(in: $0) } }
 
         let session = EditorSession(document: EditorDocument(text))
@@ -25,7 +25,7 @@ struct EditorsTests {
             \.editorBehavior.find, find.map { query in (query, nil) })
         let host = Offscreen().host(editor, size: CGSize(width: 320, height: 160))
         let controller = try #require(viewport(in: host)?.textView.delegate as? EditorTextController)
-        withExtendedLifetime(host) { body(controller, session) }
+        try withExtendedLifetime(host) { try body(controller.textView, session) }
     }
 
     // --- [MARKDOWN]
@@ -36,22 +36,22 @@ struct EditorsTests {
     ]) func markdownParsedByBlockIsStyledAsTheWholeText(_ source: String) async {
         let configuration = MarkdownEditingConfiguration.standard
         let whole = configuration.parse(source).sourceRuns(in: source)
-        let rendering = await MarkdownSourceRendering.render(source, configuration: configuration).whole
+        let rendering = await SourceRendering.render(source, configuration: configuration).whole
         expectNoDifference(rendering.runs.map(\.range), whole.map(\.range))
         expectNoDifference(rendering.runs.map(\.target?.url), whole.map(\.run.link))
     }
 
     @Test func aKeyParsesTheParagraphItIsTypedInAlone() async {
-        let styled = Mutex(0)
+        let styled = Atomic(0)
         let configuration = MarkdownEditingConfiguration(role: { _ in
-            styled.withLock { count in count += 1 }
+            styled.add(1, ordering: .relaxed)
             return nil
         })
         let source = (0..<100).map { index in "paragraph \(index)" }.joined(separator: "\n\n")
-        let (_, blocks) = await MarkdownSourceRendering.render(source, configuration: configuration)
-        styled.withLock { count in count = 0 }
-        let (whole, _) = await MarkdownSourceRendering.render(source.replacing("paragraph 50", with: "paragraph 50x"), configuration: configuration, reusing: blocks)
-        expectNoDifference(styled.withLock(\.self), 1)
+        let (_, blocks) = await SourceRendering.render(source, configuration: configuration)
+        styled.store(0, ordering: .relaxed)
+        let (whole, _) = await SourceRendering.render(source.replacing("paragraph 50", with: "paragraph 50x"), configuration: configuration, reusing: blocks)
+        expectNoDifference(styled.load(ordering: .relaxed), 1)
         expectNoDifference(whole.runs.count, 100)
     }
 
@@ -102,33 +102,33 @@ struct EditorsTests {
 
     // --- [HIGHLIGHTING]
 
-    @MainActor @Test(.timeLimit(.minutes(1))) func aHighlightAskedForBeforeAnEditorWasParkedNeverShowsAfterItReturns() async {
-        let calls = Mutex(0)
-        let (begun, begin) = AsyncStream<Void>.makeStream()
-        let (held, release) = AsyncStream<Void>.makeStream()
-        let (changed, change) = AsyncStream<Void>.makeStream()
+    @MainActor @Test(.timeLimit(.minutes(1))) func aHighlightAskedForBeforeAnEditorWasParkedNeverShowsAfterItReturns() async throws {
+        let calls = Atomic(0)
+        let begun = Deferred<Void, Never>()
+        let release = Deferred<Void, Never>()
+        let changed = Deferred<Void, Never>()
         let provider = CodeHighlighter { _, code in
-            let call = calls.withLock { count -> Int in
-                count += 1
-                return count
-            }
-            begin.yield()
-            _ = call == 1 ? await held.first { @Sendable _ in true } : nil
+            let call = calls.add(1, ordering: .relaxed).newValue
+            begun.resolve()
+            _ = call == 1 ? await release.outcome() : nil
             return CodeSyntaxSnapshot(source: code, spans: [CodeSyntaxSpan(range: NSRange(0..<call), role: .keyword)])
         }
         let (highlighting, document) = (EditorHighlighting(), EditorDocument("let value"))
-        defer { highlighting.detach() }
+        defer {
+            release.resolve()
+            highlighting.detach()
+        }
         var shown: [[NSRange]] = []
         highlighting.onChange = {
             shown.append(highlighting.spans.map(\.range))
-            change.yield()
+            changed.resolve()
         }
         highlighting.update(for: document, mode: .code(provider), isParked: false)
-        _ = await begun.first { @Sendable _ in true }
+        try await begun.value()
         highlighting.update(for: document, mode: .code(nil), isParked: true)
         highlighting.update(for: document, mode: .code(provider), isParked: false)
-        release.yield()
-        _ = await changed.first { @Sendable _ in true }
+        release.resolve()
+        try await changed.value()
         expectNoDifference(shown, [[NSRange(0..<2)]])
     }
 
@@ -199,9 +199,8 @@ struct EditorsTests {
     // --- [EDITING]
 
     @MainActor @Test func textTypedAfterAWritingToolsPanelThatReportsNoEndReachesTheDocument() throws {
-        try withEditor("one") { controller, session in
-            let view = controller.scrollView.textView
-            controller.textViewWritingToolsWillBegin(view)
+        try withEditor("one") { view, session in
+            try #require(view.controller).textViewWritingToolsWillBegin(view)
             view.insertText("two ", replacementRange: NSRange(0..<0))
             expectNoDifference(session.document.text, "two one")
             #expect(!session.document.hasActiveInput)
@@ -278,8 +277,8 @@ struct EditorsTests {
     }
 
     @MainActor @Test func anEditOfAnotherPaneDuringACompositionLeavesBothWithOneText() throws {
-        try withEditor("one") { controller, session in
-            let (view, document) = (controller.scrollView.textView, session.document)
+        try withEditor("one") { view, session in
+            let document = session.document
             view.setMarkedText("x", selectedRange: NSRange(1..<1), replacementRange: NSRange(3..<3))
             let edit = EditorSourceEdit([.init(range: NSRange(0..<0), text: "two ")])
             document.commit(document.change(edit), at: document.version, selecting: .init(), in: EditorSession(document: document))
@@ -290,8 +289,7 @@ struct EditorsTests {
     }
 
     @MainActor @Test func textTypedAtTwoCaretsIsTakenBackInOneStep() throws {
-        try withEditor("a\nb") { controller, session in
-            let view = controller.scrollView.textView
+        try withEditor("a\nb") { view, session in
             view.install([1, 3].map { place in EditorSession.Selection(ranges: [NSRange(location: place, length: 0)]) })
             view.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
             expectNoDifference(session.document.text, "a!\nb!")
@@ -302,8 +300,7 @@ struct EditorsTests {
     }
 
     @MainActor @Test func completingAWordAfterATriggerReplacesTheTriggerToo() throws {
-        try withEditor("to @ma") { controller, _ in
-            let view = controller.scrollView.textView
+        try withEditor("to @ma") { view, _ in
             view.completionTriggers = ["@"]
             view.setSelectedRange(NSRange(6..<6))
             expectNoDifference(view.rangeForUserCompletion, NSRange(3..<6))
@@ -344,8 +341,7 @@ struct EditorsTests {
         query.step(by: 1)
         let next = NSMenuItem(title: "", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "")
         next.tag = NSTextFinder.Action.nextMatch.rawValue
-        try withEditor("a b a", find: $query) { controller, _ in
-            let view = controller.scrollView.textView
+        try withEditor("a b a", find: $query) { view, _ in
             view.performTextFinderAction(next)
             #expect(view.validateUserInterfaceItem(next))
         }

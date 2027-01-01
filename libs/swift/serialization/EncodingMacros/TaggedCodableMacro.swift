@@ -10,7 +10,7 @@ struct TaggedCodableMacro: ConformanceMacro {
     static func conformances(of declaration: AnnotatedDeclaration<EnumDeclSyntax>) throws(DiagnosticsError) -> [Conformance] {
         let (attribute, context, stated) = (declaration.attribute, declaration.context, declaration.stated)
         let directions = try attribute.directions()
-        let missing = directions.filter { !stated.contains($0.witness) }
+        let missing = directions.filter { !stated.contains(.coding($0)) }
         let (discriminator, isCapitalized) = try (attribute.discriminator(), attribute.isCapitalized())
         let entries = missing.isEmpty ? [] : declaration.members.cases.map { Entry($0, discriminator: discriminator, isCapitalized: isCapitalized) }
         let fields = entries.flatMap(\.fields)
@@ -21,14 +21,14 @@ struct TaggedCodableMacro: ConformanceMacro {
         try context.report((tags + keys + anonymous).sorted { first, second in first.position < second.position })
         let types = fields.map { (type: $0.parameter.type, requirement: String?.none) }
         return directions.map { direction in
-            declaration.coding(direction, types, keyedBy: "Encoding::StringCodingKey") { coder, container in
+            declaration.coding(direction, types, keyedBy: direction == .encode && entries.isEmpty ? nil : "Encoding::StringCodingKey") { coder, container in
                 switch direction {
                 case .encode:
                     let arms = entries.map { $0.write(discriminator, to: coder, container, in: context) }
                     return ["switch self {"] + arms + ["}"]
                 case .decode:
                     let tag = context.makeUniqueName("tag")
-                    let arms = entries.map { $0.read(discriminator, from: coder, container) }
+                    let arms = entries.map { $0.read(from: coder, container) }
                     let description = #""\(\#(tag)) is not a valid \(Self.self)""#
                     let unknown = "throw Swift::DecodingError.dataCorruptedError(forKey: \(discriminator.literal), in: \(container), debugDescription: \(description))"
                     return ["let \(tag) = try \(container).decode(Swift::String.self, forKey: \(discriminator.literal))", "switch \(tag) {"] + arms + ["default:", unknown, "}"]
@@ -70,7 +70,7 @@ private struct Entry {
         }
     }
 
-    func read(_: Key, from decoder: TokenSyntax, _ container: TokenSyntax) -> String {
+    func read(from decoder: TokenSyntax, _ container: TokenSyntax) -> String {
         let values = fields.map { key, parameter -> String in
             let type = "(\(parameter.type.trimmed)).self"
             let fallback: String = parameter.defaultValue.map { ", default: \($0.value.trimmed)" } ?? ""
@@ -103,11 +103,11 @@ private struct Key {
 
 extension AttributeSyntax {
     fileprivate func directions() throws(DiagnosticsError) -> [CodingDirection] {
-        let name = attributeName.as(IdentifierTypeSyntax.self)?.name ?? attributeName.as(MemberTypeSyntax.self)?.name ?? atSign
+        let name = attributeName.lastToken(viewMode: .sourceAccurate) ?? atSign
         return switch name.unescaped {
         case "TaggedEncodable": [.encode]
         case "TaggedDecodable": [.decode]
-        case "TaggedCodable": [.encode, .decode]
+        case "TaggedCodable": CodingDirection.allCases
         case let unknown: throw DiagnosticsError(.invalidAttribute, at: name, "Unknown tagged coding attribute '@\(unknown)'")
         }
     }
@@ -122,14 +122,13 @@ extension AttributeSyntax {
     }
 
     fileprivate func isCapitalized() throws(DiagnosticsError) -> Bool {
-        let scopes = ["", "TagCasing", "Encoding.TagCasing", "Encoding::TagCasing"]
-        let (declared, capitalized) = (scopes.map { "\($0).declared" }, scopes.map { "\($0).capitalized" })
         let stated = argument("cases")
-        return switch (stated, stated?.source) {
-        case (nil, _): false
-        case (_, let text?) where declared.contains(text): false
-        case (_, let text?) where capitalized.contains(text): true
-        case (let stated?, _): throw DiagnosticsError(.invalidCasing, at: stated, "The casing must be .declared or .capitalized")
+        let member = stated?.as(MemberAccessExprSyntax.self)
+        let casing = member?.base?.names("TagCasing", in: "Encoding") ?? true
+        return switch (stated, casing, member?.declName.baseName.unescaped) {
+        case (nil, _, _), (_, true, "declared"): false
+        case (_, true, "capitalized"): true
+        case (let stated?, _, _): throw DiagnosticsError(.invalidCasing, at: stated, "The casing must be .declared or .capitalized")
         }
     }
 

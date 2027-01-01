@@ -57,12 +57,7 @@ extension MaterialProgram {
     }
 }
 
-extension MaterialProgram.Domain {
-    public var tile: material_tile {
-        let extent = placement.texel * SIMD2(Float(width), Float(height))
-        return material_tile(width: across == .periodic ? extent.x : 0, height: down == .periodic ? extent.y : 0, stretch: stretch)
-    }
-}
+extension MaterialProgram.Domain { public var tile: material_tile { material_tile(width: across == .periodic ? extent.x : 0, height: down == .periodic ? extent.y : 0, stretch: stretch) } }
 
 extension MaterialLibrary {
     public func widths(closing patterns: [shading_pattern_steps], near tile: material_tile) -> material_tile_sizes {

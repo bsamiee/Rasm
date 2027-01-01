@@ -11,7 +11,7 @@ package.products += localCoatings ? [.library(name: "Coatings", targets: ["Coati
 package.targets += localCoatings ? [
     .target(
         name: "CoatLayout", dependencies: ["ParametersLayout", .target(name: nativeHeaders.name)], exclude: ["studio/coat.json"], publicHeadersPath: ".",
-        cxxSettings: layoutSettings, plugins: ["PresetsPlugin"]),
+        cSettings: cSettings, cxxSettings: layoutSettings, linkerSettings: [.linkedLibrary("c++")], plugins: [.plugin(name: presetsPlugin.name)]),
     try library(
         "Sources/Coatings", ["ParametersLayout", coatingRendering ? "Rendering" : nativeHeaders.name],
         swift: [.unsafeFlags(["-Xcc", cDialect])] + (coatingRendering ? [.define("HAS_RENDERING")] : []), presets: ["CoatLayout"])

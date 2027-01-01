@@ -2,7 +2,6 @@ internal import AsyncAlgorithms
 internal import Concurrency
 internal import Containers
 internal import CoreGraphics
-internal import Encoding
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering

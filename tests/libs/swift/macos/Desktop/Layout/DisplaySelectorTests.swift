@@ -8,14 +8,24 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DisplaySelectorTests {
-    private static let row = ([(3, 3840), (1, 0), (2, 1920)] as [(CGDirectDisplayID, Int)]).map { id, x in
-        Display(unobstructed: .init(id: Display.ID(rawValue: id), bounds: CGRect(x: x, y: 0, width: 1920, height: 1080), isMain: id == 1))
+    private static let row = ([3, 1, 2] as [CGDirectDisplayID]).map { id in
+        Display(unobstructed: .init(id: Display.ID(rawValue: id), bounds: CGRect(x: Int(id - 1) * 1920, y: 0, width: 1920, height: 1080), isMain: id == 1))
+    }
+
+    private let main = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), isMain: true))
+    private let other = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 800, y: 0, width: 800, height: 600)))
+
+    private func grid(columns: Int, rows: Int) -> [Display] {
+        (0..<(columns * rows)).map { index in
+            let bounds = CGRect(x: index % columns * 800, y: index / columns * 600, width: 800, height: 600)
+            return Display(unobstructed: .init(id: Display.ID(rawValue: UInt32(index)), bounds: bounds))
+        }
     }
 
     // --- [STEPPING]
 
     @Test func wrappingStaysInTheSameRowOrColumnRegardlessOfEnumerationOrder() {
-        let displays = (0..<4).map { index in Display(unobstructed: .init(id: Display.ID(rawValue: UInt32(index)), bounds: CGRect(x: index % 2 * 800, y: index / 2 * 600, width: 800, height: 600))) }
+        let displays = grid(columns: 2, rows: 2)
         [displays, Array(displays.reversed())].forEach { screens in
             expectNoDifference(screens.neighbor(of: 3, toward: .right)?.id, 2)
             expectNoDifference(screens.neighbor(of: 3, toward: .down)?.id, 1)
@@ -26,10 +36,7 @@ struct DisplaySelectorTests {
         await propertyCheck(
             input: Gen.int(in: 1...4), Gen.int(in: 1...4), Gen.int(in: 0...15),
             perform: { columns, rows, cell in
-                let displays = (0..<columns * rows).reversed().map { index in
-                    let (column, row) = (index % columns, index / columns)
-                    return Display(unobstructed: .init(id: Display.ID(rawValue: UInt32(index)), bounds: CGRect(x: column * 800, y: row * 600, width: 800, height: 600)))
-                }
+                let displays = grid(columns: columns, rows: rows).reversed()
                 let origin = cell % displays.count
                 let (column, row) = (origin % columns + direction.step.dx, origin / columns + direction.step.dy)
                 let adjoining = (0..<columns).contains(column) && (0..<rows).contains(row) ? Display.ID(rawValue: UInt32(row * columns + column)) : nil
@@ -81,17 +88,12 @@ struct DisplaySelectorTests {
 
     @Test(arguments: [(false, 2, 2), (false, nil, nil), (false, 9, nil), (true, 2, 1), (true, nil, 1)] as [(Bool, Display.ID?, Display.ID?)])
     func theLockScreenTakesTheDisplayOfTheMenuBarWhateverWasChosen(isLocked: Bool, chosen: Display.ID?, expected: Display.ID?) {
-        let displays = [
-            Display(unobstructed: .init(id: 2, bounds: CGRect(x: 800, y: 0, width: 800, height: 600))),
-            Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), isMain: true))
-        ]
         let session = LoginSession(onConsole: true, locked: isLocked, asleep: false)
-        expectNoDifference(displays.display(chosen: chosen, during: session)?.id, expected)
+        expectNoDifference([other, main].display(chosen: chosen, during: session)?.id, expected)
     }
 
     @Test func aWindowSplitEquallyBelongsToTheMainDisplay() {
-        let main = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), isMain: true))
-        let other = Display(unobstructed: .init(id: 9, bounds: CGRect(x: 800, y: 0, width: 800, height: 600)))
+        let other = Display(unobstructed: .init(id: 9, bounds: self.other.bounds))
         let frame = CGRect(x: 700, y: 100, width: 200, height: 100)
 
         expectNoDifference([other, main].home(of: frame)?.id, main.id)
@@ -102,11 +104,9 @@ struct DisplaySelectorTests {
         arguments: [(nil, CGVector.zero, 2), (1, .zero, 1), (2, CGVector(dx: -40, dy: 0), 2), (nil, CGVector(dx: 40, dy: 0), 1), (nil, CGVector(dx: -40, dy: 0), 2)]
             as [(Display.ID?, CGVector, Display.ID)]) func aCursorOnTheSeamStaysOnItsDisplayAndOtherwiseBelongsToTheOneItLeaves(previous: Display.ID?, velocity: CGVector, expected: Display.ID)
     {
-        let left = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), isMain: true))
-        let right = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 800, y: 0, width: 800, height: 600)))
-        let seam = CGPoint(x: 800, y: 300)
-        expectNoDifference([left, right].display(at: seam, leaving: previous, moving: velocity)?.id, expected)
-        expectNoDifference([right, left].display(at: seam, leaving: previous, moving: velocity)?.id, expected)
+        let seam = CGPoint(x: main.bounds.maxX, y: main.bounds.midY)
+        expectNoDifference([main, other].display(at: seam, leaving: previous, moving: velocity)?.id, expected)
+        expectNoDifference([other, main].display(at: seam, leaving: previous, moving: velocity)?.id, expected)
     }
 
     // --- [PADDING]
@@ -121,18 +121,23 @@ struct DisplaySelectorTests {
         expectNoDifference(display.paddedBounds(using: policy), expected)
     }
 
+    private func stage(on edge: Direction) -> Display {
+        let bounds = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+        return Display(configuration: .init(id: 1, bounds: bounds), usableBounds: bounds, stageManagerEdge: edge)
+    }
+
     @Test(arguments: [(Direction.left, CGRect(x: 130, y: 0, width: 1470, height: 1000)), (.right, CGRect(x: 0, y: 0, width: 1470, height: 1000))]) func windowsBeginBesideTheMeasuredStageManagerStrip(
         edge: Direction, expected: CGRect
     ) {
-        let display = Display(configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1600, height: 1000)), usableBounds: CGRect(x: 0, y: 0, width: 1600, height: 1000), stageManagerEdge: edge)
+        let display = stage(on: edge)
         let thumbnails = [CGRect(x: 12, y: 200, width: 100, height: 80), CGRect(x: 12, y: 300, width: 110, height: 80)]
-        let strip = edge == .left ? thumbnails : thumbnails.map { thumbnail in CGRect(x: 1600 - thumbnail.maxX, y: thumbnail.minY, width: thumbnail.width, height: thumbnail.height) }
-        let others = [CGRect(x: 0, y: 0, width: 1600, height: 1000), CGRect(x: 700, y: 300, width: 110, height: 80), CGRect(x: 0, y: 0, width: 1, height: 1)]
+        let strip = edge == .left ? thumbnails : thumbnails.map { thumbnail in thumbnail.offsetBy(dx: display.bounds.maxX - thumbnail.maxX - thumbnail.minX, dy: 0) }
+        let others = [display.bounds, CGRect(x: 700, y: 300, width: 110, height: 80), CGRect(x: 0, y: 0, width: 1, height: 1)]
         expectNoDifference(display.measuring(stageManagerWindows: others + strip).paddedBounds(), expected)
     }
 
     @Test func aStripHiddenForTheMomentKeepsItsLastMeasure() {
-        let display = Display(configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1600, height: 1000)), usableBounds: CGRect(x: 0, y: 0, width: 1600, height: 1000), stageManagerEdge: .left)
+        let display = stage(on: .left)
         let extents = [display.measuring(stageManagerWindows: [], last: 122), display.measuring(stageManagerWindows: [])].map(\.stageManagerExtent)
         expectNoDifference(extents, [122, nil])
         expectNoDifference(display.measuring(stageManagerWindows: []).paddedBounds().minX, 190)

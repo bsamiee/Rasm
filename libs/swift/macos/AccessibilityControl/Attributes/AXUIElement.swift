@@ -258,9 +258,7 @@ extension AXUIElement {
 
     // --- [WRITES]
 
-    package func set(_ attribute: NSAccessibility.Attribute, to value: AttributeValue<AXElementHandle>) throws(AccessibilityError) {
-        try write(attribute, value.accessibility.required(or: .accessibility(AccessibilityStatus(.illegalArgument))))
-    }
+    package func set(_ attribute: NSAccessibility.Attribute, to value: AttributeValue<AXElementHandle>) throws(AccessibilityError) { try write(attribute, value.encoded()) }
 
     func write(_ attribute: NSAccessibility.Attribute, _ value: CFTypeRef) throws(AccessibilityError) {
         try ProcessRequests.send(self, call: .action) { AXUIElementSetAttributeValue(self, attribute.rawValue as CFString, value) }.check(call: .action)

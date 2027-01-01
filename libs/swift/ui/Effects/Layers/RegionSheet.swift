@@ -83,7 +83,7 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         switch self {
         case .picture(let picture): picture.drivers
         case .sheet(let groups): groups.drivers
-        case .change(let transition, let leaving, let arriving, let progress, _): transition.effect(at: progress).drivers.union(leaving.drivers).union(arriving?.drivers ?? [])
+        case .change(let transition, let leaving, let arriving, _, _): transition.drivers.union(leaving.drivers).union(arriving?.drivers ?? [])
         }
     }
 
@@ -91,7 +91,7 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         switch self {
         case .picture(let picture): picture.authoredColors
         case .sheet(let groups): groups.authoredColors
-        case .change(let transition, let leaving, let arriving, let progress, _): transition.effect(at: progress).authoredColors + leaving.authoredColors + (arriving?.authoredColors ?? [])
+        case .change(let transition, let leaving, let arriving, _, _): transition.authoredColors + leaving.authoredColors + (arriving?.authoredColors ?? [])
         }
     }
 
@@ -139,7 +139,7 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
             let own = place.map(frame.placing) ?? frame
             let from = leaving.refusals(in: own).map { refusal in refusal.within("from") }
             let to = arriving?.refusals(in: own).map { refusal in refusal.within("to") } ?? []
-            return transition.effect(at: progress).refusals(in: own) + from + to
+            return transition.refusals(in: TransitionStage(progress: progress, frame: own)) + from + to
         }
     }
 
@@ -292,8 +292,4 @@ extension LayerStyle {
     fileprivate var solid: Self { with { style in style.line?.line.opacity = line.map { line in line.line.opacity.replacing(with: 1, where: line.line.opacity .> 0) } ?? .zero } }
 }
 
-extension PairedTransition {
-    fileprivate func effect(at progress: Double) -> any Effect { frame(at: progress) }
-
-    fileprivate func matches(_ other: any PairedTransition) -> Bool { self == other as? Self }
-}
+extension PairedTransition { fileprivate func matches(_ other: any PairedTransition) -> Bool { self == other as? Self } }

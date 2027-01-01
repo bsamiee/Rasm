@@ -37,7 +37,8 @@ public struct Sinowealth: HIDConnection.Peripheral {
     public let target: HIDConnection.Target
     let connection: HIDConnection
 
-    public static let collections: [HIDDiscovery.ReportCollection] = [UInt32(0x0036), 0x0051].map { .init(vendorID: 0x258A, productID: $0, usage: .genericDesktop(.keyboard)) }
+    fileprivate static let models: [(productID: UInt32, firmware: Data, slots: UInt8)] = [(0x0036, Data("V103".utf8), 1), (0x0051, Data("2642".utf8), 2)]
+    public static let collections: [HIDDiscovery.ReportCollection] = models.map { .init(vendorID: 0x258A, productID: $0.productID, usage: .genericDesktop(.keyboard)) }
 
     public func activeProfile(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Profile {
         try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.activeProfile() }
@@ -61,12 +62,7 @@ extension HIDConnection { public func sinowealth() throws(DeviceError) -> Sinowe
 extension HIDConnection.Turn {
     fileprivate func activeProfile() async throws(DeviceError) -> Sinowealth.Profile {
         let firmware = try await query(Sinowealth.request([1])).bytes(2..<6)
-        let slots: UInt8? =
-            switch (connection.descriptor.productID, String(data: firmware, encoding: .ascii)) {
-            case (0x0036, "V103"): 1
-            case (0x0051, "2642"): 2
-            default: nil
-            }
+        let slots = Sinowealth.models.first { $0.productID == connection.descriptor.productID && $0.firmware == firmware }?.slots
         return Sinowealth.Profile(target: target, firmware: firmware, slots: slots, report: try await query(Sinowealth.request([2])))
     }
 }

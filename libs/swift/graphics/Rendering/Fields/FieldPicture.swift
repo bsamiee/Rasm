@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
@@ -10,7 +11,15 @@ public protocol PictureSource: Hashable, Sendable { var isMoving: Bool { get } }
 
 extension PictureSource { public var isMoving: Bool { false } }
 
-public struct FieldPicture: Hashable, Sendable {
+@MemberwiseInit(.public) public struct FieldPicture: Hashable, Sendable {
+    @MemberwiseInit(.package) package struct Samples: Equatable, Sendable {
+        package let texels: [SIMD4<Float>]
+        package let width: Int
+
+        package var height: Int { width > 0 ? texels.count / width : 0 }
+        package var byteCount: Int { texels.span.bytes.byteCount }
+    }
+
     public enum Source: Hashable, Sendable {
         case content
         case texture(any MTLTexture)
@@ -31,30 +40,21 @@ public struct FieldPicture: Hashable, Sendable {
 
         public func hash(into hasher: inout Hasher) {
             switch self {
-            case .content: hasher.combine(0)
-            case .texture(let texture):
-                hasher.combine(1)
-                hasher.combine(ObjectIdentifier(texture))
-            case .file(let url):
-                hasher.combine(2)
-                hasher.combine(url)
-            case .image(let image):
-                hasher.combine(3)
-                hasher.combine(ObjectIdentifier(image))
+            case .content: hasher.combine(ObjectIdentifier(Self.self))
+            case .texture(let texture): hasher.combine(ObjectIdentifier(texture))
+            case .file(let url): hasher.combine(url)
+            case .image(let image): hasher.combine(ObjectIdentifier(image))
             case .made(let source):
-                hasher.combine(4)
                 hasher.combine(ObjectIdentifier(type(of: source)))
                 source.hash(into: &hasher)
             }
         }
     }
 
-    public var source: Source
+    @Init(label: "_") public var source: Source
     public var holds: field_picture_content
-    public var page = 0
+    public var page: Int = 0
     public var region: CGRect? = nil
-
-    public init(_ source: Source, holds: field_picture_content, page: Int = 0) { (self.source, self.holds, self.page) = (source, holds, page) }
 
     package var isMoving: Bool {
         switch source {
@@ -86,9 +86,5 @@ extension FieldPicture {
     public static func image(_ image: CGImage, holds: field_picture_content = .color) -> Self { Self(.image(image), holds: holds) }
     public static func made(_ source: some PictureSource, holds: field_picture_content = .color) -> Self { Self(.made(source), holds: holds) }
 
-    public func holding(_ content: field_picture_content) -> Self {
-        var picture = self
-        picture.holds = content
-        return picture
-    }
+    public func holding(_ content: field_picture_content) -> Self { Self(source, holds: content, page: page, region: region) }
 }

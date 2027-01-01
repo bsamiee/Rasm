@@ -90,16 +90,14 @@ internal import UserNotifications
             group.addTask(name: "Clock changes") { await clockChanges.forEach { _ in await self.store.reschedule() } }
             group.addTask(name: "Show usage") { [shows] in await shows.filter { _ in await self.isRunning }.forEach { _ in await present(nil) } }
             group.addTask(name: "Login status") { @MainActor in await statuses.forEach { status in self.loginStatus = status } }
-            group.addTask(name: "Widgets") { await usage.compactMap { @Sendable entries in entries }.removeDuplicates().forEach { entries in await self.publish(entries) } }
+            group.addTask(name: "Widgets") { [widgets, logger] in await widgets?.publish(usage, logger: logger) }
             group.addTask(name: "Shortcut parameters") { await names.forEach { _ in RelayShortcuts.updateAppShortcutParameters() } }
             group.addTask(name: "Notices") { await self.deliverNotices() }
             group.addTask(name: "Notification responses") { [notifications] in await self.answer(notifications?.responses ?? .init { $0.finish() }, present: present) }
-            let accounts = Task(name: "Accounts") { await store.run(clients: Self.clients, conditions: RefreshSchedule.Conditions.changes()) }
+            group.addTask(name: "Accounts") { @MainActor in await self.store.run(clients: Self.clients, conditions: RefreshSchedule.Conditions.changes()) }
             try? await gracefulShutdown()
             (panel.onPresented, panel.onDismiss) = (nil, nil)
             group.cancelAll()
-            accounts.cancel()
-            await accounts.value
         }
     }
 
@@ -111,8 +109,6 @@ internal import UserNotifications
             AntigravityClient(locations: locations, environment: environment), ColabClient(locations: locations, environment: environment)
         ]
     }
-
-    private func publish(_ entries: [UsageEntry]) { do { try widgets?.publish(entries) } catch { logger.error("widget usage not written", error: error) } }
 
     // --- [NOTIFICATIONS]
 
@@ -211,26 +207,39 @@ internal import UserNotifications
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension UsageFile {
+    @concurrent fileprivate nonisolated func publish(_ usage: some AsyncSequence<[UsageEntry]?, Never> & Sendable, logger: Logger) async {
+        var published: [UsageEntry]?
+        await usage.forEach { update in
+            switch update {
+            case let entries? where entries != published:
+                do {
+                    try publish(entries)
+                    published = entries
+                } catch { logger.error("widget usage not written", error: error) }
+            case .some, nil: break
+            }
+        }
+    }
+}
+
 extension UsageEntry {
     static func changes(of accounts: some Sequence<AccountModel>) -> [Self] {
         let shown = accounts.filter(\.isActive)
         let read: Date = shown.compactMap(\.usage?.observedAt).max() ?? .distantPast
-        let resets: [Date] = shown.flatMap { model in model.currentUsage(at: read).map { usage in usage.windows.filter(usage.isCurrent).compactMap(\.resetsAt) } ?? [] }
-        let changes: [Date] = Set(resets).union(shown.compactMap(\.knownSignInExpiry)).filter { change in change > read }.sorted()
+        let resets = shown.lazy.flatMap { model in model.currentUsage(at: read)?.reportedWindows.compactMap(\.resetsAt) ?? [] }
+        let changes = Set(resets).union(shown.lazy.compactMap(\.knownSignInExpiry)).filter { $0 > read }.sorted()
         return ([read] + changes).map { date in Self(date: date, accounts: shown.map { model in Account(model, at: date) }) }
     }
 }
 
 extension UsageEntry.Account {
     fileprivate init(_ model: AccountModel, at date: Date) {
-        let current = model.currentUsage(at: date)
-        let windows = model.usage.map { $0.displayedWindows(at: current == nil ? $0.observedAt : date) } ?? []
         self.init(
-            id: model.id, service: model.provider.name, plan: model.account.identity.plan, needsSignIn: !model.isConnected(at: date), balance: current?.balance?.formattedRemaining(in: .current),
-            meters: windows.map { window in
-                let fresh = current?.isCurrent(window) == true
-                return UsageEntry.Meter(
-                    id: window.kind.identifier, name: window.name, fraction: window.fraction, resetsAt: fresh ? window.resetsAt : nil, isCurrent: fresh && !window.hasReset(at: date))
+            id: model.id, service: model.provider.name, plan: model.account.identity.plan, needsSignIn: !model.isConnected(at: date),
+            balance: model.currentUsage(at: date)?.balance?.formattedRemaining(in: .current),
+            meters: model.meters(at: date).map { window, fresh in
+                UsageEntry.Meter(id: window.kind.identifier, name: window.name, fraction: window.fraction, resetsAt: fresh ? window.resetsAt : nil, isCurrent: fresh && !window.hasReset(at: date))
             })
     }
 }

@@ -179,8 +179,10 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
                     draft: Binding {
                         model.candidates[id: selected.id]?.draft ?? WorkspaceLaunchDraft(selected.launchTarget, defaultBundleID: selected.bundleID)
                     } set: { authored in
-                        let current = model.opening == opening && model.selectedID == selected.id && model.selected?.instance == selected.instance
-                        (current ? selected.id : nil).map { id in model.candidates[id: id]?.draft = authored }
+                        switch model.selected {
+                        case let current? where model.opening == opening && current.id == selected.id && current.instance == selected.instance: model.candidates[id: current.id]?.draft = authored
+                        case .some, nil: ()
+                        }
                     }, metrics: metrics, rowHeight: rowHeight
                 ).id(selected.id).id(selected.instance)
             }
@@ -241,14 +243,14 @@ private struct WorkspaceLaunchTargetEditor: View {
                 }.font(theme.typography.caption).foregroundStyle(.secondary)
             }
         }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
-            (request?.id == chooser?.id && request?.kind == draft.kind ? request : nil).map { request in
+            switch request {
+            case let request? where request.id == chooser?.id && request.kind == draft.kind:
                 chooser = nil
-                let choice: (value: String, error: String?) =
-                    switch result {
-                    case .success(let files): (files.first?.absoluteString ?? draft.value, nil)
-                    case .failure(let error): (draft.value, error.localizedDescription)
-                    }
-                (draft.value, draft.fileErrors[request.kind]) = choice
+                switch result {
+                case .success(let files): draft.value = files.first?.absoluteString ?? draft.value
+                case .failure(let error): draft.fileErrors[request.kind] = error.localizedDescription
+                }
+            case .some, nil: ()
             }
         } onCancellation: {
             chooser = request?.id == chooser?.id ? nil : chooser

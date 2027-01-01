@@ -12,14 +12,12 @@ extension URL {
         case persisted
         case persistedWithDirectory
 
-        var directoryAccess: FileDescriptor.AccessMode { flushes.directory.isEmpty ? .init(rawValue: O_SEARCH) : .readOnly }
-
-        fileprivate var flushes: (file: [FileDescriptor.Flush], directory: [FileDescriptor.Flush]) {
+        fileprivate var flushes: (file: FileDescriptor.Flush?, directory: FileDescriptor.Flush?) {
             switch self {
-            case .atomic: ([], [])
-            case .ordered: ([.barrier], [])
-            case .persisted: ([.full], [])
-            case .persistedWithDirectory: ([.barrier], [.full])
+            case .atomic: (nil, nil)
+            case .ordered: (.barrier, nil)
+            case .persisted: (.full, nil)
+            case .persistedWithDirectory: (.barrier, .full)
             }
         }
     }
@@ -30,7 +28,7 @@ extension URL {
         let occupant: Stat.Identity?
 
         init(of request: FilePath, creatingParents: Bool = false) throws(FileError) {
-            let path = try FileError.catching(at: request) { try request.followingLinks(creatingParents: creatingParents).path }
+            let path = try FileError.catching(at: request) { try request.followingLinks(creatingParents: creatingParents) }
             let (folder, entry) = try FileError.catching(at: path) { (try path.removingLastComponent().stat().identity, try path.status(followingLinks: false)) }
             try FileError.require(entry?.type != .directory, .system(.isDirectory, at: path))
             (self.path, self.folder, occupant) = (path, folder, entry?.identity)
@@ -56,7 +54,7 @@ extension URL {
     public func contents() throws(FileError) -> Data? { try FileError.ifPresent(self) { try Data(contentsOf: self) } }
 
     public func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite, durability: Durability = .ordered) throws(FileError) {
-        try writeAtomically(data, permissions: permissions, durability: durability, synchronize: { file, flush throws(Errno) in try FileDescriptor.synchronize([file], flush) })
+        try writeAtomically(data, permissions: permissions, durability: durability, synchronize: { file, flush throws(Errno) in try flush.synchronize(file) })
     }
 
     func writeAtomically(
@@ -69,36 +67,43 @@ extension URL {
         try FileError.require(!hasDirectoryPath && request.lastComponent?.kind == .regular, .invalidPath(self))
         let place = try Place(of: request, creatingParents: true)
         let (folder, name) = (place.path.removingLastComponent(), FilePath(root: nil, place.path.components.suffix(1)))
-        let parent = OwnedFileDescriptor(try FileError.catching(at: folder) { try FileDescriptor.open(folder, durability.directoryAccess, options: [.directory, .closeOnExec]) })
+        let flushes = durability.flushes
+        func flush(_ descriptor: FileDescriptor, _ mode: FileDescriptor.Flush?) throws(Errno) {
+            switch mode {
+            case let mode?: try synchronize(descriptor, mode)
+            case nil: break
+            }
+        }
+        let access: FileDescriptor.AccessMode = flushes.directory == nil ? .init(rawValue: O_SEARCH) : .readOnly
+        let parent = OwnedFileDescriptor(try FileError.catching(at: folder) { try FileDescriptor.open(folder, access, options: [.directory, .closeOnExec]) })
         defer { extendLifetime(parent) }
         let directory = parent.descriptor
         let staged = FilePath(".\(UUID().uuidString).tmp")
-        let (file, identity) = try FileError.catching(at: folder.pushing(staged)) { () throws(any Error) -> (FileDescriptor, Stat.Identity) in
+        let temporary = folder.pushing(staged)
+        let owner = try FileError.catching(at: temporary) {
             let options: FileDescriptor.OpenOptions = [.create, .exclusiveCreate, .closeOnExec]
-            let file = OwnedFileDescriptor(try FileDescriptor.open(staged, relativeTo: directory, .writeOnly, options: options, permissions: .ownerReadWrite))
-            let identity = try file.descriptor.stat().identity
-            return (file.relinquish(), identity)
+            return OwnedFileDescriptor(try FileDescriptor.open(staged, relativeTo: directory, .writeOnly, options: options, permissions: .ownerReadWrite))
         }
+        let file = owner.descriptor
+        let identity = try FileError.catching(at: temporary) { try file.stat().identity }
         func stage() throws(Errno) -> FilePath? { try staged.status(followingLinks: false, relativeTo: directory)?.identity == identity ? staged : nil }
         do {
-            let temporary = folder.pushing(staged)
-            try FileError.withCleanup { () throws(FileError) in
+            let written = Result { () throws(FileError) in
                 try FileError.catching(at: temporary) {
                     _ = try file.writeAll(data)
                     _ = try fileCall(retryingInterrupts: true) { fchmod(file.rawValue, permissions.rawValue) }
-                    try durability.flushes.file.forEach { flush throws(Errno) in try synchronize(file, flush) }
+                    try flush(file, flushes.file)
                 }
-            } cleanup: { () throws(FileError) in
-                try FileError.catching(at: temporary) { try OwnedFileDescriptor(file).close() }
             }
+            try written.joined(with: owner.close(at: temporary))
             let matches = try Place(of: request) == place && directory.stat().identity == place.folder && name.status(followingLinks: false, relativeTo: directory)?.identity == place.occupant
             try Errno.require(matches, .resourceBusy)
             try rename(Errno.require(stage(), or: .resourceBusy), name, directory, place.occupant == nil ? .exclusive : [])
         } catch {
-            let left = FileError.failure { () throws(FileError) in try FileError.catching(at: folder.pushing(staged)) { try stage()?.unlink(relativeTo: directory) } }
+            let left = FileError.failure { () throws(FileError) in try FileError.catching(at: temporary) { try stage()?.unlink(relativeTo: directory) } }
             throw FileError(classifying: error, at: place.path).adding([left])
         }
-        do throws(Errno) { try durability.flushes.directory.forEach { flush throws(Errno) in try synchronize(directory, flush) } } catch { throw FileError.replacementCommitted(place.path, error) }
+        do throws(Errno) { try flush(directory, flushes.directory) } catch { throw FileError.replacementCommitted(place.path, error) }
     }
 
     @discardableResult public func remove() throws(FileError) -> Bool { try FileError.ifPresent(self) { try FileManager.default.removeItem(at: self) } != nil }
@@ -153,7 +158,7 @@ extension URL {
 
     @_disfavoredOverload public func withTemporaryDirectory<Value, Failure: Error>(prefix: String? = nil, _ body: (URL) async throws(Failure) -> Value) async throws(any Error) -> Value {
         let (outcome, removed) = try await inTemporaryDirectory(prefix: prefix, body)
-        return try outcome.joined(with: removed)
+        return try outcome.joined(classifyingWith: removed)
     }
 
     private func inTemporaryDirectory<Value, Failure: Error>(

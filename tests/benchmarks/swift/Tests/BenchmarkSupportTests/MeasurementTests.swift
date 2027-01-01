@@ -10,8 +10,7 @@ struct MeasurementTests {
     @Test(arguments: [nil, "timed"]) func acceptsNominalPower(mode: String?) {
         var lines: [String] = []
         let selection = BenchmarkSupport.Measurement.select(mode: mode, thermal: .nominal, lowPower: false) { lines.append($0) }
-        let expected: BenchmarkSupport.Measurement? = .timed
-        #expect(selection == expected)
+        #expect(selection == BenchmarkSupport.Measurement.timed)
         #expect(lines.isEmpty)
     }
 
@@ -35,17 +34,19 @@ struct MeasurementTests {
 
     @Test func selectsCostsAndUnitsForEachPhase() {
         let clock = BenchmarkMetric.custom("elapsed", useScalingFactor: false)
-        let custom = BenchmarkSupport.Measurement.timed.configuration(timedBy: [clock], moving: [.timed])
-        let host = BenchmarkSupport.Measurement.timed.configuration(timedBy: [], moving: [.timed])
-        let counted = BenchmarkSupport.Measurement.counted.configuration(timedBy: [clock], moving: [.counted])
-        let instructions = BenchmarkSupport.Measurement.instructions.configuration(timedBy: [clock], moving: [.instructions])
-        let phases: [(configuration: Benchmark.Configuration, metrics: [BenchmarkMetric], duration: Duration, iterations: Int)] = [
-            (custom, [clock], .seconds(10), 240), (host, [.wallClock, .cpuTotal], .seconds(1), 10_000),
-            (counted, [.mallocCountTotal, .mallocBytesCount, .memoryLeakedBytes, .retainCount, .releaseCount, .retainReleaseDelta], .milliseconds(100), 10_000),
-            (instructions, [.instructions], .milliseconds(100), 10_000)
+        let (timeUnits, warmupIterations) = (BenchmarkTimeUnits.nanoseconds, 3)
+        let phases: [(mode: BenchmarkSupport.Measurement, clocks: [BenchmarkMetric], metrics: [BenchmarkMetric], duration: Duration, iterations: Int)] = [
+            (.timed, [clock], [clock], .seconds(10), 240), (.timed, [], [.wallClock, .cpuTotal], .seconds(1), 10_000),
+            (.counted, [clock], [.mallocCountTotal, .mallocBytesCount, .memoryLeakedBytes, .retainCount, .releaseCount, .retainReleaseDelta], .milliseconds(100), 10_000),
+            (.instructions, [clock], [.instructions], .milliseconds(100), 10_000)
         ]
-        #expect(phases.allSatisfy { $0.configuration.warmupIterations == 3 })
-        phases.forEach { configuration, metrics, duration, iterations in
+        phases.forEach { mode, clocks, metrics, duration, iterations in
+            let configuration = mode.configuration(timedBy: clocks, moving: [mode])
+            let counted: Set<BenchmarkMetric> = mode == .timed && clocks.isEmpty ? [] : Set(metrics)
+            #expect(configuration.timeUnits == timeUnits)
+            #expect(Set(configuration.units.keys) == counted)
+            #expect(configuration.units.values.allSatisfy { $0 == .count })
+            #expect(configuration.warmupIterations == warmupIterations)
             #expect(configuration.metrics.elementsEqual(metrics))
             #expect(configuration.maxDuration == duration)
             #expect(configuration.maxIterations == iterations)

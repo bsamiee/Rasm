@@ -90,7 +90,7 @@ extension Recognition {
             }
             let ends = hits.lazy.reductions(text.startIndex) { end, hit in max(end, hit.range.upperBound) }
             let outermost = zip(hits, ends).compactMap { hit, end in hit.range.upperBound > end ? (text: String(text[hit.range]), box: hit.box) : nil }
-            return outermost.isEmpty ? nil : outermost
+            return outermost.nonEmpty
         }
         return isUsable ? matched ?? [original] : []
     }
@@ -146,22 +146,9 @@ public struct RecognizedText: Encodable, Hashable, Sendable {
 }
 
 public struct RecognizedBarcode: Encodable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case payload
-        case symbology
-        case frame
-    }
-
     public let payload: String?
     public let symbology: BarcodeSymbology
     public let frame: CGRect
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encodeIfPresent(payload, forKey: .payload)
-        try fields.encode(symbology.wireName, forKey: .symbology)
-        try fields.encode(frame, forKey: .frame)
-    }
 }
 
 public struct RecognizedTable: Encodable, Sendable {

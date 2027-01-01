@@ -49,12 +49,7 @@ internal import MemberwiseInit
         case points
         case percentage
 
-        fileprivate func measure(_ value: CGFloat, along extent: CGFloat) -> CGFloat {
-            switch self {
-            case .points: value
-            case .percentage: extent * (value / 100)
-            }
-        }
+        fileprivate func measure(_ value: CGFloat, along extent: CGFloat) -> CGFloat { self == .percentage ? extent * (value / 100) : value }
     }
 
     public let position: Position
@@ -211,10 +206,9 @@ internal import MemberwiseInit
 
     private static func largestEmptyRect(in bounds: CGRect, avoiding obstacles: [CGRect], gap: Double, minimum: CGSize) -> CGRect? {
         let clipped = obstacles.filter(\.isFiniteNonEmpty).map { obstacle in obstacle.insetBy(dx: -gap, dy: -gap).intersection(bounds) }.filter(\.isFiniteNonEmpty)
-        let xs = Set([bounds.minX, bounds.maxX] + clipped.flatMap { rect in [rect.minX, rect.maxX] }).sorted()
-        let ys = Set([bounds.minY, bounds.maxY] + clipped.flatMap { rect in [rect.minY, rect.maxY] }).sorted()
+        let (xs, ys) = chain([bounds], clipped).gridLines
         let events = Dictionary(
-            grouping: clipped.flatMap { rect in
+            grouping: clipped.lazy.flatMap { rect in
                 let (start, end) = (xs.partitioningIndex { x in x >= rect.minX }, xs.partitioningIndex { x in x >= rect.maxX })
                 return [(y: rect.minY, start: start, end: end, change: 1), (y: rect.maxY, start: start, end: end, change: -1)]
             }, by: \.y)
@@ -279,11 +273,8 @@ internal import MemberwiseInit
 
     private static func pinnedAlignment(of rect: CGRect, along axis: LayoutAxis, in bounds: CGRect, threshold: Double) -> CGFloat {
         let pinned = { (edge: Direction) in abs(rect[keyPath: edge.coordinate] - bounds[keyPath: edge.coordinate]) <= threshold }
-        return switch (pinned(axis.edges.near), pinned(axis.edges.far)) {
-        case (true, false): 0
-        case (false, true): 1
-        case (true, true), (false, false): 0.5
-        }
+        let (near, far) = (pinned(axis.edges.near), pinned(axis.edges.far))
+        return near == far ? 0.5 : near ? 0 : 1
     }
 }
 

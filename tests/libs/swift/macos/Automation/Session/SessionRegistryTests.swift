@@ -42,6 +42,12 @@ private func snapshot(
 
 private func row(_ number: CGWindowID, of owner: pid_t) -> InstanceState.Window { .init(owner: owner, number: number, frame: .zero, layer: 0, onScreen: true, presented: true) }
 
+extension InstanceEvent.Change {
+    static func prompt(_ container: Int) -> Self {
+        .prompting(container: container, kind: .prompt, title: nil, text: [], answers: [], default: nil, cancel: nil, close: nil, secure: nil, activation: nil)
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct SessionRegistryTests {
@@ -168,29 +174,23 @@ private func row(_ number: CGWindowID, of owner: pid_t) -> InstanceState.Window 
     @Test func onlyAChangedInventoryIsDeliveredAndARefusalDoesNotEndIt() async {
         let answers: [Result<OrderedDictionary<RunningApplication, SessionRegistry.TrackedState>, AutomationError>] = [.success([:]), .success([:]), .failure(.refused), .success([:])]
         let (states, output) = AsyncStream<Result<OrderedDictionary<RunningApplication, SessionRegistry.TrackedState>, AutomationError>>.makeStream()
-        let changes = [SessionRegistry.Change.relist, .relist, .relist].async
+        let changes = Array(repeating: SessionRegistry.Change.relist, count: answers.count - 1)
         var inventory = SessionRegistry.Inventory()
-        var applied: [Bool] = []
-        await inventory.produce(changes, to: output) { _, change in
-            switch change {
-            case .recount: applied.append(true)
-            case .relist, .responded, .refused, .watched, .released: applied.append(false)
-            }
+        var applied: [SessionRegistry.Change] = []
+        await inventory.produce(changes.async, to: output) { _, change in
+            applied.append(change)
             return answers[applied.count - 1]
         }
         output.finish()
         let delivered = await Array(states)
         expectNoDifference(delivered, [.success([:]), .failure(.refused), .success([:])])
-        expectNoDifference(applied, [true, false, false, false])
+        expectNoDifference(applied, [.recount] + changes)
     }
 
     // --- [MESSAGES]
 
     @Test func aSequenceMayReportSeveralPromptsButCannotReplayOne() async throws {
-        func prompt(_ ref: Int, at sequence: Int) -> ApplicationSession.Message {
-            let change = InstanceEvent.Change.prompting(container: ref, kind: .prompt, title: nil, text: [], answers: [], default: nil, cancel: nil, close: nil, secure: nil, activation: nil)
-            return .event(InstanceEvent(instance: process, sequence: sequence, at: .testEpoch, change: change))
-        }
+        func prompt(_ ref: Int, at sequence: Int) -> ApplicationSession.Message { .event(InstanceEvent(instance: process, sequence: sequence, at: .testEpoch, change: .prompt(ref))) }
         let started = InstanceEvent(instance: process, sequence: 3, at: .testEpoch, change: .started(identifier: nil, name: "Canvas", url: nil))
         let messages = [ApplicationSession.Message.event(started), prompt(7, at: 3), prompt(7, at: 3), prompt(8, at: 2), prompt(9, at: 3)]
         let seen = Recorded<Int?>()
@@ -216,7 +216,7 @@ private func row(_ number: CGWindowID, of owner: pid_t) -> InstanceState.Window 
         #expect(expired == nil)
         await #expect(throws: AutomationError.refused) { try await third(in: [.failure(.refused), event(3)]) }
         await #expect(throws: AutomationError.unanswered) { try await third(in: [.state(.failed(failure: .unanswered)), event(3)]) }
-        await #expect(throws: AutomationError.system(.noSuchProcess)) { try await third(in: [.state(.exited(termination: .init(exit: .unobserved(nil), report: .pending))), event(3)]) }
+        await #expect(throws: AutomationError.system(.noSuchProcess)) { try await third(in: [.state(ended(.unobserved(nil), .pending)), event(3)]) }
     }
 
     // --- [REPORTS]
@@ -244,7 +244,8 @@ private func row(_ number: CGWindowID, of owner: pid_t) -> InstanceState.Window 
         var reports = SessionRegistry.Reports()
         readings.forEach { reading in _ = reports.append(.observation(reading.snapshot), referenceScope: reading.scope) }
         let kept = reports.observations.sorted { first, second in first.key < second.key }.map(\.value)
-        expectNoDifference(kept.map { report in report.snapshot.observation.at.timeIntervalSince(.testEpoch) }, [0, 1, 3, 4, 5, 6, 7, 8, 9, 11, 12])
-        expectNoDifference(kept.map(\.referenceScope), Array(repeating: scope, count: 4) + Array(repeating: next, count: 7))
+        let expected = readings.enumerated().compactMap { index, reading in [2, 10].contains(index) ? nil : reading }
+        expectNoDifference(kept.map(\.snapshot.observation.at), expected.map(\.snapshot.observation.at))
+        expectNoDifference(kept.map(\.referenceScope), expected.map(\.scope))
     }
 }

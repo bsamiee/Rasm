@@ -36,13 +36,10 @@ struct MetricKitReports: Service {
     func log(_ reports: some AsyncSequence<MetricReport, Never>) async {
         await reports.forEach { report in
             let (level, measures) = report.entry
-            let metadata = measures.merging(report.context) { stated, _ in stated }
-            let message: Logging.Logger.Message = "Metrics reported by MetricKit"
-            switch Result(catching: { try encoder.encode(report) }) {
-            case .success(let body):
-                logger.log(level: level, message, metadata: metadata.merging(["report": .string(String(decoding: body, as: UTF8.self))]) { _, body in body }.compactMapValues(\.self))
-            case .failure(let error): logger.log(level: level, message, error: error, metadata: metadata.compactMapValues(\.self))
-            }
+            let encoded = Result { try encoder.encode(report) }
+            var metadata = measures.merging(report.context) { stated, _ in stated }.compactMapValues(\.self)
+            metadata["report"] = encoded.success.map { .string(String(decoding: $0, as: UTF8.self)) }
+            logger.log(level: level, "Metrics reported by MetricKit", error: encoded.failure, metadata: metadata)
         }
     }
 }

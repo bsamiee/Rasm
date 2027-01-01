@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import CustomDump
 internal import Foundation
 internal import TestSupport
@@ -7,27 +8,21 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private enum Section: Hashable, Sendable {
-    case billing
-    case profile
-}
-
-@MainActor private final class Browser {
-    let window = NavigationPage()
-    let library = NavigationRoutes(NavigationPlan(path: ["album"]))
-    let billing = NavigationRoutes<Int>()
-    let owner = UUID()
-
-    init() { library.attach(to: window, by: owner) }
-}
+private enum Section: Hashable, Sendable { case billing, profile }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct NavigationPageTests {
+    private let window = NavigationPage()
+    private let library = NavigationRoutes(NavigationPlan(path: ["album"]))
+    private let billing = NavigationRoutes<Int>()
+    private let owner = UUID()
+
+    init() { library.attach(to: window, by: owner) }
 
     // --- [RETURNING]
 
-    @Test func unnamedCheckpointsOfOneTypeEachGetTheirOwnValue() {
+    @Test static func unnamedCheckpointsOfOneTypeEachGetTheirOwnValue() {
         let page = NavigationPage()
         let (fill, stroke) = (NavigationCheckpoint<Int>(), NavigationCheckpoint<Int>())
         var received: [String] = []
@@ -38,7 +33,7 @@ private enum Section: Hashable, Sendable {
         expectNoDifference(received, ["stroke 1", "fill 2"])
     }
 
-    @Test func aCheckpointAnswersWithItsNewestHandler() {
+    @Test static func aCheckpointAnswersWithItsNewestHandler() {
         let page = NavigationPage()
         let (number, token) = (NavigationCheckpoint<Int>("place"), UUID())
         var received: [String] = []
@@ -49,7 +44,7 @@ private enum Section: Hashable, Sendable {
     }
 
     @Test(arguments: [([2, 1], 2, .init(path: ["a", "b"])), ([0], 0, .init()), ([0, 3], 3, .init(path: ["a", "b"], presentation: "sheet"))] as [([Int], Int, NavigationPlan<String>)])
-    func aValueReturnsToTheNearestPageThatTakesItAndClosesThoseAbove(takers: [Int], nearest: Int, plan: NavigationPlan<String>) {
+    static func aValueReturnsToTheNearestPageThatTakesItAndClosesThoseAbove(takers: [Int], nearest: Int, plan: NavigationPlan<String>) {
         let routes = NavigationRoutes(NavigationPlan(path: ["a", "b"], presentation: "sheet"))
         let place = NavigationCheckpoint<String>("place")
         var received: [String] = []
@@ -59,7 +54,7 @@ private enum Section: Hashable, Sendable {
         expectNoDifference(routes.plan, plan)
     }
 
-    @Test func oneNameForTwoTypesOfValueIsTwoCheckpoints() {
+    @Test static func oneNameForTwoTypesOfValueIsTwoCheckpoints() {
         let routes = NavigationRoutes(NavigationPlan(path: ["details"]))
         var received: [String] = []
         routes.root.register(NavigationCheckpoint<String>("place"), by: UUID()) { received.append($0) }
@@ -68,7 +63,7 @@ private enum Section: Hashable, Sendable {
         expectNoDifference(received, ["color"])
     }
 
-    @Test func aPageOpenedAgainIsNotThePageThatWasLeft() {
+    @Test static func aPageOpenedAgainIsNotThePageThatWasLeft() {
         let routes = NavigationRoutes(NavigationPlan(path: ["details"]))
         let left = routes.entries[0].page
         let number = NavigationCheckpoint<Int>("place")
@@ -79,7 +74,7 @@ private enum Section: Hashable, Sendable {
         #expect(routes.entries[0].page.canReturn(to: number))
     }
 
-    @Test func releasedCheckpointLeavesTheOneAboveIt() {
+    @Test static func releasedCheckpointLeavesTheOneAboveIt() {
         let routes = NavigationRoutes(NavigationPlan(path: ["details"]))
         let details = routes.entries[0].page
         let (place, inner) = (NavigationCheckpoint<Int>("place"), UUID())
@@ -92,7 +87,7 @@ private enum Section: Hashable, Sendable {
     }
 
     @Test(arguments: [(false, false, false, .checkpointNotFound), (true, false, false, nil), (true, true, false, .locked), (true, true, true, nil)] as [(Bool, Bool, Bool, NavigationError?)])
-    func aPageKnowsBeforehandWhetherItCanReturn(isTaken: Bool, isLocked: Bool, ignoringLocks: Bool, refusal: NavigationError?) {
+    static func aPageKnowsBeforehandWhetherItCanReturn(isTaken: Bool, isLocked: Bool, ignoringLocks: Bool, refusal: NavigationError?) {
         let routes = NavigationRoutes(NavigationPlan(path: ["form"]))
         let (form, home) = (routes.top, NavigationCheckpoint<Void>("home"))
         routes.root.register(isTaken ? home : NavigationCheckpoint(), by: UUID()) { _ in }
@@ -102,38 +97,37 @@ private enum Section: Hashable, Sendable {
     }
 
     @Test(arguments: [0, 1]) func aLockInANestedStackHoldsEachPageBelowIt(depth: Int) {
-        let (browser, place) = (Browser(), NavigationCheckpoint<Void>("place"))
-        browser.library.pages[depth].register(place, by: UUID()) { _ in }
-        browser.billing.attach(to: browser.library.top, by: browser.owner)
-        browser.billing.push(42)
-        browser.billing.top.lock(true, by: UUID())
-        expectNoDifference(browser.billing.top.returnTo(place).refusal, .locked)
-        expectNoDifference(browser.library.plan.path, ["album"])
-        expectNoDifference(browser.billing.plan.path, [42])
+        let place = NavigationCheckpoint<Void>("place")
+        library.pages[depth].register(place, by: UUID()) { _ in }
+        billing.attach(to: library.top, by: owner)
+        billing.push(42)
+        billing.top.lock(true, by: UUID())
+        expectNoDifference(billing.top.returnTo(place).refusal, .locked)
+        expectNoDifference(library.plan.path, ["album"])
+        expectNoDifference(billing.plan.path, [42])
     }
 
     @Test func returningToThePageUnderANestedStackClosesThePagesOfThatStackAlone() {
-        let (browser, place) = (Browser(), NavigationCheckpoint<Void>("place"))
-        browser.library.top.register(place, by: UUID()) { _ in }
-        browser.billing.attach(to: browser.library.top, by: browser.owner)
-        browser.billing.push(42)
-        browser.billing.top.returnTo(place)
-        expectNoDifference(browser.library.plan.path, ["album"])
-        expectNoDifference(browser.billing.plan.path, [])
+        let place = NavigationCheckpoint<Void>("place")
+        library.top.register(place, by: UUID()) { _ in }
+        billing.attach(to: library.top, by: owner)
+        billing.push(42)
+        billing.top.returnTo(place)
+        expectNoDifference(library.plan.path, ["album"])
+        expectNoDifference(billing.plan.path, [])
     }
 
     @Test func aStackThatLeftItsWindowIsHeldByNothingInIt() {
-        let browser = Browser()
-        browser.billing.attach(to: browser.library.entries[0].page, by: browser.owner)
-        browser.billing.root.lock(true, by: UUID())
-        #expect(browser.library.step(.back).refusal == .locked)
-        browser.billing.detach(from: UUID())
-        #expect(browser.library.step(.back).refusal == .locked)
-        browser.billing.detach(from: browser.owner)
-        #expect(browser.library.step(.back).refusal == nil)
+        billing.attach(to: library.top, by: owner)
+        billing.root.lock(true, by: UUID())
+        #expect(library.step(.back).refusal == .locked)
+        billing.detach(from: UUID())
+        #expect(library.step(.back).refusal == .locked)
+        billing.detach(from: owner)
+        #expect(library.step(.back).refusal == nil)
     }
 
-    @Test func aStackShownInsideItselfStandsInNoPageOfItsOwn() {
+    @Test static func aStackShownInsideItselfStandsInNoPageOfItsOwn() {
         let (outer, inner) = (NavigationRoutes(NavigationPlan(path: ["a"])), NavigationRoutes(NavigationPlan(path: [1])))
         inner.attach(to: outer.entries[0].page, by: UUID())
         outer.attach(to: inner.entries[0].page, by: UUID())
@@ -145,62 +139,57 @@ private enum Section: Hashable, Sendable {
     // --- [OPENING]
 
     @Test func aPageOpensARouteOfAnotherStackInItsWindow() async throws {
-        let browser = Browser()
-        browser.billing.attach(to: browser.window, by: browser.owner)
-        try await browser.library.entries[0].page.open(7)
-        expectNoDifference(browser.billing.plan.path, [7])
-        expectNoDifference(browser.library.plan.path, ["album"])
+        billing.attach(to: window, by: owner)
+        try await library.top.open(7)
+        expectNoDifference(billing.plan.path, [7])
+        expectNoDifference(library.plan.path, ["album"])
     }
 
     @Test func theNearestStackOfARouteOpensIt() async throws {
-        let browser = Browser()
         let nested = NavigationRoutes<String>()
-        nested.attach(to: browser.library.entries[0].page, by: browser.owner)
+        nested.attach(to: library.top, by: owner)
         try await nested.root.open("track")
-        try await browser.window.open("artist")
+        try await window.open("artist")
         expectNoDifference(nested.plan.path, ["track"])
-        expectNoDifference(browser.library.plan.path, ["album", "artist"])
+        expectNoDifference(library.plan.path, ["album", "artist"])
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func openingWaitsForTheNextStackEvenIfTheFirstOneLeaves(detaches: Bool) async throws {
-        let browser = Browser()
-        let (requested, request) = AsyncStream<Section>.makeStream()
-        browser.window.receive(Section.self, by: UUID()) { section in
-            (detaches ? browser.library : nil)?.detach(from: browser.owner)
-            request.yield(section)
+        let requested = Deferred<Section, Never>()
+        let departing = detaches ? library : nil
+        window.receive(Section.self, by: UUID()) { [owner] section in
+            departing?.detach(from: owner)
+            requested.resolve(section)
         }
-        let origin = detaches ? browser.library.entries[0].page : browser.window
-        let route = Task.immediate { try await origin.open(Section.billing, 7, on: HeldClock.stopped) }
-        defer { route.cancel() }
-        let section = await requested.first { @Sendable _ in true }
+        let origin = departing?.top ?? window
+        async let route: Void = origin.open(Section.billing, 7, on: HeldClock.stopped)
+        let section = try await requested.value()
         expectNoDifference(section, .billing)
-        expectNoDifference(browser.billing.plan.path, [])
-        browser.billing.attach(to: browser.window, by: browser.owner)
-        try await route.value
-        expectNoDifference(browser.billing.plan.path, [7])
-        expectNoDifference(browser.library.plan.path, ["album"])
+        expectNoDifference(billing.plan.path, [])
+        billing.attach(to: window, by: owner)
+        try await route
+        expectNoDifference(billing.plan.path, [7])
+        expectNoDifference(library.plan.path, ["album"])
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [Duration.zero, .seconds(3)]) func aRouteNobodyTakesEndsAtItsLimit(limit: Duration) async {
-        let browser = Browser()
         let clock = HeldClock()
         let deadline = clock.now.advanced(by: limit)
-        await #expect(throws: NavigationError.unanswered) { try await browser.window.open(7, until: deadline, on: clock) }
+        await #expect(throws: NavigationError.unanswered) { try await window.open(7, until: deadline, on: clock) }
         expectNoDifference(clock.now, deadline)
     }
 
     @Test func aLockedSheetRefusesARouteBelowItAndAnyOtherLeaves() async throws {
-        let browser = Browser()
-        browser.billing.attach(to: browser.window, by: browser.owner)
-        browser.library.present("editor")
-        let (editor, token) = (try #require(browser.library.sheet), UUID())
+        billing.attach(to: window, by: owner)
+        library.present("editor")
+        let (editor, token) = (try #require(library.sheet), UUID())
         editor.lock(true, by: token)
         await #expect(throws: NavigationError.locked) { try await editor.open(7) }
-        expectNoDifference(browser.library.plan, NavigationPlan(path: ["album"], presentation: "editor"))
-        expectNoDifference(browser.billing.plan.path, [])
+        expectNoDifference(library.plan, NavigationPlan(path: ["album"], presentation: "editor"))
+        expectNoDifference(billing.plan.path, [])
         editor.release(token)
         try await editor.open(7)
-        expectNoDifference(browser.library.plan, NavigationPlan(path: ["album"]))
-        expectNoDifference(browser.billing.plan.path, [7])
+        expectNoDifference(library.plan, NavigationPlan(path: ["album"]))
+        expectNoDifference(billing.plan.path, [7])
     }
 }

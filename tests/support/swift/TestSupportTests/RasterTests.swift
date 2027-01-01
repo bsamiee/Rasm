@@ -7,13 +7,12 @@ internal import Testing
 struct RasterTests {
     private let paper = Raster<SIMD4<UInt8>>(width: 512, height: 300) { _, _ in SIMD4(repeating: 200) }
 
-    private func marked(by ink: UInt8 = 60, _ isMarked: (_ x: Int, _ y: Int) -> Bool) -> Raster<SIMD4<UInt8>> {
-        Raster(width: paper.width, height: paper.height) { x, y in isMarked(x, y) ? SIMD4(200 - ink, 200, 200, 200) : paper[x, y] }
-    }
+    private func marked(by ink: UInt8 = 60, _ isMarked: (_ x: Int, _ y: Int) -> Bool) -> Raster<SIMD4<UInt8>> { paper.map { x, y, pixel in isMarked(x, y) ? pixel &- SIMD4(ink, 0, 0, 0) : pixel } }
 
     @Test(arguments: [(0, 0), (5, 9), (247, 130), (496, 284)]) func aMissingBoxFillsAQuarterOfItsPatch(left: Int, top: Int) {
-        let drawn = marked { x, y in left..<(left + 16) ~= x && top..<(top + 16) ~= y }
-        expectNoDifference(drawn.difference(from: paper, within: 12), RasterDifference(share: 256 / 153_600, densestPatch: 0.25))
+        let side = 16
+        let drawn = marked { x, y in left..<(left + side) ~= x && top..<(top + side) ~= y }
+        expectNoDifference(drawn.difference(from: paper, within: 12), RasterDifference(share: Double(side * side) / Double(paper.values.count), densestPatch: 0.25))
     }
 
     @Test func scatteredNoiseIsNoDenserInAPatchThanInThePicture() {
@@ -27,7 +26,7 @@ struct RasterTests {
 
     @Test func aPictureSmallerThanOnePatchIsOnePatch() {
         let small = Raster<SIMD4<UInt8>>(width: 5, height: 4) { _, _ in .zero }
-        let drawn = Raster<SIMD4<UInt8>>(width: 5, height: 4) { x, _ in x == 0 ? SIMD4(repeating: 255) : .zero }
+        let drawn = small.map { x, _, pixel in x == 0 ? SIMD4(repeating: .max) : pixel }
         expectNoDifference(drawn.difference(from: small, within: 0), RasterDifference(share: 0.2, densestPatch: 0.2))
     }
 }

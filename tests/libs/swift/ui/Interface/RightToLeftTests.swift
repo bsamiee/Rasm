@@ -45,7 +45,7 @@ internal import Testing
     }
 
     @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft]) func theSecondOfFourRadialItemsStandsOnTheTrailingSide(direction: LayoutDirection) throws {
-        let item = RadialMenuItem(id: 1, title: "", systemImage: "circle.fill")
+        let item = RadialMenuItem(id: 1, title: "", icon: .system("circle.fill"))
         let stage = Offscreen(layoutDirection: direction)
         let empty = try stage.raster(of: stage.host(RadialMenu<Int>(items: [nil, nil, nil, nil]) { _, _ in }))
         let drawn = try stage.raster(of: stage.host(RadialMenu(items: [nil, item, nil, nil]) { _, _ in })).snapped(to: empty, within: 64)

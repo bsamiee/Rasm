@@ -77,7 +77,7 @@ public struct OneTimeCodeField: View {
         let offsets = offsets
         let start = min(offsets.lowerBound, format.length - 1)
         let highlighted = isEnabled && isFocused ? start..<max(start + 1, offsets.upperBound) : 0..<0
-        let shape = theme.surfaceShape(.control)
+        let shape = theme.surfaceShape(theme.field.corners)
         return HStack(spacing: spacing) {
             ForEach(0..<format.length, id: \.self) { index in
                 let ink: SolvedColorScheme.Role = !isEnabled ? .disabled : index < characters.count ? .primary : .muted

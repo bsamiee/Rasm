@@ -92,16 +92,11 @@ public struct Attribute<Value: Sendable, Access: Sendable>: Sendable {
     func value(_ value: AttributeValue<AXElementHandle>, in client: AccessibilityClient) throws(AccessibilityError) -> Value { try decode(client.bind(value)).required() }
 
     func decoded(_ reply: Result<AttributeValue<Element>, AccessibilityError>?, file: StaticString, line: UInt) -> Result<Value, AccessibilityError> {
-        (reply ?? .failure(.missing.located(file: file, line: line))).flatMap { value in decode(value).map(Result.success) ?? .failure(.malformed.located(file: file, line: line)) }
+        (reply ?? .failure(.missing)).flatMap { decode($0).map(Result.success) ?? .failure(.malformed) }.mapError { $0.located(file: file, line: line) }
     }
 
     private static func collectionDecoder<Item: Sendable>(_ decode: @escaping @Sendable (AttributeValue<Element>) -> Item?) -> @Sendable (AttributeValue<Element>) -> [Item]? {
-        { value in
-            value.list.flatMap { values in
-                let items = values.compactMap(decode)
-                return items.count == values.count ? items : nil
-            }
-        }
+        { value in try? value.list?.map { item throws(AccessibilityError) in try decode(item).required() } }
     }
 }
 
@@ -148,8 +143,9 @@ extension Element {
         _ attributes: repeat Attribute<each Value, each Access>, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, retryingOmissions: Bool = false,
         file: StaticString = #fileID, line: UInt = #line
     ) async throws(AccessibilityError) -> (repeat each Value) {
+        func value<Output>(_ reply: Result<Output, AccessibilityError>) throws(AccessibilityError) -> Output { try reply.get() }
         let replies = try await observations(repeat each attributes, priority: priority, timeout: timeout, retryingOmissions: retryingOmissions, file: file, line: line)
-        return (repeat try (each replies).get())
+        return (repeat try value(each replies))
     }
 
     public func observations<each Value: Sendable, each Access: Sendable>(
@@ -164,10 +160,12 @@ extension Element {
         line: UInt = #line
     ) async throws(AccessibilityError) -> (repeat Result<each Value, AccessibilityError>) {
         var requested: [NSAccessibility.Attribute] = []
-        repeat requested.append((each keys).name)
+        func request<Output, Mode>(_ key: Attribute<Output, Mode>) { requested.append(key.name) }
+        repeat request(each keys)
         let replies = try await observations(of: requested, priority: priority, timeout: timeout, retryingOmissions: retryingOmissions, file: file, line: line)
         var slots = replies.makeIterator()
-        return (repeat (each keys).decoded(slots.next()?.observation, file: file, line: line))
+        func decode<Output, Mode>(_ key: Attribute<Output, Mode>) -> Result<Output, AccessibilityError> { key.decoded(slots.next()?.observation, file: file, line: line) }
+        return (repeat decode(each keys))
     }
 
     public func observations(

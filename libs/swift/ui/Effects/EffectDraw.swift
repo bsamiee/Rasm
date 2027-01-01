@@ -30,18 +30,16 @@ extension DrawnEffect {
 
     func reach(of stated: [EffectDraw], in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let draws = stated.flatMap(\.steps)
-        return try draws.map { draw throws(RenderingError) in try draw.reach(in: frame, passes: draws.count) }.reduce(PictureWindows.Reach.zero, +)
+        return try draws.folded(from: PictureWindows.Reach.zero) { total, draw throws(RenderingError) in try total + draw.reach(in: frame, passes: draws.count) }
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(draws(in: frame), textures, in: frame, into: &graph) }
 
     func encode(_ stated: [EffectDraw], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let draws = stated.map { draw in textures.limit.map(draw.limited) ?? draw }.flatMap(\.steps)
+        let draws = stated.flatMap { draw in (textures.limit.map(draw.limited) ?? draw).steps }
         let isSplit = draws.count > 1
         try textures.with { held in held.limit = isSplit ? draws[0].mixing : nil }.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in
-            let pictures = try textures.path(from: textures.content(), passes: draws.count) { count throws(RenderingError) in
-                try (0..<count).map { _ throws(RenderingError) in try graph.effectTexture(like: textures.destination, label: "Effects.Step") }
-            }
+            let pictures = try graph.effectPath(from: textures.content(), into: textures.destination, passes: draws.count, label: "Effects.Step")
             try zip(draws.isEmpty ? [.unchanged] : draws, pictures.adjacentPairs()).forEach { draw, ends throws(RenderingError) in
                 try (isSplit ? draw.unlimited : draw).encode(textures.with { step in (step.source, step.destination) = ends }, in: frame, passes: draws.count, into: &graph)
             }
@@ -177,10 +175,16 @@ extension EffectDraw {
         let heading = AuthoredRecord(placement, limit.mix.members(at: \.mix))
         try RenderingError.require(none: (heading.refusals + refusals).filter { refusal in refusal.reason == .invalid })
         let lowered = try authored.lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now, isSketched: isSketched), types: .keys, preparing: prepare)
-        let pictures = lowered.pictures + [picture].compactMap(\.self).filter { picture in isTexture || !lowered.pictures.contains(picture) }
+        let existing = isTexture ? nil : picture.flatMap { lowered.pictures.lastIndex(of: $0) }
+        let (pictures, image): ([FieldPicture], Int) =
+            switch (picture, existing) {
+            case (nil, _): (lowered.pictures, 0)
+            case (_, let index?): (lowered.pictures, index + 1)
+            case (let picture?, nil): (lowered.pictures + [picture], lowered.pictures.count + 1)
+            }
         try RenderingError.require(pictures.count <= Int(UInt32.max), .capacity(pictures.count, limit: Int(UInt32.max)))
         var settled = lowered.heading(as: effect_placement.self)
-        settled.image = picture.flatMap { picture in pictures.lastIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
+        settled.image = UInt32(image)
         return Placed(placement: settled, record: lowered.bytes, chain: lowered.chain, kinds: lowered.kinds, pictures: pictures, reach: CGFloat(lowered.reach))
     }
 
@@ -225,7 +229,7 @@ extension EffectDraw {
         let (layer, count, limit) = (frame.bounds, max(placed.record.count, palette.count + Self.destinationColorProbes.count), Int(Int32.max))
         try RenderingError.require(count <= limit, .capacity(count, limit: limit))
         let bounds = window.map { window in Shader.Argument.float4(layer.minX - window.x, layer.minY - window.y, layer.width, layer.height) } ?? .boundingRect
-        let packed = try PackedPictures(placed.pictures, in: frame)
+        let packed = try placed.pictures.packed(in: frame)
         var shader = Shader(
             function: ShaderFunction(library: .bundle(bundle.resources), name: placed.function(view)),
             arguments: [
@@ -268,7 +272,7 @@ extension EffectDraw {
             }
         }
         let (direct, indirect) = ([source].compactMap(\.self) + reads, held.map(\.texture))
-        let isStaged = !destination.allows(.shaderWrite) || (direct + indirect).contains { input in StorageIdentity.overlaps(input, destination) }
+        let isStaged = !destination.allows(.shaderWrite) || chain(direct, indirect).contains { input in StorageIdentity.overlaps(input, destination) }
         let output = try isStaged ? graph.effectTexture(like: destination, format: destination.pixelFormat.working, label: "Effects.Draw") : destination
         let capacity = min(Int(UInt32.max), destination.device.maxBufferLength)
         try RenderingError.require(placed.record.count <= capacity, .capacity(placed.record.count, limit: capacity))

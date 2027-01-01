@@ -64,9 +64,8 @@ internal import UniformTypeIdentifiers
     private let declaration: Declaration
     private let plist: Data
     private let owner: URL
-    private let selection: [Evidence]
-    private let strings: Evidence?
-    private let resources: [Evidence]
+    private let strings: URL?
+    private let inputs: [Evidence]
 
     public init(at url: URL) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url)) }
 
@@ -98,7 +97,7 @@ internal import UniformTypeIdentifiers
         let isWrapped = wrapped.status != nil
         let owner = isWrapped ? Self.resolvedDirectory(wrapper) : bundle
         let selected = try isWrapped ? wrapped : Evidence(required: contents.appending(component: "Info.plist", directoryHint: .notDirectory))
-        selection = try [outer, link, wrapped, isWrapped ? Evidence(required: owner) : selected]
+        let resources = try isWrapped ? Evidence(required: owner) : Evidence(contents.appending(component: "Resources"))
         let plist: Data
         switch try ApplicationError.catching(selected.file.contents(), as: ApplicationError.file) {
         case let bytes?: plist = bytes
@@ -106,23 +105,22 @@ internal import UniformTypeIdentifiers
         case nil: throw .absent
         }
         let declaration = try ApplicationError.catching { try PropertyListDecoder().decode(Declaration.self, from: plist) }
-        let directory = Evidence(isWrapped ? owner : contents.appending(component: "Resources"))
-        strings = Self.strings(in: owner).map { Evidence($0) }
+        let strings = Self.strings(in: owner).map { Evidence($0) }
         let localized = (try? strings?.file.contents()).flatMap { data in try? PropertyListDecoder().decode([String: String].self, from: data) } ?? [:]
         let (displayName, bundleName) = ("CFBundleDisplayName", kCFBundleNameKey as String)
         let folder = isWrapped ? owner : contents.appending(component: "MacOS", directoryHint: .isDirectory)
         let declared = declaration.executableName.map { name in folder.appending(path: name, directoryHint: .notDirectory) }
         let primary = declared.map { Evidence($0) }
         let alternate = primary?.status?.type == .regular ? nil : declaration.executableName.flatMap { name in Bundle(url: owner)?.url(forAuxiliaryExecutable: name)?.absoluteURL }
-        let programs = [primary, alternate.flatMap { file in file == declared ? nil : Evidence(file) }].compactMap(\.self)
+        let fallback = alternate.flatMap { file in file == declared ? nil : Evidence(file) }
         identifier = try ApplicationError.require(declaration.identifier, or: .absent)
         url = bundle
         let names = [localized[displayName], declaration.displayName, localized[bundleName], declaration.info.bundleName]
         name = names.lazy.compactMap(\.self).first { !$0.isEmpty } ?? bundle.deletingPathExtension().lastPathComponent
-        executable = programs.first { program in program.status?.type == .regular }?.file
+        executable = [primary, fallback].firstNonNil { program in program?.status?.type == .regular ? program?.file : nil }
         architectures = executable.flatMap { file in CFBundleCopyExecutableArchitecturesForURL(file as CFURL) as? [NSNumber] }.map { slices in Set(slices.map(\.int32Value)) }
-        resources = [directory] + programs
-        (self.declaration, self.plist, self.owner) = (declaration, plist, owner)
+        inputs = [outer, link, wrapped, isWrapped ? nil : selected, resources, primary, fallback, strings].compactMap(\.self)
+        (self.declaration, self.plist, self.owner, self.strings) = (declaration, plist, owner, strings?.file)
     }
 
     public var activationPolicy: NSApplication.ActivationPolicy { declaration.activationPolicy }
@@ -133,8 +131,7 @@ internal import UniformTypeIdentifiers
     // --- [BUNDLE]
 
     private static func strings(in owner: URL) -> URL? { resource("InfoPlist", ofType: "strings", in: owner) }
-    private var hasCurrentStrings: Bool { Self.strings(in: owner) == strings?.file }
-    private var inputs: some Sequence<Evidence> { chain(chain(selection, resources), [strings].compactMap(\.self)) }
+    private var hasCurrentStrings: Bool { Self.strings(in: owner) == strings }
     var isCurrent: Bool { inputs.allSatisfy(\.isCurrent) && hasCurrentStrings }
 
     func canReuse(after changes: Set<FilePath>) -> Bool {

@@ -3,7 +3,7 @@ internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum Measurement: String, CaseIterable, Sendable {
+package enum Measurement: String, CaseIterable, Codable, Sendable {
     case instructions, counted, timed
 
     package static let current: Self? = {
@@ -18,7 +18,7 @@ package enum Measurement: String, CaseIterable, Sendable {
         switch Self(rawValue: requested) {
         case .timed?:
             let state = thermal()
-            let reasons = (state == .nominal ? [] : ["thermal state \(state.rawValue) is above nominal"]) + (lowPower() ? ["Low Power Mode is on"] : [])
+            let reasons = [state == .nominal ? nil : "thermal state \(state.rawValue) is above nominal", lowPower() ? "Low Power Mode is on" : nil].compactMap(\.self)
             reasons.forEach { emit("refused: \($0)") }
             return reasons.isEmpty ? .timed : nil
         case let measurement?: return measurement
@@ -27,16 +27,15 @@ package enum Measurement: String, CaseIterable, Sendable {
     }
 
     func configuration(timedBy clocks: [BenchmarkMetric], moving costs: Set<Self>) -> Benchmark.Configuration {
-        let metrics: [BenchmarkMetric] =
+        let (metrics, duration, iterations): ([BenchmarkMetric], Duration, Int) =
             switch self {
-            case .instructions: [.instructions]
-            case .counted: [.mallocCountTotal, .mallocBytesCount, .memoryLeakedBytes, .retainCount, .releaseCount, .retainReleaseDelta]
-            case .timed: clocks.isEmpty ? [.wallClock, .cpuTotal] : clocks
+            case .instructions: ([.instructions], .milliseconds(100), 10_000)
+            case .counted: ([.mallocCountTotal, .mallocBytesCount, .memoryLeakedBytes, .retainCount, .releaseCount, .retainReleaseDelta], .milliseconds(100), 10_000)
+            case .timed where clocks.isEmpty: ([.wallClock, .cpuTotal], .seconds(1), 10_000)
+            case .timed: (clocks, .seconds(10), 240)
             }
-        let custom = self == .timed && !clocks.isEmpty
-        let duration: Duration = self == .timed ? .seconds(custom ? 10 : 1) : .milliseconds(100)
         return Benchmark.Configuration(
             metrics: metrics, timeUnits: .nanoseconds, units: Dictionary(uniqueKeysWithValues: metrics.lazy.filter(\.countable).map { ($0, .count) }), warmupIterations: 3, maxDuration: duration,
-            maxIterations: custom ? 240 : 10_000, skip: !costs.contains(self))
+            maxIterations: iterations, skip: !costs.contains(self))
     }
 }

@@ -1,7 +1,6 @@
 internal import AccessibilityControl
 internal import Algorithms
 public import AppKit
-internal import CasePathsCore
 internal import Concurrency
 internal import Dispatch
 internal import Encoding

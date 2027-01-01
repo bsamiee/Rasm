@@ -1,12 +1,13 @@
 internal import Containers
 internal import CoreGraphics
+internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct RegionSurface: View {
+@MemberwiseInit(.public) public struct RegionSurface: View {
     private struct Drawing: Equatable, Sendable {
         let groups: [RegionGroup]
         let effects: ImageEffectChain?
@@ -14,17 +15,12 @@ public struct RegionSurface: View {
         let part: CGRect?
     }
 
-    @Environment(\.self) private var environment
+    @Init(.ignore) @Environment(\.self) private var environment
 
-    private let groups: [RegionGroup]
-    private let effects: ImageEffectChain?
-    private let configuration: MetalSurfaceConfiguration
-    private let onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)?
-
-    public init(
-        _ groups: [RegionGroup], effects: ImageEffectChain? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(),
-        onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)? = nil
-    ) { (self.groups, self.effects, self.configuration, self.onPresentation) = (groups, effects, configuration, onPresentation) }
+    @Init(.public, label: "_") private let groups: [RegionGroup]
+    @Init(.public, default: nil) private let effects: ImageEffectChain?
+    @Init(.public) private var configuration: MetalSurfaceConfiguration = .init()
+    @Init(.public, default: nil) private let onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)?
 
     public var body: some View {
         let sheet = RegionSheet(groups: groups)
@@ -68,12 +64,7 @@ public struct RegionSurface: View {
     }
 
     private var reported: (@MainActor @Sendable (SurfacePresentation<Drawing>?) -> Void)? {
-        onPresentation.map { report in
-            { @MainActor @Sendable (shown: SurfacePresentation<Drawing>?) in
-                report(
-                    shown.map { drawn in SurfacePresentation(state: drawn.state.groups, device: drawn.device, frame: drawn.frame, target: drawn.target, presented: drawn.presented, gpu: drawn.gpu) })
-            }
-        }
+        onPresentation.map { report in { @MainActor @Sendable (shown: SurfacePresentation<Drawing>?) in report(shown?.map(\.groups)) } }
     }
 }
 

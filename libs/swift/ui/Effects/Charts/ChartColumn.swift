@@ -129,15 +129,15 @@ public struct ChartColumn: Sendable {
         self = try Self(device.buffer(copying: values.span, label: "Chart.Column"), of: Number.self, count: values.count).tracked(as: .copied(UUID()), in: Order(values))
     }
 
-    package static func packed(_ groups: [[Double]], on device: any MTLDevice) throws(RenderingError) -> [Self] {
+    public static func packed<Number: ChartNumber>(_ groups: [[Number]], on device: any MTLDevice) throws(RenderingError) -> [Self] {
         let offsets = groups.map(\.count).reductions(0, +)
         let count = offsets.last ?? 0
         try RenderingError.require(UInt32(exactly: count) != nil, .parameters)
-        let buffer = try device.buffer(of: Double.self, count: count, options: .storageModeShared, label: "Chart.Column")
+        let buffer = try device.buffer(of: Number.self, count: max(1, count), options: .storageModeShared, label: "Chart.Column")
         let source = Source.copied(UUID())
         return try zip(groups, offsets).map { group, first throws(RenderingError) in
             buffer.store(group[...], at: first)
-            return try Self(buffer, of: Double.self, count: group.count, first: first).tracked(as: source, in: Order(group, startingAt: first))
+            return try Self(buffer, of: Number.self, count: group.count, first: first).tracked(as: source, in: Order(group, startingAt: first))
         }
     }
 
@@ -157,17 +157,15 @@ public struct ChartColumn: Sendable {
 
     public static func number(_ value: Double) -> Self { Self(.constant, shift: value) }
 
-    public func shifted(by offset: Double) -> Self {
-        var shifted = self
-        shifted.shift += offset
-        return shifted
+    public consuming func shifted(by offset: Double) -> Self {
+        shift += offset
+        return self
     }
 
-    fileprivate func tracked(as source: Source, in order: Order) -> Self {
-        var tracked = self
-        tracked.memory?.source = source
-        tracked.memory?.order = order
-        return tracked
+    fileprivate consuming func tracked(as source: Source, in order: Order) -> Self {
+        memory?.source = source
+        memory?.order = order
+        return self
     }
 
     // --- [STORAGE]
@@ -188,19 +186,18 @@ public struct ChartColumn: Sendable {
         }
     }
 
-    func sliced(to rows: Range<Int>) -> Self {
+    consuming func sliced(to rows: Range<Int>) -> Self {
         let held = count.map { rows.clamped(to: firstRow..<(firstRow + $0)) } ?? rows
         let first = memory == nil || held.isEmpty ? 0 : Int(record.first) + (held.lowerBound - firstRow)
-        var slice = self
-        (slice.record.first, slice.record.count) = (UInt32(record.capacity == 0 ? first : first % Int(record.capacity)), memory == nil ? 0 : UInt32(held.count))
-        slice.firstRow = held.lowerBound
-        return slice
+        (record.first, record.count) = (UInt32(record.capacity == 0 ? first : first % Int(record.capacity)), memory == nil ? 0 : UInt32(held.count))
+        firstRow = held.lowerBound
+        return self
     }
 
     // --- [PROJECTION]
 
     func measured(from origin: Double = 0) -> chart_column {
-        let (base, rest) = reference(from: origin)
+        let (base, rest) = reference(origin)
         let high = Float(base)
         var measured = record
         measured.origin = SIMD2(high, Float((base - Double(high)) + rest))
@@ -209,7 +206,7 @@ public struct ChartColumn: Sendable {
     }
 
     func projection(over count: Int, from origin: Double) -> Projection? {
-        let ((base, rest), first, last) = (reference(from: origin), Int(record.first), Double(record.scalar == .row ? max(0, count - 1) : 0))
+        let ((base, rest), first, last) = (reference(origin), Int(record.first), Double(record.scalar == .row ? max(0, count - 1) : 0))
         let isSingle = record.scalar == .float32 || record.scalar == .float16
         let order = memory == nil ? Order(over: 0...last, rise: last == 0 ? -1 : 0) : memory?.order
         return order.flatMap { order in
@@ -224,10 +221,12 @@ public struct ChartColumn: Sendable {
         }
     }
 
-    private func reference(from origin: Double) -> (base: Double, rest: Double) {
-        let base = origin - shift
-        let removed = origin - base
-        return (record.scalar == .row ? -Int64(firstRow).offset(from: base) : base, (origin - (base + removed)) + (removed - shift))
+    private var reference: @Sendable (Double) -> (base: Double, rest: Double) {
+        { [shift, firstRow, scalar = record.scalar] origin in
+            let base = origin - shift
+            let removed = origin - base
+            return (scalar == .row ? -Int64(firstRow).offset(from: base) : base, (origin - (base + removed)) + (removed - shift))
+        }
     }
 }
 
@@ -242,12 +241,9 @@ extension ChartColumn: Equatable {
             let start = memory.offset + Int(record.first) * Int(record.stride)
             return unsafe UnsafeRawBufferPointer(start: memory.numbers.contents() + start, count: Int(record.count) * Int(record.stride))
         }
-        return switch (memory, other.memory) {
-        case (let own?, let given?) where record.scalar == other.record.scalar && record.count == other.record.count && record.stride == other.record.stride:
-            switch (own.source, given.source) {
-            case (.copied, .copied): unsafe bytes(own, record).elementsEqual(bytes(given, other.record))
-            default: false
-            }
+        return switch (memory, other.memory, memory?.source, other.memory?.source) {
+        case (let own?, let given?, .copied?, .copied?) where record.scalar == other.record.scalar && record.count == other.record.count && record.stride == other.record.stride:
+            withExtendedLifetime((own.numbers, given.numbers)) { unsafe bytes(own, record).elementsEqual(bytes(given, other.record)) }
         default: false
         }
     }
@@ -259,23 +255,22 @@ extension ChartColumn {
     func reader(using ring: @autoclosure () throws(RenderingError) -> FrameRing) async throws(RenderingError) -> @Sendable (Int, Double) -> Double? {
         switch memory {
         case nil:
-            return { [self] row, origin in
-                let (base, rest) = reference(from: origin)
-                let value = (record.scalar == .row ? Int64(row).offset(from: base) : -base) - rest
+            return { [reference, scalar = record.scalar] row, origin in
+                let (base, rest) = reference(origin)
+                let value = (scalar == .row ? Int64(row).offset(from: base) : -base) - rest
                 return value.isFinite ? value : nil
             }
         case let memory?:
             let buffers = memory.buffers
             let held = buffers.contains { $0.storageMode == .private } ? try await ring().readable(buffers) : buffers
             let (first, capacity, stride, rows) = (Int(record.first), Int(record.capacity), Int(record.stride), 0..<Int(record.count))
-            return { [self] row, origin in
+            return { [reference, read = memory.read, offset = memory.offset, mask = memory.present?.offset] row, origin in
                 rows.contains(row)
                     ? withExtendedLifetime(held) {
-                        let (base, rest) = reference(from: origin)
+                        let (base, rest) = reference(origin)
                         let slot = capacity == 0 ? first + row : (first + row) % capacity
-                        let isPresent =
-                            memory.present.map { bits in unsafe held[held.count - 1].contents().load(fromByteOffset: bits.offset + slot / 8, as: UInt8.self) >> (slot % 8) & 1 == 1 } ?? true
-                        let number = isPresent ? memory.read(held[0], memory.offset + slot * stride, base) - rest : .nan
+                        let isPresent = mask.map { start in unsafe held[held.count - 1].contents().load(fromByteOffset: start + slot / 8, as: UInt8.self) >> (slot % 8) & 1 == 1 } ?? true
+                        let number = isPresent ? read(held[0], offset + slot * stride, base) - rest : .nan
                         return number.isFinite ? number : nil
                     } : nil
             }

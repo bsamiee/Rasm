@@ -44,17 +44,17 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
     // --- [WAITING]
 
     public func outcome() async -> Result<Success, Failure>? {
-        let id = state.withLock { held in held.outcome == nil && !Task.isCancelled ? held.waiters.add({}) : nil }
+        let (ready, id) = state.withLock { held in (held.outcome, held.outcome == nil && !Task.isCancelled ? held.waiters.add({}) : nil) }
         switch id {
+        case nil: return Task.isCancelled ? nil : ready
         case let id?:
             await withTaskCancellationHandler {
                 await suspend(id)
             } onCancel: {
                 state.withLock { held in held.waiters.entries.removeValue(forKey: id) }?()
             }
-        case nil: break
+            return Task.isCancelled ? nil : result
         }
-        return Task.isCancelled ? nil : result
     }
 
     public func value() async throws(Failure) -> Success where Failure: CancellableError { try await (outcome() ?? .failure(.cancelled)).get() }

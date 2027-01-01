@@ -17,8 +17,6 @@
 
 constexpr constant float part_steps = 0x1p20F;
 
-constant uint matter_followed [[function_constant(simulation_constant_followed)]];
-
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -200,7 +198,7 @@ struct Standing {
     fold_chain<simulation_most_sources>(next_record(rows), step.sources, 0U, [&](const device uchar* const row, const uint count) {
         const uint slot = row_record<simulation_fluid_feed>(row).slot;
         const auto summed = [&]() {
-            const float within = open ? feed_at(row, fine, point, at, matter_followed != 0U).within : 0.0F;
+            const float within = open ? feed_at(row, fine, point, at).within : 0.0F;
             const int part = metal::simd_sum(int(metal::rint(within * part_steps)));
             metal::simd_is_first() ? void(add_wide(parts[slot - 1U].within, long(part))) : void();
         };
@@ -238,14 +236,14 @@ struct Standing {
     const Standing standing{fine, gas, matter, {color, age, origin, alternate}, faces, earlier, step.rebased + changed_since};
     const Stained stood = standing(cell);
     const Matter before = stood.matter;
-    const simulation_fluid_numbers numbers = numbers_at(step, rows, fine, point, matter_followed != 0U);
+    const simulation_fluid_numbers numbers = numbers_at(step, rows, fine, point);
     const simulation_matter_rates fading = numbers.fluid.fading;
     const Matter rest = resting(step, point);
     const Matter faded = Matter::of(rest.lanes() + (before.lanes() - rest.lanes()) * metal::exp(-interval * float4(fading.temperature, fading.fuel, fading.smoke, fading.products)));
     const float remaining = metal::exp(-interval * fading.smoke);
     const float4 worn = remaining * stood.stain;
     const Stained left{faded, float4(metal::mix(worn.rgb, float3(faded.smoke), -expm1(-interval * fading.color)), worn.a), remaining * stood.travel};
-    const Stained given = fold_feeds(step, rows, fine, point, matter_followed != 0U, left, [&](const Fed& fed, const Stained held) {
+    const Stained given = fold_feeds(step, rows, fine, point, left, [&](const Fed& fed, const Stained held) {
         const auto density = [&] { return safe_div(part_steps * fed.within, float(wide_sum(parts[fed.feed.slot - 1U].within)) * fine.spacing.x * fine.spacing.y * fine.spacing.z); };
         return supplied(fed, fed.feed.slot != 0U ? density() : 0.0F, held, gas);
     });

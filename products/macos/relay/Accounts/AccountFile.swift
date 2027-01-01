@@ -25,13 +25,13 @@ final class AccountFile {
         return saved?.records ?? []
     }
 
-    func save(_ records: () -> IdentifiedArrayOf<AccountRecord>, publishing publish: () -> Void = {}) async throws(AccountError) {
+    func save(_ records: () -> IdentifiedArrayOf<AccountRecord>?, publishing publish: () -> Void = {}) async throws(AccountError) {
         try await withTaskCancellationShield { () async throws(AccountError) in
             try await writes.withLock { () async throws(AccountError) in
-                let contents = Contents(records: records(), directory: directory)
-                switch saved {
-                case contents: break
-                case .some, nil:
+                switch records().map({ Contents(records: $0, directory: directory) }) {
+                case nil: return
+                case saved: break
+                case let contents?:
                     try await write(contents)
                     saved = contents
                 }

@@ -25,7 +25,7 @@ struct ZoneLayoutEditorView: View {
 
     var body: some View {
         let metrics = model.metrics
-        let reference = CGRect(origin: .zero, size: model.referenceSize)
+        let reference = model.reference
         let zones = model.layout.resolved(in: reference).rects.indexed().filter { _, frame in frame.isFiniteNonEmpty }
         let selected = zones.compactMap { index, _ in model.selection.contains(index) ? index : nil }
         let merge = model.merge
@@ -59,7 +59,7 @@ struct ZoneLayoutEditorView: View {
                     zoneTile(zone, size: frame.size, merging: merge).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: frame.normalized(in: reference))
                 }
             }.clipShape(outline).background(theme.colors.panel, in: outline).hairlineBorder(theme.colors.border, in: outline).overlay {
-                GeometryReader { proxy in geometryControls(size: proxy.size, reference: reference, edge: edge, selected: selected) }
+                GeometryReader { proxy in geometryControls(size: proxy.size, edge: edge, selected: selected) }
             }.coordinateSpace(.named(canvasSpace)).environment(\.layoutDirection, .leftToRight)
             Grid(alignment: .leading, horizontalSpacing: theme.spacing.item, verticalSpacing: theme.spacing.item) {
                 GridRow {
@@ -96,7 +96,8 @@ struct ZoneLayoutEditorView: View {
         }
     }
 
-    private func geometryControls(size: CGSize, reference: CGRect, edge: CGFloat, selected: [Int]) -> some View {
+    private func geometryControls(size: CGSize, edge: CGFloat, selected: [Int]) -> some View {
+        let reference = model.reference
         let minimumSize = model.minimumSize
         let scale = CGSize(width: size.width / reference.width, height: size.height / reference.height)
         func handle(_ kind: ZoneGeometryHandle.Kind, title: Text, value: Text, edit: @escaping (CGSize) -> ZoneEdit) -> some View {
@@ -266,13 +267,14 @@ private struct ZoneGeometryHandle: View {
     }
 
     private func drag(_ transition: Drag.Transition) {
-        let held = started.flatMap { $0.latest == model ? $0 : nil }
-        let delta = transition.phase == .cancelled ? CGSize.zero : transition.sample?.translation ?? .zero
-        held.map { held in
+        switch started {
+        case let held? where held.latest == model:
+            let delta = transition.phase == .cancelled ? CGSize.zero : transition.sample?.translation ?? .zero
             let distance = CGSize(width: delta.width / held.scale.width, height: delta.height / held.scale.height)
             _ = apply(delta == .zero ? nil : held.edit(distance), held.origin, transition.phase == .ended)
+            started = transition.phase == .active || transition.phase == .pending ? (held.origin, model, held.scale, held.edit) : nil
+        case .some, nil: started = nil
         }
-        started = transition.phase == .active || transition.phase == .pending ? held.map { ($0.origin, model, $0.scale, $0.edit) } : nil
     }
 
     @discardableResult private func nudge(_ direction: Direction, accelerated: Bool = false) -> Bool {

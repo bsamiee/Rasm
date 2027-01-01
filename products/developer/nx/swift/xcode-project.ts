@@ -229,7 +229,7 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                         .setting('SDKROOT')
                         .pipe(
                             Option.filter((value) => value !== '' && value !== 'auto'),
-                            Option.getOrElse(() => 'macosx'),
+                            Option.getOrElse(() => Xcconfig.sdk),
                         );
                     const settings = evaluate({ sdk, arch: machine() });
                     const resolvePaths = (texts: readonly string[]) => texts.flatMap((text) => Option.toArray(Option.map(settings.expand(text), (filePath) => Xcconfig.locate(root, filePath))));

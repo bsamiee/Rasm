@@ -39,8 +39,6 @@ extension Playback.Adapter {
         case live(ThrowingStream<Playback?, ProcessError>.AsyncIterator, Deferred<AsyncStream<Playback?>.Continuation.Termination, Never>, @Sendable () -> Void)
         case finished
 
-        mutating func next() async throws(ProcessError) -> Playback?? { try await next(isolation: #isolation) }
-
         mutating func next(isolation actor: isolated (any Actor)?) async throws(ProcessError) -> Playback?? {
             switch exchange(&self, with: .finished) {
             case .finished: return nil
@@ -91,9 +89,9 @@ extension Playback.Adapter {
 
     private actor Writer {
         private let turns = AsyncLock()
-        private var current: [ObjectIdentifier: Observer] = [:]
-        private var waiting: [ObjectIdentifier: Observer] = [:]
-        private var reader: (task: Task<ProcessError?, Never>, ended: Deferred<Void, Never>)?
+        private var current: [Observer] = []
+        private var waiting: [Observer] = []
+        private var reader: (task: Task<Void, Never>, ended: Deferred<Void, Never>)?
         private var report: Playback.Report?
         private var lastSeek: UInt64 = 0
 
@@ -106,7 +104,7 @@ extension Playback.Adapter {
                 let next = prior.applying(event, at: .init())
                 report = next
                 let value = next.playback
-                current.values.forEach { observer in observer.send(value) }
+                current.forEach { $0.send(value) }
                 return true
             default: return false
             }
@@ -116,12 +114,11 @@ extension Playback.Adapter {
 
         func subscribe(_ observer: sending Observer, to adapter: Playback.Adapter) {
             prune()
-            let id = ObjectIdentifier(observer.departure)
             switch reader {
             case _ where observer.departure.isResolved: observer.finish()
-            case let active? where active.ended.isResolved: waiting[id] = observer
+            case let active? where active.ended.isResolved: waiting.append(observer)
             default:
-                current[id] = observer
+                current.append(observer)
                 switch report {
                 case let report?: observer.send(report.playback)
                 case nil: reader = reader ?? read(adapter.command(["stream", "--micros"] + (adapter.options.includesArtwork ? [] : ["--no-artwork"])), options: adapter.options)
@@ -132,8 +129,10 @@ extension Playback.Adapter {
         nonisolated func withdraw() { Task { await prune() } }
 
         private func prune() {
-            func removeDepartures(from members: inout [ObjectIdentifier: Observer]) {
-                members.compactMap { id, observer in observer.departure.isResolved ? id : nil }.forEach { id in members.removeValue(forKey: id)?.finish() }
+            func removeDepartures(from members: inout [Observer]) {
+                let departed = members.indices(where: \.departure.isResolved)
+                members[departed].forEach { $0.finish() }
+                members.removeSubranges(departed)
             }
             removeDepartures(from: &current)
             removeDepartures(from: &waiting)
@@ -143,22 +142,19 @@ extension Playback.Adapter {
             report = reader?.ended.isResolved == true ? nil : report
         }
 
-        private func read(_ command: Configuration, options: Options) -> (task: Task<ProcessError?, Never>, ended: Deferred<Void, Never>) {
+        private func read(_ command: Configuration, options: Options) -> (task: Task<Void, Never>, ended: Deferred<Void, Never>) {
             let ended = Deferred<Void, Never>()
             let task = Task {
                 prune()
-                return await ProcessError.failure { () async throws(ProcessError) in
+                let failure = await ProcessError.failure { () async throws(ProcessError) in
                     try ProcessError.require(reader?.ended === ended && !current.isEmpty, .cancelled)
                     try await Self.read(command, options: options, into: self, ending: ended)
                 }
-            }
-            Task {
-                let failure = await task.value
                 prune()
-                let finished = exchange(&current, with: exchange(&waiting, with: [:]))
+                let finished = exchange(&current, with: exchange(&waiting, with: []))
                 report = nil
                 reader = current.isEmpty ? nil : read(command, options: options)
-                finished.values.forEach { observer in observer.finish(failure) }
+                finished.forEach { $0.finish(failure) }
             }
             return (task, ended)
         }
@@ -188,27 +184,27 @@ extension Playback.Adapter {
             switch destination(playback) {
             case nil: return false
             case let target?:
-                let micros = try ProcessError.require(Int64(exactly: (target * 1_000_000).rounded(.toNearestOrEven)), or: .system(.invalidArgument))
+                let micros = try ProcessError.require(Int64(exactly: (target * Double(USEC_PER_SEC)).rounded(.toNearestOrEven)), or: .system(.invalidArgument))
                 let command = adapter.command(["seek", String(micros)])
                 lastSeek += 1
                 let id = playback == nil ? nil : lastSeek
                 apply(id.map { .seek(id: $0, to: target) }, from: source)
-                let reply = await Result { () async throws(CancellationError) in
-                    try await turns.withLock {
-                        let result = await Result { () async throws(ProcessError) in
-                            try ProcessError.checkCancellation()
-                            let sent = apply(id.map(Playback.Report.Event.sent), from: source)
-                            _ = try await sent ? command.output(.discarded, within: timeout) : nil
-                            return sent
-                        }
-                        apply(id.map { result.success == true ? .seekSucceeded(id: $0) : .seekRefused(id: $0) }, from: source)
-                        return result
+                let reply = try? await turns.withLock {
+                    let result = await Result { () async throws(ProcessError) in
+                        try ProcessError.checkCancellation()
+                        let sent = apply(id.map(Playback.Report.Event.sent), from: source)
+                        _ = try await sent ? command.output(.discarded, within: timeout) : nil
+                        return sent
                     }
-                }.mapError { error in
-                    apply(id.map(Playback.Report.Event.seekRefused), from: source)
-                    return ProcessError(classifying: error)
+                    apply(id.map { result.success == true ? .seekSucceeded(id: $0) : .seekRefused(id: $0) }, from: source)
+                    return result
                 }
-                return try reply.get().get()
+                switch reply {
+                case let result?: return try result.get()
+                case nil:
+                    apply(id.map(Playback.Report.Event.seekRefused), from: source)
+                    throw .cancelled
+                }
             }
         }
     }

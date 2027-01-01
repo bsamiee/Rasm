@@ -48,39 +48,28 @@ public struct InterfaceTree: Encodable, Sendable {
         public let draggingFrame: CGRect?
     }
 
-    private enum Node: Encodable, Sendable {
-        case container(Container, children: [Self])
-        case control(Control, children: [Self])
+    @TaggedEncodable fileprivate enum Node: Sendable {
+        case container(Container, children: [Self]?)
+        case control(Control, children: [Self]?)
         case option(Control.Option)
 
         init(_ container: Container, nested: [Int: [Container]]) {
             let (top, cells) = Self.nest(container.controls, ref: \.ref, parent: \.parent)
             let controls = top.map { Self($0, cells: cells) }
-            self = .container(container, children: controls + (nested[container.ref] ?? []).map { child in Self(child, nested: nested) })
+            let children = controls + (nested[container.ref] ?? []).map { child in Self(child, nested: nested) }
+            self = .container(container, children: children.nonEmpty)
         }
 
         init(_ control: Control, cells: [Int: [Control]]) {
-            self = .control(control, children: (control.options ?? []).map(Self.option) + (cells[control.ref] ?? []).map { child in Self(child, cells: cells) })
+            let children = (control.options ?? []).map(Self.option) + (cells[control.ref] ?? []).map { child in Self(child, cells: cells) }
+            self = .control(control, children: children.nonEmpty)
         }
 
         static func nest<Item>(_ items: [Item], ref: KeyPath<Item, Int>, parent: KeyPath<Item, Int?>) -> (top: [Item], inner: [Int: [Item]]) {
-            let unique: [Int: Int] = Dictionary(items.indices.map { (items[$0][keyPath: ref], Optional($0)) }) { _, _ in nil }.compactMapValues(\.self)
+            let unique = Dictionary(omittingRepeatedKeysIn: items.indices.lazy.map { (items[$0][keyPath: ref], $0) })
             let parents = unique.compactMapValues { items[$0][keyPath: parent] }.rooted
             let (top, inner) = items.partitioned { item in parents[item[keyPath: ref]].map(unique.keys.contains) == true }
             return (top, Dictionary(grouping: inner) { item in parents[item[keyPath: ref]] ?? item[keyPath: ref] })
-        }
-
-        func encode(to encoder: any Encoder) throws(any Error) {
-            let (tag, held, children): (String, any Encodable, [Self]) =
-                switch self {
-                case .container(let container, let nodes): ("container", container, nodes)
-                case .control(let control, let nodes): ("control", control, nodes)
-                case .option(let option): ("option", option, [])
-                }
-            var fields = encoder.container(keyedBy: StringCodingKey.self)
-            try fields.encode(tag, forKey: "_tag")
-            try held.encode(to: encoder)
-            try fields.encodeIfPresent(children.isEmpty ? nil : children, forKey: "children")
         }
     }
 
@@ -245,17 +234,16 @@ extension InterfaceTree {
             ZeroOrMore(.whitespace)
             CharacterClass(.digit, .whitespace, .anyOf(".,+-")).inverted
         }
-        let measured = Set(operable.filter { $0.contentValue?.string?.prefixMatch(of: unit) != nil }.map(\.id))
         let sections: [ElementID: (name: String, source: ElementID)] = Dictionary(
             samples.filter(\.canDisclose).flatMap { sample in
-                sample.sections.compactMap { section in
-                    let name = section.description.flatMap { name in name.isEmpty ? nil : name }
-                    return section.object.flatMap { object in name.map { (object, (name: $0, source: sample.id)) } }
-                }
+                sample.sections.compactMap { section in section.object.flatMap { object in section.description?.nonEmpty.map { (object, (name: $0, source: sample.id)) } } }
             }
         ) { first, _ in first }
         let own: [ElementID: Control.Kind] = Dictionary(
-            uniqueKeysWithValues: operable.compactMap { member in member.controlKind(measured: measured.contains(member.id), recognized: recognized[member.id]).map { kind in (member.id, kind) } })
+            uniqueKeysWithValues: operable.compactMap { member in
+                let measured = member.contentValue?.string?.prefixMatch(of: unit) != nil
+                return member.controlKind(measured: measured, recognized: recognized[member.id]).map { (member.id, $0) }
+            })
         let enclosing = lineage.compactMapValues { path in path.inner.first { own[$0] == .collection } }
         let lists = operable.filter { own[$0.id] == .collection }.map { list in
             let columns = Set(list.values[.columns]?.elements ?? [])
@@ -419,14 +407,14 @@ extension InterfaceTree {
             let path = chain([element.id], entry.inner)
             let section = path.prefix { $0 != entry.parent }.firstNonNil { sections[$0] }
             let presentation = Control.Presentation(
-                label: entry.label?.label, labels: labels.isEmpty ? nil : labels, section: section?.name, help: entry.set == nil ? element.text(.help) : nil,
+                label: entry.label?.label, labels: labels.nonEmpty, section: section?.name, help: entry.set == nil ? element.text(.help) : nil,
                 frame: frames.reduce(CGRect?.none) { bound, frame in bound?.union(frame) ?? frame })
             let spoken: String? = content?.text(.valueDescription).flatMap { text in text.isEmpty || text == value?.text ? nil : text }
             let interaction = Control.Interaction(
-                value: value, valueDescription: spoken, composing: content?.composing, enabled: element.flag(.enabled), focused: focus(element), selected: selected,
-                options: options.isEmpty ? nil : options, range: [Control.Kind.number, .measure].contains(entry.kind) ? content?.valueRange : nil, orientation: element.orientation, opens: opened?.ref,
+                value: value, valueDescription: spoken, composing: content?.composing, enabled: element.flag(.enabled), focused: focus(element), selected: selected, options: options.nonEmpty,
+                range: [Control.Kind.number, .measure].contains(entry.kind) ? content?.valueRange : nil, orientation: element.orientation, opens: opened?.ref,
                 opensPopup: element.opensPopup ? true : nil, popup: element.text(.popupValue).flatMap(Control.Popup.init(rawValue:)), expanded: expandable ? element.flag(.expanded) ?? disclosed : nil,
-                actions: actions.isEmpty ? nil : actions, alternateUIVisible: element.actions.contains(.showAlternateUI) ? element.flag(.alternateUIVisible) : nil,
+                actions: actions.nonEmpty, alternateUIVisible: element.actions.contains(.showAlternateUI) ? element.flag(.alternateUIVisible) : nil,
                 invalid: element.text(.invalid).flatMap(Control.Invalid.init(rawValue:)), required: element.flag(.required) == true ? true : nil,
                 current: element.text(.ariaCurrent).flatMap(Control.Current.init(rawValue:)))
             let table = enclosing[element.id] ?? entry.inner.first { held[$0]?.values[.columns]?.list != nil }
@@ -455,7 +443,7 @@ extension InterfaceTree {
             let bounded: [Range<Int>] = selections.compactMap(\.characterRange).filter { range in range.upperBound <= (characters ?? NSNotFound) }
             let ranges: [AccessibilityControl.TextRange] = bounded.map { range in AccessibilityControl.TextRange(range) }
             let text = Control.Text(
-                placeholder: element.text(.placeholderValue), selectedTextRanges: ranges.isEmpty ? nil : ranges, numberOfCharacters: counted,
+                placeholder: element.text(.placeholderValue), selectedTextRanges: ranges.nonEmpty, numberOfCharacters: counted,
                 insertionPointLineNumber: editable?.values[.insertionPointLineNumber]?.index, runs: runs[element.id])
             let menu = Control.Menu(mark: mark, shortcut: item?.shortcut, separated: separated.contains(element.id) ? true : nil, alternate: related(.menuItemPrimaryUIElement))
             let sources = Control.Sources(
@@ -490,8 +478,7 @@ extension InterfaceTree {
             let row: InstanceState.Window? = window.flatMap { number in rows[number] }
             let modal: Bool = element.flag(.modal) == true || kind == .sheet
             let partial = truncated.contains(element.id) || inner.contains { truncated.contains($0.id) }
-            let candidates = inner.lazy.filter { $0.role == .button }.compactMap { button in button.text(.identifier).map { ($0, Optional(button.id)) } }
-            let answers: [String: ElementID] = Dictionary(candidates) { _, _ in nil }.compactMapValues(\.self)
+            let answers = Dictionary(omittingRepeatedKeysIn: inner.lazy.filter { $0.role == .button }.compactMap { button in button.text(.identifier).map { ($0, button.id) } })
             let button = { (attribute: NSAccessibility.Attribute) -> ElementID? in
                 switch (element.observations.first { $0.name == attribute }?.observation, partial) {
                 case (.value(.element(let id))?, _) where lineage[id]?.owner == element.id && kinds[id] == nil: id
@@ -508,8 +495,8 @@ extension InterfaceTree {
                 loaded: element.flag(.loaded), loadingProgress: element.values[.loadingProgress]?.number, window: window, frame: frame, layer: row?.layer,
                 closed: kind == .menu && (frame == nil || (!snapshot.windows.isEmpty && row?.onScreen != true)), modal: modal, prompting: modal && (kind.isPrompting || frame != nil),
                 focused: focus(element), parent: parent, default: button(.defaultButton).flatMap { refs[$0] }, cancel: button(.cancelButton).flatMap { refs[$0] }, close: close.flatMap { refs[$0] },
-                windowButtons: buttons.isEmpty ? nil : buttons, text: lines.map(\.1), textSources: lines.map(\.0), runs: runs[element.id], truncated: partial,
-                opaque: heads.contains(element.id) && kind != .menu, controls: owned[element.id] ?? [])
+                windowButtons: buttons.nonEmpty, text: lines.map(\.1), textSources: lines.map(\.0), runs: runs[element.id], truncated: partial, opaque: heads.contains(element.id) && kind != .menu,
+                controls: owned[element.id] ?? [])
         }
         let (addressable, drawn) = (scopes.map { id, scope in (ref: scope.ref, element: id) } + built.flatMap(\.located)).partitioned { entry in synthesized.contains(entry.element) }
         self.init(
@@ -526,6 +513,8 @@ extension InterfaceTree {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Dictionary { init(omittingRepeatedKeysIn pairs: some Sequence<(Key, Value)>) { self = [Key: Value?](pairs.lazy.map { ($0.0, Optional($0.1)) }) { _, _ in nil }.compactMapValues(\.self) } }
 
 extension Dictionary where Key == Value {
     fileprivate var rooted: Self {

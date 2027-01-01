@@ -68,7 +68,7 @@ private let refused: [(thread: thread_act_t, end: UInt?, size: Int, limit: Int)]
             return []
         }
         executor.runUntilIdle()
-        let sleep = try #require(await pauses.first { _ in true })
+        let sleep = try await pauses.requireFirst()
         (0..<3).forEach { _ in
             clock.advance(by: .milliseconds(200))
             work.enter(.beforeTimers)

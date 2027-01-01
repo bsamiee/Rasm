@@ -11,6 +11,8 @@ public import SwiftUI
     public var rowInsets: EdgeInsets = .init(top: 2, leading: 10, bottom: 2, trailing: 10)
     public var rowHeight: CGFloat = 22
     public var highlightInset: CGFloat = 6
+    public var highlightCorners: CornerRadii.Tier = .control
+    public var hover: HoverDwell = .immediate
     public var sectionSpacing: CGFloat = 4
     public var edgeSpacing: CGFloat = 6
     public var flash: Animation? = .linear(duration: 0.08)
@@ -191,9 +193,9 @@ private struct MenuRowSurface: ButtonStyle {
         let isLit = configuration.isPressed || (tracking.chosen ?? tracking.highlighted) == row
         let ink: SolvedColorScheme.Role = isEnabled ? configuration.role == .destructive ? .destructive : .primary : .disabled
         configuration.label.foregroundStyle(.theme(ink)).padding(menu.rowInsets).padding(.horizontal, -menu.highlightInset).frame(maxWidth: .infinity, minHeight: menu.rowHeight, alignment: .leading)
-            .surface(isLit ? highlight : nil, in: theme.surfaceShape(.control)).padding(.horizontal, menu.highlightInset).contentShape(.rect).onHoverIntent { isInside in
-                tracking.point(at: row, isInside: isInside && isEnabled)
-            }.padding(outsets)
+            .surface(isLit ? highlight : nil, in: theme.surfaceShape(menu.highlightCorners)).padding(.horizontal, menu.highlightInset).contentShape(.rect).onHoverIntent(
+                dwell: { menu.hover }, isEnabled: isEnabled
+            ) { isInside in tracking.point(at: row, isInside: isInside) }.padding(outsets)
     }
 }
 

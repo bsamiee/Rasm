@@ -5,17 +5,16 @@ internal import Desktop
 internal import Encoding
 public import Imaging
 internal import Interface
-internal import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ZoomableImage: View {
-    private enum Source {
-        case display(Image, CGSize)
-        case raster(RasterRevision, ImageInteractions?)
+    public enum Source: ~Sendable {
+        case display(Image, size: CGSize)
+        case raster(RasterRevision, interactions: ImageInteractions? = nil)
 
-        var pixelSize: CGSize? {
+        fileprivate var pixelSize: CGSize? {
             let size =
                 switch self {
                 case .display(_, let size): size
@@ -37,21 +36,11 @@ public struct ZoomableImage: View {
     @State private var imageBounds: CGRect = .zero
 
     private let source: Source
-    private let shortcuts: CanvasZoomShortcuts
     private let label: Text?
 
-    public init(_ image: Image, size: CGSize, scale: Binding<CGFloat>, label: Text? = nil, shortcuts: CanvasZoomShortcuts = .init()) {
-        self.init(source: .display(image, size), scale: scale, label: label, shortcuts: shortcuts)
-    }
-
-    public init(_ raster: RasterRevision, scale: Binding<CGFloat>, label: Text? = nil, interactions: ImageInteractions? = nil, shortcuts: CanvasZoomShortcuts = .init()) {
-        self.init(source: .raster(raster, interactions), scale: scale, label: label, shortcuts: shortcuts)
-    }
-
-    private init(source: Source, scale: Binding<CGFloat>, label: Text?, shortcuts: CanvasZoomShortcuts) {
+    public init(_ source: Source, scale: Binding<CGFloat>, label: Text? = nil) {
         self.source = source
         self.label = label
-        self.shortcuts = shortcuts
         _scale = scale
         let initial = scale.wrappedValue.isFinite ? scale.wrappedValue : 1
         _viewport = State(initialValue: CanvasViewport(scale: initial, followsFit: initial == 1) ?? CanvasViewport())
@@ -65,20 +54,21 @@ public struct ZoomableImage: View {
         let style = canvasStyle.image
         let extent = CanvasExtent(content: imageBounds, fit: input.fit, rubberBand: style.rubberBand)
         let zooms = isEnabled && navigation.contains(.magnify) && style.zoomTapCount > 0 && !style.zoomInputKinds.isEmpty
-        let isClose = viewport.scale > extent.fit.maximumScale * max(1, canvasStyle.smartZoomTolerance)
+        let showsZoom = zooms && style.zoomInputKinds.contains(.pointer) && style.showsZoomPointer && !suppressesPointerHover
         let tap = SpatialTapGesture(count: max(1, style.zoomTapCount), coordinateSpace: .canvasViewport, inputKinds: style.zoomInputKinds)
         InfiniteCanvas(
-            viewport: Binding(get: { viewport }, set: { reconcile($0.viewportSize, $0.backingScale, replacing: $0) }), within: extent, shortcuts: shortcuts,
-            onResize: { size, scale in reconcile(size, scale) }, content: imageContent,
-            background: { _ in
+            viewport: Binding(get: { viewport }, set: { reconcile($0.viewportSize, $0.backingScale, replacing: $0) }), within: extent, onResize: { size, scale in reconcile(size, scale) },
+            content: imageContent,
+            background: { live in
+                let preview = showsZoom ? live.magnifying(at: live.center, onto: nil, within: extent, style: canvasStyle) : live
                 Color.clear.contentShape(Rectangle()).gesture(
                     tap.onEnded { value in
                         let target = viewport.settled.magnifying(at: value.location, onto: nil, within: extent, style: canvasStyle)
                         $viewport.commit(value.location.isFinite ? viewport.flying(to: target) : viewport)
                     }, isEnabled: zooms
-                ).pointerStyle(zooms && style.zoomInputKinds.contains(.pointer) && style.showsZoomPointer && !suppressesPointerHover ? (isClose ? .zoomOut : .zoomIn) : nil)
+                ).pointerStyle(preview.scale == live.scale ? nil : preview.scale < live.scale ? .zoomOut : .zoomIn)
             }
-        ).environment(\.canvasStyle.zoomStepFactor, style.stepFactor).onChange(of: input, initial: true) { reconcile(viewport.viewportSize, viewport.backingScale) }
+        ).onChange(of: input, initial: true) { reconcile(viewport.viewportSize, viewport.backingScale) }
     }
 
     @ContentBuilder private func imageContent(_ region: CanvasRegion) -> some View {
@@ -94,15 +84,10 @@ public struct ZoomableImage: View {
             ).canvasPlacement(.bounds(imageBounds))
         case .raster(let revision, let interactions):
             let limit = max(1, style.maximumPreviewPixelDimension)
-            let preview = ImagePixelBucket.resolve(endpointSize: imageBounds.size, displayScale: region.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: limit)
-            let extent = max(imageBounds.width, imageBounds.height) * region.effectiveBackingScale
-            let needsDetail = min(extent, max(revision.bounds.width, revision.bounds.height)) > CGFloat(preview.maximumPixelDimension)
-            let tiles = needsDetail ? RasterTile.covering(region.world, of: revision, shownIn: imageBounds, pixelsPerPoint: region.effectiveBackingScale) : []
-            TiledRaster(revision: revision, previewDimension: preview.maximumPixelDimension, tiles: tiles, bounds: imageBounds, scale: region.scale, interpolation: interpolation).allowsHitTesting(
-                false
-            ).accessibilityIgnoresInvertColors().accessibilityElement(children: .ignore).accessibilityAddTraits(.isImage).accessibilityLabel(label ?? Text(verbatim: "")).accessibilityHidden(
-                label == nil
-            ).imageInteractions(interactions, in: ThumbnailRequest(raster: revision, maximumPixelDimension: limit)).canvasPlacement(.bounds(imageBounds))
+            raster(revision, in: region, limit: limit, interpolation: interpolation).allowsHitTesting(false).accessibilityIgnoresInvertColors().accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isImage).accessibilityLabel(label ?? Text(verbatim: "")).accessibilityHidden(label == nil).imageInteractions(
+                    interactions, in: interactions.map { _ in ThumbnailRequest(raster: revision, maximumPixelDimension: limit) }
+                ).canvasPlacement(.bounds(imageBounds))
         }
         grid.flatMap { grid in
             let offset = CGPoint(x: (imageBounds.minX - visible.minX) * region.scale, y: (imageBounds.minY - visible.minY) * region.scale)
@@ -111,6 +96,35 @@ public struct ZoomableImage: View {
                 CanvasGrid(viewport: pixels, grid: grid).canvasPlacement(.bounds(visible))
             }
         }
+    }
+
+    private func raster(_ revision: RasterRevision, in region: CanvasRegion, limit: Int, interpolation: Image.Interpolation) -> some View {
+        let (style, bounds, scale) = (canvasStyle.image, imageBounds, region.scale)
+        let preview = ImagePixelBucket.resolve(
+            endpointSize: bounds.size, displayScale: region.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: limit, quality: style.previewQuality)
+        let extent = max(bounds.width, bounds.height) * region.effectiveBackingScale
+        let needsDetail = min(extent, max(revision.bounds.width, revision.bounds.height)) > CGFloat(preview.maximumPixelDimension)
+        let tiles = needsDetail ? RasterTile.covering(region.world, of: revision, shownIn: bounds, pixelsPerPoint: region.effectiveBackingScale, tileDimension: style.tileDimension) : []
+        let request = ThumbnailRequest(raster: revision, maximumPixelDimension: preview.maximumPixelDimension)
+        return FetchedImage(request, scale: 1) { phase in
+            let preview = phase?.success
+            ZStack(alignment: .topLeading) {
+                (tiles.isEmpty ? preview : nil)?.interpolation(interpolation).resizable()
+                ForEach(tiles) { tile in cell(tile, preview: preview, scale: scale, interpolation: interpolation) }
+            }.frame(width: bounds.width * scale, height: bounds.height * scale, alignment: .topLeading)
+        }.id(revision).environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func cell(_ tile: RasterTile, preview: Image?, scale: CGFloat, interpolation: Image.Interpolation) -> some View {
+        FetchedImage(tile.id, scale: 1) { phase in
+            let shown = phase?.success.map { ($0, tile.sample) } ?? preview.map { ($0, imageBounds) }
+            shown.map { image, frame in
+                image.interpolation(interpolation).resizable().frame(width: frame.width * scale, height: frame.height * scale).offset(
+                    x: (frame.minX - tile.cell.minX) * scale, y: (frame.minY - tile.cell.minY) * scale)
+            }
+        }.frame(width: tile.cell.width * scale, height: tile.cell.height * scale, alignment: .topLeading).clipped(antialiased: false).offset(
+            x: (tile.cell.minX - imageBounds.minX) * scale, y: (tile.cell.minY - imageBounds.minY) * scale
+        ).transaction { transaction in transaction.animation = nil }
     }
 
     // --- [LAYOUT]
@@ -163,17 +177,15 @@ private struct ImageLayoutInput: Equatable {
 }
 
 struct RasterTile: Identifiable {
-    private static let side = 2 * RasterSnapshot.tileDimension
-
     let id: ThumbnailRequest
     let cell: CGRect
     let sample: CGRect
 
-    static func covering(_ visible: CGRect, of revision: RasterRevision, shownIn bounds: CGRect, pixelsPerPoint: CGFloat) -> [Self] {
+    static func covering(_ visible: CGRect, of revision: RasterRevision, shownIn bounds: CGRect, pixelsPerPoint: CGFloat, tileDimension: Int = CanvasStyle.standard.image.tileDimension) -> [Self] {
         let picture = CGRect(origin: .zero, size: revision.bounds.size)
         let density = CGSize(width: picture.width / bounds.width, height: picture.height / bounds.height)
         let reduction = exp2(max(0, floor(log2(min(density.width, density.height) / pixelsPerPoint))))
-        let side = CGFloat(Self.side) * reduction
+        let side = CGFloat(max(1, tileDimension)) * reduction
         let shown = visible.intersection(bounds)
         func steps(_ lower: CGFloat, _ upper: CGFloat, _ density: CGFloat) -> Range<Int> {
             let first = Int(exactly: floor(lower * density / side)) ?? 0
@@ -196,36 +208,5 @@ struct RasterTile: Identifiable {
                 let longestSide = Int(exactly: (max(sampled.width, sampled.height) / reduction).rounded(.up))
                 return owned.isEmpty ? nil : longestSide.map { Self(id: ThumbnailRequest(raster: revision, maximumPixelDimension: $0, region: sampled), cell: placed(owned), sample: placed(sampled)) }
             }
-    }
-}
-
-private struct TiledRaster: View {
-    let revision: RasterRevision
-    let previewDimension: Int
-    let tiles: [RasterTile]
-    let bounds: CGRect
-    let scale: CGFloat
-    let interpolation: Image.Interpolation
-
-    var body: some View {
-        FetchedImage(ThumbnailRequest(raster: revision, maximumPixelDimension: previewDimension), scale: 1) { phase in
-            let preview = phase?.success
-            ZStack(alignment: .topLeading) {
-                (tiles.isEmpty ? preview : nil)?.interpolation(interpolation).resizable()
-                ForEach(tiles) { tile in cell(tile, preview: preview) }
-            }.frame(width: bounds.width * scale, height: bounds.height * scale, alignment: .topLeading)
-        }.id(revision).environment(\.layoutDirection, .leftToRight)
-    }
-
-    private func cell(_ tile: RasterTile, preview: Image?) -> some View {
-        FetchedImage(tile.id, scale: 1) { phase in
-            let shown = phase?.success.map { ($0, tile.sample) } ?? preview.map { ($0, bounds) }
-            shown.map { image, frame in
-                image.interpolation(interpolation).resizable().frame(width: frame.width * scale, height: frame.height * scale).offset(
-                    x: (frame.minX - tile.cell.minX) * scale, y: (frame.minY - tile.cell.minY) * scale)
-            }
-        }.frame(width: tile.cell.width * scale, height: tile.cell.height * scale, alignment: .topLeading).clipped(antialiased: false).offset(
-            x: (tile.cell.minX - bounds.minX) * scale, y: (tile.cell.minY - bounds.minY) * scale
-        ).transaction { transaction in transaction.animation = nil }
     }
 }

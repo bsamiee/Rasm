@@ -45,19 +45,22 @@ struct RenderCommand: Sendable {
         let unit = hasObject ? groups.object : groups.mesh
         try RenderingError.require(command.planned?.upperBound?.isCountable(by: unit) ?? true, .parameters)
         let reflected = try command.stageArguments.map { stage, arguments throws(RenderingError) in (stage: stage, arguments: arguments, bindings: try pipeline.reflection.bindings(stage.bindings)) }
-        try command.sharedArguments.validate(in: reflected.flatMap(\.bindings), allowsSpare: command.planned != nil, takesInputs: reflected.contains { entry in entry.stage.table == .vertex })
+        let bindings = reflected.flatMap(\.bindings)
+        try command.sharedArguments.validate(
+            in: bindings, allowsSpare: command.planned != nil, takesInputs: !command.sharedArguments.isEmpty && reflected.contains { entry in entry.stage.table == .vertex })
         let arguments = try reflected.map { stage, arguments, bindings throws(RenderingError) in
             let bound = try ReflectedArguments(bindings, arguments: arguments, stages: stage.hazards, device: device, shared: command.sharedArguments, records: records, planned: command.planned)
             return (stage: stage.table, bindings: bound)
         }
-        let bound = arguments.flatMap(\.bindings.usages)
-        try PassResourceUsage.validateTextureBindings(bound)
-        try RenderingError.require(!StorageIdentity.overlaps(attachments.usages.flatMap(\.storageRegions), (fetched + bound).flatMap(\.storageRegions)), .disjointStorage)
+        usages = fetched + arguments.flatMap(\.bindings.usages)
+        try PassResourceUsage.validateTextureBindings(usages)
+        let outputs = attachments.usages.flatMap(\.storageRegions)
+        try RenderingError.require(!usages.contains { usage in StorageIdentity.overlaps(usage.storageRegions, outputs) }, .disjointStorage)
         try arguments.first { entry in entry.stage == .object }?.bindings.requireMemory(on: device)
         memory = arguments.filter { entry in entry.stage == .tile || entry.stage == .fragment }.flatMap(\.bindings.threadgroupMemory)
-        holdsTileData = memory.contains { slot in slot.offset != nil } || reflected.flatMap(\.bindings).contains { binding in binding.isUsed && [.imageblock, .imageblockData].contains(binding.type) }
+        holdsTileData = memory.contains { slot in slot.offset != nil } || bindings.contains { binding in binding.isUsed && [.imageblock, .imageblockData].contains(binding.type) }
         amount = (command.planned?.upperBound?.count ?? 0) * unit.count
-        (self.pipeline, state, invocation, self.groups, self.arguments, usages) = (pipeline, command.state, command.invocation, groups, arguments, fetched + bound)
+        (self.pipeline, state, invocation, self.groups, self.arguments) = (pipeline, command.state, command.invocation, groups, arguments)
     }
 
     // --- [ORDERING]
@@ -73,8 +76,8 @@ struct RenderCommand: Sendable {
         }
         let bounds = [0] + starts + [commands.count]
         let groups = zip(bounds, bounds.dropFirst()).map { start, end in commands[start..<end] }
-        let holders = groups.filter { group in group.contains(where: \.holdsTileData) }
-        try RenderingError.require(groups.count == 1 || holders.count < 2, .encoderStages(RenderPassScope.awaitableStages))
+        let holders = groups.lazy.filter { group in group.contains(where: \.holdsTileData) }
+        try RenderingError.require(groups.count == 1 || holders.dropFirst().isEmpty, .encoderStages(RenderPassScope.awaitableStages))
         let template = Pass.Render(descriptor: descriptor, label: label)
         return try groups.map { group throws(RenderingError) in
             let part = try template.snapshot()
@@ -87,7 +90,7 @@ struct RenderCommand: Sendable {
 
     private static func placing(_ commands: ArraySlice<Self>, in descriptor: MTL4RenderPassDescriptor, limit: Int) throws(RenderingError) -> [Self] {
         let block = MemoryLayout<SIMD4<UInt32>>.size
-        var end = commands.flatMap(\.memory).compactMap(\.interval).map(\.upperBound).max() ?? 0
+        var end = commands.lazy.flatMap(\.memory).compactMap { slot in slot.offset.map { $0 + slot.length } }.max() ?? 0
         let placed = commands.map { command in
             var placed = command
             placed.memory = command.memory.map { slot in
@@ -98,7 +101,7 @@ struct RenderCommand: Sendable {
             return placed
         }
         descriptor.threadgroupMemoryLength = max(descriptor.threadgroupMemoryLength, RecordArena.aligned(end, alignment: block))
-        descriptor.imageblockSampleLength = commands.map(\.pipeline.imageblockSampleLength).reduce(descriptor.imageblockSampleLength, max)
+        descriptor.imageblockSampleLength = commands.lazy.map(\.pipeline.imageblockSampleLength).reduce(descriptor.imageblockSampleLength, max)
         try RenderingError.require(descriptor.threadgroupMemoryLength <= limit, .capacity(descriptor.threadgroupMemoryLength, limit: limit))
         return placed
     }
@@ -106,7 +109,7 @@ struct RenderCommand: Sendable {
     // --- [ENCODING]
 
     private func encode(extent: SIMD2<Int>, into scope: inout RenderPassScope, in frame: inout FrameSlot) throws(RenderingError) {
-        try scope.prepareDraw(usages)
+        try scope.order(usages)
         scope.setRenderPipelineState(pipeline)
         scope.configure(state, extent: extent)
         try arguments.forEach { stage, bindings throws(RenderingError) in

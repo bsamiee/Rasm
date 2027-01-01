@@ -83,13 +83,13 @@ extension WindowServerNotification {
     private static let handlers = CallbackRegistry<(missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)>()
 
     private static let notify: @Sendable @convention(c) (UInt32, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?, Int32) -> Void = { raw, data, length, context, _ in
-        let kind = WindowServerNotification(rawValue: raw)
-        let event = kind.flatMap { kind in unsafe WindowServerEvent.decoded(kind, UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)).bytes) }
         let handler = unsafe handlers[context]
+        let kind = handler == nil ? nil : WindowServerNotification(rawValue: raw)
+        let event = kind.flatMap { kind in unsafe WindowServerEvent.decoded(kind, UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)).bytes) }
         switch (kind, event) {
         case (.missionControlStateChanged?, _): handler?.missionControl()
         case (_, let event?): handler?.event(event)
-        case (_, nil): ()
+        case (_, nil): return
         }
     }
 
@@ -111,7 +111,11 @@ extension WindowServerNotification {
         let refusal = ordered.enumerated().lazy.map { index, kind in (index: index, status: register(kind)) }.first { $0.status != .success }
         let stop: @Sendable () -> WindowServerError? = { [installed = ordered.prefix(refusal?.index ?? ordered.count)] in
             cancel()
-            return WindowServerError(installed.map { kind in WindowServerError.failure { () throws(WindowServerError) in try WindowServerError.check(remove(kind)) } })
+            return WindowServerError(
+                installed.map { kind in
+                    let status = remove(kind)
+                    return status == .success ? nil : WindowServerError(status)
+                })
         }
         try refusal.map { WindowServerError($0.status).adding([stop()]) }?.raise()
         return stop

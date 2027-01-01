@@ -15,32 +15,29 @@ struct WindowSettingsFile: Sendable {
         let diagnostic: WindowControlError?
 
         func rollback() throws(WindowControlError) {
-            let restoration = try file.storing {
-                try file.stored().flatMap { current -> JSONValue? in
-                    let restored = undoingChanges(in: current)
-                    return Field.equal(restored, current) ? nil : restored
-                }
-            }
-            try restoration.flatMap(file.write)?.raise()
-        }
-
-        private func undoingChanges(in current: JSONValue) -> JSONValue {
             func restored(_ value: JSONValue?, over before: JSONValue?, replacing after: JSONValue?, base: JSONValue?) -> JSONValue? {
-                let previous = before?.object ?? [:]
-                let applied = after?.object ?? [:]
                 let written = after.map(Field.init)
                 switch value {
                 case _ where value.map(Field.init) == written: return before
-                case .object(let current)?
-                where before.map(Field.init) != written && (before == nil || before?.object != nil) && (after == nil || after?.object != nil)
-                    && !Field.changesCase(from: previous, to: applied, over: base):
-                    let keys = Set(current.keys).union(previous.keys).union(applied.keys)
-                    return .object(
-                        Dictionary(uniqueKeysWithValues: keys.compactMap { key in restored(current[key], over: previous[key], replacing: applied[key], base: base?[key]).map { (key, $0) } }))
+                case .object(let current)? where before.map(Field.init) != written && (before == nil || before?.object != nil) && (after == nil || after?.object != nil):
+                    let previous = before?.object ?? [:]
+                    let applied = after?.object ?? [:]
+                    let changedCase = Field.changesCase(from: previous, to: applied, over: base) || Field.changesCase(from: applied, to: current, over: base)
+                    let keys = Set(current.keys).union(previous.keys)
+                    return changedCase
+                        ? value
+                        : .object(
+                            Dictionary(uniqueKeysWithValues: keys.lazy.compactMap { key in restored(current[key], over: previous[key], replacing: applied[key], base: base?[key]).map { (key, $0) } }))
                 default: return value
                 }
             }
-            return restored(current, over: previous, replacing: written, base: base) ?? .object([:])
+            let restoration = try file.reading { current in
+                current.flatMap { current -> JSONValue? in
+                    let original = restored(current, over: previous, replacing: written, base: base) ?? .object([:])
+                    return Field.equal(original, current) ? nil : original
+                }
+            }
+            try restoration.flatMap { value throws(WindowControlError) in try WindowControlError.replacing(file.path, with: value) }?.raise()
         }
     }
 
@@ -65,7 +62,7 @@ struct WindowSettingsFile: Sendable {
             }
         }
 
-        static func counts(_ values: [JSONValue]) -> [Self: Int] { Dictionary(grouping: values, by: Self.init).mapValues(\.count) }
+        static func counts(_ values: [JSONValue]) -> [Self: Int] { Dictionary(values.lazy.map { (Self(value: $0), 1) }, uniquingKeysWith: +) }
 
         static func changesCase(from previous: [String: JSONValue], to edits: [String: JSONValue], over base: JSONValue?) -> Bool {
             let fields = base?.object ?? [:]
@@ -81,13 +78,12 @@ struct WindowSettingsFile: Sendable {
     let path: FilePath
     let defaults: WindowSettings
 
-    func load() throws(WindowControlError) -> (settings: WindowSettings, refused: JSONValue?)? { try storing { try stored().map { try readable($0, over: document(defaults)) } } }
+    func load() throws(WindowControlError) -> (settings: WindowSettings, refused: JSONValue?)? { try reading { current in try current.map { try readable($0, over: document(defaults)) } } }
 
     @discardableResult func save(_ settings: WindowSettings, excludingDisplays ids: Set<UUID> = []) throws(WindowControlError) -> Revision {
-        let (base, previous, written) = try storing {
+        let (base, previous, written) = try reading { current in
             let (diskDefaults, updated) = ids.isEmpty ? (defaults, settings) : (defaults.excludingDisplays(ids), settings.excludingDisplays(ids))
             let base = try document(diskDefaults)
-            let current = try stored()
             let loaded = try current.map { try readable($0, over: base) }
             let prior = try loaded.flatMap { loaded in loaded.refused == nil ? nil : try document(loaded.settings) }
             func tree(_ value: WindowSettings) throws(any Error) -> JSONValue {
@@ -105,20 +101,13 @@ struct WindowSettingsFile: Sendable {
             let previous = try persisted.flatMap { value in value == loaded?.settings ? nil : try tree(value) }
             return try (base, previous ?? current ?? .object([:]), tree(updated))
         }
-        return try Revision(file: self, base: base, previous: previous, written: written, diagnostic: write(written))
+        return try Revision(file: self, base: base, previous: previous, written: written, diagnostic: WindowControlError.replacing(path, with: written))
     }
 
     // --- [PERSISTENCE]
 
-    private func stored() throws(FileError) -> JSONValue? { try JSONFile<JSONValue>(path.url, decoder: JSONDecoder(allowsJSON5: true)).read() }
-
-    private func write(_ value: JSONValue) throws(WindowControlError) -> WindowControlError? {
-        let bytes = try storing { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(value) }
-        return try WindowControlError.replacing(path) { () throws(FileError) in try path.url.writeAtomically(bytes) }
-    }
-
-    private func storing<Value>(_ body: () throws(any Error) -> Value) throws(WindowControlError) -> Value {
-        try WindowControlError.catching(body()) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }
+    private func reading<Value>(_ body: (JSONValue?) throws(any Error) -> Value) throws(WindowControlError) -> Value {
+        try WindowControlError.persisting(path) { url in try body(JSONFile<JSONValue>(url, decoder: JSONDecoder(allowsJSON5: true)).read()) }
     }
 
     // --- [PATCHES]
@@ -126,17 +115,11 @@ struct WindowSettingsFile: Sendable {
     private func document(_ settings: WindowSettings) throws(CodingError) -> JSONValue { try JSONValue.object([:]).applying(JSONValue(encoding: settings)) }
     private func object(containing fields: [String: JSONValue]) -> JSONValue? { fields.isEmpty ? nil : .object(fields) }
 
-    private func settings(from value: JSONValue) throws(CodingError) -> WindowSettings {
-        var settings: WindowSettings = try value.decoded()
-        settings.clamp()
-        return settings
-    }
-
     private func changes(in patch: JSONValue, from original: JSONValue?, over base: JSONValue, defaults: WindowSettings, within wrap: (JSONValue) -> JSONValue) -> JSONValue? {
         switch patch {
         case .object(let fields) where !fields.isEmpty:
             object(containing: fields.compactMapKeyedValues { key, value in changes(in: value, from: original?[key], over: base, defaults: defaults) { inner in wrap(.object([key: inner])) } })
-        case .array where original.map({ Field.compare($0, patch, allowingReorder: true) }) == true && (try? settings(from: base.applying(wrap(patch)))) == defaults: nil
+        case .array where original.map({ Field.compare($0, patch, allowingReorder: true) }) == true && (try? base.applying(wrap(patch)).decoded(as: WindowSettings.self)) == defaults: nil
         default: patch
         }
     }
@@ -164,7 +147,7 @@ struct WindowSettingsFile: Sendable {
             func read(_ candidate: JSONValue) -> (accepted: JSONValue?, refused: JSONValue?, decoded: WindowSettings?)? {
                 let wrapped = path.reversed().reduce(candidate) { inner, key in .object([key: inner]) }
                 do throws(CodingError) {
-                    let stated = try settings(from: base.applying(wrapped))
+                    let stated: WindowSettings = try base.applying(wrapped).decoded()
                     let projected = try document(stated)
                     let (accepted, refused) = recognized(candidate, over: held, as: path.reduce(Optional(projected)) { value, key in value?[key] })
                     return (accepted, refused, path.isEmpty && refused == nil ? stated : nil)
@@ -188,7 +171,7 @@ struct WindowSettingsFile: Sendable {
         let (accepted, refused, decoded) = partition(patch, over: base, at: [])
         return switch decoded {
         case let original?: (original, nil)
-        case nil: (try settings(from: accepted.map(base.applying) ?? base), refused)
+        case nil: (try (accepted.map(base.applying) ?? base).decoded(), refused)
         }
     }
 

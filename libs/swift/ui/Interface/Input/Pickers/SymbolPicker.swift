@@ -17,7 +17,8 @@ public struct SymbolPicker<Cell: View>: View {
     private struct Request: Equatable {
         let query: UTF8Key
         let locale: Locale
-        let isSpoken: Bool?
+        let matching: SearchMatcher.Matching
+        let isSpoken: Bool
     }
 
     private let title: LocalizedStringResource
@@ -28,9 +29,10 @@ public struct SymbolPicker<Cell: View>: View {
     private let cell: (SymbolCatalog.Symbol) -> Cell
 
     @Environment(\.theme) private var theme
+    @Environment(\.searchMatching) private var matching
 
     @State private var catalog: Result<SymbolCatalog, InterfaceError>?
-    @State private var names: (index: SearchIndex<SymbolCatalog.Symbol>, labels: [SymbolCatalog.Symbol.ID: String], isSpoken: Bool)?
+    @State private var names: (locale: Locale, index: SearchIndex<SymbolCatalog.Symbol>, labels: [SymbolCatalog.Symbol.ID: String])?
     @State private var query = ""
     @State private var category: SymbolCatalog.Category.ID?
     @State private var found: (request: Request, symbols: [SymbolCatalog.Symbol])?
@@ -49,13 +51,14 @@ public struct SymbolPicker<Cell: View>: View {
                     TextField(text: $selection[omitting: ""], prompt: Text(title)) { Text(title) }.textFieldStyle(.framed).fieldValidation(.warning(Text(verbatim: error.localizedDescription)))
                 case nil: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            }.accessibilityElement(children: .contain).accessibilityLabel(Text(title)).task(id: locale) { await load(in: locale) }
+            }.accessibilityElement(children: .contain).accessibilityLabel(Text(title)).task { catalog = await SymbolCatalog.system.value }
         }
     }
 
     @ContentBuilder private func symbols(of catalog: SymbolCatalog, in locale: Locale) -> some View {
-        let matcher = SearchMatcher(query, locale: locale)
-        let request = Request(query: UTF8Key(query), locale: locale, isSpoken: names?.isSpoken)
+        let matcher = SearchMatcher(query, locale: locale, matching: matching)
+        let active = names.flatMap { $0.locale == locale ? $0 : nil }
+        let request = matcher.isEmpty ? nil : active.map { Request(query: UTF8Key(query), locale: locale, matching: matching, isSpoken: !$0.labels.isEmpty) }
         let results = found.flatMap { $0.request == request ? $0.symbols : nil }
         let shown = (matcher.isEmpty ? catalog.symbols.elements : results)?.filter { symbol in category.map(symbol.categories.contains) != false && offers(symbol) }
         HStack(spacing: theme.spacing.sm) {
@@ -65,29 +68,23 @@ public struct SymbolPicker<Cell: View>: View {
                 ForEach(catalog.categories) { category in Label(category.title, systemImage: category.icon.name) }
             }.labelsHidden().fixedSize()
         }
-        SelectableGrid(shown ?? [], selection: Binding(get: { selection }, set: { chosen in selection = chosen ?? selection })) { symbol, _ in
-            cell(symbol).help(symbol.id).accessibilityLabel(Text(verbatim: names?.labels[symbol.id] ?? symbol.id))
+        SelectableGrid(shown ?? [], selection: $selection, allowsEmptySelection: false) { symbol, _ in
+            cell(symbol).help(symbol.id).accessibilityLabel(Text(verbatim: active?.labels[symbol.id] ?? symbol.id))
         }.theme { theme in (theme.grid.minimumCellWidth, theme.grid.spacing) = (theme.symbolPicker.cellWidth, theme.symbolPicker.spacing ?? theme.spacing.xs) }.overlay {
             shown == nil ? ProgressView() : nil
             shown?.isEmpty == true && !matcher.isEmpty ? ContentUnavailableView.search(text: query) : nil
+        }.speaksMatches(shown?.count ?? 0, of: shown == nil ? "" : query).task(id: locale) {
+            await read(catalog, in: locale, isSpoken: false)
+            await read(catalog, in: locale, isSpoken: true)
         }.task(id: request) {
-            let hits = matcher.isEmpty ? nil : await names?.index.found(by: query)
-            found = Task.isCancelled ? found : hits.map { (request, $0) }
+            let hits = request == nil ? nil : await active?.index.found(by: matcher)
+            found = Task.isCancelled ? found : request.flatMap { request in hits.map { (request, $0) } }
         }
     }
 
-    private func load(in locale: Locale) async {
-        (names, found) = (nil, nil)
-        let loaded = await SymbolCatalog.system.value
-        catalog = Task.isCancelled ? catalog : loaded
-        let listed = loaded.success
-        await read(listed, in: locale, isSpoken: false)
-        await read(listed, in: locale, isSpoken: true)
-    }
-
-    private func read(_ catalog: SymbolCatalog?, in locale: Locale, isSpoken: Bool) async {
-        let read = Task.isCancelled ? nil : await catalog?.names(in: locale, isSpoken: isSpoken)
-        names = Task.isCancelled ? names : read.map { (index: $0.index, labels: $0.labels, isSpoken: isSpoken) } ?? names
+    private func read(_ catalog: SymbolCatalog, in locale: Locale, isSpoken: Bool) async {
+        let read = Task.isCancelled ? nil : await catalog.names(in: locale, isSpoken: isSpoken)
+        names = Task.isCancelled ? names : read.map { (locale, $0.index, $0.labels) } ?? names
     }
 }
 
@@ -107,4 +104,4 @@ extension SymbolCatalog {
     }
 }
 
-extension SearchIndex<SymbolCatalog.Symbol> { @concurrent fileprivate func found(by query: String) async -> [Entry] { ranked(query) } }
+extension SearchIndex<SymbolCatalog.Symbol> { @concurrent fileprivate func found(by matcher: SearchMatcher) async -> [Entry]? { ranked(matcher) { _ in !Task.isCancelled } } }

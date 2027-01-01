@@ -10,36 +10,36 @@ private let embeddingAccess = Mutex(())
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SearchIndex<Entry> {
-    fileprivate let rows: [(entry: Entry, candidate: FoldedCandidate)]
+    fileprivate let rows: [(entry: Entry, title: UTF8Key, candidate: FoldedCandidate)]
     fileprivate let folding: TextFolding
     private let masks: [LetterSet]
 
-    public init(
-        _ entries: some Sequence<Entry>, locale: Locale = .current, folding: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-        candidate: (Entry) -> SearchableCandidate?
-    ) {
+    public init(_ entries: some Sequence<Entry>, locale: Locale = .current, folding: String.CompareOptions? = nil, candidate: (Entry) -> SearchableCandidate?) {
         let folding = TextFolding(options: folding, locale: locale)
         let breaker = WordBreaker(locale: folding.locale)
         var fields: [UTF8Key: (field: FoldedCandidate.Field, letters: LetterSet)] = [:]
-        func prepared(_ source: String) -> (field: FoldedCandidate.Field, letters: LetterSet) {
-            fields.value(forKey: UTF8Key(source)) {
-                let field = breaker.field(folding.folded(source))
+        func prepared(_ source: UTF8Key) -> (field: FoldedCandidate.Field, letters: LetterSet) {
+            fields.value(forKey: source) {
+                let field = breaker.field(folding.folded(source.text))
                 return (field, LetterSet(field.text))
             }
         }
         var masks: [LetterSet] = []
         rows = entries.compactMap { entry in
             candidate(entry).map { source in
-                let (title, keywords, subtitle) = (prepared(source.title), source.keywords.map(prepared), source.subtitle.map(prepared))
+                let key = UTF8Key(source.title)
+                let title = prepared(key)
+                let keywords = source.keywords.map { prepared(UTF8Key($0)) }
+                let subtitle = source.subtitle.map { prepared(UTF8Key($0)) }
                 masks.append(keywords.reduce(title.letters.union(subtitle?.letters ?? [])) { mask, field in mask.union(field.letters) })
-                return (entry, FoldedCandidate(source: source.title, title: title.field, keywords: keywords.map(\.field), subtitle: subtitle?.field, titleLetters: title.letters))
+                return (entry, key, FoldedCandidate(title: title.field, keywords: keywords.map(\.field), subtitle: subtitle?.field, titleLetters: title.letters))
             }
         }
         (self.masks, self.folding) = (masks, folding)
     }
 
     public func ranked(_ query: some StringProtocol, matching: SearchMatcher.Matching = .fuzzy, limit: Int? = nil, where isIncluded: (Entry) -> Bool = { _ in true }) -> [Entry] {
-        ranked(SearchMatcher(query, matching: matching, folding: folding), over: rows.indices, limit: limit, where: isIncluded, meaning: nil)
+        ranked(SearchMatcher(String(query), matching: matching, folding: folding), over: rows.indices, limit: limit, where: isIncluded, meaning: nil)
     }
 
     package func ranked(_ matcher: SearchMatcher, where isIncluded: (Entry) -> Bool = { _ in true }) -> [Entry]? {
@@ -78,9 +78,7 @@ public actor SearchMeaning<Entry: Sendable> {
         var titles: [UTF8Key: [Double]?] = [:]
         let directions = model.map { model -> [[Double]?] in
             let rows = IteratorSequence(index.rows.makeIterator()).lazy.prefix { _ in !Task.isCancelled }
-            return rows.map { row -> [Double]? in
-                titles.value(forKey: UTF8Key(row.candidate.source)) { model.embedding.lockedVector(for: row.candidate.source).flatMap { Self.direction($0, dimension: model.dimension) } }
-            }
+            return rows.map { row -> [Double]? in titles.value(forKey: row.title) { model.embedding.lockedVector(for: row.title.text).flatMap { Self.direction($0, dimension: model.dimension) } } }
         }
         switch (model, directions) {
         case (let model?, let directions?) where !Task.isCancelled: (embedding, dimension, self.index, self.directions) = (model.embedding, model.dimension, index, directions)

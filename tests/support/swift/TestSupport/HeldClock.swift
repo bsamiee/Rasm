@@ -1,4 +1,4 @@
-internal import Concurrency
+package import Concurrency
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,7 +15,12 @@ public final class HeldClock: Clock {
         self.pause = pause
     }
 
-    package static var stopped: HeldClock { HeldClock { _ in try await Task.waitForCancellation() } }
+    package static var stopped: HeldClock { passing([]) }
+
+    package static func passing(_ durations: Set<Duration>, after event: Deferred<Void, Never>? = nil) -> HeldClock {
+        let stopped = Deferred<Void, Never>()
+        return HeldClock { duration in try await (durations.contains(duration) ? event : stopped)?.value() }
+    }
 
     public var now: ContinuousClock.Instant {
         instant.withLock { now in

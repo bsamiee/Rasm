@@ -18,10 +18,15 @@ internal import Testing
 extension Offscreen {
     private var appearance: NSAppearance? { NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) }
 
-    @MainActor public func host(_ view: some View, size: CGSize? = nil) -> NSView {
+    @MainActor private func hosting(_ view: some View, size: CGSize?) -> NSHostingView<some View> {
         let host = NSHostingView(rootView: configured(view, size: size))
-        host.appearance = appearance
         host.userInterfaceLayoutDirection = layoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
+        return host
+    }
+
+    @MainActor public func host(_ view: some View, size: CGSize? = nil) -> NSView {
+        let host = hosting(view, size: size)
+        host.appearance = appearance
         host.effectiveAppearance.performAsCurrentDrawingAppearance {
             host.frame.size = size ?? host.fittingSize
             host.layoutSubtreeIfNeeded()
@@ -53,9 +58,8 @@ extension Offscreen {
     ) async throws(Failure) -> Output {
         let window = OffscreenWindow(size: size, style: style)
         defer { window.close() }
-        let host = NSHostingView(rootView: configured(view, size: nil))
+        let host = hosting(view, size: nil)
         host.sceneBridgingOptions = [.title, .toolbars]
-        host.userInterfaceLayoutDirection = layoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
         window.appearance = appearance
         window.contentView = host
         window.orderBack(nil)

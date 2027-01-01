@@ -88,13 +88,13 @@ public struct WindowHit: Hashable, Sendable {
         public let isInVideoMemory: Bool?
         public let isOnscreen: Bool?
 
-        fileprivate init(_ window: [String: Any]) {
+        fileprivate init(_ window: [String: Any], isOnscreen: Bool?) {
             ownerName = window[kCGWindowOwnerName as String] as? String
             backingStore = ServerTransport.integer(window[kCGWindowStoreType as String]).flatMap(CGWindowBackingType.init(rawValue:))
             sharingState = ServerTransport.integer(window[kCGWindowSharingState as String]).flatMap(CGWindowSharingType.init(rawValue:))
             memoryUsage = ServerTransport.integer(window[kCGWindowMemoryUsage as String])
             isInVideoMemory = WindowRecord.flag(window[kCGWindowBackingLocationVideoMemory as String])
-            isOnscreen = WindowRecord.flag(window[kCGWindowIsOnscreen as String])
+            self.isOnscreen = isOnscreen
         }
     }
 
@@ -143,14 +143,15 @@ extension WindowRecord {
     public init(quartz window: [String: Any], reading fields: Fields = .all) throws(WindowServerError) {
         let bounds = (window[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
         let alpha = (window[kCGWindowAlpha as String] as? NSNumber).flatMap { JSONValue($0).double }
+        let onscreen = Self.flag(window[kCGWindowIsOnscreen as String])
         self.init(
             id: try Self.required(kCGWindowNumber, Self.number(window[kCGWindowNumber as String])) { $0 != kCGNullWindowID },
             ownerPID: try Self.required(kCGWindowOwnerPID, ServerTransport.integer(window[kCGWindowOwnerPID as String])) { $0 > 0 }, bounds: try Self.required(kCGWindowBounds, bounds, \.isMeasured),
             level: try Self.required(kCGWindowLayer, ServerTransport.integer(window[kCGWindowLayer as String])), title: fields.read(.title, window[kCGWindowName as String] as? String),
-            alpha: try Float(Self.required(kCGWindowAlpha, alpha, (0...1).contains)), isOrderedIn: Self.flag(window[kCGWindowIsOnscreen as String]) == true)
+            alpha: try Float(Self.required(kCGWindowAlpha, alpha, (0...1).contains)), isOrderedIn: onscreen == true)
         hasPrivateMetadata = false
         hasParentInformation = false
-        metadata = fields.read(.metadata, Metadata(window))
+        metadata = fields.read(.metadata, Metadata(window, isOnscreen: onscreen))
     }
 
     fileprivate init?(_ window: SLSWindowIterator, id: CGWindowID, reading fields: Fields, on connection: Int32) {
@@ -214,7 +215,7 @@ extension WindowRecord {
         anyOfTags: [.document, .floating], excludeChildren: true)
 
     public var minSize: CGSize = CGSize(width: 48, height: 48)
-    public var allowedLevels: ClosedRange<Int32> = 0...0
+    public var allowedLevels: ClosedRange<Int32> = CGWindowLevelForKey(.normalWindow)...CGWindowLevelForKey(.normalWindow)
     public var excludedPIDs: Set<pid_t> = []
     public var excludedProcessNames: Set<String> = []
     public var excludedTags: WindowTags = [.minimized]
@@ -235,13 +236,12 @@ struct WindowOwner: Hashable, Sendable {
     let connection: Int32
     let process: ProcessInstance?
 
-    init(pid: pid_t, connection: Int32, process: ProcessInstance?) { (self.pid, self.connection, self.process) = (pid, connection, process) }
-    init(_ window: WindowRecord, process: ProcessInstance?) { self.init(pid: window.ownerPID, connection: window.ownerConnection, process: process) }
-
     func agrees(with other: Self) -> Bool {
-        pid == other.pid && (connection == other.connection || [connection, other.connection].contains(0)) && (process == other.process || [process, other.process].contains(nil))
+        pid == other.pid && (connection == other.connection || connection == 0 || other.connection == 0) && (process == other.process || process == nil || other.process == nil)
     }
 }
+
+extension WindowOwner { init(_ window: WindowRecord, process: ProcessInstance?) { self.init(pid: window.ownerPID, connection: window.ownerConnection, process: process) } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -257,23 +257,24 @@ extension ServerConnection {
         _ selection: WindowSelection = .all, excludingDesktopElements: Bool = false, matching policy: WindowFilterPolicy? = nil, on spaceID: SpaceRecord.ID? = nil,
         reading fields: WindowRecord.Fields = .standard
     ) throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> {
-        let wanted = spaceID.map { _ in fields.union(.spaces) } ?? fields
-        let listed = try withQueryConnection { queryID throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> in
+        let wanted = spaceID == nil ? fields : fields.union(.spaces)
+        return try withQueryConnection { queryID throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> in
             let answer = selection.isEmpty ? [] : transport.windows(queryID, selection, excludingDesktopElements, wanted)
-            var records = IdentifiedArray(try WindowServerError.require(answer, or: .unanswered)) { first, _ in first }
-            let unplaced: [CGWindowID] = wanted.contains(.spaces) ? records.filter { record in record.spaceIDs == nil }.map(\.id) : []
-            unplaced.forEach { id in
-                let spaces = transport.windowSpaces(queryID, id, .all)
-                records[id: id]?.spaceIDs = spaces
+            let records = try WindowServerError.require(answer, or: .unanswered)
+            let eligible = records.lazy.uniqued(on: \.id).filter { policy?.matches($0) != false }
+            let present = IdentifiedArray(
+                uniqueElements: eligible.compactMap { [transport] row -> WindowRecord? in
+                    var record = row
+                    record.spaceIDs = row.spaceIDs ?? wanted.read(.spaces, transport.windowSpaces(queryID, row.id, .all))
+                    return spaceID.map { record.spaceIDs?.contains($0) == true } == false ? nil : record
+                })
+            switch policy?.excludedProcessNames {
+            case let excluded? where !excluded.isEmpty:
+                let blocked = Set(present.lazy.map(\.ownerPID).uniqued().filter { [transport] pid in transport.processDisplayName(pid, queryID).map(excluded.contains) == true })
+                return blocked.isEmpty ? present : present.filter { !blocked.contains($0.ownerPID) }
+            default: return present
             }
-            return records
         }
-        let present = spaceID.map { space in listed.filter { record in record.spaceIDs?.contains(space) == true } } ?? listed
-        return policy.map { policy in
-            let owners = policy.excludedProcessNames.isEmpty ? [] : Set(present.map(\.ownerPID))
-            let names = Dictionary(uniqueKeysWithValues: owners.compactMap { pid in processDisplayName(of: pid).map { (pid, $0) } })
-            return present.filter { record in policy.matches(record, processName: names[record.ownerPID]) }
-        } ?? present
     }
 
     public func window(id: CGWindowID, reading fields: WindowRecord.Fields = .standard) throws(WindowServerError) -> WindowRecord? { try windows(.ids([id]), reading: fields)[id: id] }
@@ -316,9 +317,8 @@ extension ServerTransport {
         switch selection {
         case .all where !excludingDesktopElements:
             nativeWindows(reading: fields, on: connectionID).flatMap { primary in
-                let ids = Array(((windowIDs(.all) ?? []) + primary.map(\.id)).uniqued())
-                let missing = Set(ids).subtracting(primary.lazy.map(\.id))
-                return records(ids, from: primary + (nativeWindows(Array(missing), reading: fields, on: connectionID) ?? []), reading: fields)
+                let ids = Array(chain(windowIDs(.all) ?? [], primary.lazy.map(\.id)).uniqued())
+                return records(ids, supplementing: primary, reading: fields, on: connectionID)
             } ?? publicWindows(.all, reading: fields)
         case .ids(let ids) where !excludingDesktopElements: records(Array(ids.lazy.filter { $0 != kCGNullWindowID }.uniqued()), reading: fields, on: connectionID)
         default: windowIDs(selection, excludingDesktopElements: excludingDesktopElements).flatMap { ids in records(ids, reading: fields, on: connectionID) }
@@ -352,12 +352,11 @@ extension ServerTransport {
         }
     }
 
-    private static func records(_ ids: [CGWindowID], reading fields: WindowRecord.Fields, on connectionID: Int32) -> [WindowRecord]? {
-        records(ids, from: nativeWindows(ids, reading: fields, on: connectionID) ?? [], reading: fields)
-    }
-
-    private static func records(_ ids: [CGWindowID], from native: [WindowRecord], reading fields: WindowRecord.Fields) -> [WindowRecord]? {
-        let observed = native.keyed(by: \.id) { _, first, _ in first }
+    private static func records(_ ids: [CGWindowID], supplementing primary: [WindowRecord] = [], reading fields: WindowRecord.Fields, on connectionID: Int32) -> [WindowRecord]? {
+        var observed = primary.keyed(by: \.id) { _, first, _ in first }
+        let missing = observed.isEmpty ? ids : ids.filter { observed[$0] == nil }
+        let additional = nativeWindows(missing, reading: fields, on: connectionID) ?? []
+        observed.merge(additional.lazy.map { ($0.id, $0) }) { first, _ in first }
         let requiresTitle = fields.contains(.title) && (unsafe SLSWindowIteratorCopyTitle == nil)
         let copied = publicWindows(.ids(fields.contains(.metadata) || requiresTitle ? ids : ids.filter { observed[$0] == nil }), reading: fields)
         let descriptions = (copied ?? []).keyed(by: \.id) { _, first, _ in first }
@@ -415,7 +414,7 @@ extension OptionSet where Element == Self { func read<Value>(_ field: Self, _ va
 
 extension Sequence where Element == WindowRecord {
     func ownerProcesses(using transport: ServerTransport) -> [pid_t: Result<ProcessInstance, WindowServerError>] {
-        Set(map(\.ownerPID)).keyed(by: \.self).mapValues { pid in Result { () throws(WindowServerError) in try transport.processInstance(pid) } }
+        Dictionary(uniqueKeysWithValues: lazy.map(\.ownerPID).uniqued().map { pid in (pid, Result { () throws(WindowServerError) in try transport.processInstance(pid) }) })
     }
 }
 

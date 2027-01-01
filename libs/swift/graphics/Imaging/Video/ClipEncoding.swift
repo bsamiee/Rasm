@@ -1,5 +1,4 @@
 internal import AVFoundation
-internal import Algorithms
 internal import CoreGraphics
 internal import CoreMedia
 @unsafe @preconcurrency internal import CoreVideo
@@ -18,37 +17,38 @@ let referenceWhite: Float = 203
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct ClipEncoding: Sendable {
-    public struct Codec: CaseIterable, CustomStringConvertible, Hashable, Sendable {
-        public let description: String
-        let type: AVVideoCodecType
-        var withAlpha: AVVideoCodecType? = nil
-        var isDeep = true
-        var format = kCVPixelFormatType_64RGBAHalf
-        var full: OSType? = nil
-        var profile: String? = nil
-        var isSubsampled = true
+    public enum Codec: String, CaseIterable, CustomStringConvertible, Sendable {
+        case h264, hevc, hevc10, hevc422
+        case proRes422Proxy, proRes422LT, proRes422, proRes422HQ, proRes4444, proRes4444XQ
 
-        public static let h264 = Self(
-            description: "h264", type: .h264, isDeep: false, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, full: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-            profile: kVTProfileLevel_H264_High_AutoLevel as String)
+        public var description: String { rawValue }
+        var isDeep: Bool { self != .h264 && self != .hevc }
+        fileprivate var isSubsampled: Bool { self != .proRes4444 && self != .proRes4444XQ }
+        fileprivate var withAlpha: AVVideoCodecType? { self == .hevc ? .hevcWithAlpha : isSubsampled ? nil : type }
+        fileprivate var holdsFullLevels: Bool { !isDeep || self == .hevc10 }
 
-        public static let hevc = Self(
-            description: "hevc", type: .hevc, withAlpha: .hevcWithAlpha, isDeep: false, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, full: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-            profile: kVTProfileLevel_HEVC_Main_AutoLevel as String)
+        fileprivate var type: AVVideoCodecType {
+            switch self {
+            case .h264: .h264
+            case .hevc, .hevc10, .hevc422: .hevc
+            case .proRes422Proxy: .proRes422Proxy
+            case .proRes422LT: .proRes422LT
+            case .proRes422: .proRes422
+            case .proRes422HQ: .proRes422HQ
+            case .proRes4444: .proRes4444
+            case .proRes4444XQ: .appleProRes4444XQ
+            }
+        }
 
-        public static let hevc10 = Self(
-            description: "hevc10", type: .hevc, format: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, full: kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
-            profile: kVTProfileLevel_HEVC_Main10_AutoLevel as String)
-
-        public static let hevc422 = Self(description: "hevc422", type: .hevc, profile: kVTProfileLevel_HEVC_Main42210_AutoLevel as String)
-        public static let proRes422Proxy = Self(description: "proRes422Proxy", type: .proRes422Proxy)
-        public static let proRes422LT = Self(description: "proRes422LT", type: .proRes422LT)
-        public static let proRes422 = Self(description: "proRes422", type: .proRes422)
-        public static let proRes422HQ = Self(description: "proRes422HQ", type: .proRes422HQ)
-        public static let proRes4444 = Self(description: "proRes4444", type: .proRes4444, withAlpha: .proRes4444, isSubsampled: false)
-        public static let proRes4444XQ = Self(description: "proRes4444XQ", type: .appleProRes4444XQ, withAlpha: .appleProRes4444XQ, isSubsampled: false)
-
-        public static let allCases = [h264, hevc, hevc10, hevc422, proRes422Proxy, proRes422LT, proRes422, proRes422HQ, proRes4444, proRes4444XQ]
+        fileprivate var profile: CFString? {
+            switch self {
+            case .h264: kVTProfileLevel_H264_High_AutoLevel
+            case .hevc: kVTProfileLevel_HEVC_Main_AutoLevel
+            case .hevc10: kVTProfileLevel_HEVC_Main10_AutoLevel
+            case .hevc422: kVTProfileLevel_HEVC_Main42210_AutoLevel
+            default: nil
+            }
+        }
     }
 
     public struct Range: Hashable, Sendable {
@@ -109,7 +109,14 @@ extension ClipEncoding {
 
 extension ClipEncoding {
     var eyes: [ImageFrame.Eye?] { stereo == nil ? [nil] : ImageFrame.Eye.allCases }
-    var pixelFormat: OSType { alpha == .opaque ? usesFullLevels ? codec.full ?? codec.format : codec.format : codec.isDeep ? codec.format : kCVPixelFormatType_32BGRA }
+    var pixelFormat: OSType {
+        switch (codec, alpha) {
+        case (.h264, .opaque), (.hevc, .opaque): usesFullLevels ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        case (.h264, _), (.hevc, _): kCVPixelFormatType_32BGRA
+        case (.hevc10, _): usesFullLevels ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        default: kCVPixelFormatType_64RGBAHalf
+        }
+    }
 
     func decodedBytes(at size: CMVideoDimensions) -> Int {
         let (width, height) = (Int128(size.width), Int128(size.height))
@@ -129,14 +136,15 @@ extension ClipEncoding {
         let (isOpaque, source) = (alpha == .opaque, contract.dynamicRange.effectiveHeadroom)
         let file = (type ?? UTType(filenameExtension: url.pathExtension)).map { type in AVFileType(rawValue: type.identifier) }
         let range = range ?? (contract.dynamicRange.isExtended ? .hdr10() : contract.prefersDisplayP3 ? .displayP3 : .sdr)
-        let holdsStereo = isOpaque && codec.type == .hevc && codec.full != nil && VTIsStereoMVHEVCEncodeSupported()
+        let holdsStereo = isOpaque && codec.type == .hevc && codec.holdsFullLevels && VTIsStereoMVHEVCEncodeSupported()
         let listed: AVFileType? = url.isFileURL ? file.flatMap { type in [AVFileType.mov, .mp4, .m4v].contains(type) ? type : nil } : nil
         let refusal = "\(url.lastPathComponent): \(file?.rawValue ?? "this") is no file a clip is written to. A .mov, .mp4 or .m4v is"
         let written = try RenderingError.require(listed, or: .refused(.init(.unsupported, at: "type", stating: refusal)))
         try RenderingError.require(isOpaque || codec.withAlpha != nil, .unfit, at: "alpha", stating: "\(codec) holds no transparency. hevc, proRes4444 and proRes4444XQ do")
         try RenderingError.require(range.ceiling == nil || codec.isDeep, .unfit, at: "range", stating: "\(codec) holds 8 bits, and a high dynamic range needs 10")
         try range.requireStated()
-        try RenderingError.require(!usesFullLevels || isOpaque && codec.full != nil, .unfit, at: "usesFullLevels", stating: "\(codec) holds video levels alone. h264, hevc and hevc10 hold full ones")
+        try RenderingError.require(
+            !usesFullLevels || isOpaque && codec.holdsFullLevels, .unfit, at: "usesFullLevels", stating: "\(codec) holds video levels alone. h264, hevc and hevc10 hold full ones")
         try RenderingError.require(stereo == nil || holdsStereo, .unfit, at: "stereo", stating: "\(codec) holds no second eye here. An opaque hevc or hevc10 does, on a Mac that encodes MV-HEVC")
         var encoding = self
         encoding.highlights = highlights ?? (source > range.headroom ? .compress(sourceHeadroom: source, peakHeadroom: range.headroom) : nil)
@@ -202,12 +210,12 @@ extension ClipEncoding.Format {
         var hints: [CFString: AnyObject] = [kVTCompressionPropertyKey_ExpectedFrameRate: timeline.framesPerSecond as NSNumber]
         hints[kVTCompressionPropertyKey_TargetQualityForAlpha] = type == .hevcWithAlpha ? share : nil
         hints[kVTCompressionPropertyKey_AlphaChannelMode] = alpha == .opaque ? nil : (alpha == .straight ? kVTAlphaChannelMode_StraightAlpha : kVTAlphaChannelMode_PremultipliedAlpha) as NSString
-        hints[kVTCompressionPropertyKey_ContentLightLevelInfo] = try range.content().map { content in content as CFData }
-        hints[kVTCompressionPropertyKey_MasteringDisplayColorVolume] = range.display.map { display in display as CFData }
+        hints[kVTCompressionPropertyKey_ContentLightLevelInfo] = tags.contentLightLevelInfo.map { content in content as CFData }
+        hints[kVTCompressionPropertyKey_MasteringDisplayColorVolume] = tags.masteringDisplayColorVolume.map { display in display as CFData }
         var needs: [CFString: AnyObject] = try encoding.stereo?.properties ?? [:]
         needs[kVTCompressionPropertyKey_AverageBitRate] = rate
         needs[kVTCompressionPropertyKey_Quality] = rate == nil && codec.profile != nil ? share : nil
-        needs[kVTCompressionPropertyKey_ProfileLevel] = alpha == .opaque ? codec.profile.map { profile in profile as NSString } : nil
+        needs[kVTCompressionPropertyKey_ProfileLevel] = alpha == .opaque ? codec.profile : nil
         func isTaken(_ property: CFString, _ value: AnyObject) -> Bool {
             let entry = supported[property as String]
             let isWritable = entry?[kVTPropertyReadWriteStatusKey as String] as? String != kVTPropertyReadWriteStatus_ReadOnly as String
@@ -267,20 +275,18 @@ extension ClipEncoding.Stereo {
 extension CMFormatDescription {
     func clipFormat(hasLayers: Bool) -> (encoding: ClipEncoding, headroom: Float) {
         let code = mediaSubType.rawValue
-        let isHEVC = [AVVideoCodecType.hevc, .hevcWithAlpha].map(\.code).contains(code)
-        let record = isHEVC ? (stated(.sampleDescriptionExtensionAtoms, as: [String: Any].self)?["hvcC"] as? Data).map(Array.init) ?? [] : []
-        let bits: Int = record.count > 17 ? 8 + Int(record[17] & 7) : code == kCMVideoCodecType_H264 ? 8 : 10
-        let depth: Int = stated(.bitsPerComponent) ?? bits
-        let (isDeep, chroma) = (depth > UInt8.bitWidth, record.count > 16 ? record[16] & 3 : 1)
-        let held = ClipEncoding.Codec.allCases.last { codec in
-            let codes = [codec.type, codec.withAlpha].compactMap { type in type?.code }
-            return codec.isDeep == isDeep && (codec != .hevc422 || chroma == 2) && codes.contains(code)
-        }
+        let isHEVC = code == kCMVideoCodecType_HEVC || code == kCMVideoCodecType_HEVCWithAlpha
+        let record = isHEVC ? stated(.sampleDescriptionExtensionAtoms, as: [String: Any].self)?["hvcC"] as? Data ?? Data() : Data()
+        let bits = record.bytes.loadUnaligned(fromByteOffset: 17, as: UInt8.self).map { byte in UInt8.bitWidth + Int(byte & 7) }
+        let depth: Int = stated(.bitsPerComponent) ?? bits ?? (code == kCMVideoCodecType_H264 ? 8 : 10)
+        let (isDeep, chroma) = (depth > UInt8.bitWidth, (record.bytes.loadUnaligned(fromByteOffset: 16, as: UInt8.self) ?? 1) & 3)
+        let held = ClipEncoding.Codec.allCases.last { codec in codec.isDeep == isDeep && (codec != .hevc422 || chroma == 2) && (codec.type.code == code || codec.withAlpha?.code == code) }
         let codec = held ?? (isDeep ? .hevc10 : .hevc)
         let holdsAlpha: Bool = code == kCMVideoCodecType_HEVCWithAlpha || !codec.isSubsampled && stated(.depth, as: Int.self) == 32
         let isClear: Bool = stated(.containsAlphaChannel) ?? holdsAlpha
         let isStraight = stated(.alphaChannelMode) == kCMFormatDescriptionAlphaChannelMode_StraightAlpha as String
         let transfer = stated(.transferFunction).flatMap(CVImageTransferFunction.init(rawValue:))
+        let light = light
         let range: ClipEncoding.Range =
             switch (transfer, stated(.colorPrimaries).flatMap(CVImageColorPrimaries.init(rawValue:))) {
             case (.smpte_ST_2084_PQ?, _): .hdr10(peak: light.peak, average: light.average, masteringDisplayColorVolume: light.display)
@@ -291,31 +297,26 @@ extension CMFormatDescription {
         let side: String? = stated(.heroEye)
         let hero: ImageFrame.Eye? = side == kCMFormatDescriptionHeroEye_Left as String ? .left : side == kCMFormatDescriptionHeroEye_Right as String ? .right : nil
         let isStereo = hasLayers || [Extensions.Key.hasLeftStereoEyeView, .hasRightStereoEyeView].allSatisfy { key in stated(key, as: Bool.self) == true }
-        let isFull = stated(.fullRangeVideo, as: Bool.self) == true && codec.full != nil
+        let isFull = stated(.fullRangeVideo, as: Bool.self) == true && codec.holdsFullLevels
         let encoding = ClipEncoding(
             codec: isClear && codec.withAlpha == nil ? .proRes4444 : codec, range: range, alpha: isClear ? isStraight ? .straight : .premultiplied : .opaque, usesFullLevels: !isClear && isFull,
             stereo: isStereo ? ClipEncoding.Stereo(AVSpatialVideoConfiguration(formatDescription: self), primary: hero) : nil)
-        return (encoding, transfer == .smpte_ST_2084_PQ ? hdrHeadroom : range.headroom)
+        let brightest = light.display.map { volume in Float(volume.bytes.load(fromByteOffset: 16, as: UInt32.self, .bigEndian)) / 10_000 }
+        let fallback = brightest.flatMap { peak in peak > 0 ? peak : nil } ?? 1_000
+        return (encoding, transfer == .smpte_ST_2084_PQ && light.peak == nil ? ClipEncoding.Range.hdr10(peak: fallback).headroom : range.headroom)
     }
 
     private var light: (peak: Float?, average: Float?, display: Data?) {
         let content: Data = stated(.contentLightLevelInfo) ?? Data()
         let volume: Data? = stated(.masteringDisplayColorVolume)
-        func level(_ bytes: Data) -> Float? {
-            let nits = Float(bytes.number)
-            return bytes.count == 2 && nits > 0 ? nits : nil
+        func level(at offset: Int) -> Float? {
+            let nits = content.bytes.load(fromByteOffset: offset, as: UInt16.self, .bigEndian)
+            return nits > 0 ? Float(nits) : nil
         }
-        return (level(content.prefix(2)), level(content.dropFirst(2)), volume?.count == 24 ? volume : nil)
-    }
-
-    private var hdrHeadroom: Float {
-        let brightest = light.display.map { volume in Float(volume.dropFirst(16).prefix(4).number) / 10_000 }
-        let peak = [light.peak, brightest].compacted().first { level in level > 0 }
-        return ClipEncoding.Range.hdr10(peak: peak ?? 1_000).headroom
+        return (content.count >= 2 ? level(at: 0) : nil, content.count == 4 ? level(at: 2) : nil, volume?.count == 24 ? volume : nil)
     }
 
     private func stated<Value>(_ key: Extensions.Key, as _: Value.Type = Value.self) -> Value? { extensions[key]?.propertyListRepresentation as? Value }
 }
 
 extension AVVideoCodecType { fileprivate var code: FourCharCode { CMFormatDescription.MediaSubType(string: rawValue).rawValue } }
-extension Sequence<UInt8> { fileprivate var number: UInt32 { reduce(0) { number, byte in (number << 8) + UInt32(byte) } } }

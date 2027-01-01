@@ -20,10 +20,10 @@ extension HIDPP {
             let report: HIDReport
             let layout: Layout
 
-            public var vertical: Int16 { Int16(bitPattern: report.word(at: 5)) }
-            public var horizontal: Int16? { layout == .twoAxis && report.wireBytes.count > 8 ? Int16(bitPattern: report.word(at: 7)) : nil }
-            public var highResolution: Bool { report[4] & 16 != 0 }
-            public var periods: Periods { report[4] & 15 == 15 ? .atLeast(15) : .exact(report[4] & 15) }
+            public var vertical: Int16 { Int16(bitPattern: report.word(at: Frame.headerLength + 1)) }
+            public var horizontal: Int16? { layout == .twoAxis && report.wireBytes.count == Frame.long.length ? Int16(bitPattern: report.word(at: Frame.headerLength + 3)) : nil }
+            public var highResolution: Bool { report[Frame.headerLength] & 16 != 0 }
+            public var periods: Periods { report[Frame.headerLength] & 15 == 15 ? .atLeast(15) : .exact(report[Frame.headerLength] & 15) }
         }
 
         @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Change: Sendable {
@@ -51,7 +51,7 @@ extension HIDPP {
         public var highResolution: Bool { reading[0] & 2 != 0 }
         public var inverted: Bool { reading[0] & 4 != 0 }
 
-        var eventLengths: Set<Int> { layout == .twoAxis ? [20] : [7, 20] }
+        var eventFrames: [Frame] { layout == .twoAxis ? [.long] : Frame.allCases }
 
         func supports(_ field: Field) -> Bool { field == .wheelInversion ? supportsInversion : field != .highResolution || multiplier != 0 }
 
@@ -212,9 +212,9 @@ extension HIDConnection.Turn {
     }
 
     fileprivate func thumbwheel() async throws(DeviceError) -> HIDPP.Thumbwheel {
-        let (capabilities, reading) = try await settings(require(0x2150), isLong: true)
+        let (capabilities, reading) = try await settings(require(0x2150), minimum: .long)
         let wheel = HIDPP.Thumbwheel(reading: reading, capabilities: capabilities)
-        try DeviceError.require(wheel.reading[0] <= 1, .malformed(wheel.reading.report.wireBytes, offset: 4))
+        try DeviceError.require(reading[0] <= 1, .malformed(reading.report.wireBytes, offset: HIDPP.Frame.headerLength))
         try directory(target) { $0.thumbwheel = wheel }
         return wheel
     }
@@ -222,7 +222,7 @@ extension HIDConnection.Turn {
     fileprivate func smartShift() async throws(DeviceError) -> HIDPP.SmartShift {
         switch try await feature(0x2111) {
         case let enhanced?:
-            let (capabilities, reading) = try await settings(enhanced, isLong: true)
+            let (capabilities, reading) = try await settings(enhanced, minimum: .long)
             return HIDPP.SmartShift(reading: reading, capabilities: capabilities)
         case nil: return HIDPP.SmartShift(reading: try await query(0x2110), capabilities: nil)
         }

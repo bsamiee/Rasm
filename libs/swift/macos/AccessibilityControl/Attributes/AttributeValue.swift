@@ -63,16 +63,6 @@ public enum AttributeScalar: Codable, CustomStringConvertible, Hashable, Sendabl
         }
     }
 
-    package var accessibility: CFTypeRef? {
-        switch self {
-        case .bool(let flag): flag as NSNumber
-        case .number(let number): AttributeValue<AXElementHandle>.real(value: number).accessibility
-        case .text(let text): text as CFString
-        case .date(let date): AttributeValue<AXElementHandle>.date(value: date).accessibility
-        case .rect(let frame): AttributeValue<AXElementHandle>.rect(value: frame).accessibility
-        }
-    }
-
     public func encode(to encoder: any Encoder) throws(any Error) {
         var value = encoder.singleValueContainer()
         switch self {
@@ -136,6 +126,17 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
     case malformed
     case unresolved
     case truncated
+
+    package init(_ scalar: AttributeScalar) {
+        self =
+            switch scalar {
+            case .bool(let flag): .bool(value: flag)
+            case .number(let number): .real(value: number)
+            case .text(let text): .text(value: text)
+            case .date(let date): .date(value: date)
+            case .rect(let frame): .rect(value: frame)
+            }
+    }
 
     public static func integer(value: Int) -> Self { .integer(value: AttributeInteger(value)) }
 
@@ -311,6 +312,8 @@ extension AttributeValue<AXElementHandle> {
 
     // --- [ENCODING]
 
+    func encoded() throws(AccessibilityError) -> CFTypeRef { try accessibility.required(or: .init(.illegalArgument)) }
+
     package var accessibility: CFTypeRef? {
         switch self {
         case .integer(let number): number.value as NSNumber
@@ -323,8 +326,8 @@ extension AttributeValue<AXElementHandle> {
         case .rect(let frame) where frame.origin.isFinite && frame.size.isFinite: AXValue.encode(frame)
         case .range: characterRange.flatMap { AXValue.encode(CFRange(location: $0.lowerBound, length: $0.count)) }
         case .element(let handle): handle.element
-        case .list(let values): Self.encode(values)
-        case .record(let fields): Self.encode(fields)
+        case .list(let values): try? values.map { value throws(AccessibilityError) in try value.encoded() } as CFArray
+        case .record(let fields): try? fields.mapValues { value throws(AccessibilityError) in try value.encoded() } as CFDictionary
         case .color(let red, let green, let blue, let alpha) where [red, green, blue, alpha].allSatisfy(\.isFinite): CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
         case .null: kCFNull
         case .real(let number) where number.isFinite: number as NSNumber
@@ -333,16 +336,6 @@ extension AttributeValue<AXElementHandle> {
         case .text(let text): text as CFString
         default: nil
         }
-    }
-
-    private static func encode(_ values: [Self]) -> CFArray? {
-        let encoded = values.compactMap(\.accessibility)
-        return encoded.count == values.count ? encoded as CFArray : nil
-    }
-
-    private static func encode(_ fields: [String: Self]) -> CFDictionary? {
-        let encoded = fields.compactMapValues(\.accessibility)
-        return encoded.count == fields.count ? encoded as CFDictionary : nil
     }
 
     // --- [DECODING]

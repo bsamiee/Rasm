@@ -25,14 +25,14 @@ extension Overlay {
         @ObservationIgnored fileprivate(set) var answer: (any Sendable)?
         @ObservationIgnored private var onEnd: (@MainActor (EndReason) -> Void)?
         @ObservationIgnored private var wording: (@Sendable (Locale) -> AttributedString)?
-        @ObservationIgnored private var isHeldByCaller = false
-        @ObservationIgnored private var readers: Set<UUID> = []
-        @ObservationIgnored private var banner: UUID?
+        @ObservationIgnored private var readers: Set<UUID?> = []
+        @ObservationIgnored private var mounts: [UUID: Bool]?
         @ObservationIgnored let shown = Deferred<Bool, Never>()
         @ObservationIgnored private let end = Deferred<EndReason, Never>()
 
         init(_ overlay: Overlay, controller: OverlayController, announcing wording: (@Sendable (Locale) -> AttributedString)? = nil, onEnd: (@MainActor (EndReason) -> Void)? = nil) {
             (self.overlay, self.controller, self.wording, self.onEnd, origin) = (overlay, controller, wording, onEnd, controller.pressOrigin)
+            mounts = overlay.observesTimeout ? [:] : nil
         }
 
         var announces: Bool { overlay.announcement != nil || wording != nil }
@@ -47,27 +47,24 @@ extension Overlay {
         public func update<Content: View>(@ContentBuilder _ content: @escaping @MainActor () -> Content) {
             switch phase {
             case .finished: ()
-            case .queued, .presenting, .presented, .confirmingClose, .dismissing:
-                self.content.update(content)
-                banner = nil
-                controller?.send(.automaticTimeoutHeld(id, nil))
+            case .queued, .presenting, .presented, .confirmingClose, .dismissing: self.content.update(content)
             }
         }
 
         public func dismiss(_ reason: DismissReason = .programmatic, animated: Bool = true) { controller?.send(.dismiss(id, reason, animated: animated)) }
         public func dismissUnlessReplaced() { controller?.send(.dismissUnlessReplaced(id)) }
-        public func holdReading(_ isHeld: Bool) { hold(byCaller: isHeld, readers: readers) }
         public func renew() { controller?.send(.renewed(id)) }
 
-        func holdReading(_ isHeld: Bool, by source: UUID) { hold(byCaller: isHeldByCaller, readers: isHeld ? readers.union([source]) : readers.subtracting([source])) }
+        public func holdReading(_ isHeld: Bool, by source: UUID? = nil) {
+            let wasEmpty = readers.isEmpty
+            readers[contains: source] = isHeld
+            controller?.send(wasEmpty == readers.isEmpty ? [] : [.readingHeld(id, !readers.isEmpty)])
+        }
+
         func holdAutomaticTimeout(_ isHeld: Bool?, by source: UUID) {
-            switch isHeld {
-            case let held?:
-                banner = source
-                controller?.send(.automaticTimeoutHeld(id, held))
-            case nil where banner == source:
-                banner = nil
-                controller?.send(.automaticTimeoutHeld(id, true))
+            mounts?[source] = isHeld
+            switch mounts {
+            case let visible?: controller?.send(.automaticTimeoutHeld(id, visible.isEmpty || visible.values.contains(true)))
             case nil: ()
             }
         }
@@ -111,13 +108,6 @@ extension Overlay {
                 onEnd.take()?(reason)
             case .queued, .presenting, .presented, .confirmingClose: ()
             }
-        }
-
-        private func hold(byCaller isHeld: Bool, readers next: Set<UUID>) {
-            let previous = isHeldByCaller || !readers.isEmpty
-            let held = isHeld || !next.isEmpty
-            (isHeldByCaller, readers) = (isHeld, next)
-            (previous == held ? nil : controller)?.send(.readingHeld(id, held))
         }
     }
 

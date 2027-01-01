@@ -66,7 +66,7 @@ public struct EditableCell<Format: ParseableFormatStyle>: View where Format.Form
             TextField(text: Binding(get: { edit.text ?? shown }, set: { edit.type($0, over: value, shown: shown) })) { title }.labelsHidden().textFieldStyle(.plain).focused($isFocused).onSubmit {
                 edit.commit(to: $value, as: localized, rule: rule)
             }.onExitCommand(perform: edit.text.map { _ in { edit = CellEdit() } })
-            feedback.caption.map { message in Image(systemName: "exclamationmark.circle").foregroundStyle(theme.colors[feedback.role ?? .destructive]).help(message).accessibilityLabel(message) }
+            feedback.caption.map { message in Glyph(theme.failureIcon, label: message).foregroundStyle(theme.colors[feedback.role ?? .destructive]).help(message) }
         }.preference(key: FieldDraftKey.self, value: edit.validation).onChange(of: isFocused) { _, focused in
             let leave = { edit.commit(to: $value, as: localized, rule: rule, submitting: false) }
             (focused ? nil : leave)?()

@@ -38,7 +38,7 @@ internal import SwiftUI
     public var area: EffectLength = .share(0.125)
     public var haze: Haze? = nil
 
-    private var inputs: [FieldPicture] { [haze?.depth?.distances, haze?.depth?.refinement?.guide].compactMap(\.self) }
+    private var inputs: [FieldPicture] { haze?.depth.map { depth in [depth.distances] + (depth.refinement?.inputs ?? []) } ?? [] }
     public var drivers: EffectDriver { inputs.drivers }
     public var authoredColors: [EffectColor] { inputs.authoredColors }
 
@@ -48,20 +48,21 @@ internal import SwiftUI
             haze: haze.map { haze in .init(removing: haze.strength, air: haze.air ?? .one, minimumTransmission: haze.minimumTransmission) } ?? .init(), luminance: luminance)
     }
 
-    private func gains(over size: CGSize, in frame: EffectFrame) throws(RenderingError) -> [imaging_detail_gain] {
+    private func widths(over size: CGSize, in frame: EffectFrame) -> (values: [Double], error: RenderingError?) {
         let side = Double(min(size.width, size.height))
         let widths = details.map { detail in frame.points(detail.width) / side }
-        let astray = widths.indices.first { index in !(widths[index] > 0 && widths[index] >= widths.prefix(index).last ?? 0 && widths[index] < .infinity) }
-        try astray.map { index in RenderingError.refused(.init(.unfit, at: "details[\(index)].width", value: widths[index], stating: "Widths of details are above 0 and grow from one to the next")) }?
-            .raise()
-        return zip(widths, details).map { width, detail in imaging_detail_gain(width: Float(width), gain: detail.gain).held }
+        let astray = widths.indices.first { index in
+            let width = widths[index]
+            return !width.isFinite || width <= 0 || (index > 0 && width < widths[index - 1])
+        }
+        return (widths, astray.map { index in .refused(.init(.unfit, at: "details[\(index)].width", value: widths[index], stating: "Widths of details are above 0 and grow from one to the next")) })
     }
 
     // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let unfit = RenderingError.failure { () throws(RenderingError) in _ = try gains(over: frame.bounds.size, in: frame) }
-        let surround = details.map { detail in frame.points(detail.width) }.max() ?? 0
+        let unfit = widths(over: frame.bounds.size, in: frame).error
+        let surround = details.last.map { detail in frame.points(detail.width) } ?? 0
         let side = frame.shortSide
         let record = imaging_nearby_tone(tone: tone(luminance: frame.context.luminance), radius: Float(surround), gain: details.first?.gain ?? 0)
         return EffectDraw(
@@ -74,7 +75,9 @@ internal import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let size = frame.size(of: source)
-        let gains = try gains(over: size, in: frame)
+        let widths = widths(over: size, in: frame)
+        try widths.error?.raise()
+        let gains = zip(widths.values, details).map { width, detail in imaging_detail_gain(width: Float(width), gain: detail.gain).held }
         let spread = Float(frame.points(area) / Double(min(size.width, size.height)))
         let tone = tone(luminance: frame.context.luminance(of: source)).held
         try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
@@ -99,8 +102,13 @@ extension LocalTone.Haze.Depth {
         return try smoothing.map { smoothing throws(RenderingError) in
             let stated = try graph.effectTexture(like: distances, format: .r16Float, label: "Effects.Veil")
             let refined = try graph.effectTexture(like: distances, format: .r16Float, label: "Effects.Veil.Refined")
-            let guide = try graph.texture(laying: refinement?.guide, atAnySize: true, over: textures, in: frame) ?? scene
-            return ([.plan(imaging_depth_veil(density: density).held.plan(of: distances, into: stated)), .plan(smoothing.plan(of: stated, guide: guide, into: refined))], refined)
+            let measures = try refinement?.measures(over: textures, in: frame, into: &graph)
+            return (
+                [
+                    .plan(imaging_depth_veil(density: density).held.plan(of: distances, into: stated)),
+                    .plan(smoothing.plan(of: stated, guide: measures?.guide ?? scene, weights: measures?.weights, into: refined))
+                ], refined
+            )
         }
     }
 }

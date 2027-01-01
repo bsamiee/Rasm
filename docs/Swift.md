@@ -41,6 +41,7 @@ Layout rules:
 - Nx passes SwiftPM the compiler’s host triple with the manifest’s macOS version so linked dependencies and tools use the package deployment target
 - SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build` for every package
 - Benchmark builds with traits write a sibling scratch, `.build-AllocationCounting` for counted runs
+- On macOS the runner sets `SDKROOT=macosx` for `swift`. This keeps the toolchain selected on `PATH` and leaves the host’s local headers out of Metal’s include search
 - SwiftPM shares its `build-cache`. Xcode caches Swift compilation in `$(CCHROOT)/CompilationCache.noindex` with a limit of 5% of free space
 - Schemes share `$CACHE_DIR/xcode/<workspace>/DerivedData`. Products stay in `$CACHE_DIR/xcode/<project>/Products` and Nx publishes to `.artifacts/swift/<project>`
 - Nx puts `swift/SourcePackages` in the `UserDirectories` cache. On macOS an absolute `XDG_CACHE_HOME` overrides `~/Library/Caches`
@@ -73,7 +74,7 @@ Xcode and SwiftPM ownership:
 
 ## [03]-[MANIFESTS]
 
-The root manifest groups Swift libraries and their suites in `exported`. Each `module.modulemap` below `libs/cpp` supplies a native target's name and its `use` dependencies. SwiftPM discovers C, Objective-C and C++ sources in that folder, and Objective-C++ ones where the map has a `link framework` line. Those units take what other packages lend them from headers alone. CMake owns every other Objective-C++ implementation, and the shader and preset plugins read the Metal and JSON files. A module imported from a separately built library takes a `.systemLibrary` entry in `layouts()`.
+The root manifest groups Swift libraries, their suites and the `CDarwin` system library in `exported`. Each `module.modulemap` below `libs/cpp` supplies a native target’s name, its `use` dependencies and the frameworks it links. SwiftPM compiles C, Objective-C and C++ sources outside `processor/` and adds Objective-C++ sources when the map links a framework. CMake owns the other implementations. The shader and preset plugins read the Metal and JSON files. Modules with no SwiftPM sources become system libraries. Pass modules whose implementations come entirely from external libraries to `layouts(importing:)`.
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
@@ -83,12 +84,13 @@ Declaration rules:
 - `Suite([<dependencies>], metal: [<dependencies>])` adds a Metal suite with its own extra dependencies
 - `suites(of:at:_:)` derives `<Target>Tests` at `tests/` or a stated folder and `<Target>MetalTests` in `Metal/`, linking `Metal`
 - Products derive from rows: `exported` and `nativeTargets` targets become `.library` and plugins `.plugin`
-- Packages importing system modules alone (`Meshes`, `ParametersLayout`) add the product `NativeHeaders`, which every compiled library brings
+- Packages importing only native layouts from system libraries add `NativeHeaders`. Compiled products include it
+- Clients naming `SystemPowerMessage` directly add the `CDarwin` product and import `CDarwin.IOMessage`
 - `library` disables package access for targets under `products/`
 - Shader targets take `shaders: true`. The manifest excludes a local `Metal/` folder from SwiftPM so the plugin compiles its shaders once
 - `interfaces:` names the modules whose CMake library a target loads. `InterfaceDigestPlugin` writes `interfaceDigestFor<module>` from their headers. Call the library’s `_interface_verify` with this digest before any other function of that image. Denoising and Materials hand out a table of functions through `_interface_read`, while Meshes and Simulation export theirs directly
 - All three build plugins find our headers and scripts from their own source, so other packages can apply them. Those packages define the conditions `library` derives here: `INTERFACE_DIGEST_<module>` for `interfaces:`, `PRESETS_<module>` for `presets:` and `METAL_SHADER_LIBRARY` for `shaders:`
-- `PresetsPlugin` generates `limits.cpp` for compiled Clang targets from the same header annotations as [CMake](Cpp.md#03-manifests)
+- `PresetsPlugin` generates `limits.cpp` for compiled Clang targets from the same header annotations as [CMake](Cpp.md#03-manifests). A target whose only C++ source comes from the plugin declares `.linkedLibrary("c++")`. SwiftPM chooses the runtime from the sources it discovered before the plugin ran
 - `presets:` names the modules whose records a target extends, each in one target alone. Fixed looks from JSON become `<record>.<look>` and `<record>.presets`
 - Annotated records conform to `NativeRecord` unless they contain pointers, in which case they conform to `ListedRecord`. On bitwise-copyable records, `<record>.parameter(\.<member>)` reads the declared range, unit and meaning
 - `record.refusals` reports out-of-range values. Pass `record.held` to a native plan to constrain them to the declared ranges
@@ -131,7 +133,7 @@ Each setting has one owning file:
 |  [08]   | Metal debug information in Xcode builds                       | `xcode.xcconfig` `MTL_ENABLE_DEBUG_INFO`                         |
 |  [09]   | Metal compiler and analyzer flags                             | `.config/metal.cfg`, then the target’s `Metal/**/*.cfg`          |
 |  [10]   | Debug optimization, bundle id, signing, Sparkle               | `app.xcconfig`                                                   |
-|  [11]   | Plist keys and entitlements path of one app                   | Target `build-settings` of its `project.xcproj`                  |
+|  [11]   | Plist keys and entitlements path of one app                   | Project or target `build-settings` of its `project.xcproj`       |
 |  [12]   | Version of one app                                            | Project `build-settings` `MARKETING_VERSION` of `project.xcproj` |
 |  [13]   | Test runtime environment and execution                        | `defaultOptions` in each `.xctestplan`                           |
 |  [14]   | Metal paths Nx and hk read                                    | `.config/nx.json` `@rasm/nx-metal` options                       |
@@ -160,11 +162,11 @@ SwiftPM and app equivalents for shared settings:
 
 `Package.swift` raises the expression scope limit from 1,000 to 10,000 for suites and `TestSupport` to accommodate code generated by `#expect` and `#require`. Pass comparisons directly to either macro. Standalone `DarwinExports` suites keep the 1,000 limit.
 
-Swift imports and compiled layout targets share the include root that `Package.swift` derives from the package directory. App targets inherit `HEADER_SEARCH_PATHS` from `app.xcconfig`. Every library product also brings `NativeHeaders`, whose `include/` folder links the categories of `libs/cpp`, so an app in another package resolves the same includes. That app states `.unsafeFlags(["-Xcc", "-std=c2y"])` in its `swiftSettings`, as the importer reads C11 by default and SwiftPM passes on no dialect. Link each new native category there. `NativeHeaders` derives the exclusions from the module paths. The native graphics targets take `layoutSettings`. Their headers use Clang’s nullability extension to share annotated declarations with Swift, so these targets opt out of the diagnostic for the extension itself. Clang still diagnoses missing and contradictory annotations.
+Swift imports and compiled layout targets share the include root that `Package.swift` derives from the package directory. App targets inherit `HEADER_SEARCH_PATHS` from `app.xcconfig`. Link each new category of `libs/cpp` under `NativeHeaders/include/`. SwiftPM publishes the directory as a header search path and excludes it from source discovery. Apps in other packages set `.unsafeFlags(["-Xcc", "-std=c2y"])` in `swiftSettings`, as the importer reads C11 by default and SwiftPM passes on no dialect. Native graphics targets take `layoutSettings`. Their headers use Clang’s nullability extension to share annotated declarations with Swift, so these targets opt out of the diagnostic for the extension itself. Clang still diagnoses missing and contradictory annotations.
 
 Those targets compile the plans CMake compiles too, so `LIBCXX_HEADERS` gives them the same libc++ headers over the system library, as `xcode.cmake` does. They read their headers as text. A module of C++26 headers loses names one header takes through another, and calls hexadecimal floats an extension.
 
-`-no-parallel-scan` makes each Swift frontend scan Clang dependencies serially. Concurrent module queries can abort while writing to the in-process cache. Independent targets and compilation jobs still run in parallel.
+The root package, DarwinExports, benchmarks and standalone package clients each pass `-Xfrontend -no-parallel-scan` to their Swift targets. SwiftPM applies these flags per target. Concurrent Clang dependency queries can abort while writing to the same in-process module cache. Independent targets and compilation jobs still run in parallel.
 
 Swift Build generates Foundation calls with future deprecations in resource accessors. The manifest omits `-warn-soft-deprecated` for declared resources, asset and string catalogs at a target’s root, and Metal library outputs. Other targets, including suites and headless benchmarks without resources, enable the flag.
 
@@ -194,6 +196,7 @@ Package, build, and test settings in force:
 
 Layering rules:
 - Manifests whose targets reach C modules (root, `DarwinExports`, `swift-benchmarks`) and `app.xcconfig` add `-Xcc -std=c2y` for the Clang importer
+- When a layout contains only C or Objective-C sources, link `c++` for the generated `limits.cpp`. SwiftPM infers that dependency from checked-in `.cc`, `.cpp`, `.cxx` or `.mm` sources
 - `app.xcconfig` holds `SWIFT_VERSION` and the Debug `-Onone` and `-O0` rows, as SwiftPM sets them for package targets
 - `XCODE_XCCONFIG_FILE` lays `xcode.xcconfig` over every target, package targets included, above project settings
 - `app.xcconfig` includes `xcode.xcconfig`, so apps opened outside the shell build with the same rows
@@ -201,17 +204,21 @@ Layering rules:
 
 Metal compilation:
 - `MetalShaderPlugin` declares local, generated, and directly owned native shader inputs in a build command that produces `default.metallib`
+- A nested `CMakeLists.txt` starts a separate shader directory. A parent can include its shaders with `file(GLOB_RECURSE … "*.metal")`. The plugin and Nx resolve `${native_include_root}` in those patterns and in exported header paths
 - `MetalShaderPlugin` excludes native kernels already compiled into a Swift dependency's metallib. It knows such a dependency by the condition `METAL_SHADER_LIBRARY`, which `shaders: true` defines
+- Swift dependencies that supply a `Metal/` directory contribute that directory and the public headers of their native dependencies. Declare any other shader imports directly so the compiler can share cached objects across Xcode and SwiftPM
 - `Effects` names `ViewportLayout` directly so the plugin compiles the viewport kernels into `EffectLibrary.bundle`. The `Viewport` target loads those kernels from that bundle
 - `MetalShaderPlugin` generates `shaderInterfaceDigest` from the imported native module headers in a separate SwiftPM command. The compiler stamps the same `layout_<digest>` into the metallib
 - Shaders of another package that uses `MetalShaderPlugin` include `graphics/...` and `view.h` as ours do, and compile with our `metal.cfg` unless that package holds `.config/metal.cfg`
 - Pass `ShaderBundle(.module, digest: shaderInterfaceDigest)` as `bundle:`. `PipelineLibrary` refuses a metallib built from other headers
 - A bundle can ship `default.mtl4archive` beside `default.metallib`. `PipelineLibrary` searches it before the renderer’s cache, except during shader validation or pipeline script capture
-- State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
+- `PipelineLibrary(library:digest:)` uses the library’s device. Omit the digest for a library without a `layout_` function
 - SwiftPM tracks the whole build command. Metal reads the public and interface header search paths of CMake dependencies. Private host headers must not change every shader's compiler arguments
 - Xcode and SwiftPM can build different libraries in parallel. Builds of one library with the same settings wait on its lock and share its objects
 - `MetalCompiler` keeps `metal-air` under `METAL_AIR_CACHE_DIR` or the Darwin user cache, with a folder per toolchain, SDK build, deployment target, compiler flags and target
-- Each run lists the files every shader reads with `metal -MM` and names its AIR object by their content, so it compiles only the objects the cache lacks and an interrupted build resumes
+- `metal -MD -MP` records each shader’s inputs during compilation. Their contents determine the AIR object name
+- Added files can shadow earlier includes. `metal -M -MG` rescans those dependencies and shaders that read removed files
+- Each compiled object updates the dependency list so an interrupted build resumes with the missing objects
 - Debug records line tables and sources in both builds. Release omits them by default. Xcode overrides both through `MTL_ENABLE_DEBUG_INFO`
 - SwiftPM and Nx read every `.cfg` under the target’s `Metal/` folder in path order after `metal.cfg`. Effects sets `-Os` in `Metal/compile.cfg`
 - `metal.cfg` selects the Metal language revision and arithmetic defaults. The deployment target selects the minimum OS
@@ -337,8 +344,8 @@ Apps are release projects:
 - `MARKETING_VERSION` in project `build-settings` of each `project.xcproj` is the version, and `CURRENT_PROJECT_VERSION` reads it
 - Version actions write `MARKETING_VERSION` into project `build-settings`, and read the current version from the Sparkle appcast
 - Apps sign with `CODE_SIGN_STYLE = Manual` and the SDK's `Apple Development` identity under `DEVELOPMENT_TEAM` of `app.xcconfig`
-- `sign-server.sh` signs the embedded server as `<bundle id>.<binary>` with `allow-jit`, adding `get-task-allow` outside deployment builds
-- `sign-server.sh` writes the server's LaunchAgent plist from its URL in the `.mcp.json` its script phase lists, constrained to the team
+- `sign-server.sh` signs the embedded server with its LaunchAgent label, `<bundle id>.server`, and `allow-jit`, adding `get-task-allow` outside deployment builds
+- The LaunchAgent reads its address from the `.mcp.json` listed in the script phase. Its signing constraint uses the app’s development team. `SERVER_EXIT_TIMEOUT` in `app.xcconfig` sets the shutdown interval in seconds
 - `pack` zips the archived app. With `-c release`, it exports with Developer ID, signs and notarizes the `.dmg`, then staples the ticket
 - `pack` writes Developer ID export options itself, so option `exportOptions` stays unset and no `ExportOptions.plist` exists
 - Release packaging requires `ASC_API_KEY_P8`, `ASC_API_KEY_ID`, and `ASC_API_ISSUER_ID` from Doppler config `release`
@@ -380,7 +387,7 @@ Add an app:
 1. Add its library target at `products/<category>/<app>` to `exported` under `[APPLICATIONS]`
 2. Exclude files only the app builds from that target
 3. Write `<App>.xcodeproj/project.xcproj` with `app.xcconfig` for both configurations and a `packages` row pointing at the root
-4. Link the library product in `package-product-members`, and set `CODE_SIGN_ENTITLEMENTS` and `INFOPLIST_FILE` in target `build-settings`
+4. Link the library product in `package-product-members`. Set `CODE_SIGN_ENTITLEMENTS` and `INFOPLIST_FILE` at the narrowest shared scope
 5. Set `MARKETING_VERSION` in project `build-settings`
 6. Add the app icon master and its resources row, following `docs/Icons.md`
 7. Add a shared scheme under `<App>.xcodeproj/xcshareddata/xcschemes/` with a Debug launch action. Archives inherit the project's Release configuration

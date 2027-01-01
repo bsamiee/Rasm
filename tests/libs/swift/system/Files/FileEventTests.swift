@@ -100,11 +100,11 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
         defer { watcher.cancel() }
         let arrivals = watcher.reductions((count: 0, names: Set<String>())) { seen, batch in (count: seen.count + 1, names: seen.names.union(batch.events.compactMap(\.path.lastComponent?.string))) }
         var iterator = arrivals.filter { $0.count == 1 || $0.names.contains("other") }.makeAsyncIterator()
-        _ = try #require(try await iterator.next())
+        _ = try await iterator.requireNext()
         try Data().write(to: folder.appending(component: "own"))
         let other = folder.appending(component: "other").path(percentEncoded: false)
         await #expect(processExitsWith: .success) { [other = other as String] in try Data().write(to: URL(filePath: other)) }
-        let names = try #require(try await iterator.next()?.names)
+        let names = try await iterator.requireNext().names
         #expect(names.contains("other"))
         #expect(names.contains("own") == (policy == .include))
     }
@@ -135,9 +135,9 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
         let package = try TemporaryFolder.current.path.appending("document.rtfd")
         let inner = package.appending("inner")
         try inner.appending("file").url.writeAtomically(Data())
-        defer { #expect(throws: Never.self) { try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: inner.string) } }
+        defer { #expect(throws: Never.self) { try inner.setPermissions(.ownerReadWriteExecute) } }
         let (value, written) = try await FileEvent.written([package.url]) {
-            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: inner.string)
+            try inner.setPermissions([])
             return 7
         }
         #expect(value == 7)
@@ -203,9 +203,9 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
         let exclusions = (0..<excluded).map { index in URL.temporaryDirectory.appending(component: "excluded-\(index)") }
         let watcher = FileEvent.events(.host([.temporaryDirectory], excluding: exclusions), latency: latency) { watch, _, _, _, _ throws(FileError) in throw .watchFailed(watch.roots) }
         var iterator = watcher.makeAsyncIterator()
-        let failure = await #expect(throws: FileError.self) { _ = try await iterator.next() }
+        let failure = await #expect(throws: FileError.self) { try await iterator.next(isolation: #isolation) }
         expectNoDifference(failure.map { failure in [failure.is(\.watchFailed), failure.is(\.exclusionFailed), failure.is(\.system)] }, reasons)
-        let ending = try await iterator.next()
+        let ending = try await iterator.next(isolation: #isolation)
         #expect(ending == nil)
     }
 

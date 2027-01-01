@@ -7,8 +7,6 @@
 
 #ifdef __OBJC__
 #import <Metal/MTLFunctionStitching.h>
-#import <Metal/MTLHeap.h>
-#import <Metal/MTLTexture.h>
 #import <objc/NSObject.h>
 #endif
 
@@ -110,13 +108,6 @@ typedef struct scheduling_commands {
 static_assert(sizeof(scheduling_opening) == 48U && sizeof(scheduling_attachments) == 44U && sizeof(scheduling_commands) == 48U && alignof(scheduling_commands) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-[[gnu::nothrow]] MEANING("Borrowed placement heap of a mapped sparse texture, or null. Keep the texture alive and include the heap in the residency set of commands that use it")
-#ifdef __OBJC__
-id<MTLHeap> _Nullable scheduling_placement_heap(id<MTLTexture> texture);
-#else
-void* _Nullable scheduling_placement_heap(const void* texture);
-#endif
 
 [[gnu::nothrow]] MEANING("Whether a file holds a whole Metal archive header with its table of slices, which Metal expects of any archive it opens") bool scheduling_archive_readable(const char* path);
 

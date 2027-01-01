@@ -64,9 +64,9 @@ private enum Departure: CaseIterable, Sendable {
     }
 }
 
-func shell(_ script: String, inheriting descriptors: [FileDescriptor] = [], options: PlatformOptions = .session(shutDownWithin: .zero)) -> Configuration {
+func shell(_ script: String, _ arguments: String..., inheriting descriptors: [FileDescriptor] = [], options: PlatformOptions = .session(shutDownWithin: .zero)) -> Configuration {
     Configuration(
-        executable: .name("bash"), arguments: Arguments(["-c", script] + descriptors.map { descriptor in String(descriptor.rawValue) }),
+        executable: .name("bash"), arguments: Arguments(["-c", script] + descriptors.map { String($0.rawValue) } + arguments),
         environment: .custom([:]).updating(["PATH": ProcessInfo.processInfo.environment["PATH"]]), platformOptions: options.spawning(inheriting: descriptors))
 }
 
@@ -95,12 +95,16 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ChildProcessTests {
+    private let folder: FilePath
+    private var log: FilePath { folder.appending("log") }
+    private var start: Configuration { shell(#"echo started > "$0""#, log.string) }
+
+    init() throws { folder = try TemporaryFolder.current.path }
 
     // --- [LAUNCH]
 
     @Test func startsNoChildForACancelledCaller() async throws {
-        let log = try TemporaryFolder.current.path.appending("log")
-        var command = shell("echo started > \(log)")
+        var command = start
         command.platformOptions.teardownSequence = [.send(signal: .windowSizeChange, allowedDurationToNextStep: .seconds(5))]
         let failure = try await #require(throws: ProcessError.self) {
             try await Task { [command] in
@@ -113,16 +117,14 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     }
 
     @Test func startsNoChildWithoutTime() async throws {
-        let log = try TemporaryFolder.current.path.appending("log")
-        let failure = try await #require(throws: ProcessError.self) { try await shell("echo started > \(log)").output(within: .zero) }
+        let failure = try await #require(throws: ProcessError.self) { try await start.output(within: .zero) }
         expectNoDifference(failure[case: \.timedOut], .zero)
         #expect(!FileManager.default.fileExists(atPath: log.string))
     }
 
     @Test func startsNoChildForACallerCancelledDuringItsSetup() async throws {
-        let log = try TemporaryFolder.current.path.appending("log")
         let (entered, proceed) = (Deferred<Void, Never>(), Deferred<Void, Never>())
-        var command = shell("echo started > \(log)")
+        var command = start
         unsafe command.platformOptions.preSpawnProcessConfigurator = { _, _ in
             entered.resolve()
             _ = proceed.wait()
@@ -144,7 +146,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     }
 
     @Test(arguments: [true, false]) func aLaunchWithoutItsFolderOrProgramFails(missesFolder: Bool) async throws {
-        let missing = try TemporaryFolder.current.path.appending("missing")
+        let missing = folder.appending("missing")
         var command = shell(":")
         command.workingDirectory = missesFolder ? missing : nil
         command.executable = missesFolder ? command.executable : .path(missing)
@@ -168,13 +170,17 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
 
     @Test func aGroupNoProcessCanHoldIsRefusedBeforeAnythingOpens() async {
         await #expect(processExitsWith: .success) {
-            let input = try OwnedPipe()
             var command = shell(":", options: PlatformOptions())
             command.platformOptions.processGroupID = -1
             let setups = Recorded<Bool>()
             unsafe command.platformOptions.preSpawnProcessConfigurator = { _, _ in setups.append(true) }
-            let failures = try await ExitTest.current?.withFileDescriptorLimit(allowingPipes: 0) {
-                [
+            let failures = try await ExitTest.current?.withFileDescriptorLimit(allowingPipes: 1) {
+                let input = try OwnedPipe()
+                defer {
+                    #expect(throws: Errno.badFileDescriptor) { try input.reader.stat() }
+                    input.close()
+                }
+                return [
                     await Result { () async throws(ProcessError) in try await command.output(.discarded) }.failure,
                     await Result { () async throws(ProcessError) in try await command.run(input: .none) { _ async throws(ProcessError) in } }.failure,
                     await Result { () async throws(ProcessError) in
@@ -204,8 +210,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     }
 
     @Test func aFailedBodyClosesTheInputItsChildStillReads() async throws {
-        let log = try TemporaryFolder.current.path.appending("log")
-        let command = shell("trap '' TERM; echo ready; cat; echo ended > \(log)", options: .session(shutDownWithin: .seconds(5)))
+        let command = shell(#"trap '' TERM; echo ready; cat; echo ended > "$0""#, log.string, options: .session(shutDownWithin: .seconds(5)))
         let failure = await #expect(throws: ProcessError.self) {
             try await command.run(input: .inputWriter) { pipes async throws(ProcessError) -> Void in
                 _ = try await ProcessError.catching { try await pipes.standardOutput.first { _ in true } }
@@ -394,10 +399,9 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     }
 
     @Test(arguments: [false, true]) func anOverflowOfStandardErrorIsReportedAtTheExitUnlessCancelledBefore(cancels: Bool) async throws {
-        let log = try TemporaryFolder.current.path.appending("log")
         let hold = try OwnedPipe()
-        let script = "trap 'echo asked >> \(log); exit 0' TERM; printf 123456 >&2; exec 1>&-; read -r hold <&$0"
-        let command = shell(script, inheriting: [hold.reader], options: .session(shutDownWithin: .seconds(2)))
+        let script = #"trap 'echo asked >> "$1"; exit 0' TERM; printf 123456 >&2; exec 1>&-; read -r hold <&$0"#
+        let command = shell(script, log.string, inheriting: [hold.reader], options: .session(shutDownWithin: .seconds(2)))
         let drained = Deferred<Void, Never>()
         let child = Task {
             try await command.lines(errorLimit: 5) { lines async throws(ProcessError) in
@@ -444,11 +448,10 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     }
 
     @Test(arguments: Departure.allCases) fileprivate func asksTheWholeSessionToEndBeforeItKillsIt(departure: Departure) async throws {
-        let log = try TemporaryFolder.current.path.appending("log")
         let hold = try OwnedPipe()
         defer { hold.close() }
-        let script = "exec 2> /dev/null; trap 'wait; echo child >> \(log); exit' TERM; (trap 'echo grandchild >> \(log); exit' TERM; cat <&$0 & echo ready; wait) & wait"
-        let marker = try await departure.read(shell(script, inheriting: [hold.reader], options: .session(shutDownWithin: .seconds(2)))) { $0 }
+        let script = #"exec 2> /dev/null; trap 'wait; echo child >> "$1"; exit' TERM; (trap 'echo grandchild >> "$1"; exit' TERM; cat <&$0 & echo ready; wait) & wait"#
+        let marker = try await departure.read(shell(script, log.string, inheriting: [hold.reader], options: .session(shutDownWithin: .seconds(2)))) { $0 }
         expectNoDifference(marker, "ready")
         expectNoDifference(try String(contentsOf: log.url, encoding: .utf8), "grandchild\nchild\n")
     }

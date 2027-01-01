@@ -12,6 +12,7 @@
 #include <string>
 #include <utility>
 
+#import <Foundation/NSProcessInfo.h>
 #import <Metal/Metal.h>
 #include <openvdb/io/File.h>
 #include <openvdb/openvdb.h>
@@ -260,7 +261,7 @@ auto simulation_fluid_open(const simulation_fluid* fluid, const char* path, simu
 auto simulation_recording_transfer(METAL_OBJECT(MTL4CommandQueue) queue, const char* path, simulation_recording* record, void** textures, uint32_t reading, void** error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
-        return Queue::open(queue, {}).and_then([&](const std::shared_ptr<Queue>& device) {
+        return Queue::open(queue, {.validation = graphics::scheduling::shader_validation(NSProcessInfo.processInfo)}).and_then([&](const std::shared_ptr<Queue>& device) {
             auto slots = borrowed(textures, fluid_layers.size());
             const auto read = [&] {
                 return opened(*device, path).transform([&](const Snapshot& snapshot) {

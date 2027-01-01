@@ -37,45 +37,49 @@ final class PictureCache: Sendable {
     private struct Used: Sendable { weak var texture: (any MTLTexture)? }
 
     let imaging: ImagingQueue
-    private let kept = RasterCache<MaterialPicture, MaterialProgram.ImageBinding>(.init(bytes: PixelBudget.memory.bytes / 4, unreadFrames: nil, idle: nil)) { binding in
-        binding.texture.residentByteCount
-    }
+    private let kept: RasterCache<MaterialPicture, MaterialProgram.ImageBinding>
     private let used = Mutex<[MaterialPicture: Used]>([:])
 
-    init(on device: any MTLDevice) throws(RenderingError) { imaging = try Renderer.shared(for: device).imageContext(color: PixelContract(prefersDisplayP3: false, isDeep: true)) }
+    init(on device: any MTLDevice, bytes: Int?) throws(RenderingError) {
+        imaging = try Renderer.shared(for: device).imageContext(color: PixelContract(prefersDisplayP3: false, isDeep: true))
+        kept = RasterCache(.init(bytes: bytes ?? PixelBudget.memory.bytes / 4, unreadFrames: nil, idle: nil)) { binding in binding.texture.residentByteCount }
+    }
 
-    func binding(of key: MaterialPicture) async throws(RenderingError) -> MaterialProgram.ImageBinding {
+    func texture(of key: MaterialPicture) async throws(RenderingError) -> any MTLTexture {
         try RenderingError.require(key.layer == nil, .unsupported, stating: "Only a caller that resolves its pictures opens the layer \(key.layer ?? "") of one")
         return switch key.picture.source {
-        case .texture(let texture): MaterialProgram.ImageBinding(texture)
+        case .texture(let texture): texture
         case .file, .image, .content, .made: try await key.isReusable ? shared(key) : read(key)
         }
     }
 
-    private func shared(_ key: MaterialPicture) async throws(RenderingError) -> MaterialProgram.ImageBinding {
-        let binding = try await kept.prepare(key) { [self] () async throws(RenderingError) in
+    private func shared(_ key: MaterialPicture) async throws(RenderingError) -> any MTLTexture {
+        let loaded = try await kept.prepare(key) { [self] () async throws(RenderingError) in
             switch used.withLock({ held in held[key]?.texture }) {
             case let live?: MaterialProgram.ImageBinding(live)
-            case nil: try await read(key)
+            case nil: try await MaterialProgram.ImageBinding(read(key))
             }
         }
         try RenderingError.require(key.isCurrent, .cancelled)
-        return used.withLock { held in
+        let result = used.withLock { held -> (texture: any MTLTexture, retired: [MaterialPicture: Used]?) in
             switch held[key]?.texture {
-            case let live?: return MaterialProgram.ImageBinding(live)
+            case let live?: return (live, nil)
             case nil:
-                held = held.filter { _, other in other.texture != nil }
-                held[key] = Used(texture: binding.texture)
-                return binding
+                let prior = held
+                held = prior.filter { _, other in other.texture != nil }
+                held[key] = Used(texture: loaded.texture)
+                return (loaded.texture, prior)
             }
         }
+        extendLifetime(result.retired)
+        return result.texture
     }
 
-    private func read(_ key: MaterialPicture) async throws(RenderingError) -> MaterialProgram.ImageBinding {
+    private func read(_ key: MaterialPicture) async throws(RenderingError) -> any MTLTexture {
         try await [key.picture.fileURL].compactMap(\.self).withSecurityScope { () async throws(RenderingError) in
             let texture = try await imaging.texture(of: key.picture, isMipmapped: key.isMipmapped)
             try RenderingError.require(key.isCurrent, .cancelled)
-            return MaterialProgram.ImageBinding(texture)
+            return texture
         }
     }
 }
@@ -88,7 +92,7 @@ extension MaterialLibrary {
     var requiredPictures: PictureCache { get throws(RenderingError) { try RenderingError.require(pictures, or: .unavailable(.commandQueue)) } }
 
     @concurrent public func picture(at url: URL, isColor: Bool, isMipmapped: Bool = true) async throws(RenderingError) -> MaterialProgram.ImageBinding {
-        try await requiredPictures.binding(of: MaterialPicture(.file(url, holds: isColor ? .color : .data), isMipmapped: isMipmapped))
+        try await MaterialProgram.ImageBinding(requiredPictures.texture(of: MaterialPicture(.file(url, holds: isColor ? .color : .data), isMipmapped: isMipmapped)))
     }
 }
 

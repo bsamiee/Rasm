@@ -15,10 +15,15 @@ public struct ClipEdit: ExpressibleByArrayLiteral, Hashable, PictureSequence {
         case loop
     }
 
-    package enum Reading: Hashable, Sendable {
-        case picture
-        case light
-        case motion
+    @MemberwiseInit(.package) package struct Channel: Hashable, Sendable {
+        package enum Reading: Hashable, Sendable {
+            case picture
+            case light
+            case motion
+        }
+
+        @Init(label: "_") package let reading: Reading
+        package var eye: ImageFrame.Eye? = nil
     }
 
     package struct Shot: Sendable {
@@ -50,8 +55,10 @@ public struct ClipEdit: ExpressibleByArrayLiteral, Hashable, PictureSequence {
     public let ending: Ending
     public let length: Duration
     private let spans: [Range<Duration>]
+    private let hasValidSpeeds: Bool
 
     public init(_ cuts: [ClipCut], ending: Ending = .loop) {
+        hasValidSpeeds = cuts.allSatisfy(\.speed.isPlayable)
         spans = Array(cuts.reductions(Duration.zero..<Duration.zero) { span, cut in span.upperBound..<span.upperBound + cut.played }.dropFirst())
         (self.cuts, self.ending, length) = (cuts, ending, spans.last?.upperBound ?? .zero)
     }
@@ -64,7 +71,7 @@ extension ClipEdit {
     public var starts: [Duration] { spans.map(\.lowerBound) }
     public var width: Int { cuts.first?.clip.width ?? 0 }
     public var height: Int { cuts.first?.clip.height ?? 0 }
-    public var headroom: Float { cuts.map(\.clip.headroom).max() ?? 1 }
+    public var headroom: Float { cuts.lazy.map(\.clip.headroom).max() ?? 1 }
 
     public var encoding: ClipEncoding {
         var encoding = cuts.first?.clip.encoding ?? ClipEncoding()
@@ -83,7 +90,7 @@ extension ClipEdit {
     }
 
     public func picture(at time: Duration, eye: ImageFrame.Eye? = nil) async throws(RenderingError) -> ImageTexture {
-        switch try await source(of: .picture, at: time, eye: eye)?.shot() {
+        switch try await source(on: .init(.picture, eye: eye), at: time)?.shot() {
         case let shot?: shot.picture
         case nil: throw .unmet(.requiredInput)
         }
@@ -97,42 +104,48 @@ extension ClipEdit {
     }
 
     public func sounds(over timeline: ImageTimeline) -> [ClipSound] {
-        let turns = [timeline.drawn.lowerBound, timeline.drawn.upperBound].map { time in length > .zero ? Int((time / length).rounded(.down)) : 0 }
-        return (ending == .loop ? turns[0]...turns[1] : 0...0).flatMap { turn in
-            zip(cuts, spans).map { cut, span in
-                ClipSound(
-                    cut.clip.url, start: cut.begin, speed: cut.speed, keepsPitch: cut.keepsPitch, volume: cut.volume, at: length * turn + span.lowerBound, length: span.upperBound - span.lowerBound)
+        let turns: Range<Int128>
+        switch ending {
+        case _ where timeline.count == 0 || length == .zero: turns = 0..<0
+        case .hold: turns = 0..<1
+        case .loop:
+            let drawn = timeline.drawn
+            let end = loop(at: drawn.upperBound)
+            turns = loop(at: drawn.lowerBound).turn..<(end.offset == .zero ? end.turn : end.turn + 1)
+        }
+        return turns.flatMap { turn in
+            let offset = Duration(attoseconds: length.attoseconds * turn)
+            return zip(cuts, spans).map { cut, span in
+                ClipSound(cut.clip.url, start: cut.begin, speed: cut.speed, keepsPitch: cut.keepsPitch, volume: cut.volume, at: offset + span.lowerBound, length: span.upperBound - span.lowerBound)
             }
         }
     }
 
-    package func source(of reading: Reading, at time: Duration, eye: ImageFrame.Eye? = nil, shares: Float? = nil) throws(RenderingError) -> Source? {
-        try requirePlayable()
-        let place = place(at: time)
-        return cuts[place.cut].source(of: reading, after: place.offset, isEnd: place.isEnd, eye: eye, shares: shares)
+    package func source(on channel: Channel, at time: Duration, shares: Float? = nil) throws(RenderingError) -> Source? {
+        let place = try place(at: time)
+        return cuts[place.cut].source(on: channel, after: place.offset, isEnd: place.isEnd, shares: shares)
     }
 
-    func entry(of reading: Reading, from time: Duration, toward ahead: Duration, eye: ImageFrame.Eye?, shares: Float?) throws(RenderingError) -> Source? {
-        try requirePlayable()
-        let (here, there) = (place(at: time), place(at: ahead))
+    func entry(on channel: Channel, from time: Duration, toward ahead: Duration, shares: Float) throws(RenderingError) -> Source? {
+        let (here, there) = try (place(at: time), place(at: ahead))
         let isBackward = ahead < time
-        let source = cuts[there.cut].source(of: reading, after: isBackward ? spans[there.cut].upperBound - spans[there.cut].lowerBound : .zero, isEnd: isBackward, eye: eye, shares: shares)
-        return here.turn == there.turn && here.cut == there.cut ? nil : source
+        let offset = isBackward ? spans[there.cut].upperBound - spans[there.cut].lowerBound : .zero
+        return here.turn == there.turn && here.cut == there.cut ? nil : cuts[there.cut].source(on: channel, after: offset, isEnd: isBackward, shares: shares)
     }
 
-    private func place(at time: Duration) -> Place {
+    private func loop(at time: Duration) -> (turn: Int128, offset: Duration) {
         let (turns, rest) = time.attoseconds.quotientAndRemainder(dividingBy: length.attoseconds)
-        let turn = ending == .hold ? 0 : turns - (rest < 0 ? 1 : 0)
-        let shown = ending == .hold ? max(time, .zero) : Duration(attoseconds: rest < 0 ? rest + length.attoseconds : rest)
+        return rest < 0 ? (turns - 1, Duration(attoseconds: rest + length.attoseconds)) : (turns, Duration(attoseconds: rest))
+    }
+
+    private func place(at time: Duration) throws(RenderingError) -> Place {
+        try RenderingError.require(hasValidSpeeds, .invalid, at: "speed", stating: "The speed of a cut is no number a clip plays at")
+        try RenderingError.require(length > .zero, .invalid, at: "cuts", stating: "The cuts show nothing. A cut that starts at the end of its clip, or whose speed ends at 0, states its length")
+        let (turn, shown) = ending == .loop ? loop(at: time) : (0, max(time, .zero))
         let found = spans.partitioningIndex { span in span.upperBound > shown }
         let isEnd = found == spans.count
         let cut = isEnd ? spans.lastIndex { span in !span.isEmpty } ?? 0 : found
         return Place(turn: turn, cut: cut, offset: min(shown, length) - spans[cut].lowerBound, isEnd: isEnd)
-    }
-
-    private func requirePlayable() throws(RenderingError) {
-        try RenderingError.require(cuts.allSatisfy(\.speed.isPlayable), .invalid, at: "speed", stating: "The speed of a cut is no number a clip plays at")
-        try RenderingError.require(length > .zero, .invalid, at: "cuts", stating: "The cuts show nothing. A cut that starts at the end of its clip, or whose speed ends at 0, states its length")
     }
 }
 
@@ -166,8 +179,11 @@ extension ClipCut {
     var begin: Duration { start ?? (speed.runsBackward ? clip.length : .zero) }
 
     fileprivate var played: Duration {
-        let whole = speed.unit.map { unit in unit > 0 ? clip.length - begin : begin } ?? .seconds(speed.seconds(from: begin / .seconds(1), to: clip.length / .seconds(1)))
-        return speed.isPlayable ? max(.zero, length ?? whole) : .zero
+        switch length {
+        case _ where !speed.isPlayable: .zero
+        case let length?: max(.zero, length)
+        case nil: max(.zero, speed.unit.map { unit in unit > 0 ? clip.length - begin : begin } ?? .seconds(speed.seconds(from: begin / .seconds(1), to: clip.length / .seconds(1))))
+        }
     }
 
     fileprivate var changes: [Duration] {
@@ -183,15 +199,15 @@ extension ClipCut {
         }
     }
 
-    fileprivate func source(of reading: ClipEdit.Reading, after time: Duration, isEnd: Bool, eye: ImageFrame.Eye?, shares: Float?) -> ClipEdit.Source? {
+    fileprivate func source(on channel: ClipEdit.Channel, after time: Duration, isEnd: Bool, shares: Float?) -> ClipEdit.Source? {
         let (seconds, timeline) = (time / .seconds(1), clip.timeline)
         let place = speed.unit.map { unit in begin + time * unit } ?? begin + .seconds(speed.covered(in: seconds))
         let pace = speed.at(seconds)
         let shown = timeline.index(at: place, strictly: isEnd ? pace > 0 : pace < 0)
         func source(_ index: Int, _ step: ClipDecoder.Step = .still, pace own: Double = 1) -> ClipEdit.Source {
-            ClipEdit.Source(clip: clip, look: ClipDecoder.Look(index: index, reading: reading, eye: eye, step: step), isBackward: pace < 0, pace: own)
+            ClipEdit.Source(clip: clip, look: .init(index: index, channel: channel, step: step), isBackward: pace < 0, pace: own)
         }
-        switch (reading, between) {
+        switch (channel.reading, between) {
         case (.motion, _):
             let other = pace > 0 ? shown - 1 : shown + 1
             let reach = speed.reach(in: seconds)
@@ -253,6 +269,9 @@ public struct ClipSpeed: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
     private static let longest = 1e9
 
     private let legs: [Leg]
+    let isPlayable: Bool
+    let unit: Int?
+    let runsBackward: Bool
 
     public init(_ speed: Double) { self.init(keys: [(.zero, speed)]) }
     public init(floatLiteral speed: Double) { self.init(speed) }
@@ -261,27 +280,23 @@ public struct ClipSpeed: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
     public init(keys: [(after: Duration, speed: Double)]) {
         let named: [(after: Duration, speed: Double)] = keys.isEmpty ? [(.zero, 1)] : keys
         let stated = named.map { key in (time: max(0, key.after / .seconds(1)), speed: key.speed) }.sorted { left, right in left.time < right.time }
-        legs = zip(stated, stated.dropFirst() + stated.suffix(1)).reductions(Leg(start: 0, place: 0, speed: stated[0].speed)) { leg, pair -> Leg in
+        let legs = zip(stated, stated.dropFirst() + stated.suffix(1)).reductions(Leg(start: 0, place: 0, speed: stated[0].speed)) { leg, pair -> Leg in
             let (key, next) = pair
             let passed: Double = next.time - key.time
             return Leg(start: key.time, place: leg.covered(in: key.time), speed: key.speed, gain: passed > 0 ? (next.speed - key.speed) / passed : 0)
         }
-    }
-
-    var isPlayable: Bool { legs.allSatisfy { leg in abs(leg.speed) <= Self.fastest && leg.start <= Self.longest && leg.place.isFinite } }
-    var unit: Int? { [1, -1].first { unit in legs.allSatisfy { leg in leg.speed == Double(unit) } } }
-
-    var runsBackward: Bool {
-        let moving = legs.first { leg in leg.speed != 0 }
-        return moving.map { leg in leg.speed < 0 } ?? false
+        self.legs = legs
+        isPlayable = legs.allSatisfy { leg in abs(leg.speed) <= Self.fastest && leg.start <= Self.longest && leg.place.isFinite }
+        unit = [1, -1].first { unit in legs.allSatisfy { leg in leg.speed == Double(unit) } }
+        runsBackward = legs.first { leg in leg.speed != 0 }.map { leg in leg.speed < 0 } ?? false
     }
 
     func at(_ seconds: Double) -> Double { leg(at: seconds).pace(at: seconds) }
     func covered(in seconds: Double) -> Double { leg(at: seconds).covered(in: seconds) }
 
     func reach(in seconds: Double) -> ClosedRange<Double> {
-        let places = [0] + pieces(in: 0..<max(seconds, 0)).map { leg, span in leg.covered(in: span.upperBound) }
-        return (places.min() ?? 0)...(places.max() ?? 0)
+        let ends = pieces(in: 0..<max(seconds, 0)).lazy.map { leg, span in leg.covered(in: span.upperBound) }.minAndMax()
+        return min(0, ends?.min ?? 0)...max(0, ends?.max ?? 0)
     }
 
     func seconds(from place: Double, to end: Double) -> Double {

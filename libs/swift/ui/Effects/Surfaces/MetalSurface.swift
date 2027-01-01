@@ -14,20 +14,6 @@ public enum MetalSurfaceExecutionPolicy: Equatable, Hashable, Sendable {
 
     public static let defaultStackSize = 8 * 1024 * 1024
     public static let minimumStackSize = 512 * 1024
-
-    var maxTicksPerTurn: Int {
-        switch self {
-        case .sharedRunLoop(let limit): limit
-        case .dedicatedThread: Int.max
-        }
-    }
-
-    @MainActor func renderLoop() -> RenderLoop {
-        switch self {
-        case .sharedRunLoop: .shared
-        case .dedicatedThread(let stackSize): RenderLoop(stackSize: max(Self.minimumStackSize, stackSize))
-        }
-    }
 }
 
 public enum MetalSurfaceInvalidation: Equatable, Hashable, Sendable {
@@ -47,23 +33,12 @@ public struct SurfaceDrawing<State: Sendable>: Sendable {
 }
 
 public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
-    private enum Builder: Sendable {
-        case main(@MainActor @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass])
-        case worker(MetalSurfaceExecutionPolicy, @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass])
-    }
-
     let bundle: ShaderBundle?
-    private let builder: Builder
-
-    var execution: MetalSurfaceExecutionPolicy? {
-        switch builder {
-        case .main: nil
-        case .worker(let policy, _): policy
-        }
-    }
+    let execution: MetalSurfaceExecutionPolicy?
+    let make: @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]
 
     public static func encoder(_ encode: @escaping @MainActor @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self {
-        passes { _, drawing in
+        Self(bundle: nil, execution: nil) { _, drawing in
             [
                 .recorded(drawing.label, filling: drawing.target) { graph throws(RenderingError) in
                     let result: Result<Void, RenderingError> = MainActor.assumeIsolated { Result { () throws(RenderingError) in try encode(&graph, drawing) } }
@@ -78,21 +53,15 @@ public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
     }
 
     public static func passes(bundle: ShaderBundle? = nil, _ make: @escaping @MainActor @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]) -> Self {
-        Self(bundle: bundle, builder: .main(make))
+        Self(bundle: bundle, execution: nil) { frame, drawing throws(RenderingError) in
+            let result: Result<[Pass], RenderingError> = MainActor.assumeIsolated { Result { () throws(RenderingError) in try make(frame, drawing) } }
+            return try result.get()
+        }
     }
 
     public static func passes(
         bundle: ShaderBundle? = nil, on execution: MetalSurfaceExecutionPolicy, _ make: @escaping @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]
-    ) -> Self { Self(bundle: bundle, builder: .worker(execution, make)) }
-
-    func make(_ frame: Frame, _ drawing: SurfaceDrawing<State>) throws(RenderingError) -> [Pass] {
-        switch builder {
-        case .main(let build):
-            let result: Result<[Pass], RenderingError> = MainActor.assumeIsolated { Result { () throws(RenderingError) in try build(frame, drawing) } }
-            return try result.get()
-        case .worker(_, let build): return try build(frame, drawing)
-        }
-    }
+    ) -> Self { Self(bundle: bundle, execution: execution, make: make) }
 }
 
 @MemberwiseInit(.public) public struct MetalSurfaceContent<State: Equatable & Sendable>: Sendable {
@@ -123,10 +92,20 @@ public struct EmptySurfaceState: Equatable, Hashable, Sendable { public init() {
     public let frame: EffectFrame
     public let target: TimeInterval
     public let presented: TimeInterval?
-    public let gpu: Duration?
+    @Init(.public) public internal(set) var gpu: Duration? = nil
 
     public var context: EffectContext { frame.context }
     public var time: Double { context.time }
+
+    public func map<Output: Sendable>(_ transform: (State) -> Output) -> SurfacePresentation<Output> {
+        SurfacePresentation<Output>(state: transform(state), device: device, frame: frame, target: target, presented: presented, gpu: gpu)
+    }
+}
+
+extension SurfacePresentation: Equatable where State: Equatable {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.device === rhs.device && lhs.frame == rhs.frame && lhs.target == rhs.target && lhs.presented == rhs.presented && lhs.gpu == rhs.gpu && lhs.state == rhs.state
+    }
 }
 
 public struct MetalSurface<State: Equatable & Sendable>: View {

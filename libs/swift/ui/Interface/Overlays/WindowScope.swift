@@ -11,6 +11,8 @@ private struct PanelValues: Equatable {
     let contrast: ColorSchemeContrast
     let motion: Motion.Policy
     let fields: FieldChrome
+    let icons: FileIconRules
+    let scheme: ColorScheme
     let locale: Locale
     let direction: LayoutDirection
     let typeSize: DynamicTypeSize
@@ -22,11 +24,12 @@ extension EnvironmentValues {
     fileprivate var panelValues: PanelValues {
         get {
             PanelValues(
-                theme: configuredTheme, accent: themeAccent, contrast: colorSchemeContrast, motion: motionPolicy, fields: fieldChrome, locale: locale, direction: layoutDirection,
-                typeSize: dynamicTypeSize, weight: legibilityWeight, controls: controlSize)
+                theme: configuredTheme, accent: themeAccent, contrast: colorSchemeContrast, motion: motionPolicy, fields: fieldChrome, icons: fileIconRules, scheme: colorScheme, locale: locale,
+                direction: layoutDirection, typeSize: dynamicTypeSize, weight: legibilityWeight, controls: controlSize)
         }
         set {
             (configuredTheme, themeAccent, _colorSchemeContrast, motionLimit, fieldChrome) = (newValue.theme, newValue.accent, newValue.contrast, newValue.motion, newValue.fields)
+            (fileIconRules, colorScheme) = (newValue.icons, newValue.scheme)
             (locale, layoutDirection, dynamicTypeSize, legibilityWeight, controlSize) = (newValue.locale, newValue.direction, newValue.typeSize, newValue.weight, newValue.controls)
         }
     }

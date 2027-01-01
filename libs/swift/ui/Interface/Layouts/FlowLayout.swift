@@ -59,9 +59,10 @@ public import SwiftUI
     // --- [LAYOUT]
 
     public func makeCache(subviews: Subviews) -> CacheData {
-        let paragraphs = subviews.indices.chunked { _, next in !subviews[next][FlowLineBreakKey.self] }
+        let paragraphs = (0..<subviews.count).chunked { _, next in !subviews[subviews.startIndex + next][FlowLineBreakKey.self] }
         let gaps = paragraphs.flatMap { paragraph in
-            let distances = paragraph.adjacentPairs().lazy.map { first, second in max(0, spacing ?? subviews[first].spacing.distance(to: subviews[second].spacing, along: axis)) }
+            let views = subviews[(subviews.startIndex + paragraph.lowerBound)..<(subviews.startIndex + paragraph.upperBound)]
+            let distances = views.adjacentPairs().lazy.map { first, second in max(0, spacing ?? first.spacing.distance(to: second.spacing, along: axis)) }
             return chain(distances, CollectionOfOne(CGFloat.zero))
         }
         let distances = lineSizing == .equalCells ? Array(repeating: gaps.max() ?? 0, count: gaps.count) : gaps
@@ -125,10 +126,13 @@ public import SwiftUI
         let available = breadth ?? .infinity
         let ideal = depth.map { value in subviews.map { measure($0, in: proposed(breadth: nil, depth: value)) } } ?? cache.ideal
         let cell = lineSizing == .equalCells ? min(available, ideal.lazy.map(\.breadth).max() ?? 0) : nil
-        let fitted = zip(subviews, ideal).map { view, item in
-            let breadth = cell ?? min(item.breadth, available)
-            return cell == nil && breadth == item.breadth ? item : measure(view, in: proposed(breadth: breadth, depth: depth))
-        }
+        let fitted =
+            cell == nil && !available.isFinite
+            ? ideal
+            : zip(subviews, ideal).map { view, item in
+                let breadth = cell ?? min(item.breadth, available)
+                return cell == nil && breadth == item.breadth ? item : measure(view, in: proposed(breadth: breadth, depth: depth))
+            }
         let equalBreadth = cell.map { target in max(target, fitted.lazy.map(\.breadth).max() ?? 0) }
         let gaps = cache.gaps
         let prefixes = zip(fitted, gaps).reductions(CGFloat.zero) { offset, item in offset + (equalBreadth ?? item.0.breadth) + item.1 }
@@ -137,48 +141,54 @@ public import SwiftUI
         let maximum = proposed(breadth: .infinity, depth: depth)
         let lines = cache.paragraphs.flatMap { lineRanges($0, available: available, breadthOf: lineBreadth) }
 
-        let rows = lines.map { indices -> (depth: CGFloat, ascent: CGFloat, guide: CGFloat, breadth: CGFloat, starts: [CGFloat], spacing: ViewSpacing, items: ArraySlice<Measurement>) in
+        let rows = lines.map { indices -> (depth: CGFloat, ascent: CGFloat, guide: CGFloat, breadth: CGFloat, starts: ArraySlice<CGFloat>, spacing: ViewSpacing, items: ArraySlice<Measurement>) in
             let natural = lineBreadth(indices)
             let slack = available - natural
             let sizes = grows && slack > 0 ? expandedBreadths(indices, fitted: fitted, subviews: subviews, maximum: maximum, slack: slack) : [:]
             let items =
                 sizes.isEmpty
-                ? fitted[indices] : ArraySlice(indices.lazy.map { index in sizes[index].map { breadth in measure(subviews[index], in: proposed(breadth: breadth, depth: depth)) } ?? fitted[index] })
+                ? fitted[indices]
+                : ArraySlice(
+                    indices.lazy.map { index in sizes[index].map { breadth in measure(subviews[subviews.startIndex + index], in: proposed(breadth: breadth, depth: depth)) } ?? fitted[index] })
             let ascent = items.lazy.map(\.depthGuide).max() ?? 0
             let descent = items.lazy.map { item in item.depth - item.depthGuide }.max() ?? 0
             let lineGaps = gaps[indices.dropLast()]
             let used = sizes.isEmpty ? natural : items.lazy.map(\.breadth).reduce(0, +) + lineGaps.reduce(0, +)
             let extraGap = lineSizing == .justified && available.isFinite && !lineGaps.isEmpty ? max(0, (available - used) / CGFloat(lineGaps.count)) : 0
-            let starts = zip(items, lineGaps).reductions(CGFloat.zero) { offset, item in offset + (equalBreadth ?? item.0.breadth) + item.1 + extraGap }
+            let starts = sizes.isEmpty && extraGap == 0 ? prefixes[indices] : zip(items, lineGaps).reductions(CGFloat.zero) { offset, item in offset + item.0.breadth + item.1 + extraGap }[...]
+            let origin = starts.first ?? 0
             let breadth = used + extraGap * CGFloat(lineGaps.count)
-            let guides = zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }
+            let guides = zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start - origin + $0 } }
             let guide = alignedPosition(in: breadth) ?? (axis == .horizontal ? alignment.horizontal.combineExplicit(guides) : alignment.vertical.combineExplicit(guides)) ?? 0
-            let lineEdges = lineSpacing == nil && spacing == nil ? indices.reduce(.zero) { aggregate, index in aggregate.union(subviews[index].spacing) } : ViewSpacing.zero
+            let lineEdges = lineSpacing == nil && spacing == nil ? indices.reduce(.zero) { aggregate, index in aggregate.union(subviews[subviews.startIndex + index].spacing) } : ViewSpacing.zero
             return (ascent + descent, ascent, guide, breadth, starts, lineEdges, items)
         }
 
         let leading = rows.lazy.map(\.guide).max() ?? 0
         let trailing = rows.lazy.map { row in row.breadth - row.guide }.max() ?? 0
         let crossAxis: Axis = axis == .horizontal ? .vertical : .horizontal
-        let crossGaps = rows.adjacentPairs().map { first, second in max(0, lineSpacing ?? spacing ?? first.spacing.distance(to: second.spacing, along: crossAxis)) }
-        let tops = zip(rows, crossGaps + [0]).reductions(CGFloat.zero) { offset, row in offset + row.0.depth + row.1 }
+        let tops = rows.adjacentPairs().reductions(CGFloat.zero) { offset, pair in
+            offset + pair.0.depth + max(0, lineSpacing ?? spacing ?? pair.0.spacing.distance(to: pair.1.spacing, along: crossAxis))
+        }
         let placements = zip(rows, tops).flatMap { row, top in
-            zip(row.starts, row.items).map { start, item in
-                let advance = leading - row.guide + start
+            let origin = row.starts.first ?? 0
+            return zip(row.starts, row.items).lazy.map { start, item in
+                let advance = leading - row.guide + (start - origin)
                 let cross = top + row.ascent - item.depthGuide
                 let (x, y) = axis.oriented(advance, cross)
                 return (origin: CGPoint(x: x, y: y), proposal: item.proposal)
             }
         }
-        let (width, height) = axis.oriented(leading + trailing, tops.last ?? 0)
+        let (width, height) = axis.oriented(leading + trailing, (tops.last ?? 0) + (rows.last?.depth ?? 0))
         return Arrangement(proposal: proposal, size: CGSize(width: width, height: height), placements: placements)
     }
 
     private func expandedBreadths(_ indices: Range<Int>, fitted: [Measurement], subviews: Subviews, maximum: ProposedViewSize, slack: CGFloat) -> [Int: CGFloat] {
         let flex = indices.compactMap { index -> (index: Int, capacity: CGFloat, priority: Double)? in
-            let limit = subviews[index].sizeThatFits(maximum)[keyPath: breadthKey]
-            let capacity = min(slack, limit - fitted[index].breadth)
-            return limit > fitted[index].breadth ? (index, capacity, subviews[index].priority) : nil
+            let view = subviews[subviews.startIndex + index]
+            let limit = view.sizeThatFits(maximum)[keyPath: breadthKey]
+            let capacity = limit - fitted[index].breadth
+            return capacity > 0 ? (index, min(slack, capacity), view.priority) : nil
         }.sorted { left, right in (-left.priority, left.capacity) < (-right.priority, right.capacity) }
         let groups = flex.chunked { first, second in first.priority == second.priority }
         let remaining = groups.reductions(slack) { remaining, group -> CGFloat in

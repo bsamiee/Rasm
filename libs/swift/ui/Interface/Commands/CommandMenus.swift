@@ -31,12 +31,7 @@ public struct CommandMenus: Commands {
         var body: some Commands {
             switch menus.first {
             case let first?:
-                switch first.placement {
-                case .menu: CommandMenu(first.title) { MenuContent(entries: first.entries) }
-                case .before(let group): CommandGroup(before: group) { MenuContent(entries: first.entries) }
-                case .after(let group): CommandGroup(after: group) { MenuContent(entries: first.entries) }
-                case .replacing(let group): CommandGroup(replacing: group) { MenuContent(entries: first.entries) }
-                }
+                first.placement.commands(first.title) { MenuContent(entries: first.entries) }
                 Self(menus: menus.dropFirst())
             case nil: EmptyCommands()
             }
@@ -129,40 +124,26 @@ private struct StandingItem: View {
                 }
             }
         } label: {
-            CommandLabel(command: command)
+            Text(command.title).labeled(with: command.icon)
         }.disabled(!command.canPerform || run.isRunning)
     }
 }
 
 // --- [BUTTONS]
 
-struct CommandLabel: View {
-    let command: Command
-
-    var body: some View {
-        switch command.systemImage {
-        case let symbol?:
-            Label {
-                Text(command.title)
-            } icon: {
-                SystemSymbol(symbol).resolved.image.accessibilityHidden(true)
-            }
-        case nil: Text(command.title)
-        }
-    }
-}
-
 public struct CommandButton: View {
     @Environment(\.commandCenter) private var center
     @Environment(\.commandScopeDepth) private var scopeDepth
 
     private let id: Command.ID
+    private let hintAlignment: Alignment
 
-    public init(_ id: Command.ID) { self.id = id }
+    public init(_ id: Command.ID, hintAlignment: Alignment = .center) { (self.id, self.hintAlignment) = (id, hintAlignment) }
 
     public var body: some View {
         switch (center, center?.inventory[id]) {
-        case (let center?, let command?): CommandControl(command: command, center: center).disabled(scopeDepth == nil && (center.routes[id]?.scopeDepth ?? 0) > 0).shortcutHint(id)
+        case (let center?, let command?):
+            CommandControl(command: command, center: center).disabled(scopeDepth == nil && (center.routes[id]?.scopeDepth ?? 0) > 0).shortcutHint(id, alignment: hintAlignment)
         case (let center?, nil) where center.inventory.commands.isEmpty: EmptyView()
         default: Button(id.rawValue) {}.disabled(true).onAppear { commandLogger.warning("\(center == nil ? "No WindowRoot stands above the button of" : "No view offers") the command \(id.rawValue)") }
         }
@@ -185,13 +166,26 @@ private struct CommandControl: View {
         let button = Button(role: presentation.role) {
             center.run(id, along: isMenu && KeyWindowCommands.shared.owner(of: id) !== center ? nil : route)
         } label: {
-            CommandLabel(command: command)
+            Text(command.title).labeled(with: command.icon)
         }.disabled(!canSubmit).environment(\.actionExecution, execution).accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).accessibilityHint(
             shortcut.map { Text(verbatim: $0) } ?? Text(verbatim: ""), isEnabled: shortcut != nil)
         let help = isMenu ? nil : shortcut.map { Text("\(Text(command.title)) (\(Text(verbatim: $0)))", bundle: .module) } ?? Text(command.title)
         switch help {
         case let help?: button.help(help)
         case nil: button
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CommandPlacement {
+    @MainActor @CommandsBuilder func commands<Content: View>(_ title: LocalizedStringResource, @ContentBuilder content: () -> Content) -> some Commands {
+        switch self {
+        case .menu: CommandMenu(title, content: content)
+        case .before(let group): CommandGroup(before: group, addition: content)
+        case .after(let group): CommandGroup(after: group, addition: content)
+        case .replacing(let group): CommandGroup(replacing: group, addition: content)
         }
     }
 }

@@ -56,11 +56,11 @@ public struct SearchMatcher: Sendable {
     private let positions: [Character: [Int]]
     private let required: LetterSet
 
-    public init(_ query: some StringProtocol, locale: Locale = .current, matching: Matching = .fuzzy, folding: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) {
-        self.init(query, matching: matching, folding: TextFolding(options: folding, locale: locale))
+    public init(_ query: some StringProtocol, locale: Locale = .current, matching: Matching = .fuzzy, folding: String.CompareOptions? = nil) {
+        self.init(String(query), matching: matching, folding: TextFolding(options: folding, locale: locale))
     }
 
-    init(_ query: some StringProtocol, matching: Matching, folding: TextFolding) {
+    init(_ query: String, matching: Matching, folding: TextFolding) {
         let phrase = folding.folded(query)
         let terms = matching == .phrase ? [] : phrase.split { !$0.isWordPart }
         (self.folding, self.phrase) = (folding, phrase)

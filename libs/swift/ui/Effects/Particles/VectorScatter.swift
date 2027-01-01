@@ -1,4 +1,5 @@
 public import EffectsLayout
+internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -33,8 +34,8 @@ internal import VectorLayout
     }
 
     private func plan(making roles: Set<effect_population_role>, capacity: UInt32, starts: Pass.Plan.Resource? = nil) -> Pass.Plan {
-        func picture(_ texture: (any MTLTexture)?) -> Pass.Plan.Resource? { texture.map { texture in .texture(texture) } }
-        let reading: [effect_population_role: Pass.Plan.Resource?] = [.starts: starts, .density: picture(density), .directions: picture(directions), .outline: picture(outline), .lines: picture(lines)]
+        var reading: [effect_population_role: Pass.Plan.Resource?] = .pictures([.density: density, .directions: directions, .outline: outline, .lines: lines])
+        reading[.starts] = starts
         return Pass.Plan(size: SIMD2(repeating: Int(emission.tiles)), reading: reading, making: roles, library: .bundle(EffectLibrary.bundle)) { [emission, marks] request, storage, size, refusal in
             var population = unsafe effect_population(emission: emission, fields: nil, marks: marks)
             unsafe population.emission.capacity = capacity

@@ -1,4 +1,3 @@
-internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
@@ -16,7 +15,6 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct ParticleSystem: SurfaceEffect, FiniteSurfaceEffect, ComputeEffect, Simulated {
-    private static let mostParticles = 1 << 21
     private static let mostPictures = 64
 
     public var sources: [SimulationRow<simulation_particle_origin>]
@@ -31,6 +29,7 @@ public import SwiftUI
     public var pointer: SimulationRow<simulation_particle_force>? = nil
     public var overflow: simulation_particle_overflow = .oldest
     public var capacity: Int? = nil
+    public var automaticCapacityLimit: Int = 1 << 21
     public var lead: Double? = nil
     public var shutter: Double = 0
     public var focus: imaging_lens_focus? = nil
@@ -56,15 +55,15 @@ extension ParticleSystem {
     private var hasGrid: Bool { sources.contains { source in source.type == simulation_particle_grid_source.number } }
 
     private var longest: Double {
-        let reach = descent(of: births(), living: sources.map { source in source.birth?.longest ?? 0 }).map(\.reach).max() ?? 0
+        let reach = descent(of: births()).lazy.map(\.reach).max() ?? 0
         return reach.isFinite ? reach : 0
     }
 
     private var animation: [Range<Double>]? {
         let lives = sources.map { source in source.followsLife ? .infinity : source.birth?.expiry ?? 0 }
-        let isCrowded = overflow == .wait && capacity.map { room in room < most() } == true
+        let isCrowded = overflow == .wait && (capacity ?? automaticCapacityLimit) < most()
         let spans = births().keys.sorted().map { index -> Range<Double>? in
-            let reach = descent(of: [index: 1], living: lives).map(\.reach).max() ?? 0
+            let reach = descent(of: [index: 1], living: lives).lazy.map(\.reach).max() ?? 0
             return sources[index].emission.flatMap { emission -> Range<Double>? in
                 let start = Double(emission.start)
                 return emission.end.flatMap { end in reach.isFinite ? start..<(reach > 0 ? max(start, end) + reach : start) : nil }
@@ -78,10 +77,11 @@ extension ParticleSystem {
     private func excess() -> [RenderingError.Refusal] {
         let counts: [(count: Int, limits: ClosedRange<Int>, name: String)] = [
             (sources.count, 0...Int(simulation_particle_source_limit), "sources"), (looks.count, 1...Int(simulation_particle_source_limit), "looks"),
-            (forces.count + (pointer == nil ? 0 : 1), 0...Int(simulation_particle_row_limit), "forces"), (pictures.count, 0...Self.mostPictures, "pictures")
+            (forces.count + (pointer == nil ? 0 : 1), 0...Int(simulation_particle_row_limit), "forces"), (pictures.count, 0...Self.mostPictures, "pictures"),
+            (capacity ?? automaticCapacityLimit, 0...Int(simulation_particle_capacity_limit), capacity == nil ? "automaticCapacityLimit" : "capacity")
         ]
         let crowded = counts.compactMap { stated in RenderingError.Refusal.count(stated.count, within: stated.limits, at: stated.name) }
-        let numbers: [(value: Double, name: String)] = [(lead ?? 0, "lead"), (shutter, "shutter"), (Double(capacity ?? 0), "capacity")]
+        let numbers: [(value: Double, name: String)] = [(lead ?? 0, "lead"), (shutter, "shutter")]
         let astray = numbers.filter { number in !(number.value >= 0 && number.value.isFinite) }.map { number in
             RenderingError.Refusal(number.value, outside: 0...Double.greatestFiniteMagnitude, at: number.name, titled: "The \(number.name) of a system")
         }
@@ -102,32 +102,36 @@ extension ParticleSystem {
     func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { animation.map { windows in frame.budget.prefersTransitionCrossfade ? [] : windows } }
 
     func most(over bounds: SIMD2<Float> = .one, in context: EffectContext = .idle) -> Int {
-        let broods = descent(of: births(over: bounds, in: context), living: sources.map { source in source.birth?.longest ?? 0 })
+        let broods = descent(of: births(over: bounds, in: context))
         let born = broods.reduce(Double(sources.count)) { sum, brood in sum + brood.count }
-        return Int(min(max(1, born.rounded(.up)), Double(Self.mostParticles)))
+        return Int(min(max(1, born.rounded(.up)), Double(simulation_particle_capacity_limit)))
     }
 
     private func births(over bounds: SIMD2<Float> = .one, in context: EffectContext = .idle) -> [Int: Double] {
-        let roots = sources.enumerated().compactMap { index, source -> (Int, Double)? in
+        let roots = sources.enumerated().lazy.compactMap { index, source -> (Int, Double)? in
             source.births(over: bounds, stepping: 1 / clock.stepsPerSecond, in: context).flatMap { count in count > 0 ? (index, count) : nil }
         }
         return Dictionary(uniqueKeysWithValues: roots)
     }
 
-    private func descent(of roots: [Int: Double], living lives: [Double]) -> [Brood] {
-        let most = Double(Self.mostParticles)
+    private func descent(of roots: [Int: Double], living life: [Double]? = nil) -> some Sequence<Brood> {
+        let most = Double(simulation_particle_capacity_limit)
+        let lives = life ?? sources.map { source in source.birth?.longest ?? 0 }
         let children = sources.enumerated().compactMap { index, source in source.child.map { child in (index: index, child: child) } }
-        let first: [Int: Brood] = Dictionary(uniqueKeysWithValues: roots.map { index, count in (index, Brood(count: min(count, most), reach: lives[index])) })
-        let generations = children.indices.reductions(first) { parents, _ -> [Int: Brood] in
-            let born = children.compactMap { index, child -> (Int, Brood)? in
-                let held = parents.filter { parent, _ in child.parents >> UInt32(parent) & 1 == 1 }
-                let count: Double = held.reduce(0) { sum, entry in sum + entry.value.count * child.births(over: lives[entry.key], most: most) }
-                let reach = held.values.map(\.reach).max()
-                return reach.flatMap { reach in count > 0 ? (index, Brood(count: min(count, most), reach: reach + lives[index])) : nil }
+        let first = roots.mapKeyedValues { index, count in Brood(count: min(count, most), reach: lives[index]) }
+        let generations = sequence(first: first) { parents in
+            let born = children.lazy.compactMap { index, child -> (Int, Brood)? in
+                let family = parents.lazy.filter { parent, _ in child.parents >> UInt32(parent) & 1 == 1 }
+                let brood = family.reduce(Brood(count: 0, reach: -.infinity)) { held, parent in
+                    let count = parent.value.count * child.births(over: lives[parent.key], most: most)
+                    return Brood(count: held.count + count, reach: max(held.reach, parent.value.reach))
+                }
+                return brood.count > 0 ? (index, Brood(count: min(brood.count, most), reach: brood.reach + lives[index])) : nil
             }
-            return Dictionary(uniqueKeysWithValues: born)
+            let next = Dictionary(uniqueKeysWithValues: born)
+            return next.isEmpty ? nil : next
         }
-        return generations.flatMap(\.values)
+        return generations.prefix(children.count + 1).lazy.flatMap(\.values)
     }
 
     // --- [ENCODING]
@@ -205,7 +209,8 @@ extension ParticleSystem {
         let domain = simulation_domain(
             origin: packed_float3(SIMD3(-bounds / 2 - before, -0.5)), size: packed_float3(SIMD3(bounds + before + after, 1)), lower: (across.lower, down.lower, .open),
             upper: (across.upper, down.upper, .open))
-        return ParticleDesign(lists: lists, system: self, domain: domain, capacity: min(max(1, capacity ?? most(over: bounds, in: context)), Self.mostParticles), lead: lead, origin: origin)
+        let seats = capacity ?? min(automaticCapacityLimit, most(over: bounds, in: context))
+        return ParticleDesign(lists: lists, system: self, domain: domain, capacity: max(1, seats), lead: lead, origin: origin)
     }
 
     private func sight(over picture: any MTLTexture, in domain: simulation_domain, behind ahead: Double, since interval: Double) -> simulation_particle_sight {
@@ -428,10 +433,12 @@ extension SimulationRow where Row == simulation_particle_origin {
         return Self(source, members + limits, in: Place(outline: .box, region: region.standardized))
     }
 
-    public static func children(_ count: UInt32, of parent: Int, each occasion: simulation_particle_occasion = .death, every period: Float = 0, birth: simulation_particle_birth) -> Self {
-        Self(
-            simulation_particle_child_source(
-                parents: 0..<Int(simulation_particle_source_limit) ~= parent ? 1 << UInt32(parent) : 0, occasion: occasion, count: count, every: period, inherited: 1, seed: 0, birth: birth))
+    public static func children(
+        _ count: UInt32, of parents: Int..., each occasion: simulation_particle_occasion = .death, every period: Float = 0, inherited: Float = 1, seed: UInt32 = 0, birth: simulation_particle_birth
+    ) -> Self {
+        let allowed = 0..<Int(simulation_particle_source_limit)
+        let mask = parents.allSatisfy(allowed.contains) ? parents.reduce(UInt32.zero) { bits, parent in bits | 1 << parent } : 0
+        return Self(simulation_particle_child_source(parents: mask, occasion: occasion, count: count, every: period, inherited: inherited, seed: seed, birth: birth))
     }
 }
 
@@ -447,15 +454,16 @@ extension [SimulationRow<simulation_particle_force>] {
         return asked.compactMap(\.self)
     }
 
-    public static func settling(in air: simulation_particle_air, spread: Float, through eddies: simulation_particle_turbulence) -> Self {
-        let rates = (0...8).map { step in
-            let draw = Float(step) / 8
-            return FieldResponse.Knot(draw, air.rate / Swift.max(1.0 / 16, 1 + spread * (2 * draw - 1)))
-        }
+    public static func settling(
+        in air: simulation_particle_air, spread: Float, through eddies: simulation_particle_turbulence, gravity: SIMD3<Float> = SIMD3(0, 9.80665, 0), maximumRateFactor: Float = 16,
+        segments: Int? = nil
+    ) -> Self {
+        let least = 1 / Swift.max(1, maximumRateFactor)
+        let rates = [FieldResponse.Knot].steps(segments: segments) { draw in air.rate / Swift.max(least, 1 + spread * (2 * draw - 1)) }
         var blown = air
         blown.wind = packed_float3(SIMD3(air.wind.x, -air.wind.y, air.wind.z))
         return [
-            .init(simulation_particle_gravity(acceleration: packed_float3(SIMD3(0, 9.80665, 0)))), .init(eddies), .init(blown, .varying(\.rate, following: Following(.particle(.draw), at: rates))),
+            .init(simulation_particle_gravity(acceleration: packed_float3(gravity))), .init(eddies), .init(blown, .varying(\.rate, following: Following(.particle(.draw), at: rates))),
             .init(simulation_particle_move.plain)
         ]
     }
@@ -476,15 +484,15 @@ extension ParticleLook {
         var look = simulation_particle_look.dust
         (look.opacity, look.softness, look.stretch) = (opacity, softness, stretch)
         (look.shape, look.aspect) = (aspect == nil ? .disc : .sheet, aspect ?? 1)
-        let size = FieldMember.varying(\simulation_particle_look.size, following: Following(.lived, at: [.init(0, 1), .init(1, growth)], blend: .linear))
-        let turn = FieldMember.varying(\simulation_particle_look.turn, following: Following(.lived, at: [.init(0, 0), .init(1, tumble)], blend: .linear))
+        let size = FieldMember.varying(\simulation_particle_look.size, following: Following(.lived).scaled(from: 1, to: Double(growth)))
+        let turn = FieldMember.varying(\simulation_particle_look.turn, following: Following(.lived).scaled(from: 0, to: Double(tumble)))
         return Self(look, colors: colors, covers: covers, fadeStart: fadeStart, size, turn)
     }
 
     public static func showing(pictures count: Int, tinted colors: [[EffectColor]] = [[.white]], opacity: Float = 1, covers: Bool = true, fadeStart: Double = 1) -> Self {
         var look = simulation_particle_look.dust
         (look.opacity, look.shape) = (opacity, .picture)
-        return Self(look, colors: colors, covers: covers, fadeStart: fadeStart, .varying(\.picture, following: Following(.particle(.draw), at: [.init(0, 0), .init(1, Float(count))], blend: .linear)))
+        return Self(look, colors: colors, covers: covers, fadeStart: fadeStart, .varying(\.picture, following: Following(.particle(.draw)).scaled(from: 0, to: Double(count))))
     }
 }
 
@@ -540,7 +548,8 @@ extension SurfaceEffect where Self == ParticleSystem {
     public static var magic: Self {
         let birth = simulation_particle_birth(life: 1...3, radius: 0.0016...0.0048, speed: 0...0.02)
         return Self(
-            sources: [.stream(.ring, rate: 96, of: birth), .children(1, of: 0, birth: birth)], forces: .flight(gravity: SIMD2(0, -0.024), drag: 0.6, swirls: 0.030, swirling: 0.9), looks: [.glowing()])
+            sources: [.stream(.ring(), rate: 96, of: birth), .children(1, of: 0, birth: birth)], forces: .flight(gravity: SIMD2(0, -0.024), drag: 0.6, swirls: 0.030, swirling: 0.9),
+            looks: [.glowing()])
     }
 
     public static var rain: Self {
@@ -578,7 +587,7 @@ extension SurfaceEffect where Self == ParticleSystem {
 
     public static var vortex: Self {
         Self(
-            sources: [.stream(.ring, rate: 320, of: .init(life: 1...3, radius: 0.0012...0.004, speed: 0...0.02))], forces: .flight(drag: 0.25, swirls: 0.012, swirling: 3.2),
+            sources: [.stream(.ring(), rate: 320, of: .init(life: 1...3, radius: 0.0012...0.004, speed: 0...0.02))], forces: .flight(drag: 0.25, swirls: 0.012, swirling: 3.2),
             looks: [.glowing(stretch: 0.002)])
     }
 

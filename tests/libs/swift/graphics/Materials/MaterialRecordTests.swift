@@ -43,8 +43,8 @@ struct MaterialRecordTests {
     }
 
     @Test func everyFieldASurfaceOffersKnowsWhereItsMembersLie() {
-        let fields: [SurfaceField] = [.property(.color), .shelter(within: 0.1), .curvature(over: 0.1), .facing(lean: 0.5), .edge(), .pieceSide(facing: 1), .draw(seed: 7)]
-        expectNoDifference(fields.map(\.field.refusals), fields.map { _ in [] })
+        let fields: [Field] = [.property(.color), .shelter(within: 0.1), .curvature(over: 0.1), .facing(lean: 0.5), .edge(), .pieceSide(facing: 1), .draw(seed: 7)]
+        expectNoDifference(fields.map(\.refusals), fields.map { _ in [] })
     }
 
     @Test func aMaterialLaidOnAnotherKeepsBothTheNumbersFieldsNameThemBy() {

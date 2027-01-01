@@ -80,15 +80,19 @@ public struct TransitionStage: Sendable {
     public var destination: FieldPicture? = nil
 
     public var drivers: EffectDriver { transition.drivers.union(destination?.drivers ?? []) }
-    public var authoredColors: [EffectColor] { transition.authoredColors }
+    public var authoredColors: [EffectColor] { transition.authoredColors + (destination?.authoredColors ?? []) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { transition.refusals(in: stage(in: frame)) }
 
     public func inlinePass(in frame: EffectFrame) -> InlinePass {
-        switch Result(catching: { () throws(RenderingError) in try destination.flatMap { picture throws(RenderingError) in try PackedPictures([picture.holding(.color)], in: frame).image } }) {
-        case .success(let image): transition.layer(in: stage(in: frame), to: image)
-        case .failure(let refusal): .unsupported(refusal)
-        }
+        do throws(RenderingError) {
+            let image: Image? =
+                switch destination?.source {
+                case .made(is FieldReading): try destination.flatMap { picture throws(RenderingError) in try [picture].packed(in: frame).image }
+                default: try destination?.drawn().image(in: frame.bounds.size)
+                }
+            return transition.layer(in: stage(in: frame), to: image)
+        } catch { return .unsupported(error) }
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -156,7 +160,7 @@ extension PictureTransition where Geometry: LayerGeometry {
 extension TransitionFieldGrid {
     static func arguments(_ motion: Self?, _ guide: Self?, image: Image, layout: Shader.Argument) -> [Shader.Argument] {
         let grids = [motion, guide].flatMap { grid -> [Shader.Argument] in
-            let values = (grid?.samples ?? []).flatMap { sample in [sample.x, sample.y, sample.z, sample.w] }
+            let values = grid?.samples.withUnsafeBufferPointer { samples in unsafe samples.withMemoryRebound(to: Float.self) { values in unsafe Array(values) } } ?? []
             return [.floatArray(values), .float2(Float(grid?.columns ?? 0), Float(grid?.rows ?? 0))]
         }
         return grids + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + [.image(image), layout]

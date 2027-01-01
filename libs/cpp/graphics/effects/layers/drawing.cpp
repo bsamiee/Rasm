@@ -369,7 +369,7 @@ auto carried(const effect_layer& layer, const Rows& rows) -> std::expected<void,
         corners("body.front.pressing.corners", body.front.pressing.corners),
         corners("body.back.pressing.corners", body.back.pressing.corners),
         corners("body.outline.corners", body.outline.corners),
-        scheduling::direct_lamps("body.light.lamps", layer.lamps, body.light.lamps, effect_layer_most_lamps))
+        scheduling::direct_lamps("body.light.lamps", layer, body.light.lamps, effect_layer_most_lamps))
         .and_then([&] { return layer.tile != nullptr ? tiled() : std::expected<void, scheduling_refusal>{}; })
         .and_then([&] { return within("body", rows.size_bytes(), 0U, std::numeric_limits<std::uint32_t>::max() - sizeof(effect_layer_body)); })
         .and_then([&] { return each_row(rows.regions, drawn); })
@@ -517,12 +517,9 @@ auto page_of(const effect_layer_canvas& canvas, std::span<const effect_layer_pla
         });
     };
     return data::outcomes::traverse(groups, placed).transform([&](const auto& records) {
-        scheduling::Reads reads;
-        reads.records.reserve(3UZ);
-        reads.records.push_back(Record{canvas}.read_by(scheduling_stage_vertex, scheduling_stage_main));
-        reads.records.push_back(Record{records}.read_by(scheduling_stage_vertex, scheduling_stage_main));
-        reads.records.push_back(std::move(bodies));
-        return reads;
+        const auto shared = [](const auto& value) static { return Record{value}.read_by(scheduling_stage_vertex, scheduling_stage_main); };
+        std::array inputs{shared(canvas), shared(records), std::move(bodies)};
+        return scheduling::Reads{.records = {std::from_range, inputs | std::views::as_rvalue}};
     });
 }
 

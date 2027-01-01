@@ -1,6 +1,7 @@
 internal import Algorithms
 public import Containers
 internal import CoreGraphics
+internal import Encoding
 internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
@@ -18,23 +19,12 @@ public import ShadingLayout
 }
 
 extension EffectTextures {
-    func content() throws(RenderingError) -> any MTLTexture {
-        switch source {
-        case let source?: source
-        case nil: throw .unmet(.requiredInput)
-        }
-    }
+    func content() throws(RenderingError) -> any MTLTexture { try RenderingError.require(source, or: .unmet(.requiredInput)) }
 
     func admit(on device: any MTLDevice) throws(RenderingError) {
         try RenderingError.requireMatchingExtent([source].compactMap(\.self), destination)
         try RenderingError.require(destination.device === device && session.device === device, .sameDevice)
         try RenderingError.require(destination.allows(.shaderWrite) || destination.allows(.renderTarget), .textureUsage(.shaderWrite))
-    }
-
-    func path(from source: any MTLTexture, passes: Int, allocating make: (Int) throws(RenderingError) -> [any MTLTexture]) throws(RenderingError) -> [any MTLTexture] {
-        let count = max(passes, 1) - 1
-        let links = try count > 0 ? make(min(count, 2)) : []
-        return [source] + links.cycled().prefix(count) + [destination]
     }
 
     func working(_ transfer: shading_color_transfer, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, encoding: shading_color_pixel) {
@@ -120,6 +110,15 @@ extension MTLPixelFormat {
 // --- [TRANSFERS]
 
 extension PassGraph {
+    mutating func effectPath(
+        from source: any MTLTexture, into destination: (any MTLTexture)? = nil, passes: Int, format: MTLPixelFormat? = nil, label: String, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+    ) throws(RenderingError) -> [any MTLTexture] {
+        let end = [destination].compactMap(\.self)
+        let count = max(passes, end.count) - end.count
+        let links = try (0..<min(count, 2)).map { _ throws(RenderingError) in try effectTexture(like: destination ?? source, format: format, label: label, usage: usage) }
+        return [source] + links.cycled().prefix(count) + end
+    }
+
     mutating func effectTexture(
         like texture: any MTLTexture, size: SIMD2<Int>? = nil, format: MTLPixelFormat? = nil, label: String, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
     ) throws(RenderingError) -> any MTLTexture { try self.texture(.plane(format ?? texture.pixelFormat, over: size ?? texture.extent, usage: usage), label: label) }

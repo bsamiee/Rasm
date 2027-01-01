@@ -18,7 +18,7 @@ public import ShadingLayout
         var occurrence = 0
     }
 
-    fileprivate struct Entry: Sendable {
+    fileprivate struct Entry: Editable, Sendable {
         var effect: any SurfaceEffect
         var key: Key
         var name: String?
@@ -30,6 +30,7 @@ public import ShadingLayout
 
 extension EffectChain {
     public init(@EffectChain _ build: () -> Self) { self = build() }
+    public init(_ effects: [any SurfaceEffect]) { self = .buildArray(effects.map { effect in .buildExpression(effect) }) }
 
     public init(_ effect: some SurfaceEffect, id: some Hashable & Sendable) {
         self = Self.buildExpression(effect).mapping { entry in
@@ -54,12 +55,13 @@ extension EffectChain {
 
     public static func buildArray(_ chains: [Self]) -> Self {
         var occurrences: [Key: Int] = [:]
-        return Self(entries: chains.flatMap(\.entries)[...]).mapping { entry in
-            entry.key.occurrence = 0
-            let index = occurrences[entry.key, default: 0]
-            occurrences[entry.key] = index + 1
-            entry.key.occurrence = index
+        let entries: [Entry] = chains.lazy.flatMap(\.entries).map { entry in
+            let base = Key(type: entry.key.type, scope: entry.key.scope)
+            let index = occurrences[base, default: 0]
+            occurrences[base] = index + 1
+            return entry.with { $0.key.occurrence = index }
         }
+        return Self(entries: entries[...])
     }
 
     public static func buildOptional(_ chain: Self?) -> Self { chain ?? buildBlock() }
@@ -76,14 +78,7 @@ extension EffectChain {
     }
     func inlinePasses(in frame: EffectFrame) -> [InlinePass] { EffectResolution(self, in: frame).passes.flatMap(\.steps) }
 
-    private func mapping(_ change: (inout Entry) -> Void) -> Self {
-        Self(
-            entries: entries.map { entry in
-                var changed = entry
-                change(&changed)
-                return changed
-            }[...])
-    }
+    private func mapping(_ change: (inout Entry) -> Void) -> Self { Self(entries: entries.map { $0.with(change) }[...]) }
 }
 
 extension EffectChain: FiniteSurfaceEffect {
@@ -163,14 +158,23 @@ struct EffectResolution: Sendable {
     }
 
     private mutating func add(_ entry: EffectChain.Entry, in frame: EffectFrame) {
-        let effects = ((entry.effect as? EffectChain)?.entries.map(\.effect) ?? [entry.effect]).map { effect in effect.settled(in: frame.context) }
-        let shown = effects.filter { effect in effect.isEnabled(context: frame.context, budget: frame.budget) }
+        let effects = (entry.effect as? EffectChain)?.entries.map(\.effect) ?? [entry.effect]
+        let shown = effects.compactMap { effect -> (any SurfaceEffect)? in
+            let settled = effect.settled(in: frame.context)
+            return settled.isEnabled(context: frame.context, budget: frame.budget) ? settled : nil
+        }
         let (recipe, time) = (entry.recipe ?? entry.effect, frame.context.time)
-        let windows = shown.isEmpty && !effects.isEmpty ? [] : (recipe as? any KeyframedEffect).map { recipe in recipe.windows(of: entry.effect, in: frame) } ?? recipe.windows(in: frame)
-        let isRunning = windows.map { windows in windows.contains { window in window.contains(time) } } ?? true
+        let windows: [Range<Double>]? =
+            switch recipe {
+            case _ where shown.isEmpty && !effects.isEmpty: []
+            case let keyed as any KeyframedEffect: keyed.windows(of: entry.effect, in: frame)
+            default: recipe.windows(in: frame)
+            }
+        let isRunning = windows?.contains { window in window.contains(time) } ?? true
         let bounds = (windows ?? []).lazy.flatMap { window in [window.lowerBound, window.upperBound] }.filter { bound in bound > time && bound.isFinite }
         let first = passes.count
         shown.forEach { effect in
+            demand.drivers.formUnion(effect.drivers)
             effect.passes(in: frame.over(canvas)).forEach { pass in
                 let lowered = pass.lowered(in: frame.over(canvas))
                 canvas = lowered.canvas
@@ -180,9 +184,9 @@ struct EffectResolution: Sendable {
                         id: .init(effect: entry.key, index: passes.count - first), effect: effect, pass: pass, steps: lowered.steps, mask: pass.mask(in: frame.over(canvas)), isRunning: isRunning))
             }
         }
-        demand.drivers.formUnion(EffectDriver(shown.map { effect in effect.drivers }))
-        demand.drivers.formUnion(recipe.resolvesOverTime ? .clock : [])
-        demand.ticks = demand.ticks || isRunning && (recipe.resolvesOverTime || passes[first...].contains { pass in pass.pass.ticksHost })
+        let changes = recipe.resolvesOverTime
+        demand.drivers.formUnion(changes ? .clock : [])
+        demand.ticks = demand.ticks || isRunning && (changes || passes[first...].contains { pass in pass.pass.ticksHost })
         demand.boundary = bounds.reduce(demand.boundary) { first, bound in min(first ?? bound, bound) }
     }
 }
@@ -190,12 +194,12 @@ struct EffectResolution: Sendable {
 // --- [TEXTURES]
 
 public struct ImageEffectChain: ComputeEffect, EffectGroup, Equatable {
-    fileprivate struct Entry: Equatable, Sendable {
+    fileprivate struct Entry: Editable, Equatable, Sendable {
         private final class Identity: Sendable {}
 
         let name: String?
         let effect: any ComputeEffect
-        let key: ComputeEffectSession.Identity
+        var key: ComputeEffectSession.Identity
         private let identity: Identity?
 
         init(name: String?, effect: any ComputeEffect, key: ComputeEffectSession.Identity) {
@@ -204,6 +208,11 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup, Equatable {
         }
 
         var isOpaque: Bool { identity != nil }
+
+        func sampled(at time: Double, in frame: EffectFrame) -> (any ComputeEffect)? {
+            let shown = (effect.sampled(at: time) as? any ComputeEffect ?? effect).settled(in: frame.context)
+            return shown.isEnabled(context: frame.context, budget: frame.budget) ? shown : nil
+        }
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             func same<Value: Equatable>(_ value: Value) -> Bool { value == rhs.effect as? Value }
@@ -222,7 +231,7 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup, Equatable {
         }
     }
 
-    private var entries: [Entry]
+    private let entries: [Entry]
 
     public init(@ListBuilder<any ComputeEffect> _ effects: () -> [any ComputeEffect]) { self.init(effects()) }
     public init(_ effects: [any ComputeEffect]) { self.init(effects.map { effect in (nil, effect) }) }
@@ -232,9 +241,7 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup, Equatable {
     private init(_ effects: [(name: String?, effect: any ComputeEffect)]) {
         entries = effects.enumerated().flatMap { place, stated in
             let key = ComputeEffectSession.Identity(place)
-            return (stated.effect as? Self)?.entries.map { entry in Entry(name: entry.name, effect: entry.effect, key: key.appending(entry.key)) } ?? [
-                Entry(name: stated.name, effect: stated.effect, key: key)
-            ]
+            return (stated.effect as? Self)?.entries.map { entry in entry.with { $0.key = key.appending(entry.key) } } ?? [Entry(name: stated.name, effect: stated.effect, key: key)]
         }
     }
 
@@ -247,7 +254,7 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup, Equatable {
     public func sourceTime(at time: Double) -> Double { Self.sourceTime(entries[...], from: time, in: EffectFrame(size: .zero)) }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
-        try stages(in: frame).map { stage throws(RenderingError) in try stage.effect.reach(in: frame.at(stage.time)) }.reduce(PictureWindows.Reach.zero, +)
+        try stages(in: frame).folded(from: PictureWindows.Reach.zero) { total, stage throws(RenderingError) in try total + stage.effect.reach(in: frame.at(stage.time)) }
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -280,13 +287,10 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup, Equatable {
         let imports = !stages.isEmpty && (input.encoding != light.encoding || input.alpha != light.alpha)
         let isBlocked = !target.allows(.shaderWrite) || StorageIdentity.overlaps(source, target) && !imports && stages.count == 1
         let exports = !stages.isEmpty && (output.encoding != light.encoding || highlights != nil || isBlocked)
-        let pictures = try textures.path(from: source, passes: stages.count + (imports ? 1 : 0) + (exports ? 1 : 0)) { count throws(RenderingError) in
-            let format = target.pixelFormat.working(on: target.device)
-            return try (0..<count).map { index throws(RenderingError) in
-                try graph.effectTexture(like: target, format: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
-            }
-        }
         let first = imports ? 1 : 0
+        let pictures = try graph.effectPath(
+            from: source, into: target, passes: stages.count + first + (exports ? 1 : 0), format: target.pixelFormat.working(on: target.device), label: "Effects.Chain",
+            usage: [.shaderRead, .shaderWrite, .renderTarget])
         let working = frame.with { working in working.context.destination = frame.context.destination.linear }
         try graph.transferEffect(source, into: pictures[first], from: imports ? sourceColor : light, to: light)
         try zip(stages, pictures[first...].adjacentPairs()).forEach { stage, ends throws(RenderingError) in
@@ -294,13 +298,6 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup, Equatable {
         }
         let last = pictures[first + stages.count]
         try graph.transferEffect(last, into: target, from: stages.isEmpty ? sourceColor : light, to: stages.isEmpty || exports ? final : light, highlights: highlights)
-    }
-}
-
-extension ImageEffectChain.Entry {
-    fileprivate func sampled(at time: Double, in frame: EffectFrame) -> (any ComputeEffect)? {
-        let shown = (effect.sampled(at: time) as? any ComputeEffect ?? effect).settled(in: frame.context)
-        return shown.isEnabled(context: frame.context, budget: frame.budget) ? shown : nil
     }
 }
 

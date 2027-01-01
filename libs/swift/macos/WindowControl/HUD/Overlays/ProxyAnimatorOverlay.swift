@@ -42,10 +42,14 @@ internal import WindowServer
 extension WindowTravel {
     func groups(
         showing picture: (any MTLTexture)?, arriving: (any MTLTexture)? = nil, at progress: Double, as mode: WindowProxyMode, _ style: WindowProxyStyle, appearance: OverlayAppearance = .standard,
-        opacity: Double = 1, moves: Bool = true, drawing: (body: WindowProxyAppearance, margin: CGFloat)? = nil
+        opacity: Double = 1, moves: Bool = true
+    ) -> [RegionGroup] { groups(showing: picture, arriving: arriving, at: progress, drawing: prepared(as: mode, style, appearance: appearance), opacity: opacity, moves: moves) }
+
+    fileprivate func groups(
+        showing picture: (any MTLTexture)?, arriving: (any MTLTexture)? = nil, at progress: Double, drawing: (body: WindowProxyAppearance, margin: CGFloat), opacity: Double, moves: Bool
     ) -> [RegionGroup] {
         let share = progress.clamped(to: 0...1, fallback: 1)
-        let (drawn, margin) = drawing ?? prepared(as: mode, style, appearance: appearance)
+        let (drawn, margin) = drawing
         let shown = { (picture: any MTLTexture) in RegionPicture.picture(.texture(picture)) }
         let (first, second) = (picture.map(shown), (arriving ?? picture).map(shown))
         let window = { (frame: CGRect, picture: RegionPicture?, opacity: Double) in
@@ -150,13 +154,13 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct WindowProxyStyle: Equatable, Sendable {
-    @MemberwiseInit(.public) public struct GenieTiming: Codable, Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct GenieTiming: Equatable, Sendable {
         public var near: ClosedRange<Float> = 0...0.55
         public var far: ClosedRange<Float> = 0.35...1
         public var fadeStart: Float = 0.85
     }
 
-    @MemberwiseInit(.public) public struct RevealPattern: Codable, Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct RevealPattern: Equatable, Sendable {
         public var grainSize: Float = 0
         public var burnDirectionalShare: Float = 0.35
     }
@@ -180,10 +184,12 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
     public var genieTiming: GenieTiming? = nil
     public var revealPattern: RevealPattern? = nil
     public var pixelBlockGrowth: Float? = nil
+    public var maximumConcurrentCaptures: Int? = 4
 
     mutating func clamp() {
         (shadowFeather, rimWidth, hdrBoost, burnEmberWidth, edgePeekExtent, feather, shadowPad) = clampedHUDMetrics(
             shadowFeather, rimWidth, hdrBoost, burnEmberWidth, edgePeekExtent, feather, shadowPad)
+        maximumConcurrentCaptures = maximumConcurrentCaptures.map { max(1, $0) }
         pixelBlockSize = pixelBlockSize.clamped(to: 1 ... .greatestFiniteMagnitude, fallback: Self.standard.pixelBlockSize)
         edgePeekOpacity = edgePeekOpacity.clamped(to: 0...1, fallback: Self.standard.edgePeekOpacity)
         shadowOffset = SIMD2(shadowOffset.x.isFinite ? shadowOffset.x : Self.standard.shadowOffset.x, shadowOffset.y.isFinite ? shadowOffset.y : Self.standard.shadowOffset.y)
@@ -192,7 +198,10 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
 
 extension WindowProxyStyle {
     public func defaultLayers(of travel: WindowTravel, as mode: WindowProxyMode) -> WindowProxyAppearance {
-        let shadow = LayerStyle.shadow(EffectColor(shadowColor), radius: 3 * CGFloat(shadowFeather), offset: CGSize(width: CGFloat(shadowOffset.x), height: CGFloat(shadowOffset.y)), opacity: 1).cutOut
+        let shadow = LayerStyle.shadow(
+            EffectColor(shadowColor), radius: CGFloat(effect_layer_style_deviations) * CGFloat(shadowFeather), offset: CGSize(width: CGFloat(shadowOffset.x), height: CGFloat(shadowOffset.y)),
+            opacity: 1
+        ).cutOut
         let rim = LayerStyle.stroke(RegionLine(thickness: CGFloat(rimWidth), side: -1), color: EffectColor(rimColor))
         let styles: [LayerStyle?] = [shadowColor.alpha > 0 ? shadow : nil, rimWidth > 0 && rimColor.alpha > 0 ? rim : nil, mode == .edgePeek ? handle(on: travel) : nil]
         let layer = LayerBody(surface: nil, styles: styles.compactMap(\.self))
@@ -277,16 +286,11 @@ public struct WindowProxy: View {
         mode: WindowProxyMode = .genie, style: WindowProxyStyle = .standard, appearance: OverlayAppearance = .standard,
         onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)? = nil
     ) {
-        self.picture = picture
-        self.arriving = arriving
+        (self.picture, self.arriving, self.progress, self.mode) = (picture, arriving, progress, mode)
         travel = WindowTravel(from: from, to: to, cornerRadii: cornerRadii, vanishes: vanishes)
-        self.progress = progress
-        self.mode = mode
         var resolved = style
         resolved.clamp()
-        self.style = resolved
-        self.appearance = appearance
-        self.onPresentation = onPresentation
+        (self.style, self.appearance, self.onPresentation) = (resolved, appearance, onPresentation)
     }
 
     public var body: some View {
@@ -299,20 +303,18 @@ public struct WindowProxy: View {
     private let animation = ProxyAnimation()
     private let panel: SurfacePanel<ProxyAnimationView>
     private let frame: CGRect
-    private let reference: Desktop.Display.ID
+    private let reference: Desktop.Display
 
     init?(
         _ moves: [WindowMove], mode: WindowProxyMode, rendering: WindowMotion.ProxyRendering, style: WindowProxyStyle, appearance: OverlayAppearance = .standard,
         captures: [CGWindowID: any MTLTexture], displays: [Desktop.Display], host: PanelHost
     ) {
-        let bleed: CGFloat = 2 / (displays.lazy.map(\.drawingScale).min() ?? 1)
+        let bleed = appearance.overscan(pixelLength: 1 / (displays.lazy.map(\.drawingScale).min() ?? 1))
         let placed = moves.map { move in
             let travel = move.travel(in: .zero)
             let drawing = travel.prepared(as: mode, style, appearance: appearance)
             let canvas = travel.canvas(margin: drawing.margin + bleed)
-            let sample = captures[move.id]
-            let replacing = sample != nil && (rendering == .shader || drawing.body.way != .moving)
-            return (canvas: canvas, picture: ProxyPicture(move: move, sample: sample, drawing: drawing, isReplacing: replacing))
+            return (canvas: canvas, move: move, drawing: drawing)
         }
         let canvas = placed.reduce(CGRect.null) { bounds, part in bounds.union(part.canvas) }
         let covered = displays.filter { $0.bounds.intersects(canvas) }
@@ -320,11 +322,14 @@ public struct WindowProxy: View {
         switch (primary, primary?.placement(of: canvas)) {
         case (let display?, let placement?) where covered.allSatisfy({ $0.quartzToAppKit == display.quartzToAppKit && $0.configuration.isCurrentAttachment }):
             animation.displays = covered
-            animation.pictures = placed.map(\.picture)
-            reference = display.id
-            panel = SurfacePanel(profile: .hudOverlay(), theme: appearance.theme ?? .system, host: host) { [animation] in
-                ProxyAnimationView(animation: animation, canvas: placement.quartz, style: style, appearance: appearance, mode: mode)
+            animation.pictures = placed.map { _, move, drawing in
+                let sample = captures[move.id]
+                return ProxyPicture(
+                    instance: move.window.instance, travel: move.travel(in: placement.quartz), opacity: Double(move.window.opacity), sample: sample, drawing: drawing,
+                    isReplacing: sample != nil && (rendering == .shader || drawing.body.way != .moving))
             }
+            reference = display
+            panel = SurfacePanel(profile: .hudOverlay(), theme: appearance.theme ?? .system, host: host) { [animation] in ProxyAnimationView(animation: animation) }
             frame = placement.appKit
         default: return nil
         }
@@ -332,7 +337,9 @@ public struct WindowProxy: View {
 
     var presented: Set<UUID> { animation.presented }
 
-    @concurrent nonisolated static func capture(_ moves: [WindowMove], on connection: ServerConnection, displays: [Desktop.Display], pixelBudget: Int?) async -> [CGWindowID: any MTLTexture] {
+    @concurrent nonisolated static func capture(
+        _ moves: [WindowMove], on connection: ServerConnection, displays: [Desktop.Display], pixelBudget: Int?, maxConcurrent: Int?
+    ) async -> [CGWindowID: any MTLTexture] {
         let moves = moves.filter { $0.from.isFiniteNonEmpty }
         let area = moves.reduce(CGFloat.zero) { total, move in total + move.from.width * move.from.height }
         let backing = displays.lazy.filter { !$0.isRetired }.map { display in display.bounds.width * display.bounds.height * display.drawingScale * display.drawingScale }.max()
@@ -342,7 +349,7 @@ public struct WindowProxy: View {
         switch demand.first.flatMap({ _ in try? CaptureService.sharedQueue.get() }) {
         case let queue?:
             let capture = CaptureService(connection: connection, imagingQueue: queue, method: .backingStore, includesChildWindows: false)
-            let samples = await demand.concurrentMap(maxConcurrent: 4) { request async -> (CGWindowID, any MTLTexture)? in
+            let samples = await demand.concurrentMap(maxConcurrent: maxConcurrent) { request async -> (CGWindowID, any MTLTexture)? in
                 let (move, options, pixels) = request
                 let path = move.from.union(move.to)
                 let covered = displays.filter { display in display.bounds.intersects(path) }
@@ -385,16 +392,17 @@ public struct WindowProxy: View {
 
     func show(coverageChanged: @escaping @MainActor () -> Void) {
         animation.coverageChanged = coverageChanged
-        let shown = animation.isCurrent && panel.show(at: .frame(frame), referenceScreen: reference.screen) && panel.isPresented
-        (shown ? nil : animation)?.retire()
-        (shown ? nil : panel)?.dismiss(animated: false)
+        switch panel.place(on: animation.isCurrent ? reference : nil, at: .frame(frame)) {
+        case nil: animation.retire()
+        case .some: ()
+        }
     }
 
     func advance(to progress: Double, keeping live: Set<UUID>) {
         animation.progress = progress
         let previous = animation.pictures.count
         let instances = animation.isCurrent ? live : []
-        animation.pictures.removeAll { picture in picture.move.window.instance.map(instances.contains) != true }
+        animation.pictures.removeAll { picture in picture.instance.map(instances.contains) != true }
         switch animation.pictures.count {
         case previous: ()
         case let count:
@@ -410,7 +418,9 @@ public struct WindowProxy: View {
 }
 
 private struct ProxyPicture {
-    let move: WindowMove
+    let instance: UUID?
+    let travel: WindowTravel
+    let opacity: Double
     let sample: (any MTLTexture)?
     let drawing: (body: WindowProxyAppearance, margin: CGFloat)
     let isReplacing: Bool
@@ -442,14 +452,14 @@ private struct ProxyPicture {
                     drawn.lazy.compactMap { picture, groups -> UUID? in
                         let own = shown.state[groups.clamped(to: shown.state.indices)]
                         let visible = picture.sample.map { sample in own.contains { group in group.shows(sample, in: shown.frame.bounds) } } == true
-                        return visible ? picture.move.window.instance : nil
+                        return visible ? picture.instance : nil
                     })
             }
         cover(next)
     }
 
     func cover(_ instances: Set<UUID>) {
-        let next = instances.intersection(pictures.lazy.filter(\.isReplacing).compactMap(\.move.window.instance))
+        let next = instances.intersection(pictures.lazy.filter(\.isReplacing).compactMap(\.instance))
         (exchange(&presented, with: next) == next ? nil : coverageChanged)?()
     }
 }
@@ -458,20 +468,11 @@ private struct ProxyAnimationView: View {
     @Environment(\.motionPolicy) private var motionPolicy
 
     let animation: ProxyAnimation
-    let canvas: CGRect
-    let style: WindowProxyStyle
-    let appearance: OverlayAppearance
-    let mode: WindowProxyMode
 
     var body: some View {
         let drawn = animation.pictures.map { picture in
-            let move = picture.move
-            return (
-                picture: picture,
-                groups: move.travel(in: canvas).groups(
-                    showing: picture.sample, at: animation.progress, as: mode, style, appearance: appearance, opacity: Double(move.window.opacity), moves: motionPolicy.permitsMotion,
-                    drawing: picture.drawing)
-            )
+            let groups = picture.travel.groups(showing: picture.sample, at: animation.progress, drawing: picture.drawing, opacity: picture.opacity, moves: motionPolicy.permitsMotion)
+            return (picture: picture, groups: groups)
         }
         let ends = drawn.reductions(0) { end, entry in end + entry.groups.count }
         let association = zip(drawn, ends.adjacentPairs()).compactMap { entry, range in entry.picture.isReplacing ? (picture: entry.picture, groups: range.0..<range.1) : nil }

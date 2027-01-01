@@ -221,8 +221,7 @@ extension Element.Names {
 
     public var markerForPosition: ParameterizedAttribute<CGPoint, TextMarker> {
         .init(
-            .init(rawValue: kAXTextMarkerForPositionParameterizedAttribute),
-            encoding: { point, _ throws(AccessibilityError) in try AttributeValue<AXElementHandle>.point(value: point).accessibility.required(or: .init(.illegalArgument)) },
+            .init(rawValue: kAXTextMarkerForPositionParameterizedAttribute), encoding: { point, _ throws(AccessibilityError) in try AttributeValue<AXElementHandle>.point(value: point).encoded() },
             decoding: TextMarker.init(reading:on:))
     }
 

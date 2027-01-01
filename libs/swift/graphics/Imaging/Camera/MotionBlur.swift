@@ -26,13 +26,14 @@ extension shading_camera_pose {
 }
 
 extension reconstruction_frame_motion {
-    public func parted(over exposure: imaging_shutter, after interval: Float, angularStep: Float = .pi / 90, poseLimit: UInt32 = 128) -> (traveled: Self, poses: [packed_float4x4]) {
+    public func parted(
+        over exposure: imaging_shutter, after interval: Float, light: SIMD2<Float> = SIMD2(0, 1), angularStep: Float = .pi / 90, poseLimit: UInt32 = 128
+    ) -> (traveled: Self, poses: [packed_float4x4]) {
         let lens = current.camera.lens
         switch lens.kind {
         case .rectilinear where !shading_camera_bends(lens.distortion) && interval.isFinite && interval != 0 && angularStep > 0 && poseLimit > 1:
             let turn = current.camera.turn.inverse * previous.turn
-            let span = imaging_shutter_span(exposure, SIMD2(0, 1))
-            let shares = SIMD2(span.x, span.y) / -interval
+            let shares = imaging_shutter_span(exposure, light) / -interval
             let whole: Float = 2 * acos(min(abs(turn.real), 1))
             let turned: Float = whole * abs(shares.y - shares.x)
             let steps = (turned / angularStep).rounded(.up)

@@ -62,33 +62,48 @@ struct Pass_storage {
             view.image.levels = static_cast<std::uint32_t>(view.levels.size());
             return view.levels.empty() ? std::nullopt : std::optional<const emulation::Image&>{view.image};
         };
-        const bool whole = resource.image == nullptr || (argument.level == 0U && argument.plane == 0U);
-        const auto selected = whole ? borrowed(resource.image) : viewed(*resource.image);
-        const auto* const image = selected ? &*selected : nullptr;
+        const auto place = [&](auto& slots, auto store) {
+            const auto slot = data::outcomes::at(std::span{slots}, argument.slot);
+            return slot && store(*slot);
+        };
+        const auto place_image = [&](auto& slots, auto store) {
+            return place(slots, [&](auto& slot) {
+                const bool whole = resource.image == nullptr || (argument.level == 0U && argument.plane == 0U);
+                const auto selected = whole ? borrowed(resource.image) : viewed(*resource.image);
+                return (argument.resource == 0U || selected) && store(slot, selected ? &*selected : nullptr);
+            });
+        };
         switch (argument.kind) {
         case scheduling_argument_kind_texture:
-            bindings.textures[argument.slot] = image;
-            return argument.resource == 0U || image != nullptr;
+            return place_image(bindings.textures, [](auto& texture, auto image) static {
+                texture = image;
+                return true;
+            });
         case scheduling_argument_kind_buffer:
-            bindings.buffers[argument.slot] = argument.offset < resource.buffer.size() ? resource.buffer.subspan(argument.offset).data() : nullptr;
-            return argument.resource == 0U || bindings.buffers[argument.slot] != nullptr;
-        case scheduling_argument_kind_record: {
-            auto& held_record = records[argument.slot];
-            held_record.assign_range(borrowed(static_cast<const std::byte*>(argument.bytes), argument.size));
-            bindings.buffers[argument.slot] = held_record.data();
-            return held_record.size() == argument.size;
-        }
-        case scheduling_argument_kind_handle: {
-            const std::array handle{image};
-            const auto target = std::span{records[argument.slot]};
-            const bool fits = argument.offset <= target.size() && sizeof(handle) <= target.size() - argument.offset && (argument.resource == 0U || image != nullptr);
-            const auto destination = fits ? target.subspan(argument.offset, sizeof(handle)) : std::span<std::byte>{};
-            std::ranges::copy(std::as_bytes(std::span{handle}).first(destination.size()), destination.begin());
-            return !destination.empty();
-        }
+            return place(bindings.buffers, [&](auto& buffer) {
+                buffer = argument.offset < resource.buffer.size() ? resource.buffer.subspan(argument.offset).data() : nullptr;
+                return argument.resource == 0U || buffer != nullptr;
+            });
+        case scheduling_argument_kind_record:
+            return place(bindings.buffers, [&](auto& buffer) {
+                auto& record = records[argument.slot];
+                record.assign_range(borrowed(static_cast<const std::byte*>(argument.bytes), argument.size));
+                buffer = record.data();
+                return record.size() == argument.size;
+            });
+        case scheduling_argument_kind_handle:
+            return place_image(records, [&](std::span<std::byte> target, auto image) {
+                const std::array handle{image};
+                const bool fits = argument.offset <= target.size() && sizeof(handle) <= target.size() - argument.offset;
+                const auto destination = fits ? target.subspan(argument.offset, sizeof(handle)) : std::span<std::byte>{};
+                std::ranges::copy(std::as_bytes(std::span{handle}).first(destination.size()), destination.begin());
+                return !destination.empty();
+            });
         case scheduling_argument_kind_memory:
-            bindings.memory[argument.slot] = argument.size;
-            return true;
+            return place(bindings.memory, [&](std::size_t& bytes) {
+                bytes = argument.size;
+                return true;
+            });
         }
         __builtin_verbose_trap("scheduling_argument_kind", "an argument is of no kind a case names");
     }
@@ -103,11 +118,7 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         const auto arguments = borrowed(pass.arguments, pass.argument_count);
         const auto named = [](const scheduling_argument& argument) static { return argument.kind == scheduling_argument_kind_handle; };
         const auto bind = [&](const scheduling_argument& argument) {
-            const auto slots = argument.kind == scheduling_argument_kind_texture  ? bindings.textures.size()
-                               : argument.kind == scheduling_argument_kind_memory ? bindings.memory.size()
-                                                                                  : bindings.buffers.size();
-            return data::outcomes::require(
-                argument.slot < slots && storage.bind(argument, held), [&] { return failure(Cause::invalid, std::format("{} cannot bind slot {}", pass.function, argument.slot)); });
+            return data::outcomes::require(storage.bind(argument, held), [&] { return failure(Cause::invalid, std::format("{} cannot bind slot {}", pass.function, argument.slot)); });
         };
         const auto constants = borrowed(pass.constants, pass.constant_count);
         const auto available = [&](const scheduling_constant& constant) { return constant.index < bindings.constants.size(); };

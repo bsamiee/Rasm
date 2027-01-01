@@ -14,25 +14,38 @@ final class SurfaceLink: Sendable {
         let latency: Float
     }
 
-    private let loop: RenderLoop
+    @MainActor private static let shared = DedicatedRunLoopThread.Startup(
+        name: "Effects.MetalSurface.SharedRenderLoop", qualityOfService: .userInteractive, stackSize: MetalSurfaceExecutionPolicy.defaultStackSize)
+    private static let turns = FrameTurns()
+
+    private let thread: DedicatedRunLoopThread.Startup?
+    private let limit: Int?
     private let id: ObjectIdentifier
     private let link: OSAllocatedUnfairLock<CAMetalDisplayLink?>
     private let isWanted: @Sendable () -> Bool
 
-    @MainActor init(to layer: CAMetalLayer, on loop: RenderLoop, for delegate: any CAMetalDisplayLinkDelegate & Sendable, while isWanted: @escaping @Sendable () -> Bool) {
+    @MainActor init(to layer: CAMetalLayer, on execution: MetalSurfaceExecutionPolicy?, for delegate: any CAMetalDisplayLinkDelegate & Sendable, while isWanted: @escaping @Sendable () -> Bool) {
+        switch execution {
+        case nil: (thread, limit) = (nil, nil)
+        case .sharedRunLoop(let most): (thread, limit) = (Self.shared, most)
+        case .dedicatedThread(let stackSize):
+            thread = DedicatedRunLoopThread.Startup(
+                name: "Effects.MetalSurface.RenderThread", qualityOfService: .userInteractive, stackSize: max(MetalSurfaceExecutionPolicy.minimumStackSize, stackSize))
+            limit = nil
+        }
         let made = CAMetalDisplayLink(metalLayer: layer)
         (made.delegate, made.isPaused) = (delegate, true)
-        (self.loop, self.isWanted) = (loop, isWanted)
+        self.isWanted = isWanted
         id = ObjectIdentifier(made)
         link = OSAllocatedUnfairLock(uncheckedState: made)
-        loop.perform { [self] in link.withLock { link in link?.add(to: .current, forMode: .common) } }
+        perform { [self] in link.withLock { link in link?.add(to: .current, forMode: .common) } }
     }
 
     func owns(_ link: CAMetalDisplayLink) -> Bool { ObjectIdentifier(link) == id }
-    func admits(_ moment: CFTimeInterval, most: Int, timely: Bool) -> Bool { loop.turns?.admit(id, at: moment, most: most, timely: timely) ?? true }
+    func admits(_ moment: CFTimeInterval, timely: Bool) -> Bool { limit.map { most in Self.turns.admit(id, at: moment, most: most, timely: timely) } ?? true }
 
     func play(_ playback: Playback? = nil) {
-        loop.perform { [self] in
+        perform { [self] in
             let isPaused = !isWanted()
             link.withLock { link in
                 switch (link, playback) {
@@ -45,31 +58,16 @@ final class SurfaceLink: Sendable {
     }
 
     func end() {
-        loop.perform(ending: true) { [self] in
+        perform { [self] in
             link.withLock { link in link.take()?.invalidate() }
-            loop.turns?.leave(id)
+            (limit == nil ? nil : Self.turns)?.leave(id)
         }
+        (limit == nil ? thread : nil)?.stop()
     }
-}
 
-final class RenderLoop: Sendable {
-    @MainActor static let interface = RenderLoop(nil)
-
-    @MainActor static let shared = RenderLoop(
-        DedicatedRunLoopThread.Startup(name: "Effects.MetalSurface.SharedRenderLoop", qualityOfService: .userInteractive, stackSize: MetalSurfaceExecutionPolicy.defaultStackSize), turns: FrameTurns())
-
-    let turns: FrameTurns?
-    private let thread: DedicatedRunLoopThread.Startup?
-
-    private init(_ thread: DedicatedRunLoopThread.Startup?, turns: FrameTurns? = nil) { (self.thread, self.turns) = (thread, turns) }
-
-    convenience init(stackSize: Int) { self.init(DedicatedRunLoopThread.Startup(name: "Effects.MetalSurface.RenderThread", qualityOfService: .userInteractive, stackSize: stackSize)) }
-
-    func perform(ending: Bool = false, _ work: @escaping @Sendable () -> Void) {
+    private func perform(_ work: @escaping @Sendable () -> Void) {
         switch thread {
-        case let thread?:
-            thread.perform(work)
-            (ending && turns == nil ? thread : nil)?.stop()
+        case let thread?: thread.perform(work)
         case nil: CFRunLoopGetMain().perform(work)
         }
     }

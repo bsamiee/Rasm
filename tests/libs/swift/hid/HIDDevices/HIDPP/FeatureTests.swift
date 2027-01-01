@@ -14,7 +14,7 @@ internal import Testing
 
 // --- [DIRECTORY]
 
-private let reconnection: [Exchange] = ["11 FF 00 1t 00 00 nn > 11 FF 00 1t 02 01 nn", feature("1D 4B", at: "0C"), feature("22 01", at: "0E", version: "02")]
+private let reconnection = handshake("11 FF", status: "0C") + [feature("22 01", at: "0E", version: "02")]
 
 // --- [SENSORS]
 
@@ -103,12 +103,13 @@ private func torque(_ value: String, flags: String = "01") -> [Exchange] { ["11 
 
     // --- [DIRECTORY]
 
-    @Test(arguments: [("11 00 00 1t 02 01 nn", "00"), ("11 FF 00 1t 02 01 nn", "FF"), ("11 00 00 1t 02 09 00 | 11 FF 00 1t 02 01 nn", "FF")]) func bluetoothUsesTheAddressThatEchoedTheNonce(
-        replies: String, address: String
+    @Test(arguments: [("11 00 00 1t 02 01 nn", UInt8(0)), ("11 FF 00 1t 02 01 nn", 0xFF), ("11 00 00 1t 02 09 00 | 11 FF 00 1t 02 01 nn", 0xFF)]) func bluetoothUsesTheAddressThatEchoedTheNonce(
+        replies: String, address: UInt8
     ) async throws {
-        try await Conversation(with: bluetoothMouse, ["11 FF 00 1t 00 00 nn > \(replies)", "11 \(address) 00 0t 1D 4B > 11 \(address) 00 0t 04"]).mouse { mouse in
-            #expect(mouse.version == HIDPP.Version(address: wire(address)[0], protocolNumber: 2, software: 1, isLegacy: false))
-            #expect(mouse.target.address == wire(address)[0])
+        let root = "11 \([address].hexEncodedString()) 00 0t"
+        try await Conversation(with: bluetoothMouse, ["11 FF 00 1t 00 00 nn > \(replies)", "\(root) 1D 4B > \(root) 04"]).mouse { mouse in
+            #expect(mouse.version == HIDPP.Version(address: address, protocolNumber: 2, software: 1, isLegacy: false))
+            #expect(mouse.target.address == address)
             let status = try mouse.wirelessStatus.get()
             #expect(status?.index == 4)
         }
@@ -244,11 +245,14 @@ private func torque(_ value: String, flags: String = "01") -> [Exchange] { ["11 
             "11 FF 02 1t 01 > 11 FF 02 1t 01 42 4C 31 69 00 00 03 00", "11 FF 02 1t 02 > 11 FF FF 02 1t 07", "11 FF 02 1t 03 > 11 FF 02 1t 05 52 42 54 1A 20 00 A9 00 01 02 03 04 05 06 07"
         ]
         let rows = try await Conversation(with: bluetoothMouse, directMouse, entities).mouse { mouse in try await mouse.firmware(until: deadline) }
-        let summaries = rows.map { row in
-            row.mapError(\.stage).map { entity in "\(entity.index) \(entity.type) \(entity.active) \(String(decoding: entity.prefix, as: UTF8.self)) \(entity.version ?? 0) \(entity.build)" }
-        }
-        expectNoDifference(summaries, [.success("0 0 true RBM 2200 3"), .success("1 1 false BL1 6900 3"), .failure(.refused(report("11 FF FF 02 11 07 @20"))), .success("3 5 false RBT 0 169")])
-        let other = try rows[3].get()
+        expectNoDifference(rows.map { $0.mapError(\.stage).map(\.index) }, [.success(0), .success(1), .failure(.refused(report("11 FF FF 02 11 07 @20"))), .success(3)])
+        let versions = rows.compactMap(\.success)
+        expectNoDifference(versions.map(\.type), [0, 1, 5])
+        expectNoDifference(versions.map(\.active), [true, false, false])
+        expectNoDifference(versions.map(\.prefix), ["RBM", "BL1", "RBT"].map { Data($0.utf8) })
+        expectNoDifference(versions.map(\.version), [2_200, 6_900, nil])
+        expectNoDifference(versions.map(\.build), [3, 3, 169])
+        let other = try #require(versions.last)
         #expect(other.rawVersion == 0x1A20)
         #expect(other.transport == wire("01 02 03 04 05 06 07"))
     }
@@ -295,11 +299,12 @@ private func torque(_ value: String, flags: String = "01") -> [Exchange] { ["11 
     @Test func aWrongNameOffsetConfirmsNothingAndIsNotSentAgain() async throws {
         let fixture = DeviceFixture()
         let confirmed: Exchange = "11 FF 07 3t 00 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F > 11 FF 07 3t 00"
-        let unconfirmed = Exchange("11 FF 07 3t 0F 50 > 11 FF 07 3t 00").then { _ in fixture.clock.advance(by: .seconds(1)) }
+        let limit = fixture.clock.now + .seconds(5)
+        let (unconfirmed, remaining) = fixture.delaying("11 FF 07 3t 0F 50 > 11 FF 07 3t 00", by: .seconds(1), until: limit)
         let first: [Exchange] = ["11 FF 07 1t 0F > 11 FF 07 1t 0F A9", defaultName]
         try await Conversation(with: bluetoothMouse, namedMouse, first, names, [confirmed, unconfirmed], on: fixture).mouse { mouse in
             let current = try await mouse.names(until: deadline)
-            let edit = try await fixture.elapsing(.seconds(4)) { try await mouse.setFriendlyName("ABCDEFGHIJKLMNOP", expecting: current, until: fixture.clock.now + .seconds(5)) }
+            let edit = try await fixture.elapsing(remaining) { try await mouse.setFriendlyName("ABCDEFGHIJKLMNOP", expecting: current, until: limit) }
             let attempt = try #require(edit.attempt)
             #expect(attempt.requested == "ABCDEFGHIJKLMNOP")
             #expect(attempt.stopped == .deadline)

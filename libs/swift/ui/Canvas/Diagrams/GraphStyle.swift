@@ -1,14 +1,13 @@
 public import Color
 public import CoreGraphics
+public import Interface
 internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct GraphStyle: Equatable, Hashable, Sendable {
-    @MemberwiseInit(.public) public struct Node: Equatable, Hashable, Sendable {
-        public static let standard = Self()
-
+@MemberwiseInit(.public) public struct GraphStyle: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Node: Hashable, Sendable {
         public var borderWidth: CGFloat = 1
         public var fill: SolvedColorScheme.Role = .surface
         public var cornerRadius: CGFloat? = nil
@@ -18,13 +17,13 @@ public import SwiftUI
         public var inSelectionDashPattern: [CGFloat] = [4, 3]
         public var minimumGlyphSize: CGFloat = 12
         public var minimumTagBarWidth: CGFloat = 2
-        public var dragMinimumDistance: CGFloat = 3
+        public var drag: Drag.Configuration = .init(minimumDistance: 3)
         public var readableZoomThreshold: CGFloat = 0.45
         public var alignmentTolerance: CGFloat = CanvasStyle.defaultAlignmentTolerance
         public var alignmentSearchMargin: CGFloat = CanvasStyle.defaultAlignmentSearchMargin
     }
 
-    @MemberwiseInit(.public) public struct Edge: Equatable, Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Edge: Hashable, Sendable {
         public static let standard = Self()
 
         public var curvature: CGFloat = 0.45
@@ -63,16 +62,14 @@ public import SwiftUI
         func selectedDash(at width: CGFloat) -> [CGFloat] { (selectedDashPattern ?? [width * 2, width * 2.5]).visible }
     }
 
-    @MemberwiseInit(.public) public struct Port: Equatable, Hashable, Sendable {
-        public static let standard = Self()
-
+    @MemberwiseInit(.public) public struct Port: Hashable, Sendable {
         public var diameter: CGFloat = 10
         public var minimumDiameter: CGFloat = 6
         public var borderWidthMultiplier: CGFloat = 1
         public var activeBorderWidthMultiplier: CGFloat = 2
         public var hoverScaleFactor: CGFloat = 1.2
         public var hitTargetOutset: CGFloat = 4
-        public var dragMinimumDistance: CGFloat = 2
+        public var drag: Drag.Configuration = .init()
         public var snapViewportRadii: ClosedRange<CGFloat> = 10...16
         public var snapSwitchingDistance: CGFloat = 2
         public var labelSpacing: CGFloat? = nil
@@ -82,39 +79,40 @@ public import SwiftUI
         func visibleDiameter(_ requested: CGFloat? = nil) -> CGFloat { max(minimumDiameter, requested ?? diameter) }
     }
 
-    @MemberwiseInit(.public) public struct Lane: Equatable, Hashable, Sendable {
-        public static let standard = Self()
-
+    @MemberwiseInit(.public) public struct Lane: Hashable, Sendable {
         public var width: CGFloat = 14
         public var lineWidth: CGFloat = 1.5
         public var dotDiameter: CGFloat = 8
     }
 
-    @MemberwiseInit(.public) public struct Overview: Equatable, Hashable, Sendable {
-        public static let standard = Self()
-
+    @MemberwiseInit(.public) public struct Overview: Hashable, Sendable {
         public var size: CGSize = CGSize(width: 144, height: 96)
         public var margin: CGFloat = 8
+        public var padding: CGFloat? = nil
         public var fill: SolvedColorScheme.Role? = .panel
+        public var node: SolvedColorScheme.Role = .border
+        public var highlight: SolvedColorScheme.Role = .accent
+        public var viewport: SolvedColorScheme.Role = .primary
         public var viewportLineWidth: CGFloat? = nil
     }
 
-    public static let standard = Self()
-
     public var visibilityMargin: CGFloat = 96
     public var groupOpacity: Double = 0.35
-    public var node: Node = .standard
+    public var node: Node = .init()
     public var edge: Edge = .standard
-    public var port: Port = .standard
-    public var lane: Lane = .standard
-    public var overview: Overview = .standard
+    public var port: Port = .init()
+    public var lane: Lane = .init()
+    public var overview: Overview = .init()
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var graphStyle: GraphStyle = .standard }
+extension EnvironmentValues { @Entry public var graphStyle: GraphStyle = GraphStyle() }
 
-extension View { public func graphStyle(_ style: GraphStyle) -> some View { environment(\.graphStyle, style) } }
+extension View {
+    public func graphStyle(_ style: GraphStyle) -> some View { environment(\.graphStyle, style) }
+    public func graphStyle(_ change: @escaping (inout GraphStyle) -> Void) -> some View { transformEnvironment(\.graphStyle, transform: change) }
+}
 
 extension PointerStyle {
     static func interactive(isEnabled: Bool, canActivate: Bool, canDrag: Bool = false, isDragging: Bool = false) -> Self? {

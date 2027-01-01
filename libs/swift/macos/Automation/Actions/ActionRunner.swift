@@ -11,7 +11,6 @@ public import Encoding
 internal import Files
 public import Foundation
 public import Host
-internal import IdentifiedCollections
 internal import OrderedCollections
 public import Processes
 internal import System
@@ -190,7 +189,7 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> PerformedAction {
         try await requireOpen()
         let timing = policy.inputTiming
-        let counts = [policy.stepLimit, policy.rowSearchBudget, policy.menuDepth, policy.hostDepth, timing.dragStepRange.lowerBound]
+        let counts = [policy.stepLimit, policy.rowSearchBudget, policy.menuDepth, policy.hostDepth, timing.dragStepRange.lowerBound, timing.clicksPerInterval]
         let distances = [Double(policy.landingTolerance), Double(policy.frameWrite.readBackTolerance), Double(policy.resizeMargin), timing.dragStepPoints]
         let intervals = [timing.replyLimit, timing.maximumCadence, timing.textStrokeSpacing, timing.settle]
         try counts.first { $0 < 0 }.map { AutomationError.invalidValue(.number(Double($0))) }?.raise()

@@ -1,6 +1,5 @@
 public import Applications
 internal import Concurrency
-internal import Containers
 public import CoreGraphics
 public import Desktop
 internal import Encoding
@@ -230,17 +229,16 @@ extension WindowController {
     ) async throws(WindowControlError) -> CommandExecutionSummary {
         let shiftHeld = modifiers.contains(.shift)
         try WindowControlError.checkCancellation()
-        try refusal(of: command, for: window, shiftHeld: shiftHeld)?.raise()
+        try refusal(of: command.selecting(shiftHeld: shiftHeld).command, for: window)?.raise()
         let result = try await apply(.execute(command: command, target: target, window: window, shiftHeld: shiftHeld, preview: preview))
         return CommandExecutionSummary(
             command: command, target: target, modifiers: modifiers, resolvedWindow: window, submitted: result.submitted, minimizationChanged: result.minimizationChanged, placement: result.placement,
             frames: result.frames, spaceSwitch: result.spaceSwitch, movedToSpace: result.movedToSpace, focusedWindowID: state.focusedWindowID)
     }
 
-    private func refusal(of command: WindowCommand, for window: WindowSnapshot?, shiftHeld: Bool) -> WindowControlError? {
+    private func refusal(of command: WindowCommand, for window: WindowSnapshot?) -> WindowControlError? {
         func destinationError(_ destination: WorkspaceTarget) -> WindowControlError? { state.workspaceKey(for: destination).map(state.accepts) == true ? nil : .windowServer(.absent) }
         return switch command {
-        case .paired(let primary, let opposite): refusal(of: shiftHeld ? opposite : primary, for: window, shiftHeld: false)
         case .workspace(.setLayoutMode(let destination, _)): destinationError(destination)
         case .workspace(.moveWindow) where window.flatMap(state.workspaceMembershipSource(for:)) == nil: .windowNotFound
         case .workspace(.moveWindow(let destination)): destinationError(.logical(key: destination))

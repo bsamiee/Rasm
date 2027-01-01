@@ -1,10 +1,16 @@
 internal import Algorithms
 internal import Darwin
 internal import Encoding
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct AccelerationCurve: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Scale: Equatable, Sendable {
+        public var pointsPerInch: Double = 96
+        public var frameRate: Double = 67
+    }
+
     public struct Selection: Equatable, Sendable {
         public enum Metric: Sendable {
             case ratio
@@ -61,12 +67,16 @@ public struct AccelerationCurve: Equatable, Sendable {
     }
 
     static func selection(among candidates: some Sequence<Selection>, nearest target: Double, current: Double, by metric: Selection.Metric) throws(PointerError) -> Selection {
+        func coordinate(_ value: Double) -> Double { metric == .ratio ? log(value) : value }
+        let reference = coordinate(target)
         let ranked = candidates.lazy.map { selection in
-            let error = metric == .ratio ? log(selection.reading) - log(target) : selection.reading - target
+            let error = coordinate(selection.reading) - reference
             return (selection: selection, rank: (abs(error), abs(selection.index - current), selection.index))
         }.filter { candidate in candidate.rank.0.isFinite }
         return try PointerError.require(ranked.min { left, right in left.rank < right.rank }?.selection, or: .infeasible)
     }
+
+    func gain(at input: Double, scale: Double) -> Double { scale * self(input) / input }
 
     func callAsFunction(_ x: Double) -> Double {
         let segment = segments[max(segments.partitioningIndex { segment in segment.origin.x > x } - 1, 0)]

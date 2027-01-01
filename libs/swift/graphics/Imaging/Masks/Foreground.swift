@@ -31,7 +31,7 @@ public final class ForegroundWindows: Sendable {
     public init(size: SIMD2<Int>, halved halvings: Int, keepingCoverage: Bool, make: (SIMD2<Int>, MTLPixelFormat) throws(RenderingError) -> any MTLTexture) throws(RenderingError) {
         try RenderingError.require(size.min() > 0 && (1...Self.mostHalvings).contains(halvings), .parameters)
         (self.size, self.halvings) = (size, halvings)
-        let small = (size &+ ((1 << halvings) - 1)) &>> SIMD2(repeating: halvings)
+        let small = PictureWindows.halved(size, by: halvings)
         light = try make(small, Self.color)
         mask = try make(small, Self.matte)
         front = try make(small, Self.color)

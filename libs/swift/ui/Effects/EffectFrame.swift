@@ -94,10 +94,15 @@ extension EffectFrame {
     public func at(_ time: Double) -> Self { with { frame in frame.context.time = time } }
 
     public func reads(passes: Int = 1) -> Int {
-        let count = placement.map { x, y, drawn in Double(x.clamped(to: 0..<drawn.x).count) * Double(y.clamped(to: 0..<drawn.y).count) } ?? 0
-        let share = Double(budget.readsPerFrame) / (max(1, count) * Double(max(1, passes)))
+        let count =
+            placement.map { x, y, drawn -> Int in
+                let width = x.clamped(to: 0..<drawn.x).count
+                let height = y.clamped(to: 0..<drawn.y).count
+                return width * height
+            } ?? 0
+        let share = budget.readsPerFrame / max(1, count) / max(1, passes)
         let range = budget.readsPerPixel
-        return min(max(Int(exactly: share.rounded(.towardZero)) ?? range.upperBound, range.lowerBound), range.upperBound)
+        return min(max(share, range.lowerBound), range.upperBound)
     }
 
     func pixels(_ length: EffectLength) -> Double { points(length) / Double(min(pixelSize.width, pixelSize.height)) }

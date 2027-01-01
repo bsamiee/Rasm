@@ -49,7 +49,7 @@ struct SurfaceDemand: Sendable {
     // --- [CHANGES]
 
     mutating func follow(_ cadence: EffectPass.Cadence, isShown: Bool = true) {
-        let isKept = self.cadence == cadence && (isShown || drops < 2)
+        let isKept = self.cadence == cadence && (isShown || drops <= faults.limits.presentationRetries)
         (self.cadence, answered, drops) = (cadence, isKept ? answered : nil, isKept && isShown ? drops : 0)
     }
 
@@ -125,8 +125,9 @@ struct SurfaceDemand: Sendable {
     }
 
     @discardableResult mutating func retry(_ attempt: SurfaceAttempt) -> Bool {
-        let dropped = cadence != .display && answered?.attempt === attempt && drops < 2
-        let retries = dropped && drops == 0
+        let limit = faults.limits.presentationRetries
+        let dropped = cadence != .display && answered?.attempt === attempt && drops <= limit
+        let retries = dropped && drops < limit
         drops += dropped ? 1 : 0
         answered = retries ? nil : answered
         return retries
@@ -134,25 +135,22 @@ struct SurfaceDemand: Sendable {
 }
 
 struct FrameFaults: Sendable {
-    let refusedContents: Int
-    let recoveries: Int
+    var limits = FramePacing.Limits()
     private(set) var refusal: RenderingError?
     private(set) var content: UInt64 = 0
     private var refused: Set<UInt64> = []
     private var firstContent: UInt64 = 0
     private var recovered = 0
 
-    init(refusedContents: Int = 2, recoveries: Int = 3) { (self.refusedContents, self.recoveries) = (refusedContents, recoveries) }
-
     mutating func fail(_ error: RenderingError, of content: UInt64) {
-        let accepts = error.refusesResubmission && content >= firstContent && content <= self.content && refused.count < refusedContents
+        let accepts = error.refusesResubmission && content >= firstContent && content <= self.content && refused.count < limits.refusedContents
         let new = accepts && refused.insert(content).inserted
-        refusal = new && (content == self.content || refused.count == refusedContents) ? error : refusal
+        refusal = new && (content == self.content || refused.count == limits.refusedContents) ? error : refusal
     }
 
     mutating func recover(from error: RenderingError) {
         recovered += 1
-        refusal = refusal ?? (recovered > recoveries ? error : nil)
+        refusal = refusal ?? (recovered > limits.recoveries ? error : nil)
     }
 
     mutating func refuse(_ error: RenderingError) { refusal = refusal ?? error }
@@ -161,13 +159,12 @@ struct FrameFaults: Sendable {
 
     fileprivate mutating func changeValue() {
         content &+= 1
-        refusal = refused.count < refusedContents && recovered <= recoveries ? nil : refusal
+        refusal = refused.count < limits.refusedContents && recovered <= limits.recoveries ? nil : refusal
     }
 
     fileprivate mutating func replaceProgram() {
         let next = content &+ 1
-        self = Self(refusedContents: refusedContents, recoveries: recoveries)
-        (content, firstContent) = (next, next)
+        self = Self(limits: limits, content: next, firstContent: next)
     }
 }
 

@@ -20,11 +20,17 @@ public struct JSONLogHandler: LogHandler {
         public var sourceLocationMinimumLevel: Logging.Logger.Level = .warning
         public var backtraceMinimumLevel: Logging.Logger.Level = .error
         public var errorMaximumCauseDepth = 2
+
+        fileprivate func mask(_ value: Logging.Logger.MetadataValue) -> Logging.Logger.MetadataValue { LogPrivacy.of(value) == .public ? value : .string(redactionMarker) }
     }
 
-    private static let encoder = JSONEncoder(
-        outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601,
-        nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN"))
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder(
+            outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601,
+            nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN"))
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        return encoder
+    }()
 
     private static let standardError = Mutex(
         Result { () throws(Errno) in
@@ -46,7 +52,7 @@ public struct JSONLogHandler: LogHandler {
     private let export: any LogHandler?
     private let unified: UnifiedLogSink
     private let filter: LogFilter
-    private let resource: [String: LogRecord.Attribute]
+    private let resource: (file: [String: LogRecord.Attribute], console: [String: LogRecord.Attribute])
     private let trace: OTel.Configuration.LoggingMetadataProviderConfiguration
     private let configuration: Configuration
 
@@ -56,7 +62,7 @@ public struct JSONLogHandler: LogHandler {
         unifiedLog: @Sendable (_ subsystem: String?, _ category: String) -> UnifiedLogSink = UnifiedLogSink.system
     ) {
         (scope, (file, export, terminal), self.filter, self.trace, self.metadataProvider, self.configuration) = (label, sinks, filter, trace, metadataProvider, configuration)
-        self.resource = resource.mapValues(LogRecord.Attribute.init)
+        self.resource = (resource.mapValues(LogRecord.Attribute.init), resource.mapValues { LogRecord.Attribute(value: configuration.mask($0)) })
         unified = unifiedLog(resource[OTelAttribute.service.name]?.description, label)
     }
 
@@ -67,7 +73,7 @@ public struct JSONLogHandler: LogHandler {
 
     private var lowestAcceptedLevel: Logging.Logger.Level {
         let recorded = filter.level(for: scope)
-        return Logging.Logger.Level.allCases.first { candidate in candidate >= recorded || unified.isEnabled(candidate.logType) } ?? recorded
+        return Logging.Logger.Level.allCases.first { candidate in candidate >= recorded || unified.isEnabled(candidate.severity.logType) } ?? recorded
     }
 
     public subscript(metadataKey key: String) -> Logging.Logger.Metadata.Value? {
@@ -76,14 +82,14 @@ public struct JSONLogHandler: LogHandler {
     }
 
     public func log(event: LogEvent) {
-        let system = (level ?? .trace) <= event.level && unified.isEnabled(event.level.logType) ? unified : nil
+        let logType = event.level.severity.logType
+        let system = (level ?? .trace) <= event.level && unified.isEnabled(logType) ? unified : nil
         let store = (level ?? filter.level(for: scope)) <= event.level ? record : nil
-        lazy var attributes = [metadataProvider?.get() ?? [:], event.metadata ?? [:], event.attributes(configuration: configuration)].reduce(metadata) { merged, next in
-            merged.merging(next) { _, last in last }
-        }
+        lazy var fieldsBySource = [metadataProvider?.get(), event.metadata, event.attributes(configuration: configuration)]
+        lazy var attributes = metadata.merging(fieldsBySource.lazy.compactMap(\.self).joined().map { ($0.key, $0.value) }) { _, last in last }
         func text(_ field: Logging.Logger.Metadata.Element) -> String { " \(field.key)=\(field.value)" }
         lazy var fields = attributes.sorted { first, second in first.key < second.key }.partitioned { LogPrivacy.of($0.value) == .private }
-        system?.write(event.level.logType, event.message.description, fields.0.lazy.map(text).joined(), fields.1.lazy.map(text).joined())
+        system?.write(logType, event.message.description, fields.0.lazy.map(text).joined(), fields.1.lazy.map(text).joined())
         store?(event, attributes, .now)
     }
 
@@ -92,8 +98,7 @@ public struct JSONLogHandler: LogHandler {
         let spanID = attributes.removeValue(forKey: trace.spanIDKey)
         let traceFlags = attributes.removeValue(forKey: trace.traceFlagsKey)
         func accepting(_ sink: (any LogHandler)?) -> (any LogHandler)? { sink.flatMap { sink in sink.logLevel <= event.level ? sink : nil } }
-        func mask(_ value: Logging.Logger.MetadataValue) -> Logging.Logger.MetadataValue { LogPrivacy.of(value) == .public ? value : .string(configuration.redactionMarker) }
-        lazy var redacted = attributes.mapValues(mask)
+        lazy var redacted = attributes.mapValues(configuration.mask)
         lazy var forwarded: LogEvent = {
             var copy = event
             copy.error = nil
@@ -106,7 +111,7 @@ public struct JSONLogHandler: LogHandler {
             let record = LogRecord(
                 timestamp: now, severityText: event.level.severity.text, severityNumber: event.level.severity.number, body: event.message.description, scope: scope, traceID: identifier(traceID),
                 spanID: identifier(spanID), traceFlags: identifier(traceFlags), attributes: fields.isEmpty ? nil : fields.mapValues(LogRecord.Attribute.init),
-                resource: masked ? resource.mapValues { LogRecord.Attribute(value: mask($0.value)) } : resource)
+                resource: masked ? resource.console : resource.file)
             return try Self.encoder.encodeLine(record)
         }
         func writeStandardError(_ fields: Logging.Logger.Metadata) {
@@ -145,19 +150,6 @@ public struct JSONLogHandler: LogHandler {
 }
 
 private struct LogRecord: Encodable {
-    private enum CodingKeys: String, CodingKey {
-        case timestamp
-        case body
-        case scope
-        case attributes
-        case resource
-        case severityText = "severity_text"
-        case severityNumber = "severity_number"
-        case traceID = "trace_id"
-        case spanID = "span_id"
-        case traceFlags = "trace_flags"
-    }
-
     struct Attribute: Encodable {
         let value: Logging.Logger.MetadataValue
 
@@ -209,25 +201,15 @@ extension Error {
 }
 
 extension Logging.Logger.Level {
-    var severity: (text: String, number: Int) {
+    var severity: (text: String, number: Int, logType: OSLogType, diagnostic: OTel.Configuration.LogLevel) {
         switch self {
-        case .trace: ("TRACE", 1)
-        case .debug: ("DEBUG", 5)
-        case .info: ("INFO", 9)
-        case .notice: ("INFO", 10)
-        case .warning: ("WARN", 13)
-        case .error: ("ERROR", 17)
-        case .critical: ("FATAL", 21)
-        }
-    }
-
-    var logType: OSLogType {
-        switch self {
-        case .trace, .debug: .debug
-        case .info: .info
-        case .notice: .default
-        case .warning, .error: .error
-        case .critical: .fault
+        case .trace: ("TRACE", 1, .debug, .trace)
+        case .debug: ("DEBUG", 5, .debug, .debug)
+        case .info: ("INFO", 9, .info, .info)
+        case .notice: ("INFO", 10, .default, .warning)
+        case .warning: ("WARN", 13, .error, .warning)
+        case .error: ("ERROR", 17, .error, .error)
+        case .critical: ("FATAL", 21, .fault, .error)
         }
     }
 }

@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import DequeModule
 private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -7,6 +8,17 @@ final class Reader<Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
     enum Read: Sendable {
         case ready(Result<Element?, Failure>)
         case waiting(Deferred<Void, Never>)
+
+        init(_ elements: inout Deque<Element>, ended: Bool, failure: inout Failure?, signal: inout Deferred<Void, Never>?) {
+            switch (elements.popFirst(), ended) {
+            case (let element?, _): self = .ready(.success(element))
+            case (nil, true): self = .ready(failure.take().map(Result.failure) ?? .success(nil))
+            case (nil, false):
+                let wake = Deferred<Void, Never>()
+                signal = wake
+                self = .waiting(wake)
+            }
+        }
     }
 
     fileprivate final class Owner: Sendable {
@@ -34,8 +46,6 @@ final class Reader<Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
     struct AsyncIterator: AsyncIteratorProtocol, ~Sendable {
         fileprivate var claim: Result<Owner, Failure>?
         fileprivate let busy: Failure
-
-        mutating func next() async throws(Failure) -> Element? { try await next(isolation: #isolation) }
 
         mutating func next(isolation _: isolated (any Actor)?) async throws(Failure) -> Element? {
             switch try claim.take()?.get() {

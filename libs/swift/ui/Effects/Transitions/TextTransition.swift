@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import CoreGraphics
 internal import EffectsLayout
-internal import Encoding
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
@@ -54,16 +53,10 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         fileprivate init(_ line: Self, spanning span: Range<Float>) { (self.span, slots) = (span, line.slots) }
     }
 
-    private struct Piece {
-        let slice: Text.Layout.RunSlice
-        let rank: Int
-        let time: Float
-    }
-
     private struct Letter {
         let slices: [Text.Layout.RunSlice]
-        let time: Float
-        let line: Line
+        let shown: Float
+        let line: Line?
     }
 
     private struct Played {
@@ -130,83 +123,102 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
     public func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         let policy = context.environment.motionPolicy
         let look: Profile = policy.permitsMotion ? profile : .fade
-        let held = record(of: look).held
-        let slices: [Text.Layout.RunSlice] = layout.flatMap { line in line.flatMap(Array.init) }
-        let characters: [[Text.Layout.CharacterIndex]] = layout.flatMap { line -> [[Text.Layout.CharacterIndex]] in
-            let whole: [Text.Layout.CharacterIndex] = line.flatMap(\.characterIndices)
-            return line.flatMap { run in run.map { slice in characters(of: slice, in: run, along: whole) } }
-        }
-        let ranks: [Text.Layout.CharacterIndex: Int] = policy == .disabled ? [:] : GlyphField.ranks(characters)
-        let (last, cut) = (ranks.values.max() ?? 0, elapsed >= held.duration / 2 ? Float(1) : 0)
-        let pieces: [Piece] = zip(slices, characters).map { slice, characters in
-            let rank = characters.first.flatMap { character in ranks[character] } ?? last
-            return Piece(slice: slice, rank: rank, time: policy == .disabled ? cut : held.time(of: rank))
-        }
-        let isSettled = pieces.allSatisfy { piece in held.shown(at: piece.time) == 1 }
         let picture = look.change.picture
-        let joined = (isSettled ? [] : pieces).chunked { first, second in first.time == second.time && (picture == nil || first.rank == second.rank) }
         let pixel = context.environment.pixelLength
-        let letters: [Letter] = joined.compactMap { pieces -> Letter? in
-            pieces.first.map { first in
-                let frame = pieces.reduce(CGRect.null) { frame, piece in frame.union(piece.slice.typographicBounds.rect) }
-                return Letter(slices: pieces.map(\.slice), time: first.time, line: line(around: frame, rank: first.rank, pixel: pixel))
+        let held = record(of: look, pixel: Float(pixel)).held
+        let shaded = picture != nil || held.blur > 0 || held.grain > 0
+        func ranked<Part, Slices: Collection<Text.Layout.RunSlice>>(_ parts: some Sequence<Part>, slices: (Part) -> Slices, characters: (Part) -> [Text.Layout.CharacterIndex]) -> [Letter]? {
+            let groups = parts.compactMap { part -> (slices: Slices, indices: [Text.Layout.CharacterIndex])? in
+                let drawn = slices(part)
+                return drawn.isEmpty ? nil : (drawn, characters(part))
             }
+            let ranks = GlyphField.ranks(groups.lazy.map(\.indices))
+            let last = ranks.values.max() ?? 0
+            let pieces = groups.map { slices, indices in
+                let rank = indices.first.flatMap { index in ranks[index] } ?? last
+                let time = held.time(of: rank)
+                return (slices: slices, rank: rank, time: time, shown: held.shown(at: time))
+            }
+            let settled = pieces.allSatisfy { $0.shown == 1 }
+            return settled
+                ? nil
+                : pieces.lazy.chunked { first, second in first.time == second.time && (picture == nil || first.rank == second.rank) }.map { chunk in
+                    let first = chunk[chunk.startIndex]
+                    let slices = chunk.flatMap(\.slices)
+                    lazy var bounds = slices.reduce(CGRect.null) { frame, slice in frame.union(slice.typographicBounds.rect) }
+                    let line = shaded && first.time > 0 && first.time < 1 ? line(around: bounds, rank: first.rank, pixel: pixel) : nil
+                    return Letter(slices: slices, shown: first.shown, line: line)
+                }
         }
-        let moving = letters.filter { letter in letter.time > 0 && letter.time < 1 }
-        let played: Result<Played, RenderingError>? = (moving.isEmpty ? nil : picture).map { picture in
-            let own = EffectContext(resolving: context.environment, authoredColors: picture.authoredColors, time: Double(elapsed))
-            return Result { () throws(RenderingError) in try resolved(picture, over: moving.map(\.line), in: EffectFrame(size: .zero, context: own)) }
+        let letters: [Letter]? =
+            switch unit {
+            case _ where !policy.permitsCrossfade: (elapsed >= held.duration / 2) == leaves ? [] : nil
+            case .letter: ranked(layout.joined().joined(), slices: CollectionOfOne.init, characters: \.characterIndices)
+            case .run: ranked(layout.joined(), slices: \.self, characters: \.characterIndices)
+            case .line: ranked(layout, slices: { line in line.joined() }, characters: { line in line.flatMap(\.characterIndices) })
+            }
+        switch letters {
+        case nil: layout.forEach { line in context.draw(line) }
+        case let letters?: draw(letters, using: held, picture: picture, in: context)
         }
-        let fault = played?.failure
-        context.environment.effectFailures?.found([fault].compactMap(\.self))
-        let settled: [Text.Layout.Line] = isSettled ? Array(layout) : []
-        settled.forEach { line in context.draw(line) }
+    }
+
+    private func draw(_ letters: [Letter], using held: effect_text_transition, picture: PictureTransition<FlatGeometry>?, in context: GraphicsContext) {
+        let rise: Float
+        let applied: (record: effect_text_transition, scene: Played?)?
+        do throws(RenderingError) {
+            let scene = try picture.flatMap { picture throws(RenderingError) -> Played? in
+                let moving = letters.compactMap(\.line)
+                return try moving.first.map { _ throws(RenderingError) in
+                    let own = EffectContext(resolving: context.environment, authoredColors: picture.authoredColors, time: Double(elapsed))
+                    return try resolved(picture, over: moving, in: EffectFrame(size: .zero, context: own))
+                }
+            }
+            var ink = held
+            rise = scene == nil ? exchange(&ink.rise, with: 0) : 0
+            applied = (ink, scene)
+        } catch {
+            context.environment.effectFailures?.found([error])
+            (rise, applied) = (0, nil)
+        }
         letters.forEach { letter in
-            switch held.shown(at: letter.time) {
+            switch letter.shown {
             case 0: break
             case 1: letter.slices.forEach { slice in context.draw(slice) }
-            case let shown: draw(letter, shown: shown, look: fault == nil ? look : .fade, played: played?.success, pixel: Float(pixel), in: context)
+            case let shown:
+                let moved = rise * (1 - shown) * across
+                var group = context
+                group.translateBy(x: CGFloat(moved.x), y: CGFloat(moved.y))
+                switch (letter.line, applied) {
+                case (let line?, let ink?):
+                    let (filter, reach) = shader(of: [line], using: ink.record, played: ink.scene)
+                    group.addFilter(.layerShader(filter, maxSampleOffset: reach))
+                default: group.opacity *= Double(shown)
+                }
+                let options: Text.Layout.DrawingOptions = moved == .zero ? [] : .disablesSubpixelQuantization
+                group.drawLayer { layer in letter.slices.forEach { slice in layer.draw(slice, options: options) } }
             }
         }
     }
 
     public func inlinePass(in frame: EffectFrame) -> InlinePass {
-        let look = frame.budget.prefersTransitionCrossfade ? .fade : profile
         let within = 0..<max(0, Float(axis == .vertical ? frame.bounds.width : frame.bounds.height))
-        let seen = lines.map { line in Line(line, spanning: line.span.clamped(to: within)) }.filter { line in !line.span.isEmpty }
+        let first = lines.partitioningIndex { $0.span.upperBound > within.lowerBound }
+        let seen = lines[first...].prefix { $0.span.overlaps(within) }.map { line in Line(line, spanning: line.span.clamped(to: within)) }
         do throws(RenderingError) {
-            let size = seen.reduce(Int128(MemoryLayout<effect_text_transition>.stride)) { size, line in
-                size + Int128(MemoryLayout<effect_text_line>.stride) + Int128(line.slots.count) * Int128(MemoryLayout<effect_text_slot>.stride)
-            }
-            try RenderingError.require(size <= Int32.max, .capacity(Int(clamping: size), limit: Int(Int32.max)))
-            return try seen.first.map { _ throws(RenderingError) in
+            return try seen.first.map { _ throws(RenderingError) -> InlinePass in
+                let size = seen.reduce(Int128(MemoryLayout<effect_text_transition>.stride)) { size, line in
+                    size + Int128(MemoryLayout<effect_text_line>.stride) + Int128(line.slots.count) * Int128(MemoryLayout<effect_text_slot>.stride)
+                }
+                try RenderingError.require(size <= Int32.max, .capacity(Int(clamping: size), limit: Int(Int32.max)))
+                let look = frame.budget.prefersTransitionCrossfade ? .fade : profile
                 let played = try look.change.picture.map { picture throws(RenderingError) in try resolved(picture, over: seen, in: frame) }
-                let (shader, reach) = shader(of: seen, alone: false, look: look, played: played, from: .boundingRect, pixel: Float(frame.pixelSpan))
-                return InlinePass.layer(shader, maxSampleOffset: reach)
+                var held = record(of: look, pixel: Float(frame.pixelSpan)).held
+                held.lines = UInt32(seen.count)
+                let (shader, reach) = shader(of: seen, using: held, played: played)
+                return .layer(shader, maxSampleOffset: reach)
             } ?? .disabled
         } catch { return .unsupported(error) }
-    }
-
-    private func characters(of slice: Text.Layout.RunSlice, in run: Text.Layout.Run, along line: [Text.Layout.CharacterIndex]) -> [Text.Layout.CharacterIndex] {
-        switch unit {
-        case .letter: slice.characterIndices
-        case .run: run.characterIndices
-        case .line: line
-        }
-    }
-
-    private func draw(_ letter: Letter, shown: Float, look: Profile, played: Played?, pixel: Float, in context: GraphicsContext) {
-        let held = record(of: look, pixel: pixel).held
-        let moved = played == nil ? held.rise * (1 - shown) * across : .zero
-        let shaded = played != nil || held.blur > 0 || held.grain > 0
-        var group = context
-        group.translateBy(x: CGFloat(moved.x), y: CGFloat(moved.y))
-        group.opacity *= shaded ? 1 : Double(shown)
-        switch shaded ? shader(of: [letter.line], alone: true, look: look, played: played, from: .float4(0, 0, 0, 0), pixel: pixel) : nil {
-        case (let shader, let reach)?: group.addFilter(.layerShader(shader, maxSampleOffset: reach))
-        case nil: break
-        }
-        group.drawLayer { layer in letter.slices.forEach { slice in layer.draw(slice, options: moved == .zero ? [] : .disablesSubpixelQuantization) } }
     }
 
     // --- [SHADERS]
@@ -228,23 +240,23 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         var record = posed.record
         record.scene.frame.side = side.map { side in side * extent.min() / max(height, .leastNormalMagnitude) } ?? extent.min()
         let reach = withUnsafePointer(to: record) { transition in unsafe effect_transition_reach(transition, extent) }
-        let fields = TransitionFieldGrid.arguments(transition.motion, transition.guide?.input.grid, image: posed.field ?? EffectDraw.blank, layout: .float2(posed.field == nil ? .zero : size))
+        let (image, layout) = posed.field.map { ($0, size) } ?? (EffectDraw.blank, .zero)
+        let fields = TransitionFieldGrid.arguments(transition.motion, transition.guide?.input.grid, image: image, layout: .float2(layout))
         return Played(side: side, reach: SIMD2(reach.x, reach.y), arguments: [.data(RecordRows([record.scene]).bytes)] + fields)
     }
 
-    private func shader(of lines: [Line], alone: Bool, look: Profile, played: Played?, from origin: Shader.Argument, pixel: Float) -> (shader: Shader, reach: CGSize) {
-        var record = record(of: look, pixel: pixel).held
-        (record.rise, record.lines) = (alone && played == nil ? 0 : record.rise, alone ? 0 : UInt32(lines.count))
-        let firsts = lines.reductions(0) { first, line in first + line.slots.count }
-        let rows = zip(lines, firsts.adjacentPairs()).map { line, ends in
-            effect_text_line(start: line.span.lowerBound, end: line.span.upperBound, side: played?.side ?? line.span.length, first: UInt32(ends.0), last: UInt32(ends.1))
+    private func shader(of lines: [Line], using record: effect_text_transition, played: Played?) -> (shader: Shader, reach: CGSize) {
+        let firsts = lines.lazy.reductions(0) { first, line in first + line.slots.count }
+        let rows = zip(lines, firsts).map { line, first in
+            effect_text_line(start: line.span.lowerBound, end: line.span.upperBound, side: played?.side ?? line.span.length, first: UInt32(first), last: UInt32(first + line.slots.count))
         }
-        let slots = lines.flatMap { line in
-            line.slots.map { slot in effect_text_slot(start: slot.span.lowerBound, end: slot.span.upperBound, time: record.time(of: slot.rank), seed: UInt32(truncatingIfNeeded: slot.rank)) }
+        let slots: [effect_text_slot] = lines.lazy.flatMap(\.slots).map { slot in
+            effect_text_slot(start: slot.span.lowerBound, end: slot.span.upperBound, time: record.time(of: slot.rank), seed: UInt32(truncatingIfNeeded: slot.rank))
         }
         let reach = (abs(record.rise) + record.blur) * across + (played?.reach ?? .zero)
         let text = RecordRows([record]) + RecordRows(rows) + RecordRows(slots)
-        let function = ShaderFunction(library: EffectLibrary.shaderLibrary, name: "effect_text_transition_view")
+        let origin: Shader.Argument = record.lines == 0 ? .float4(0, 0, 0, 0) : .boundingRect
+        let function = ShaderFunction(library: EffectLibrary.shaderLibrary, name: "\(effect_text_transition.self)_view")
         let shader = Shader(function: function, arguments: [origin, .data(text.bytes)] + (played?.arguments ?? Self.still))
         return (shader, CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
     }
@@ -267,9 +279,11 @@ extension Range<Float> { fileprivate var length: Float { upperBound - lowerBound
 
 extension Array {
     func separated(by span: (Element) -> Range<Float>) -> [(element: Element, span: Range<Float>)] {
-        let entries: [(element: Element, span: Range<Float>)] = map { element in (element: element, span: span(element)) }
-        let ordered = entries.filter { entry in entry.span.lowerBound.isFinite && entry.span.upperBound.isFinite }.sorted { first, second in first.span.lowerBound < second.span.lowerBound }
-        let ends: [Float] = ordered.reductions(-Float.greatestFiniteMagnitude) { end, entry in Swift.max(end, entry.span.upperBound) }
+        let ordered = compactMap { element -> (element: Element, span: Range<Float>)? in
+            let range = span(element)
+            return range.lowerBound.isFinite && range.upperBound.isFinite && !range.isEmpty ? (element, range) : nil
+        }.sorted { first, second in first.span.lowerBound < second.span.lowerBound }
+        let ends = ordered.lazy.reductions(-Float.greatestFiniteMagnitude) { end, entry in Swift.max(end, entry.span.upperBound) }
         return zip(ordered, ends).compactMap { entry, end in
             let start = Swift.max(entry.span.lowerBound, end)
             return start < entry.span.upperBound ? (entry.element, start..<entry.span.upperBound) : nil

@@ -108,12 +108,12 @@ static inline auto gas_of(constant simulation_fluid_frame& step) -> Gas { return
 
 static inline auto resting(constant simulation_fluid_frame& step, const float3 point) -> Matter { return Matter::of(float4(float(half(aloft(step.outside, point).w)), 0.0F, 0.0F, 0.0F)); }
 
-[[gnu::always_inline]] static inline auto feed_at(const device uchar* const row, const Grid grid, const float3 point, const Field_site at, const bool followed) -> Fed {
+[[gnu::always_inline]] static inline auto feed_at(const device uchar* const row, const Grid grid, const float3 point, const Field_site at) -> Fed {
     const float width = grid.narrowest();
     const simulation_fluid_feed stated = row_record<simulation_fluid_feed>(row);
     const simulation_shape box = resolved_shape(with<&simulation_shape::field>(stated.source.shape, 0U), grid);
     const auto given = [&]() __attribute__((always_inline)) {
-        const auto [feed, shaped] = followed ? row_followed(row, stated, stated.source.shape, at) : Followed_row<simulation_fluid_feed>{stated, float4(1.0F)};
+        const auto [feed, shaped] = row_followed(row, stated, stated.source.shape, at);
         const simulation_shape shape = feed.source.shape;
         const simulation_shape held = resolved_shape(shape, grid);
         const float within = occupied(held, point, width, shaped);
@@ -122,17 +122,16 @@ static inline auto resting(constant simulation_fluid_frame& step, const float3 p
     return occupied(box, point, width) > 0.0F ? given() : Fed{stated, 0.0F, 0.0F};
 }
 
-static inline auto numbers_at(constant simulation_fluid_frame& step, const device uchar* const rows, const Grid grid, const float3 point, const bool followed) -> simulation_fluid_numbers {
-    const simulation_fluid_numbers stated = step.numbers;
-    return followed ? row_followed(rows, stated, domain_shape(step.domain), cell_site(grid, point, step.time, step.interval)).record : stated;
+static inline auto numbers_at(constant simulation_fluid_frame& step, const device uchar* const rows, const Grid grid, const float3 point) -> simulation_fluid_numbers {
+    return row_followed(rows, step.numbers, domain_shape(step.domain), cell_site(grid, point, step.time, step.interval)).record;
 }
 
 template <typename State, typename Give>
-[[gnu::always_inline]] static inline auto fold_feeds(
-    constant simulation_fluid_frame& step, const device uchar* const rows, const Grid grid, const float3 point, const bool followed, const State start, const Give give) -> State {
+[[gnu::always_inline]] static inline auto fold_feeds(constant simulation_fluid_frame& step, const device uchar* const rows, const Grid grid, const float3 point, const State start, const Give give)
+    -> State {
     const Field_site at = cell_site(grid, point, step.time, step.interval);
     return fold_chain<simulation_most_sources>(next_record(rows), step.sources, start, [&](const device uchar* const row, const State held) __attribute__((always_inline)) {
-        const Fed fed = feed_at(row, grid, point, at, followed);
+        const Fed fed = feed_at(row, grid, point, at);
         return fed.within > 0.0F ? give(fed, held) : held;
     });
 }

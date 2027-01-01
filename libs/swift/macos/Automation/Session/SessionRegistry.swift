@@ -160,14 +160,13 @@ public actor SessionRegistry {
             listed.map { listed in
                 listed.mapValues { state in TrackedState(state: state, language: nil, referenceScope: nil) }.merging(watched) { inventoried, followed in
                     switch (inventoried.state.running, followed.state.running) {
-                    case (let counted?, let activity?):
-                        .init(
-                            state: .running(
-                                .init(
-                                    status: activity.status, active: activity.active, windows: activity.windows, usage: activity.usage, statusItems: counted.statusItems,
-                                    statusItemFailure: counted.statusItemFailure, windowFailure: counted.windowFailure, inputFailure: counted.inputFailure)), language: followed.language,
-                            referenceScope: followed.referenceScope)
-                    case (nil, _), (_, nil): followed
+                    case (let counted?, var activity?):
+                        activity.statusItems = counted.statusItems
+                        activity.statusItemFailure = counted.statusItemFailure
+                        activity.windowFailure = counted.windowFailure
+                        activity.inputFailure = counted.inputFailure
+                        return TrackedState(state: .running(activity), language: followed.language, referenceScope: followed.referenceScope)
+                    case (nil, _), (_, nil): return followed
                     }
                 }
             }
@@ -207,17 +206,14 @@ public actor SessionRegistry {
             _ changes: some AsyncSequence<Change, Never>, to output: AsyncStream<Result<OrderedDictionary<RunningApplication, TrackedState>, AutomationError>>.Continuation,
             applying apply: (inout Self, Change) async -> Result<OrderedDictionary<RunningApplication, TrackedState>, AutomationError>
         ) async {
-            var iterator = chain([Change.recount].async, changes).makeAsyncIterator()
+            var iterator = chain(CollectionOfOne(Change.recount).async, changes).makeAsyncIterator()
             var delivered: Result<OrderedDictionary<RunningApplication, TrackedState>, AutomationError>?
-            var isReading = true
-            while isReading, let change = await iterator.next(isolation: #isolation) {
+            while let change = await iterator.next(isolation: #isolation) {
                 let next = await apply(&self, change)
-                let yielded = exchange(&delivered, with: next) == next ? nil : output.yield(next)
-                isReading =
-                    switch yielded {
-                    case .terminated?: false
-                    default: true
-                    }
+                switch exchange(&delivered, with: next) == next ? nil : output.yield(next) {
+                case .terminated?: return
+                default: continue
+                }
             }
         }
 
@@ -536,7 +532,8 @@ public actor SessionRegistry {
                 try await entry.session.requireOpen()
                 try activeConnection()
                 try admission()
-                try [entry].filter { held throws(AutomationError) in try held.claim(owners, for: process, in: &self.held) }.forEach { followers.yield($0.session) }
+                let publication = try entry.claim(owners, for: process, in: &held) ? followers : nil
+                publication?.yield(entry.session)
             }
         }
     }
@@ -626,23 +623,16 @@ public actor SessionRegistry {
         let reports = CrashReport.reports(since: floor, limit: limit) { report in report.date >= floor && origin.writes(report) }
         let sampled = selected.map { process in Result { () throws(FileError) in try process.samples(since: floor) } } ?? .success([])
         let logs = LogLine.newest(in: folders, since: floor, limit: limit) { line in find.map { text in line.text.localizedCaseInsensitiveContains(text) } ?? true }
-        let unified: EncodedResult<[LogEntry]> =
-            switch origin.source {
-            case .success(let source):
-                EncodedResult(
-                    await Result { () async throws(AutomationError) -> [LogEntry] in
-                        let entries = try await AutomationError.catching {
-                            try await LogEntry.history(of: source, since: floor, limit: limit, matching: find.map { text in .matching(text: text) } ?? .notable)
-                        }
-                        return switch selected {
-                        case let process? where try AutomationError.catching({ try process.presence() }) != .living: throw .system(.noSuchProcess)
-                        default: entries
-                        }
-                    })
-            case .failure(let failure): EncodedResult(Result<[LogEntry], AutomationError>.failure(failure))
+        let unified = await Result { () async throws(AutomationError) -> [LogEntry] in
+            let source = try origin.source.get()
+            let entries = try await AutomationError.catching { try await LogEntry.history(of: source, since: floor, limit: limit, matching: find.map { text in .matching(text: text) } ?? .notable) }
+            return switch selected {
+            case let process? where try AutomationError.catching({ try process.presence() }) != .living: throw .system(.noSuchProcess)
+            default: entries
             }
+        }
         return DiagnosticsReport(
-            reports: reports.reports, samples: Array((sampled.success ?? []).prefix(limit)), logs: logs.lines, unified: unified,
+            reports: reports.reports, samples: Array((sampled.success ?? []).prefix(limit)), logs: logs.lines, unified: EncodedResult(unified),
             unreadable: (reports.failures + logs.failures + [sampled.failure].compactMap(\.self)).map { error in EncodedError(error, causes: .nested) })
     }
 

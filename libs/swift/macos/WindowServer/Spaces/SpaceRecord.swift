@@ -49,8 +49,8 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
         public var kind: Kind {
             switch (source, code) {
             case (.direct, _): Kind(rawValue: code)
-            case (_, 0): .desktop
-            case (_, 4): .fullscreen
+            case (_, skylight_space_desktop): .desktop
+            case (_, skylight_managed_space_fullscreen): .fullscreen
             default: .unknown(code, source: source)
             }
         }
@@ -75,10 +75,10 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
             self =
                 switch rawValue {
                 case skylight_space_desktop: .desktop
-                case 1: .fullscreen
-                case 2: .system
+                case skylight_space_fullscreen: .fullscreen
+                case skylight_space_system: .system
                 case skylight_space_unmanaged: .unmanaged
-                case 4: .tiled
+                case skylight_space_tiled: .tiled
                 default: .unknown(rawValue)
                 }
         }
@@ -86,10 +86,10 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
         public var rawValue: UInt32 {
             switch self {
             case .desktop: skylight_space_desktop
-            case .fullscreen: 1
-            case .system: 2
+            case .fullscreen: skylight_space_fullscreen
+            case .system: skylight_space_system
             case .unmanaged: skylight_space_unmanaged
-            case .tiled: 4
+            case .tiled: skylight_space_tiled
             case .unknown(let value, _): value
             }
         }
@@ -197,7 +197,7 @@ extension ServerConnection {
     public func spaces(in scope: SpaceScope = .all, reading fields: SpaceRecord.Fields = []) throws(WindowServerError) -> IdentifiedArrayOf<SpaceRecord> {
         try withQueryConnection { query throws(WindowServerError) in
             let ids = try WindowServerError.require(transport.spaceIDs(query, scope), or: .unanswered)
-            return IdentifiedArray(ids.map { id in transport.spaceRecord(query, id, fields) }) { first, _ in first }
+            return IdentifiedArray(ids.lazy.uniqued().map { [transport] id in transport.spaceRecord(query, id, fields) }) { first, _ in first }
         }
     }
 
@@ -281,11 +281,11 @@ extension ServerTransport {
         try WindowServerError.checkCancellation()
         try WindowServerError.require(!ids.contains(0), .refused)
         let displays = ids.isEmpty ? [] : managedDisplays(query)
-        let managed = displays.flatMap(\.spaces).filter { ids.contains($0.id) && $0.isManaged }.keyed(by: \.id) { _, first, _ in first }
+        let managed = displays.lazy.flatMap(\.spaces).filter { ids.contains($0.id) && $0.isManaged }.keyed(by: \.id) { _, first, _ in first }
         let remaining = ids.subtracting(managed.keys)
-        let present = try WindowServerError.require(remaining.isEmpty ? [] : spaceIDs(query, .all), or: .unanswered)
+        let present = try Set(WindowServerError.require(remaining.isEmpty ? [] : spaceIDs(query, .all), or: .unanswered))
+        try WindowServerError.require(remaining.isSubset(of: present), .absent)
         let others = try remaining.map { id throws(WindowServerError) in
-            try WindowServerError.require(present.contains(id), .absent)
             let record = spaceRecord(query, id, [])
             switch record.kind {
             case nil: throw .unanswered
@@ -293,6 +293,6 @@ extension ServerTransport {
             case .some: return record
             }
         }
-        return managed.merging(others.keyed(by: \.id)) { first, _ in first }
+        return managed.merging(others.lazy.map { ($0.id, $0) }) { first, _ in first }
     }
 }

@@ -25,14 +25,13 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         let along: ClosedRange<Double>
         var isDecoration = false
 
-        var start: Double { across.lowerBound }
-        var end: Double { across.upperBound }
         var center: Double { across.midpoint }
-        var startDate: Date { Date(timeIntervalSinceReferenceDate: start) }
-        var endDate: Date { Date(timeIntervalSinceReferenceDate: end) }
+        var band: ChartBand { ChartBand(Int(observation.offset)) }
+        var series: ChartBand { ChartBand(observation.series) }
+        var run: ChartBand { ChartBand(observation.run) }
+        var startDate: Date { Date(timeIntervalSinceReferenceDate: across.lowerBound) }
+        var endDate: Date { Date(timeIntervalSinceReferenceDate: across.upperBound) }
         var centerDate: Date { Date(timeIntervalSinceReferenceDate: center) }
-        var low: Double { along.lowerBound }
-        var high: Double { along.upperBound }
         var middle: Double { along.midpoint }
 
         subscript(label text: SeriesText<Position>) -> String { LocalizedStringResource("\(text.heading(observation.position)); \(name)", bundle: .module).resolved(in: text.locale) }
@@ -50,7 +49,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         let span: ClosedRange<Double>?
         let segments: [Position.PrimitivePlottable: [Mark]]
 
-        init(_ data: ChartData<Position>, style: SeriesPlotStyle, visible: ClosedRange<Double>?, columns: Int, size: CGSize, filling: CGFloat, symbolSize: CGFloat = ChartStyle().symbolSize) {
+        init(_ data: ChartData<Position>, style: SeriesPlotStyle, visible: ClosedRange<Double>?, columns: Int, size: CGSize, filling: CGFloat, symbolSize: CGFloat = ChartStyle.Marks().symbolSize) {
             func marked(_ rows: [ChartData<Position>.Observation], hiding isHidden: (ChartData<Position>.Observation) -> Bool = { _ in false }) -> [Mark] {
                 rows.map { row in data.mark(row, isDecoration: isHidden(row) || visible?.contains(row.offset) == false) }
             }
@@ -59,7 +58,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
             case .bars(_, let stacking):
                 let all = data.bars(inBands: data.isBanded(on: style.positionAxis), stacking: stacking, filling: Double(filling))
                 (lines, bridges, points, bars) = ([], [], [], all.filter { bar in visible?.overlaps(bar.across) != false })
-                span = all.flatMap { bar in [bar.low, bar.high] }.extent
+                span = all.lazy.flatMap { bar in [bar.along.lowerBound, bar.along.upperBound] }.extent
             case .line(let interpolation, _, _, let shown, let extrema):
                 let marks = data.lineMarks(in: visible, columns: columns, neighbors: interpolation == .linear ? 1 : 2, marksExtremes: extrema)
                 let decorates =
@@ -89,7 +88,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
     private let titles: (position: Text, value: Text, series: Text)
     private let style: SeriesPlotStyle
     private let guides: [ChartGuide<Position>]
-    private let chartStyle: ChartStyle
+    private let chartStyle: ChartStyle.Marks
     private let theme: Theme
     private let symbols: [Int: ChartSeriesStyle.Symbol]
     private let strokes: [StrokeStyle]
@@ -103,16 +102,17 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         let text = SeriesText(
             positions: ChartDimension<Position>(positions), values: ChartDimension<Double>(values), domain: data.positions, locale: .current, calendar: .current, supplied: data.supplied)
         let limits = visible.flatMap { range in [range.lowerBound, range.upperBound].compactMap { end in data.offset(of: end, on: style.positionAxis) }.extent }
-        let budget = columns ?? chartStyle.columns(for: data.series.count, across: plotSize.width)
+        let settings = chartStyle.marks
+        let budget = columns ?? settings.columns(for: data.series.count, across: plotSize.width)
         self.init(
             data, text: text, series: series ?? LocalizedStringResource("Series", bundle: .module), style: style, guides: guides,
-            rows: Slice(data, style: style, visible: limits, columns: budget, size: plotSize, filling: chartStyle.barFillRatio, symbolSize: chartStyle.symbolSize),
-            differentiatesWithoutColor: differentiatesWithoutColor, chartStyle: chartStyle, theme: theme)
+            rows: Slice(data, style: style, visible: limits, columns: budget, size: plotSize, filling: settings.barFillRatio, symbolSize: settings.symbolSize),
+            differentiatesWithoutColor: differentiatesWithoutColor, chartStyle: settings, theme: theme)
     }
 
     init(
         _ data: ChartData<Position>, text: SeriesText<Position>, series: LocalizedStringResource, style: SeriesPlotStyle, guides: [ChartGuide<Position>], rows: Slice, differentiatesWithoutColor: Bool,
-        chartStyle: ChartStyle, theme: Theme
+        chartStyle: ChartStyle.Marks, theme: Theme
     ) {
         (self.data, self.text, self.style, self.guides, self.rows, self.chartStyle, self.theme) = (data, text, style, guides, rows, chartStyle, theme)
         titles = (Text(text.positions.title), Text(text.values.title), Text(series))
@@ -127,17 +127,19 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
     private var symbolSize: CGSize { CGSize(width: chartStyle.symbolSize, height: chartStyle.symbolSize) }
     private var guideStroke: StrokeStyle { StrokeStyle(lineWidth: chartStyle.guideLineWidth, dash: chartStyle.guideDashPattern?.visible ?? [theme.spacing.xxs, theme.spacing.xxs]) }
     private var value: PlottableProjection<Mark, Double> { .value(titles.value, \.observation.value) }
-    private var series: PlottableProjection<Mark, Int> { .value(titles.series, \.observation.series) }
+    private var series: PlottableProjection<Mark, ChartBand> { .value(titles.series, \.series) }
 
     public var body: some ChartContent { content(.drawn) }
 
     @ChartContentBuilder func content(_ part: Part) -> some ChartContent {
-        if isBanded {
+        if ChartData<Position>.isCategorical {
             content(part, on: Track(place: \.observation.position, start: \.observation.position, end: \.observation.position) { place in data.supplied[Int(place)] })
+        } else if !isUpright {
+            content(part, on: Track(place: \.band, start: \.band, end: \.band) { place in ChartBand(Int(place)) })
         } else if ChartData<Position>.isDated {
             content(part, on: Track(place: \.centerDate, start: \.startDate, end: \.endDate) { place in Date(timeIntervalSinceReferenceDate: place) })
         } else {
-            content(part, on: Track(place: \.center, start: \.start, end: \.end) { place in place })
+            content(part, on: Track(place: \.center, start: \.across.lowerBound, end: \.across.upperBound) { place in place })
         }
     }
 
@@ -172,7 +174,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
             labeled(bars).cornerRadius(0)
         } else {
             ForEach(rows.bars, id: \.observation.source) { bar in
-                nativeBar(bar, stacking: stacking, on: track).foregroundStyle(by: .value(titles.series, bar.observation.series)).cornerRadius(0).accessibilityLabel(Text(verbatim: bar[label: text]))
+                nativeBar(bar, stacking: stacking, on: track).foregroundStyle(by: .value(titles.series, bar.series)).cornerRadius(0).accessibilityLabel(Text(verbatim: bar[label: text]))
                     .accessibilityValue(Text(verbatim: bar[reading: text])).accessibilityHidden(bar.isDecoration).annotation(position: .overlay) {
                         symbols[bar.observation.series].map { symbol in symbol.shape.fill(theme.colors.canvas).frame(width: symbolSize.width, height: symbolSize.height).accessibilityHidden(true) }
                     }
@@ -188,18 +190,17 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
 
     @ChartContentBuilder private func bars<X: Plottable>(grouped: Bool, on track: Track<X>) -> some ChartContent {
         let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
-        let low: PlottableProjection<Mark, Double> = .value(titles.value, \.low)
-        let high: PlottableProjection<Mark, Double> = .value(titles.value, \.high)
-        let width: CGFloat = !grouped || data.names.count > 1 ? share : 1
-        let bands = isUpright ? BarPlot(rows.bars, x: place, yStart: low, yEnd: high, width: .ratio(width)) : BarPlot(rows.bars, xStart: low, xEnd: high, y: place, height: .ratio(width))
+        let low: PlottableProjection<Mark, Double> = .value(titles.value, \.along.lowerBound)
+        let high: PlottableProjection<Mark, Double> = .value(titles.value, \.along.upperBound)
+        let marked = Dictionary(grouping: rows.bars, by: \.observation.series)
         if !isBanded {
             labeled(RectanglePlot(rows.bars, xStart: .value(titles.position, track.start), xEnd: .value(titles.position, track.end), yStart: low, yEnd: high)).cornerRadius(0)
-        } else if grouped {
-            labeled(bands).position(by: series, axis: style.positionAxis, span: .ratio(share)).cornerRadius(0)
         } else {
-            labeled(bands).cornerRadius(0)
+            let bars = grouped ? data.series.flatMap { held in marked[held.id] ?? [] } : rows.bars
+            let width: CGFloat = !grouped || marked.count > 1 ? share : 1
+            let bands = isUpright ? BarPlot(bars, x: place, yStart: low, yEnd: high, width: .ratio(width)) : BarPlot(bars, xStart: low, xEnd: high, y: place, height: .ratio(width))
+            if grouped { labeled(bands).position(by: series, axis: style.positionAxis, span: .ratio(share)).cornerRadius(0) } else { labeled(bands).cornerRadius(0) }
         }
-        let marked = Dictionary(grouping: rows.bars, by: \.observation.series)
         ForEach(data.series, id: \.id) { held in symbols[held.id].map { symbol in cue(symbol, on: marked[held.id] ?? [], grouped: grouped, on: track) } }
     }
 
@@ -216,7 +217,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
 
     @ChartContentBuilder private func lines<X: Plottable>(interpolation: InterpolationMethod, area: Bool, on track: Track<X>) -> some ChartContent {
         let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
-        let run: PlottableProjection<Mark, Int> = .value(Text("Run", bundle: .module), \.observation.run)
+        let run: PlottableProjection<Mark, ChartBand> = .value(Text("Run", bundle: .module), \.run)
         let lines = Dictionary(grouping: rows.lines, by: \.observation.series)
         AreaPlot(area ? rows.lines : [], x: place, y: value, series: run, stacking: .unstacked).foregroundStyle(by: series).interpolationMethod(interpolation).opacity(chartStyle.areaFillOpacity)
             .accessibilityHidden(true)
@@ -238,7 +239,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         let caption = (part == .printed ? nil : guide.label).map { label in Text(label).font(theme.typography.caption2).foregroundStyle(theme.colors[guide.tone]) }
         switch guide.anchor {
         case .after(let key) where isBanded:
-            let band = data.supplied.contains(key.primitivePlottable) ? PlottableValue.value(titles.position, key.primitivePlottable) : nil
+            let band = data.supplied.firstIndex(of: key.primitivePlottable).map { index in PlottableValue.value(titles.position, track.plotted(Double(index))) }
             band.map { band in
                 (isUpright ? RectangleMark(x: band, width: .ratio(1)) : RectangleMark(y: band, height: .ratio(1))).foregroundStyle(.clear).annotation(
                     position: .overlay, alignment: isUpright ? .trailing : .bottom, spacing: 0
@@ -288,7 +289,7 @@ extension SeriesMarks {
         let scale: SIMD2<Double>
         let rows: Slice
         let style: SeriesPlotStyle
-        let settings: ChartStyle
+        let settings: ChartStyle.Marks
         let symbols: [Int: ChartSeriesStyle.Symbol]
         let pens: [Trace]
         let bridge: Trace
@@ -333,12 +334,13 @@ extension SeriesMarks {
             }
             func colored(_ marks: [Mark]) throws(RenderingError) -> ChartChannel { .colors(try column(marks) { mark in Double(mark.observation.source.series) }, of: inks) }
             func bars() throws(RenderingError) -> BarLayer {
-                let (low, high) = (try placed(rows.bars, \.start, \.low), try placed(rows.bars, \.end, \.high))
+                let (low, high) = (try placed(rows.bars, \.across.lowerBound, \.along.lowerBound), try placed(rows.bars, \.across.upperBound, \.along.upperBound))
                 return BarLayer(ChartRows(across: low.across, up: low.up, acrossEnd: high.across, upEnd: high.up, color: try colored(rows.bars)))
             }
             func dots(_ marks: [Mark]) throws(RenderingError) -> MarkLayer {
                 let cues = ChartSeriesStyle.Symbol.allCases
-                let (place, kinds) = (try placed(marks, \.center, \.middle), try column(marks) { mark in Double(cues.firstIndex(of: symbols[mark.observation.series] ?? .circle) ?? 0) })
+                let indices = symbols.mapValues { symbol in Double(cues.firstIndex(of: symbol) ?? 0) }
+                let (place, kinds) = (try placed(marks, \.center, \.middle), try column(marks) { mark in indices[mark.observation.series, default: 0] })
                 let color = try rows.bars.isEmpty ? colored(marks) : .color(canvas)
                 return MarkLayer(
                     ChartRows(across: place.across, up: place.up, shape: kinds, radius: .number(Double(settings.symbolSize) / 2), color: color),
@@ -453,7 +455,7 @@ extension SeriesPlotStyle.Interpolation {
         }
     }
 
-    fileprivate func maximumParts(in settings: ChartStyle) -> Int {
+    fileprivate func maximumParts(in settings: ChartStyle.Marks) -> Int {
         switch self {
         case .linear: 1
         case .stepStart, .stepCenter, .stepEnd: 3
@@ -461,7 +463,7 @@ extension SeriesPlotStyle.Interpolation {
         }
     }
 
-    fileprivate func vertices(through points: [SIMD2<Double>], scale: SIMD2<Double>, settings: ChartStyle) -> [SIMD2<Double>] {
+    fileprivate func vertices(through points: [SIMD2<Double>], scale: SIMD2<Double>, settings: ChartStyle.Marks) -> [SIMD2<Double>] {
         func stepped(_ share: Double) -> [SIMD2<Double>] {
             points.prefix(1)
                 + points.adjacentPairs().flatMap { from, to -> [SIMD2<Double>] in

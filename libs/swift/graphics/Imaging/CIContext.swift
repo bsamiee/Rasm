@@ -2,7 +2,6 @@ package import CoreGraphics
 @unsafe @preconcurrency package import CoreImage
 internal import Dispatch
 internal import Encoding
-internal import Foundation
 package import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

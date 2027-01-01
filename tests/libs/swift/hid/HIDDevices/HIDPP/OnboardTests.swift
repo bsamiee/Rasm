@@ -49,12 +49,15 @@ private func onboard(mode: String = "01", selected: String = "02", layout: Strin
 
 private func unit(_ last: String = "78") -> [Exchange] { ["11 FF 00 0t 00 03 > 11 FF 00 0t 02 00 04", "11 FF 02 0t > 11 FF 02 0t 03 12 34 56 \(last) 00 0D 12 34 56 78 9A BC 07 01 00"] }
 
+private func block(_ bytes: Data) -> String { bytes.prefix(16).map { byte in String(byte, radix: 16) }.joined(separator: " ") }
+
 private func blocks(_ image: Data, of sector: String = "00 02") -> [Exchange] {
-    (Array(stride(from: 0, to: 239, by: 16)) + [239]).map { offset in "11 FF 12 5t \(sector) 00 \(String(offset, radix: 16)) > 11 FF 12 5t \(hex(image.dropFirst(offset).prefix(16)))" }
+    let last = image.count - 16
+    return (Array(stride(from: 0, to: last, by: 16)) + [last]).map { offset in "11 FF 12 5t \(sector) 00 \(String(offset, radix: 16)) > 11 FF 12 5t \(block(image.dropFirst(offset)))" }
 }
 
 private func profile(_ image: Data = capturedSector, in state: [Exchange] = onboard()) -> [Exchange] { state + unit() + blocks(image) }
-private func chunks(_ image: Data) -> [String] { stride(from: 0, to: image.count, by: 16).map { offset in "11 FF 12 7t \(hex(image.dropFirst(offset).prefix(16)))" } }
+private func chunks(_ image: Data) -> [String] { stride(from: 0, to: image.count, by: 16).map { offset in "11 FF 12 7t \(block(image.dropFirst(offset)))" } }
 
 private func dpiIndex(_ index: String) -> Exchange { "11 FF 12 Bt > 11 FF 12 Bt \(index)" }
 
@@ -69,7 +72,7 @@ private func dpiIndex(_ index: String) -> Exchange { "11 FF 12 Bt > 11 FF 12 Bt 
     @Test func aFullSectorEndsInAnOverlappingReadAndKeepsEveryByte() async throws {
         try await Conversation(with: bluetoothMouse, memory, profile()).mouse { mouse in
             let slot = try await mouse.profile(at: 2, until: deadline)
-            expectNoDifference(hex(slot.image), hex(capturedSector))
+            expectNoDifference(slot.image, capturedSector)
             #expect([UInt16(slot.index), slot.sector] == [2, 2])
             #expect(slot.unit?.id == wire("12 34 56 78"))
             #expect(!slot.isFactory)
@@ -156,8 +159,8 @@ private func dpiIndex(_ index: String) -> Exchange { "11 FF 12 Bt > 11 FF 12 Bt 
             #expect(attempt.stopped == nil)
             #expect(attempt.writes.map(\.storage) == Array(repeating: .sector(2), count: store.count))
             #expect(attempt.writes.map(\.fields) as? [[HIDPP.Field]] == Array(repeating: [.profileData], count: store.count))
-            expectNoDifference(hex(attempt.prior.image), hex(capturedSector))
-            expectNoDifference(hex(try attempt.readback.get().image), hex(storedSector))
+            expectNoDifference(attempt.prior.image, capturedSector)
+            expectNoDifference(try attempt.readback.get().image, storedSector)
             #expect(edit.matchesRequestedImage == true)
         }
     }

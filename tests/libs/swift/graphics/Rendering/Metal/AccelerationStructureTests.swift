@@ -63,10 +63,10 @@ private let corners: [SIMD3<Float>] = [.zero, SIMD3(1, 0, 0), SIMD3(0, 1, 0)]
         let shapes = try [device.triangles(crowd), device.triangles(corners.map { corner in corner + SIMD3(5, 0, 2) }), device.triangles(corners.map { corner in corner + SIMD3(0, 0, 6) })]
         let descriptors: [MTL4AccelerationStructureDescriptor] = shapes.map { shape in shape.descriptor }
         let points: [any MTLAllocation] = shapes.map { shape in shape.points }
-        let largest = descriptors.map { descriptor in device.accelerationStructureSizes(descriptor: descriptor).buildScratchBufferSize }.max() ?? 0
+        let largest = try #require(descriptors.map { descriptor in device.accelerationStructureSizes(descriptor: descriptor).buildScratchBufferSize }.max())
         var structures: [any MTLAccelerationStructure] = []
         _ = try await renderer.offscreen.submit { graph throws(RenderingError) in
-            structures = try graph.build(descriptors, reading: points, scratchBudget: isScratchReused ? largest : 1 << 26).structures
+            structures = try graph.build(descriptors, reading: points, scratchBudget: isScratchReused ? largest : device.maxBufferLength).structures
         }.completion()
         try #require(structures.count == shapes.count)
         let met = try await [distances(to: structures[0]), distances(to: structures[1]), distances(to: structures[2])]

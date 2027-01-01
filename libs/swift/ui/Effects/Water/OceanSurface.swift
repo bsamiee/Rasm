@@ -61,18 +61,8 @@ public import SimulationLayout
             let seen = try scene.pictures(beside: light, over: textures, in: frame, into: &graph)
             let lit = try graph.lit(lamps, within: Int(effect_water_most_lamps), over: textures, in: frame)
             let bands = try bands()
-            var moments: [Double: (waves: any MTLTexture, motion: any MTLTexture)] = [:]
-            func raised(at time: Double, _ graph: inout PassGraph) throws(RenderingError) -> (waves: any MTLTexture, motion: any MTLTexture) {
-                let made =
-                    switch moments[time] {
-                    case let known?: known
-                    case nil: try waves(at: time, into: &graph)
-                    }
-                moments[time] = made
-                return made
-            }
-            let shown = try raised(at: frame.context.time, &graph)
-            let foam = try foam.map { foam throws(RenderingError) in try spread(admitted(foam), over: bands, to: frame.context.time, session: textures.session, into: &graph, raising: raised) }
+            let shown = try waves(at: frame.context.time, into: &graph)
+            let foam = try foam.map { foam throws(RenderingError) in try spread(admitted(foam), over: bands, to: frame.context.time, showing: shown, session: textures.session, into: &graph) }
             let fields: [effect_water_role: Pass.Plan.Resource?] = .pictures([
                 .scene: light, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .waves: shown.waves, .foam: foam?.age,
                 .sunlight: try graph.texture(laying: sunlight?.holding(.data), over: textures, in: frame), .surroundings: seen.surroundings
@@ -106,17 +96,13 @@ public import SimulationLayout
     }
 
     private func waves(at time: Double, into graph: inout PassGraph) throws(RenderingError) -> (waves: any MTLTexture, motion: any MTLTexture) {
-        let given = try graph.encode(waved(at: time))
+        let frame = simulation_ocean_frame(sea: sea, side: UInt32(resolution), time: time)
+        let given = try graph.encode(
+            Pass.Plan(unsafe simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves, .motion], library: EffectLibrary.planLibrary))
         return (
             waves: try RenderingError.require(given[simulation_ocean_role.waves]?.texture, or: .unmet(.requiredInput)),
             motion: try RenderingError.require(given[simulation_ocean_role.motion]?.texture, or: .unmet(.requiredInput))
         )
-    }
-
-    private func waved(at time: Double) throws(RenderingError) -> Pass.Plan {
-        try RenderingError.require(none: simulation_ocean_frame.refusals(of: Double(resolution), at: \.side))
-        let frame = simulation_ocean_frame(sea: sea, side: UInt32(resolution), time: time)
-        return Pass.Plan(unsafe simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves, .motion], library: EffectLibrary.planLibrary)
     }
 
     private func laid(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> [effect_water_role: Pass.Plan.Resource?] {
@@ -141,8 +127,8 @@ public import SimulationLayout
     }
 
     private func spread(
-        _ foam: simulation_foam, over bands: effect_water_bands, to time: Double, session: ComputeEffectSession, into graph: inout PassGraph,
-        raising raised: (Double, inout PassGraph) throws(RenderingError) -> (waves: any MTLTexture, motion: any MTLTexture)
+        _ foam: simulation_foam, over bands: effect_water_bands, to time: Double, showing shown: (waves: any MTLTexture, motion: any MTLTexture), session: ComputeEffectSession,
+        into graph: inout PassGraph
     ) throws(RenderingError) -> (age: any MTLTexture, window: effect_water_window) {
         let side = UInt32(foamResolution)
         func covered(at time: Double) -> effect_water_window { window(of: foam, over: bands, at: time) }
@@ -165,7 +151,8 @@ public import SimulationLayout
             step: { state, step, graph throws(RenderingError) in
                 let before = state.windows.value(in: graph)[step.index - 1] ?? covered(at: step.time - step.seconds)
                 state.windows.keep(covered(at: step.time), at: step.index, in: &graph)
-                return [.plan(plan(of: step, after: before, on: state.stream, under: try raised(step.time, &graph)))]
+                let water = try step.time == time ? shown : waves(at: step.time, into: &graph)
+                return [.plan(plan(of: step, after: before, on: state.stream, under: water))]
             })
         let last = run.last
         let ages = try run.state.stream.recorded(in: graph).textures(of: simulation_foam_role.age, at: last)

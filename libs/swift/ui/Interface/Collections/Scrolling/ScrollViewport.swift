@@ -53,35 +53,6 @@ private struct ScrollPrefetch<Cursor: Hashable & Sendable, Page, Failure: Error>
     }
 }
 
-private struct FittedScrollHeightLayout: Layout {
-    let maxHeight: CGFloat?
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-        switch subviews.first {
-        case let subview?:
-            let width = proposal.width?.nonnegativeFinite
-            let ideal = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            let height = min(ideal.height.nonnegativeFinite ?? 0, maxHeight?.nonnegativeFinite ?? .infinity, proposal.height?.nonnegativeFinite ?? .infinity)
-            return CGSize(width: width ?? ideal.width.nonnegativeFinite ?? 0, height: height)
-        case nil: return .zero
-        }
-    }
-
-    func spacing(subviews: Subviews, cache _: inout ()) -> ViewSpacing { subviews.first?.spacing ?? .zero }
-
-    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGFloat? {
-        subviews.first?.dimensions(in: ProposedViewSize(bounds.size))[explicit: guide]
-    }
-
-    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGFloat? {
-        subviews.first?.dimensions(in: ProposedViewSize(bounds.size))[explicit: guide]
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ScrollGeometry {
@@ -110,8 +81,6 @@ extension ScrollGeometry {
 }
 
 extension View {
-    public func fittedScrollHeight(maxHeight: CGFloat? = nil) -> some View { FittedScrollHeightLayout(maxHeight: maxHeight) { self } }
-
     public func scrollPrefetch<Cursor: Hashable & Sendable, Page, Failure: Error>(
         _ next: Cursor?, toward edges: Edge.Set = .bottom, within screens: CGFloat = 2, loading: Binding<Cursor?>? = nil, load: @escaping @MainActor (Cursor) async throws(Failure) -> Page,
         apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void

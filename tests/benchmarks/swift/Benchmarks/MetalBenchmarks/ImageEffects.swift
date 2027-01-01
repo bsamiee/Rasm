@@ -199,7 +199,7 @@ extension Workload {
         ).shows(light: 0.4...2.03, detail: 0.2...8, changed: 0.95...1)
         Self(HatchedLines.engraving(spacing: 6).with { lines in lines.bend = 0.4 }, "bent-by-light").shows(light: 0.4...2.1, detail: 0.8...12, changed: 0.95...1)
         Self("bent-by-normals") { stage in
-            let normals = try await stage.picture(.rgba16) { place in SIMD4<Float16>(SIMD4(0.5 * (Stage.normal(place) + 1), 1)) }
+            let normals = try await stage.normalMap()
             return HatchedLines.engraving(spacing: 6).with { lines in (lines.bend, lines.relief, lines.map) = (0.4, .normal, .texture(normals)) }
         }.shows(light: 0.4...2.1, detail: 0.8...12, changed: 0.95...1)
         Self(Painting(painting: ImagePainting(sheet: .coldPressed, media: [.watercolor], steps: [.washed])), "watercolor").shows(light: 0.5...2.03, detail: 0.02...1.5, changed: 0.95...1)

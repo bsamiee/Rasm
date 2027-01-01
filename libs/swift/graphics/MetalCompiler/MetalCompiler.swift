@@ -112,7 +112,7 @@ private func rules(in report: String, target: String, expecting sources: [String
 
     static func main() async {
         do throws(CompilerError) {
-            let groups = CommandLine.arguments.dropFirst().split(separator: "--", omittingEmptySubsequences: false).map { Array($0) }
+            let groups = CommandLine.arguments.dropFirst().split(separator: "--", omittingEmptySubsequences: false).map(Array.init)
             let search = ["-I", "-isystem", "-F"]
             try CompilerError.require(groups.count == 6 && groups[0].count >= 5 && !groups[2].isEmpty && !groups[3].isEmpty && !groups[5].isEmpty, .invalidArguments)
             try CompilerError.require(!groups.joined().contains("") && groups[1].allSatisfy { !search.contains($0) }, .invalidArguments)
@@ -129,9 +129,9 @@ private func rules(in report: String, target: String, expecting sources: [String
                 try search.first(where: option.hasPrefix).map { flag throws(CompilerError) in flag + (try portable(String(option.dropFirst(flag.count)))) } ?? option
             }
             let compiler = try Self(directory: directory, configuration: groups[2].map(portable), textures: groups[5].map(portable))
-            let sources = try groups[3].map(portable)
-            try CompilerError.require(Set(sources).count == sources.count, .invalidArguments)
-            try await compiler.build(command: command, options: options, sources: sources, headers: Set(groups[4].map(portable)))
+            let digest = (cmake: FilePath(command[4]), script: command[3], arguments: Array(command.dropFirst(5)))
+            try await compiler.build(
+                command[2], to: URL(filePath: command[0], directoryHint: .notDirectory), digest: digest, options: options, sources: groups[3].map(portable), headers: Set(groups[4].map(portable)))
         } catch {
             _ = try? FileDescriptor.standardError.writeAll("error: \(error.reason)\n".utf8)
             let code =
@@ -143,22 +143,25 @@ private func rules(in report: String, target: String, expecting sources: [String
         }
     }
 
-    private func build(command: [String], options: [String], sources: [String], headers: Set<String>) async throws(CompilerError) {
+    private func build(
+        _ target: String, to output: URL, digest: (cmake: FilePath, script: String, arguments: [String]), options: [String], sources: [String], headers: Set<String>
+    ) async throws(CompilerError) {
         let environment = ProcessInfo.processInfo.environment
-        let tools = try await Configuration.discover(in: directory, cmake: FilePath(command[4]), environment: environment)
+        let tools = try await Configuration.discover(in: directory, cmake: digest.cmake, environment: environment)
         let math = [
             (setting: "MTL_MATH_MODE", flag: "-fmetal-math-mode", values: ["RELAXED", "SAFE", "FAST"]),
             (setting: "MTL_MATH_FP32_FUNCTIONS", flag: "-fmetal-math-fp32-functions", values: ["PRECISE", "FAST"])
         ].compactMap { option in environment[option.setting].flatMap { value in option.values.contains(value) ? "\(option.flag)=\(value.lowercased())" : nil } }
-        let level = environment["MTL_ENABLE_DEBUG_INFO"] ?? (environment["CONFIGURATION"] == "Debug" ? "INCLUDE_SOURCE" : "NO")
-        let recording = level == "INCLUDE_SOURCE" ? ["-frecord-sources"] : []
-        func debug(_ root: String) -> [String] { level == "YES" || level == "INCLUDE_SOURCE" ? ["-gline-tables-only", "-fdebug-prefix-map=\(root)=/^checkout/"] + recording : [] }
+        let level = environment["MTL_ENABLE_DEBUG_INFO"]
+        let record = level.map { $0 == "INCLUDE_SOURCE" } ?? (environment["CONFIGURATION"] == "Debug")
+        let recording = record ? ["-frecord-sources"] : []
+        func debug(_ root: String) -> [String] { record || level == "YES" ? ["-gline-tables-only", "-fdebug-prefix-map=\(root)=/^checkout/"] + recording : [] }
         let policy = ["--config", configuration[0]]
         let overrides = configuration.dropFirst().map { "@\($0)" } + math + (environment["MTL_OPTIMIZATION_LEVEL"] == "s" ? ["-Os"] : [])
         let compile = policy + options + overrides
         let link = policy + options + recording
         let settings = configuration + textures
-        let groups = [tools.identity, compile + debug("./"), link, settings, [command[2]]]
+        let groups = [tools.identity, compile + debug("./"), link, settings, [target]]
         let key = fingerprint(groups.map { Data($0.joined(separator: "\0").utf8) })
 
         var path = [CChar](repeating: 0, count: Int(PATH_MAX))
@@ -166,34 +169,40 @@ private func rules(in report: String, target: String, expecting sources: [String
         let userCache = (1...path.count).contains(count) ? String(validating: path.prefix(count - 1), as: UTF8.self) : nil
         let roots = [environment["METAL_AIR_CACHE_DIR"], userCache, environment["CCHROOT"], environment["XDG_CACHE_HOME"]]
         let base = roots.compactMap(\.self).first { !$0.isEmpty }.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? URL.cachesDirectory
-        let store = base.appending(component: "metal-air", directoryHint: .isDirectory).resolvingSymlinksInPath()
+        let store = try CompilerError.catching {
+            let folder = base.appending(component: "metal-air", directoryHint: .isDirectory)
+            try folder.createDirectory()
+            return try folder.canonical()
+        }
         let cache = store.appending(path: "libraries/\(key)", directoryHint: .isDirectory)
         try await cache.locked("Library.lock") {
             let stamp = cache.appending(component: "layout.metal").path(percentEncoded: false)
-            let layout = ["-Dinterface_output:STRING=\(stamp)", "-Dinterface_content:STRING=[[visible]] void layout_@digest@() {}", "-P", command[3]]
-            try await tools.cmake.run(Array(command.dropFirst(5)) + layout, output: .discarded)
+            let layout = ["-Dinterface_output:STRING=\(stamp)", "-Dinterface_content:STRING=[[visible]] void layout_@digest@() {}", "-P", digest.script]
+            try await tools.cmake.run(digest.arguments + layout, output: .discarded)
 
             // --- [DEPENDENCIES]
 
             let manifest = JSONFile<Library>(cache.appending(component: "Library.json"), durability: .atomic)
-            let previous = try manifest.cached()
+            let previous = try manifest.cached() ?? Library(inventory: [], dependencies: [:])
             let order = sources + [stamp]
             let inventory = headers.union(sources)
-            let added = inventory.subtracting(previous?.inventory ?? [])
-            let removed = previous?.inventory.subtracting(inventory) ?? []
+            let added = inventory.subtracting(previous.inventory)
+            let removed = previous.inventory.subtracting(inventory)
             let requested = Set(order)
             try CompilerError.require(requested.count == order.count, .invalidArguments)
-            let known = previous?.dependencies.filter { source, files in requested.contains(source) && files.isDisjoint(with: removed) } ?? [:]
+            let known = previous.dependencies.filter { requested.contains($0.key) }
+            let reusable = known.filter { source, files in (source == stamp || added.isEmpty) && files.isDisjoint(with: removed) }
+            let scan = sources.filter { known[$0] != nil && reusable[$0] == nil }
             let required = requested.union(settings)
+            let prior = Set(known.values.joined()).subtracting(removed)
             var inputs: [String: Input] = [:]
             var links: [String: [String]] = [:]
             func observe(_ names: Set<String>) throws(CompilerError) {
-                let files = try snapshot(names)
-                let aliases = files.filter { name, file in name != file.path }
-                links.merge(Dictionary(grouping: aliases, by: \.value.path).mapValues { $0.map(\.key) }, uniquingKeysWith: +)
+                let files = try snapshot(names.subtracting(inputs.keys))
+                files.filter { $0.key != $0.value.path }.forEach { name, file in links[file.path, default: []].append(name) }
                 inputs.merge(files) { first, _ in first }
             }
-            try observe(required.union(known.values.joined()).union(added))
+            try observe(required.union(prior).union(added))
             try CompilerError.require(required.isSubset(of: inputs.keys), .modifiedInputs(required.subtracting(inputs.keys).sorted()))
 
             func object(_ source: String, reading dependencies: Set<String>) -> URL? {
@@ -201,11 +210,11 @@ private func rules(in report: String, target: String, expecting sources: [String
                 let parts = names.compactMap { name in inputs[name].map { Data("\(name)\0\($0.path)\0".utf8) + $0.digest } }
                 return names.count == parts.count ? cache.appending(component: fingerprint(parts)).appendingPathExtension("air") : nil
             }
-            let candidates = try known.compactMapKeyedValues { source, files -> (file: URL, value: Set<String>)? in
-                try object(source, reading: files).flatMap { file in try file.status(followingLinks: false)?.type == .regular ? (file, files) : nil }
+            func cached(_ source: String, _ files: Set<String>) throws(FileError) -> (file: URL, value: Set<String>)? {
+                try object(source, reading: files).flatMap { file throws(FileError) in try file.status(followingLinks: false)?.type == .regular ? (file, files) : nil }
             }
-            let scan = added.isEmpty ? [] : sources.filter { candidates[$0] != nil }
-            let ordinary = !scan.isEmpty || sources.contains { candidates[$0] == nil }
+            var products = try reusable.compactMapKeyedValues(cached)
+            let ordinary = sources.contains { products[$0] == nil }
             let moduleOptions = policy + options.filter { $0.hasPrefix("-D") } + overrides
             let module = try await ordinary ? textureModule(in: store, metal: tools.metal, identity: tools.identity, flags: moduleOptions, inputs: inputs) : []
             let excluded = try [tools.sdk.url, tools.resources.url, store.appending(component: "pcm")].compactMap { root in try FileError.ifPresent(root) { try root.canonical().localPath } }
@@ -215,23 +224,16 @@ private func rules(in report: String, target: String, expecting sources: [String
             func dependencies(_ report: String, for units: [String]) throws(CompilerError) -> [String: Set<String>] {
                 let entries = try rules(in: report, target: "shader", expecting: units)
                 return try CompilerError.catching {
-                    func resolved(_ name: String) throws(FileError) -> FilePath {
-                        switch inputs[name] {
-                        case let input?: return directory.pushing(FilePath(input.path))
-                        case nil:
-                            let file = directory.pushing(FilePath(name))
-                            return try FileError.ifPresent(file.url) { try file.url.canonical().localPath } ?? file
-                        }
-                    }
                     let selections = try entries.map { entry in
                         let ordered = try entry.inputs.compactMap { name -> (lookup: String, physical: String)? in
                             let lookup = FilePath(name).relative(to: directory)
-                            let path = try resolved(lookup)
+                            let file = directory.pushing(FilePath(lookup))
+                            let path = try inputs[lookup].map { directory.pushing(FilePath($0.path)) } ?? FileError.ifPresent(file.url) { try file.url.canonical().localPath } ?? file
                             return excluded.contains(where: path.starts(with:)) ? nil : (lookup, path.relative(to: directory))
                         }
                         let omitted = FilePath(entry.omitted).relative(to: directory)
-                        let ordinary = ordered.filter { !settings.contains($0.lookup) }
-                        let source = ordinary.first { $0.lookup == omitted } ?? ordinary.first
+                        let unitsAndHeaders = ordered.lazy.filter { !settings.contains($0.lookup) }
+                        let source = unitsAndHeaders.first { $0.lookup == omitted } ?? unitsAndHeaders.first
                         var failure: CompilerError { .invalidReport(units + ["omitted \(omitted)", "selected \(source?.lookup ?? "no source")", report.debugDescription]) }
                         let main = try CompilerError.require(source, or: failure)
                         let matches = units.contains(main.lookup) ? [main.lookup] : units.filter { inputs[$0]?.path == main.physical }
@@ -243,16 +245,21 @@ private func rules(in report: String, target: String, expecting sources: [String
                     return Dictionary(uniqueKeysWithValues: selections)
                 }
             }
-            func rescan() async throws(CompilerError) -> [String: Set<String>] {
+            switch scan {
+            case []: break
+            default:
                 let report = try await tools.metal.run(arguments + module + ["-M", "-MG"] + dependencyOptions + scan, output: .string(limit: .max))
-                do throws(CompilerError) { return try dependencies(report, for: scan) } catch .invalidReport { return [:] }
+                switch Result(catching: { () throws(CompilerError) in try dependencies(report, for: scan) }) {
+                case .failure(.invalidReport): break
+                case .failure(let error): throw error
+                case .success(let scanned):
+                    try observe(Set(scanned.values.joined()))
+                    try products.merge(scanned.compactMapKeyedValues(cached)) { _, current in current }
+                }
             }
-            let scanned = try await scan.isEmpty ? [:] : rescan()
-            var products = candidates.filter { source, object in scan.isEmpty || source == stamp || scanned[source] == object.value }
             var state: Library { Library(inventory: inventory, dependencies: products.mapValues(\.value)) }
             let missing = order.filter { products[$0] == nil }
-            let unobserved = missing.contains { $0 != stamp } ? headers.subtracting(inputs.keys) : []
-            try observe(unobserved)
+            try observe(missing.contains { $0 != stamp } ? headers : [])
 
             // --- [CHECKPOINTS]
 
@@ -314,7 +321,6 @@ private func rules(in report: String, target: String, expecting sources: [String
             case [] where previous != state: try manifest.write(state)
             default: break
             }
-            let output = URL(filePath: command[0], directoryHint: .notDirectory)
             try output.deletingLastPathComponent().createDirectory()
             try output.replace(with: data)
         }

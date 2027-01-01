@@ -7,7 +7,7 @@ internal import Testing
 struct PicturesTests {
     private let expected = Raster<SIMD4<UInt8>>(width: 5, height: 3) { x, y in SIMD4(UInt8(10 * x), UInt8(20 * y), 0, 255) }
 
-    private func moved(by distance: UInt8) -> Raster<SIMD4<UInt8>> { Raster(width: 5, height: 3) { x, y in expected[x, y] &+ (x == 3 && y == 2 ? SIMD4(0, 0, distance, 0) : .zero) } }
+    private func moved(by distance: UInt8) -> Raster<SIMD4<UInt8>> { expected.map { x, y, pixel in (x, y) == (3, 2) ? pixel &+ SIMD4(0, 0, distance, 0) : pixel } }
 
     @Test func aTexelAtTheToleranceMatches() throws { try moved(by: 4).expect(matches: expected, within: 4) }
 
@@ -19,7 +19,7 @@ struct PicturesTests {
     @Test(arguments: [Float.nan, .infinity, -.infinity, Float(0.625).nextUp].map(\.bitPattern)) func theFirstUnclampedFailureIncludesAlpha(_ bits: UInt32) throws {
         let alpha = Float(bitPattern: bits)
         let paper = Raster<SIMD4<Float>>(width: 2, height: 2) { _, _ in SIMD4(-2, 5, 1, 0.5) }
-        let actual = Raster<SIMD4<Float>>(width: 2, height: 2) { x, y in (x, y) == (1, 1) ? SIMD4(-2, 5, 1, alpha) : paper[x, y] }
+        let actual = paper.map { x, y, pixel in (x, y) == (1, 1) ? SIMD4(pixel.x, pixel.y, pixel.z, alpha) : pixel }
         let location = #Testing::sourceLocation
         try withKnownIssue {
             try actual.expect(matches: paper, within: 0.125, sourceLocation: location)

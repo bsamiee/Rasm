@@ -25,31 +25,28 @@ private import MemberwiseInit
         }
     }
 
-    package func firstParent<Value>(_ read: (Self) -> Value?) -> Value? {
-        withParents { iterator in
-            sequence(state: iterator) { iterator in IOIteratorNext(iterator) }.lazy.prefix { $0 != IO_OBJECT_NULL }.firstNonNil { parent in
-                defer { _ = IOObjectRelease(parent) }
-                return read(Self(parent))
-            }
+    package func firstParent<Value>(_ read: @escaping (Self) -> Value?) -> Value? { withParents(read) { values, _ in values.firstNonNil(\.self) } }
+
+    func parents<Value>(_ read: @escaping (Self) -> Value) -> [Value]? {
+        withParents(read) { values, iterator in
+            let parents = Array(values)
+            return IOIteratorIsValid(iterator) != 0 ? parents : nil
         }
     }
 
-    func parents<Value>(_ read: (Self) -> Value) -> [Value]? {
-        withParents { iterator in
-            let values = sequence(state: iterator) { iterator in IOIteratorNext(iterator) }.prefix { parent in parent != IO_OBJECT_NULL }.map { parent -> Value in
-                defer { _ = IOObjectRelease(parent) }
-                return read(Self(parent))
-            }
-            return IOIteratorIsValid(iterator) != 0 ? values : nil
-        }
-    }
-
-    private func withParents<Value>(_ body: (io_iterator_t) -> Value?) -> Value? {
+    private func withParents<Value, Output>(_ read: @escaping (Self) -> Value, _ body: (UnfoldSequence<Value, io_iterator_t>, io_iterator_t) -> Output?) -> Output? {
         var iterator = io_iterator_t()
         let available = unsafe object != IO_OBJECT_NULL && IORegistryEntryGetParentIterator(object, kIOServicePlane, &iterator) == KERN_SUCCESS && iterator != IO_OBJECT_NULL
         return (available ? iterator : nil).flatMap { iterator in
             defer { _ = IOObjectRelease(iterator) }
-            return body(iterator)
+            let values = sequence(state: iterator) { cursor -> Value? in
+                let parent = IOIteratorNext(cursor)
+                return (parent == IO_OBJECT_NULL ? nil : parent).map { parent in
+                    defer { _ = IOObjectRelease(parent) }
+                    return read(Self(parent))
+                }
+            }
+            return body(values, iterator)
         }
     }
 }

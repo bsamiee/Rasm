@@ -22,6 +22,7 @@ public import SwiftUI
     public var isOccluded: Bool = true
     public var isActiveApplication: Bool = false
     public var screenHeadroom: CGFloat = 1
+    public var maximumFramesPerSecond: Int? = nil
 
     @MainActor public init(window: NSWindow, application: NSApplication = .shared) {
         let resolvedScreen = window.screen ?? NSScreen.main
@@ -40,6 +41,7 @@ public import SwiftUI
         isOccluded = !isVisible || !window.occlusionState.contains(.visible)
         isActiveApplication = application.isActive
         screenHeadroom = resolvedScreen?.maximumExtendedDynamicRangeColorComponentValue ?? 1
+        maximumFramesPerSecond = resolvedScreen?.maximumFramesPerSecond
     }
 
     public var visibility: WindowVisibility { WindowVisibility(self) }

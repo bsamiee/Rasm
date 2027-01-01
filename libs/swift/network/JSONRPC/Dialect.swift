@@ -32,17 +32,17 @@ internal import MemberwiseInit
     public var rules: Rules = .standard
 
     var uncorrelated: Envelope.ID? { rules == .modelContext ? nil : .null }
+    private var controls: (cancel: UTF8Key?, acknowledge: UTF8Key?, idKey: UTF8Key) { (cancel.map(UTF8Key.init), acknowledge.map(UTF8Key.init), UTF8Key(idKey)) }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        [lhs.cancel, lhs.acknowledge, lhs.idKey].map { $0.map(UTF8Key.init) } == [rhs.cancel, rhs.acknowledge, rhs.idKey].map { $0.map(UTF8Key.init) }
-            && (lhs.framing, lhs.failures, lhs.version, lhs.allowsBatches, lhs.rules) == (rhs.framing, rhs.failures, rhs.version, rhs.allowsBatches, rhs.rules)
+        lhs.controls == rhs.controls && (lhs.framing, lhs.failures, lhs.version, lhs.allowsBatches, lhs.rules) == (rhs.framing, rhs.failures, rhs.version, rhs.allowsBatches, rhs.rules)
     }
 
     func control(_ method: String, in fields: KeyedDecodingContainer<Envelope.Key>) throws(any Error) -> Envelope.Member? {
         do {
             return switch UTF8Key(method) {
-            case let name where name == cancel.map(UTF8Key.init): try .interrupt(target(in: fields))
-            case let name where name == acknowledge.map(UTF8Key.init): try .acknowledge(target(in: fields))
+            case let name where name == controls.cancel: try .interrupt(target(in: fields))
+            case let name where name == controls.acknowledge: try .acknowledge(target(in: fields))
             case UTF8Key("@effect/rpc/Ping") where rules == .effect: .ping
             case UTF8Key("@effect/rpc/Pong") where rules == .effect: .pong
             case UTF8Key("@effect/rpc/Eof") where rules == .effect: .eof
@@ -53,7 +53,7 @@ internal import MemberwiseInit
 
     private func target(in fields: KeyedDecodingContainer<Envelope.Key>) throws(any Error) -> Envelope.ID {
         let params = try fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .params)
-        let id = try params.allKeys.first { UTF8Key($0.stringValue) == UTF8Key(idKey) }.map { try params.decode(Envelope.ID.self, forKey: $0) }
+        let id = try params.allKeys.first { UTF8Key($0.stringValue) == controls.idKey }.map { try params.decode(Envelope.ID.self, forKey: $0) }
         return try DecodingError.require(id.flatMap { rules.allows($0) ? $0 : nil }, or: .dataCorrupted(.init(codingPath: params.codingPath, debugDescription: "Invalid control target \(idKey)")))
     }
 }

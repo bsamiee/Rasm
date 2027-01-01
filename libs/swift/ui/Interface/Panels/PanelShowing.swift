@@ -41,34 +41,37 @@ internal import SwiftUI
     }
 }
 
-@MainActor final class PanelAnchorWatch {
+@MainActor struct PanelAnchorWatch {
     private weak var view: NSView?
-    private weak var window: NSWindow?
     private let clips: [ObjectIdentifier]
-    private let observation: WindowObservation
+    private let observation: WindowObservation?
     private let frame: NotificationCenter.ObservationToken
     private let scrolls: [NotificationCenter.ObservationToken]
 
-    init(_ view: NSView, in window: NSWindow, moved: @escaping @MainActor () -> Void) {
-        let enclosing = Self.clips(around: view)
-        (self.view, self.window, clips) = (view, window, enclosing.map(ObjectIdentifier.init))
-        observation = WindowObservation(for: window) { event, _ in
-            switch event {
-            case .moved, .resized, .changedScreen, .changedBackingProperties: moved()
-            default: ()
+    init(_ anchor: NSView, retaining previous: Self?, moved: @escaping @MainActor () -> Void) {
+        let window = unsafe anchor.window
+        let enclosing = anchor.ancestry.compactMap { $0 as? NSClipView }
+        let clips = enclosing.map(ObjectIdentifier.init)
+        switch previous {
+        case let previous? where previous.view === anchor && previous.observation?.observer.window === window && previous.clips == clips:
+            self = previous
+            return
+        default: (view, self.clips) = (anchor, clips)
+        }
+        observation = window.map { window in
+            WindowObservation(for: window) { event, _ in
+                switch event {
+                case .moved, .resized, .changedScreen, .changedBackingProperties, .screenParametersChanged: moved()
+                default: ()
+                }
             }
         }
-        view.postsFrameChangedNotifications = true
-        frame = NotificationCenter.default.addObserver(of: view, for: NSView.FrameDidChangeMessage.self) { _ in moved() }
+        frame = anchor.observeFrame(moved)
         scrolls = enclosing.map { clip in
             clip.postsBoundsChangedNotifications = true
             return NotificationCenter.default.addObserver(of: clip as NSView, for: .boundsDidChange) { _ in moved() }
         }
     }
-
-    func follows(_ anchor: NSView?) -> Bool { anchor.map { anchor in anchor === view && (unsafe anchor.window) === window && Self.clips(around: anchor).map(ObjectIdentifier.init) == clips } == true }
-
-    private static func clips(around view: NSView) -> [NSClipView] { view.ancestry.compactMap { $0 as? NSClipView } }
 }
 
 @MainActor final class PanelInput {

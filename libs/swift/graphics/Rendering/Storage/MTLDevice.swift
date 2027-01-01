@@ -1,6 +1,5 @@
 internal import Containers
 internal import Encoding
-internal import Foundation
 package import IOSurface
 @unsafe @preconcurrency public import Metal
 package import ShadingLayout

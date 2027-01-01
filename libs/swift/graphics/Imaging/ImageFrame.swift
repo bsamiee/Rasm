@@ -95,20 +95,22 @@ extension ImagingQueue {
 
     @discardableResult public func export(
         to url: URL, as encoding: ImageEncoding, over timeline: ImageTimeline = .still(), width: Int, height: Int, layout: BitmapLayout? = nil, within memory: PixelBudget = .memory,
-        pace: scheduling_pace = scheduling_pace.shared, progress: (@Sendable (Double) async -> Void)? = nil, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
+        maximumStripBytes: Int? = nil, pace: scheduling_pace = scheduling_pace.shared, progress: (@Sendable (Double) async -> Void)? = nil,
+        draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
     ) async throws(RenderingError) -> [URL] {
         try timeline.requireFrames()
-        let layout = layout ?? (colorContract.dynamicRange.isExtended ? .rgba16Float : .rgba8)
+        let layout = layout ?? (colorContract.dynamicRange.isExtended || encoding.range.traits.requiresFloat ? .rgba16Float : .rgba8)
         let stored: PixelColorSpace = colorContract.prefersDisplayP3 ? .displayP3 : .sRGB
         let names = url.numbered(timeline.count)
-        let row = try memory.admit(width: width, height: 1, bytesPerPixel: layout.bytesPerPixel)
-        let strip = try memory.admit(width: row, height: min(height, max(1, 4_194_304 / row)), bytesPerPixel: 1)
+        let fitted = try CGSize(width: width, height: height).fittedPixels(longestSide: encoding.longestSide ?? .max)
+        let base = try encoding.rendered(into: encoding.type(of: url), extended: layout.isFloating, opaque: layout.isOpaque).standard
+        let strip = try memory.strip(width: fitted.width, height: fitted.height, layout: layout, base: base, maximum: maximumStripBytes)
         return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
-            try await write(timeline, width: width, height: height, converting: strip, within: memory, pace: pace, progress: progress, draw: draw) { [self] frames, _ async throws(RenderingError) in
-                let grant = try await memory.reserve(strip)
+            try await write(timeline, width: width, height: height, converting: strip.row, within: memory, pace: pace, progress: progress, draw: draw) {
+                [self] frames, remaining async throws(RenderingError) in
                 try await RasterRevision(picture(rendered: frames[0].texture)).export(
-                    to: staging.appending(component: names[frames[0].index]), as: encoding, layout: layout, colorSpace: layout.isFloating ? nil : stored.cgColorSpace, context: ciContext,
-                    atMost: strip, holding: grant)
+                    to: staging.appending(component: names[frames[0].index]), as: encoding, layout: layout, colorSpace: layout.isFloating || layout.isGray ? nil : stored.cgColorSpace,
+                    context: ciContext, maximumStripBytes: min(strip.bytes, remaining), memory: memory)
             }
             return names
         }

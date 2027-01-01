@@ -34,21 +34,21 @@ internal import Testing
     @Test(.temporaryFolder) func aPipeRetainsEveryCoalescedLineAndTheUnfinishedPrefix() async throws {
         let pipe = try NamedPipe("lines")
         _ = try pipe.descriptor.writeAll("one\n\nsecond\nhalf".utf8)
-        let batch = try await [pipe.line(within: .seconds(5)), pipe.line(within: .seconds(5)), pipe.line(within: .seconds(5))]
+        let batch = try await [pipe.line(), pipe.line(), pipe.line()]
         expectNoDifference(batch, ["one", "", "second"])
         #expect(try await pipe.line(within: .zero) == nil)
         pipe.send("way")
-        #expect(try await pipe.line(within: .seconds(5)) == "halfway")
+        #expect(try await pipe.line() == "halfway")
     }
 
     @Test(.temporaryFolder) func aPipeReportsTheTruncatedTailExactlyOnce() async throws {
         let pipe = try NamedPipe("truncated", .readOnly)
         let writer = try FileDescriptor.open(pipe.path, .writeOnly, options: [.nonBlocking, .closeOnExec])
         _ = try writer.closeAfter { try writer.writeAll("complete\ncut".utf8) }
-        #expect(try await pipe.line(within: .seconds(5)) == "complete")
-        let cut = try await #require(throws: LinePeer.Truncated.self) { try await pipe.line(within: .seconds(5)) }
+        #expect(try await pipe.line() == "complete")
+        let cut = try await #require(throws: LinePeer.Truncated.self) { try await pipe.line() }
         #expect(cut.text == "cut")
-        #expect(try await pipe.line(within: .seconds(5)) == nil)
+        #expect(try await pipe.line() == nil)
     }
 
     @Test func aSplitScalarAndCoalescedLinesPrecedeTheTruncatedTail() throws {

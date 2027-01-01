@@ -1,6 +1,5 @@
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
-@unsafe @preconcurrency internal import CoreFoundation
 internal import CustomDump
 internal import Foundation
 internal import Processes
@@ -202,20 +201,14 @@ struct TraversalTests {
         ) async throws
     {
         let process = ProcessInstance(pid: 701, started: 100)
-        let chain = (801...803).map { number in AXElementHandle(ProcessRequests(pid: number).application) }
         let roles: [NSAccessibility.Role] = [.button, .group, .window]
-        var calls = HostCalls.synthetic(process)
-        calls.copyAttributes = { element, names, output in
-            let index = chain.firstIndex(of: AXElementHandle(element)) ?? 0
-            let parent: AnyObject? = chain.indices.contains(index + 1) ? chain[index + 1].element : AXValue.encode(top)
-            output =
-                (names as? [String] ?? []).map { name -> AnyObject in
-                    switch NSAccessibility.Attribute(rawValue: name) {
-                    case .role: roles[index].rawValue as NSString
-                    default: parent ?? NSNull()
-                    }
-                } as CFArray
-            return .success
+        let chain = roles.indices.map { index in AXElementHandle(ProcessRequests(pid: process.pid + pid_t(index + 1)).application) }
+        let calls = HostCalls.synthetic(process) { element, names in
+            chain.firstIndex(of: AXElementHandle(element)).map { index in
+                let parent: AnyObject? = index + 1 < chain.count ? chain[index + 1].element : AXValue.encode(top)
+                let attributes: [NSAccessibility.Attribute: AnyObject] = [.role: roles[index].rawValue as NSString, .parent: parent ?? NSNull()]
+                return names.map { attributes[$0] ?? NSNull() }
+            }
         }
         let client = AccessibilityClient(clock: HeldClock.stopped, calls: calls)
         defer { await client.finish() }
@@ -223,7 +216,7 @@ struct TraversalTests {
         let found = await Result { () async throws(AccessibilityError) in
             try await control.firstAncestor(reading: .init(attributes: [.role]), budget: budget) { ancestor in ancestor.role == role ? ancestor.id : nil }
         }
-        expectNoDifference(found.map { ancestor in ancestor.flatMap { chain.firstIndex(of: AXElementHandle($0.rawValue)) } }.mapError(\.cause), expected)
+        expectNoDifference(found.map { ancestor in ancestor.map { AXElementHandle($0.rawValue) } }.mapError(\.cause), expected.map { index in index.map { chain[$0] } })
     }
 
     // --- [XML_EXPORT]

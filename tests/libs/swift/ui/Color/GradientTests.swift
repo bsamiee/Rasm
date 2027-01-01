@@ -11,8 +11,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let (red, green, blue) = (PerceptualColor(gamut: .sRGB, linear: SIMD3(1, 0, 0)), PerceptualColor(gamut: .sRGB, linear: SIMD3(0, 1, 0)), PerceptualColor(gamut: .sRGB, linear: SIMD3(0, 0, 1)))
-private let bright = PerceptualColor(gamut: .sRGB, linear: SIMD3(1.5, 0.2, 0.1), headroom: 2)
+private let (red, green, blue) = (light(1, 0, 0), light(0, 1, 0), light(0, 0, 1))
+private let bright = light(1.5, 0.2, 0.1, headroom: 2)
 
 private let curved: ColorMesh = {
     let corners: [(SIMD2<Double>, PerceptualColor)] = [(SIMD2(0, 0), red), (SIMD2(1, 0), green), (SIMD2(0, 1), blue), (SIMD2(1, 1), bright.withAlpha(0.5))]
@@ -21,7 +21,7 @@ private let curved: ColorMesh = {
         let handles = ColorMesh.Point.Handles(leading: SIMD2(near.x, place.y), top: SIMD2(place.x, near.y), trailing: SIMD2(far.x, place.y), bottom: SIMD2(place.x, far.y))
         return ColorMesh.Point(position: place, color: color, handles: handles)
     }
-    let ground = PerceptualColor(gamut: .sRGB, linear: SIMD3(0.2, 0.3, 0.4), headroom: 3)
+    let ground = light(0.2, 0.3, 0.4, headroom: 3)
     return ColorMesh(columns: 2, points: points, background: ground, smoothsColors: false, interpolation: .perceptual) ?? { preconditionFailure("4 corners make a mesh") }()
 }()
 

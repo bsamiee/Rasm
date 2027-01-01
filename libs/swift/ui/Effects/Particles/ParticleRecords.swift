@@ -35,7 +35,7 @@ private let lives: [UInt32: [Int?]] = [
         colors = try fields.decode(forKey: .colors)
         covers = try fields.decode(forKey: .covers)
         fadeStart = try fields.decode(forKey: .fadeStart)
-        record = try DesignParts.of(decoder.userInfo).record(fields.decode(forKey: .record), as: simulation_particle_look.self)
+        record = try fields.record(.record, as: simulation_particle_look.self)
     }
 
     var drivers: EffectDriver { record.drivers }
@@ -45,19 +45,16 @@ private let lives: [UInt32: [Int?]] = [
         colors.map { ramps in
             let strength = record.stated(as: simulation_particle_look.self).opacity
             let stated: [[EffectColor]] = ramps.isEmpty ? [[]] : ramps
-            let inks = stated.map { ramp -> [SIMD4<Float>] in
+            let paints = stated.map { ramp in
                 let drawn: [EffectColor] = ramp.isEmpty ? [.theme(.primary)] : ramp
-                return drawn.map { color in context.light(color, in: space) * strength }
+                let last = Float(max(1, drawn.count - 1))
+                let stops = drawn.enumerated().map { index, color in FieldResponse.Knot(Float(index) / last, context.light(color, in: space) * strength) }
+                return stops.count == 1 ? Field.value(stops[0].value) : Following(.lived, at: stops, blend: .linear).answered
             }
-            let paint = Self.fade(Self.families(of: inks.map(Self.ramp)), from: Float(fadeStart))
+            let paint = Self.fade(Self.families(of: paints), from: Float(fadeStart))
             let lit = record.adding(FieldMember.varying(\simulation_particle_look.light, following: Following(paint, lane: .each)))
             return covers ? lit.adding(FieldMember.varying(\simulation_particle_look.opacity, following: Following(paint, lane: .w))) : lit.setting(\simulation_particle_look.opacity, to: 0)
         } ?? record
-    }
-
-    private static func ramp(through inks: [SIMD4<Float>]) -> Field {
-        let last = Float(max(1, inks.count - 1))
-        return inks.count == 1 ? .value(inks[0]) : Following(.lived, at: inks.enumerated().map { index, ink in .init(Float(index) / last, ink) }, blend: .linear).answered
     }
 
     private static func families(of ramps: [Field]) -> Field {

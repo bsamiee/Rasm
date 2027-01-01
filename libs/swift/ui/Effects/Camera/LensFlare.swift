@@ -4,7 +4,7 @@ internal import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
 public import Imaging
-internal import ImagingLayout
+public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
@@ -36,21 +36,22 @@ public import SwiftUI
 
     public var authoredColors: [EffectColor] { lamps.map(\.tint) }
 
-    private var groups: [(look: ImageFlare, lamps: ArraySlice<Lamp>)] { lamps.chunked { one, next in one.look == next.look }.map { lamps in (lamps.first?.look ?? look, lamps) } }
-
     private var excess: RenderingError? {
-        let looks = groups.lazy.compactMap { look, _ -> RenderingError.Refusal? in
-            .count(look.elements.count, within: 0...Int(imaging_flare_element_limit), at: "look.elements", of: "elements")
-                ?? .count(Int(look.ghosts.count), within: 0...Int(imaging_ghost_limit), at: "look.ghosts", of: "ghosts")
-        }
-        let crowded = RenderingError.Refusal.count(lamps.count, within: 0...Int(imaging_lamp_limit), at: "lamps") ?? looks.first
+        let crowded =
+            RenderingError.Refusal.count(lamps.count, within: 0...Int(imaging_lamp_limit), at: "lamps")
+            ?? lamps.firstNonNil { lamp -> RenderingError.Refusal? in
+                let look = lamp.look ?? look
+                return .count(look.elements.count, within: 0...Int(imaging_flare_element_limit), at: "look.elements", of: "elements")
+                    ?? .count(Int(look.ghosts.count), within: 0...Int(imaging_ghost_limit), at: "look.ghosts", of: "ghosts")
+            }
         return crowded.map(RenderingError.refused)
     }
 
     private func flares(in frame: EffectFrame, per pitch: CGSize = CGSize(width: 1, height: 1), from corner: SIMD2<Float> = .zero) -> [ImageFlare] {
         let size = frame.bounds.size
         let unit = Float(frame.points(scale) / frame.shortSide)
-        return groups.map { look, lamps in
+        return lamps.chunked(on: \.look).map { custom, lamps in
+            let look = custom ?? look
             var drawn = look
             (drawn.flare.lens, drawn.flare.seconds) = (look.flare.lens.stopped(over: frame.pixels), Float(frame.context.time))
             drawn.elements = look.elements.map { element in
@@ -63,10 +64,8 @@ public import SwiftUI
             drawn.lamps = lamps.map { lamp in
                 let place = lamp.position.point(in: size, following: frame.context.decorativeInteraction)
                 let light = SIMD3<Float>(lamp.tint.sRGB(in: frame.context).shone(by: lamp.intensity)) * SIMD3<Float>(seen.light)
-                var source = imaging_lamp(
-                    at: CGPoint(x: (place.x + CGFloat(corner.x)) / pitch.width, y: (place.y + CGFloat(corner.y)) / pitch.height), light: light, radius: unit * (lamp.radius ?? seen.radius))
-                source.measured = lamp.measured
-                return source
+                let point = CGPoint(x: (place.x + CGFloat(corner.x)) / pitch.width, y: (place.y + CGFloat(corner.y)) / pitch.height)
+                return imaging_lamp(at: point, light: light, radius: unit * (lamp.radius ?? seen.radius), measured: lamp.measured)
             }
             return drawn
         }
@@ -95,12 +94,13 @@ public import SwiftUI
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let flares = try traced(in: frame)
-        switch (flares.isEmpty, frame.held) {
-        case (true, _): return try reach(of: draws(in: frame), in: frame)
-        case (false, nil): return .whole
-        case (false, let survey?):
-            let reaches = try flares.map { flare throws(RenderingError) in try flare.plan(size: frame.pixels, reading: .expected([.scene, .before]), halved: survey.halvings).reach }
-            return reaches.reduce(PictureWindows.Reach.zero, +)
+        return switch frame.held {
+        case _ where flares.isEmpty: try reach(of: draws(in: frame), in: frame)
+        case nil: .whole
+        case let survey?:
+            try flares.folded(from: PictureWindows.Reach.zero) { total, flare throws(RenderingError) in
+                try total + flare.plan(size: frame.pixels, reading: .expected([.scene, .before]), halved: survey.halvings).reach
+            }
         }
     }
 
@@ -114,9 +114,7 @@ public import SwiftUI
         let scene = try survey.flatMap { survey throws(RenderingError) in try textures.standing(Self.self, [imaging_flare_role.scene: .rgba16Float], size: survey.small, in: graph)[.scene] }
         try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
             let kept = survey?.isTaken == true ? try scene.map { scene throws(RenderingError) in try ImagePresentation.copy(input, into: scene) } ?? [] : []
-            let path = try textures.with { held in held.destination = output }.path(from: input, passes: flares.count) { count throws(RenderingError) in
-                try (0..<count).map { _ throws(RenderingError) in try graph.effectTexture(like: input, label: "Effects.Flare") }
-            }
+            let path = try graph.effectPath(from: input, into: output, passes: flares.count, format: input.pixelFormat, label: "Effects.Flare")
             let seen = frame.held == nil ? input : scene ?? input
             let drawn: [Pass] = zip(flares, path.adjacentPairs()).map { flare, ends in
                 .plan(
@@ -137,20 +135,21 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == LensFlare {
-    public static func pointGlare(radius: EffectLength = 120, arms: Int = 6) -> Self {
-        var look = ImageFlare()
-        look.flare.lens.pupil = imaging_lens_pupil(blades: 7)
+    public static func pointGlare(
+        radius: EffectLength = 120, arms: Int = 6, sharpness: Float = 18, falloff: Float = 2, pupil: imaging_lens_pupil = .init(blades: 7),
+        lamp: LensFlare.Lamp = .init(position: .pointer(), intensity: 0.6, radius: 1 / 24)
+    ) -> Self {
         var star = imaging_flare_element(.star, size: 1, light: SIMD3(repeating: 0.6))
-        (star.spikes, star.sharpness, star.falloff) = (UInt32(clamping: arms), 18, 2)
-        look.elements = [imaging_flare_element(.glow, size: 1 / 6)] + (arms > 0 ? [star] : [])
-        return Self(lamps: [LensFlare.Lamp(position: .pointer(), intensity: 0.6, radius: 1 / 24)], look: look, scale: radius)
+        (star.spikes, star.sharpness, star.falloff) = (UInt32(clamping: arms), sharpness, falloff)
+        let elements = [imaging_flare_element(.glow, size: 1 / 6)] + (arms > 0 ? [star] : [])
+        return Self(lamps: [lamp], look: ImageFlare(imaging_flare().with { flare in flare.lens.pupil = pupil }, elements: elements), scale: radius)
     }
 }
 
 extension imaging_lamp {
-    init(at place: CGPoint, light: SIMD3<Float>, radius: Float) {
+    init(at place: CGPoint, light: SIMD3<Float>, radius: Float, measured: Float = 0) {
         self.init()
         anchor.position = .init(x: Float(place.x), y: Float(place.y))
-        (self.light, self.radius) = (.init(light), radius)
+        (self.light, self.radius, self.measured) = (.init(light), radius, measured)
     }
 }

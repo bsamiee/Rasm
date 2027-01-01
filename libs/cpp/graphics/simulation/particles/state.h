@@ -9,7 +9,13 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { simulation_particle_source_limit = 16, simulation_particle_batch_limit = 64, simulation_particle_row_limit = 64, simulation_particle_record_bytes = 192 };
+enum {
+    simulation_particle_capacity_limit = 1U << 26U,
+    simulation_particle_source_limit = 16,
+    simulation_particle_batch_limit = 64,
+    simulation_particle_row_limit = 64,
+    simulation_particle_record_bytes = 192
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

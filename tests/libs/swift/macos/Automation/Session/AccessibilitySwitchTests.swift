@@ -160,7 +160,7 @@ private actor Borrower: AccessibilityAssistance {
         async let placing = assistance.writer(for: worker).write(
             [request], from: [1: CGRect(x: 0, y: 0, width: 100, height: 100)], motion: .eased(.linear, over: .milliseconds(20), every: .milliseconds(10)), policy: .init(mode: .positionThenSize),
             displays: [], clock: HeldClock(pause: pause))
-        let paused = try #require(await pauses.first { _ in true })
+        let paused = try await pauses.requireFirst()
         async let _ = pauses.forEach { call in call.answer() }
 
         let borrower = Borrower(assisting, assistance)

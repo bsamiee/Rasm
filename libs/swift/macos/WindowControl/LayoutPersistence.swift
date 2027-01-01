@@ -18,7 +18,7 @@ struct LayoutPersistence: Sendable {
         let path: @Sendable (WorkspaceLayoutSnapshot.ID) -> FilePath = { id in directory.appending("\(id.rawValue.uuidString).json") }
         let stored: @Sendable (FilePath) -> StoredLayout? = { file in
             do throws(WindowControlError) {
-                return try persisting(file) { url in try url.contents().map { data in try JSONDecoder(dateDecodingStrategy: .iso8601).decode(StoredLayout.self, from: data) } }
+                return try WindowControlError.persisting(file) { url in try url.contents().map { data in try JSONDecoder(dateDecodingStrategy: .iso8601).decode(StoredLayout.self, from: data) } }
             } catch {
                 onFailure(error)
                 return nil
@@ -26,7 +26,7 @@ struct LayoutPersistence: Sendable {
         }
         return Self(
             loadAll: { () throws(WindowControlError) in
-                let files = try persisting(directory) { url in
+                let files = try WindowControlError.persisting(directory) { url in
                     try FileError.ifPresent { try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) } ?? []
                 }
                 return files.filter { file in file.pathExtension == "json" }.sorted { lhs, rhs in lhs.lastPathComponent < rhs.lastPathComponent }.compactMap { file in
@@ -34,15 +34,10 @@ struct LayoutPersistence: Sendable {
                 }
             },
             save: { layout throws(WindowControlError) in
-                let file = path(layout.id)
-                let bytes = try persisting(file) { _ in try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(StoredLayout(layout)) }
-                let diagnostic = try WindowControlError.replacing(file) { () throws(FileError) in try file.url.writeAtomically(bytes) }
+                let diagnostic = try WindowControlError.replacing(path(layout.id), with: StoredLayout(layout))
                 [diagnostic].compactMap(\.self).forEach(onFailure)
-            }, delete: { id throws(WindowControlError) in _ = try persisting(path(id)) { url in try url.remove() } }, located: { layout in stored(path(layout.id))?.located(layout) ?? layout })
-    }
-
-    private static func persisting<Value>(_ path: FilePath, _ body: (URL) throws(any Error) -> Value) throws(WindowControlError) -> Value {
-        try WindowControlError.catching(body(path.url)) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }
+            }, delete: { id throws(WindowControlError) in _ = try WindowControlError.persisting(path(id)) { url in try url.remove() } },
+            located: { layout in stored(path(layout.id))?.located(layout) ?? layout })
     }
 }
 

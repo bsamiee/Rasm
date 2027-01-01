@@ -23,11 +23,9 @@ private struct Glow: BitwiseCopyable {
 }
 
 private struct Swapped: BitwiseCopyable {
-    var gain: Float = 0
-    var count: UInt32 = 0
-    var tint: SIMD4<Float> = .zero
-
-    static var storage: RecordStorage<Self> { get throws(RenderingError) { try .init(fields: [.init("gain", \.gain), .init("count", \.count), .init("tint", \.tint)]) } }
+    let gain: Float
+    let count: UInt32
+    let tint: SIMD4<Float>
 }
 
 private struct Grown: BitwiseCopyable {
@@ -38,17 +36,13 @@ private struct Grown: BitwiseCopyable {
 }
 
 private struct Pair: BitwiseCopyable {
-    var prefix: UInt32 = 0
-    var glows: [2 of Glow] = .init(repeating: Glow())
-
-    static var storage: RecordStorage<Self> { get throws(RenderingError) { try .init(fields: [.init("prefix", \.prefix), .init("glows", \.glows, storage: .init(repeating: Glow.storage))]) } }
+    let prefix: UInt32
+    let glows: [2 of Glow]
 }
 
 private struct Ramp: BitwiseCopyable {
-    var stops: [20 of SIMD4<Float>] = .init(repeating: .zero)
-    var count: UInt32 = 0
-
-    static var storage: RecordStorage<Self> { get throws(RenderingError) { try .init(fields: [.init("stops", \.stops), .init("count", \.count)]) } }
+    let stops: [20 of SIMD4<Float>]
+    let count: UInt32
 }
 
 private struct Table: BitwiseCopyable {
@@ -74,14 +68,16 @@ struct RecordLayoutTests {
 
     @Test func readsAFieldBehindAnArrayOfMoreThan256Bytes() throws {
         let shader = RecordLayout(members: [.init(name: "stops", offset: 0, layout: .init(repeating: .init(.float4), count: 20)), .init(name: "count", offset: 320, layout: .init(.uint))], stride: 336)
-        #expect(try shader.refusal(of: Ramp.storage.layout, named: "ramp") == nil)
+        let ramp = try RecordStorage<Ramp>(fields: [.init("stops", \.stops), .init("count", \.count)])
+        #expect(shader.refusal(of: ramp.layout, named: "ramp") == nil)
     }
 
     @Test func aRepeatedRecordLiesOneStrideFurtherWhereverItsArrayStarts() throws {
-        let layouts = try [RecordStorage<[2 of Glow]>(repeating: Glow.storage).layout, Pair.storage.layout]
-        let tints = zip(layouts, ["[1].tint", "glows[1].tint"]).map { layout, name in layout.fields.first { field in field.name == name }?.offset }
+        let glows = try RecordStorage<[2 of Glow]>(repeating: Glow.storage)
+        let pair = try RecordStorage<Pair>(fields: [.init("prefix", \.prefix), .init("glows", \.glows, storage: glows)])
+        let tints = [(glows.layout, "[1].tint"), (pair.layout, "glows[1].tint")].map { layout, name in layout.fields.first { field in field.name == name }?.offset }
         #expect(tints == [48, 64])
-        #expect(RecordLayout(repeating: Glow.shader, count: 2).refusal(of: layouts[0], named: "glows") == nil)
+        #expect(RecordLayout(repeating: Glow.shader, count: 2).refusal(of: glows.layout, named: "glows") == nil)
     }
 
     // --- [SHADERS]
@@ -89,7 +85,7 @@ struct RecordLayoutTests {
     @Test(
         arguments: try [
             (Glow.storage.layout, nil), (Grown.storage.layout, .recordSize(binding: "glow", host: 48, shader: 32)), (Table.storage.layout, .recordSize(binding: "glow", host: 16, shader: 32)),
-            (Swapped.storage.layout, .recordField(binding: "glow", host: "gain", shader: "count", offset: 0))
+            (RecordStorage<Swapped>(fields: [.init("gain", \.gain), .init("count", \.count), .init("tint", \.tint)]).layout, .recordField(binding: "glow", host: "gain", shader: "count", offset: 0))
         ] as [(RecordLayout, RenderingError.Requirement?)]) func refusesARecordInAnotherLayoutThanItsShader(host: RecordLayout, refusal: RenderingError.Requirement?)
     { #expect(Glow.shader.refusal(of: host, named: "glow") == refusal) }
 
@@ -117,9 +113,10 @@ struct RecordLayoutTests {
 
     @Test func findsTheAddressAnyElementHoldsInTheFieldOfAHandle() throws {
         let shader = RecordLayout(members: [.init(name: "rows", offset: 0, layout: .init(.pointer)), .init(name: "count", offset: 8, layout: .init(.uint))], stride: 16)
-        #expect(try shader.refusal(of: Table.storage.layout, named: "table") == nil)
+        let layout = try Table.storage.layout
+        #expect(shader.refusal(of: layout, named: "table") == nil)
         let tables = [[Table(count: 1), Table(count: 2)], [Table(count: 1), Table(address: 1 << 40, count: 2)]]
-        let held = try tables.map { rows in try shader.references(in: Table.storage.layout.bytes(copying: rows.span)) }
+        let held = tables.map { rows in shader.references(in: layout.bytes(copying: rows.span)) }
         #expect(held == [[], [.allocation]])
         #expect(shader.references(in: nil) == [.allocation])
     }
@@ -147,26 +144,23 @@ struct RecordLayoutTests {
             rows[row].glow.tint = SIMD4(1, 2, 3, 4)
         }
         let bytes = try Grown.storage.layout.bytes(copying: rows.span)
-        let words = bytes.withUnsafeBytes { buffer in
-            stride(from: 0, to: buffer.count, by: MemoryLayout<UInt32>.stride).map { offset in unsafe buffer.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
-        }
+        let words = stride(from: 0, to: bytes.count, by: MemoryLayout<UInt32>.stride).map { offset in bytes.span.bytes.load(fromByteOffset: offset, as: UInt32.self) }
         let numbers = (1...4).map { number in Float(number).bitPattern }
-        expectNoDifference(words, [0, gain, 0, 0] + numbers + [7, 0, 0, 0] + [1, gain, 0, 0] + numbers + [8, 0, 0, 0])
+        let expected = rows.indices.flatMap { index -> [UInt32] in [UInt32(index), gain, 0, 0] + numbers + [UInt32(index) + 7, 0, 0, 0] }
+        expectNoDifference(words, expected)
     }
 
     // --- [DECLARATIONS]
 
-    @Test(arguments: [Int128(Int64.min), 9_007_199_254_740_993, Int128(UInt64.max)], [false, true]) func aChoicePreservesAllTheBitsOfItsNativeValue(value: Int128, quoted: Bool) throws {
-        let number = quoted ? "\"\(value)\"" : String(value)
-        let row = #"{"name":"limit","title":"Limit","value":\#(number)}"#
-        let choice = try JSONDecoder().decode(RecordParameter.Case.self, from: Data(row.utf8))
-        #expect(choice.value == value)
+    private func choice(_ number: String) throws -> RecordParameter.Case {
+        try JSONDecoder().decode(RecordParameter.Case.self, from: Data(#"{"name":"limit","title":"Limit","value":\#(number)}"#.utf8))
     }
 
-    @Test(arguments: ["0.25", #""1.0""#, #""18446744073709551615!""#, "true"]) func aChoiceRefusesANonintegerValue(_ number: String) {
-        let row = #"{"name":"limit","title":"Limit","value":\#(number)}"#
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(RecordParameter.Case.self, from: Data(row.utf8)) }
+    @Test(arguments: [Int128(Int64.min), 9_007_199_254_740_993, Int128(UInt64.max)], [false, true]) func aChoicePreservesAllTheBitsOfItsNativeValue(value: Int128, quoted: Bool) throws {
+        #expect(try choice(quoted ? "\"\(value)\"" : String(value)).value == value)
     }
+
+    @Test(arguments: ["0.25", #""1.0""#, #""18446744073709551615!""#, "true"]) func aChoiceRefusesANonintegerValue(_ number: String) { #expect(throws: DecodingError.self) { try choice(number) } }
 
     @Test(arguments: [
         (#""least":"9007199254740993","most":"9007199254740992""#, "most"), (#""usual_least":5,"usual_most":4"#, "usual_most"),
@@ -244,63 +238,30 @@ struct RecordLayoutTests {
         #expect(try listed.layout == Glow.storage.layout)
     }
 
+    private static func listing(_ fields: String..., size: Int = 32) -> String {
+        #"{"root":"glow","parameters":[],"records":{"glow":{"size":\#(size),"stride":\#(size),"alignment":16,"fields":[\#(fields.joined(separator: ","))]}}}"#
+    }
+
     @Test(
         arguments: [
-            ("{", .malformed, nil), (#"{"root": "glow", "parameters": [], "records": {}}"#, .absent, "glow"),
+            ("{", .malformed, nil), (#"{"root":"glow","parameters":[],"records":{}}"#, .absent, "glow"),
             (#"{"root":"glow","imported":"Swapped","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[]}}}"#, .unfit, "Glow"),
             (
-                #"""
-                {"root":"glow","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[
-                {"name":"count","type":"uint32_t","offset":0,"size":4,"alignment":4,"scalar":"uint32"},
-                {"name":"gain","type":"float","offset":4,"size":4,"alignment":4,"scalar":"float32","when":{"path":"count","value":"4294967296"}}]}}}
-                """#, .unknown, "glow.gain"
-            ),
+                listing(
+                    #"{"name":"count","type":"uint32_t","offset":0,"size":4,"alignment":4,"scalar":"uint32"}"#,
+                    #"{"name":"gain","type":"float","offset":4,"size":4,"alignment":4,"scalar":"float32","when":{"path":"count","value":"4294967296"}}"#), .unknown, "glow.gain"
+            ), (listing(#"{"name":"gain","type":"float","offset":4,"size":4,"alignment":4,"scalar":"float32","lanes":0}"#), .unfit, "gain"),
+            (listing(#"{"name":"tint","type":"float","offset":16,"size":16,"alignment":4,"scalar":"float32","dimensions":[2,2],"strides":[8,8]}"#), .unfit, "tint"),
+            (listing(#"{"name":"gain","type":"float","offset":4,"size":4,"alignment":4,"scalar":"float64"}"#), .unfit, "gain"),
+            (listing(#"{"name":"tint","type":"custom","offset":16,"size":16,"alignment":16}"#), .unknown, "tint"), (listing(size: 16), .unfit, "Glow"),
+            (listing(#"{"name":"glow","type":"glow","offset":0,"size":32,"alignment":16}"#), .circular, "glow"),
+            (listing(#"{"name":"tint","type":"simd_float4","offset":16,"size":8,"alignment":16,"scalar":"float32","lanes":4}"#), .unfit, "tint"),
             (
-                #"""
-                {"root":"glow","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[
-                {"name":"gain","type":"float","offset":4,"size":4,"alignment":4,"scalar":"float32","lanes":0}]}}}
-                """#, .unfit, "gain"
-            ),
-            (
-                #"""
-                {"root":"glow","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[
-                {"name":"tint","type":"float","offset":16,"size":16,"alignment":4,"scalar":"float32","dimensions":[2,2],"strides":[8,8]}]}}}
-                """#, .unfit, "tint"
-            ),
-            (
-                #"""
-                {"root":"glow","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[
-                {"name":"gain","type":"float","offset":4,"size":4,"alignment":4,"scalar":"float64"}]}}}
-                """#, .unfit, "gain"
-            ),
-            (
-                #"""
-                {"root":"glow","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[
-                {"name":"tint","type":"custom","offset":16,"size":16,"alignment":16}]}}}
-                """#, .unknown, "tint"
-            ), (#"{"root": "glow", "parameters": [], "records": {"glow": {"size": 16, "stride": 16, "alignment": 16, "fields": []}}}"#, .unfit, "Glow"),
-            (
-                #"""
-                {"root": "glow", "parameters": [], "records": {"glow": {"size": 32, "stride": 32, "alignment": 16, "fields": [
-                {"name": "glow", "type": "glow", "offset": 0, "size": 32, "alignment": 16}]}}}
-                """#, .circular, "glow"
-            ),
-            (
-                #"""
-                {"root": "glow", "parameters": [], "records": {"glow": {"size": 32, "stride": 32, "alignment": 16, "fields": [
-                {"name": "tint", "type": "simd_float4", "offset": 16, "size": 8, "alignment": 16, "scalar": "float32", "lanes": 4}]}}}
-                """#, .unfit, "tint"
-            ),
-            (
-                #"""
-                {"root": "glow", "parameters": [], "records": {"glow": {"size": 32, "stride": 32, "alignment": 16, "fields": [
-                {"name": "count", "type": "uint32_t", "offset": 0, "size": 4, "alignment": 4, "scalar": "uint32"},
-                {"name": "gain", "type": "float", "offset": 2, "size": 4, "alignment": 4, "scalar": "float32"}]}}}
-                """#, .unfit, nil
+                listing(
+                    #"{"name":"count","type":"uint32_t","offset":0,"size":4,"alignment":4,"scalar":"uint32"}"#, #"{"name":"gain","type":"float","offset":2,"size":4,"alignment":4,"scalar":"float32"}"#),
+                .unfit, nil
             )
-        ] as [(StaticString, RenderingError.Refusal.Reason, String?)]) func aListingThatContradictsItselfNamesTheMemberAndExposesNone(
-            listing: StaticString, reason: RenderingError.Refusal.Reason, place: String?
-        )
+        ] as [(String, RenderingError.Refusal.Reason, String?)]) func aListingThatContradictsItselfNamesTheMemberAndExposesNone(listing: String, reason: RenderingError.Refusal.Reason, place: String?)
     {
         let layout = unsafe RecordStorage<Glow>(generated: listing).layout
         #expect(layout.refusal?.reason == reason)

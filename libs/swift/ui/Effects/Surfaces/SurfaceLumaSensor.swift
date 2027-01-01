@@ -73,9 +73,7 @@ public struct SurfaceLumaSensor: Sendable {
 
     private func reduce(_ texture: any MTLTexture, pixels: shading_color_pixel, sampling: Sampling) async throws(RenderingError) -> Double? {
         let grid = try sampling == .bounded ? CGSize(width: texture.width, height: texture.height).fittedPixels(longestSide: maxAnalysisDimension) : (width: texture.width, height: texture.height)
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: grid.width, height: grid.height, mipmapped: false)
-        (descriptor.storageMode, descriptor.usage) = (.private, [.shaderRead, .renderTarget])
-        let light = try renderer.device.texture(descriptor)
+        let light = try renderer.device.texture(.plane(.rgba16Float, over: SIMD2(grid.width, grid.height), usage: [.shaderRead, .renderTarget]))
         _ = try await renderer.run(ImagePresentation(blend: .disabled).passes(texture, into: light, color: .init(from: pixels, to: .init(space: .extendedLinearSRGB))))
         var levels = imaging_measured(.levels)
         levels.coverage = 1

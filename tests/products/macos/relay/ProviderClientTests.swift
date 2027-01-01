@@ -15,15 +15,15 @@ internal import Testing
 
 @testable internal import Relay
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-private struct Tools: Sendable {
-    let home: URL
-    let environment: [Subprocess.Environment.Key: String]
-    let locations: FileLocations
+@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ProviderClientTests: Sendable {
+    private let home: URL
+    private let environment: [Subprocess.Environment.Key: String]
+    private let locations: FileLocations
 
     init() throws {
-        home = try TemporaryFolder.current.url.resolvingSymlinksInPath()
+        home = try TemporaryFolder.current.url.canonical()
         let folder = try home.localPath
         environment = [
             "HOME": folder.string, "XDG_STATE_HOME": folder.appending("state").string, "XDG_CONFIG_HOME": folder.string, "XDG_CACHE_HOME": folder.string, "XDG_DATA_HOME": folder.string,
@@ -32,16 +32,31 @@ private struct Tools: Sendable {
         locations = FileLocations(state: home, environment: environment)
     }
 
-    func codex(opening: @escaping @Sendable (URL) async throws(any Error) -> Void = { _ in Issue.record("Codex opened a page") }) -> CodexClient {
+    private func codex(opening: @escaping @Sendable (URL) async throws(any Error) -> Void = { _ in Issue.record("Codex opened a page") }) -> CodexClient {
         CodexClient(locations: locations, environment: environment, clients: { _ in [] }, opening: opening)
     }
 
-    func install(_ name: String, _ script: String) async throws {
+    private func install(_ name: String, _ script: String) async throws {
         let bash = try await Executable.name("bash").resolveExecutablePath(in: .inherit)
         try await home.appending(path: name).write(Data("#!\(bash.string)\nset -euo pipefail\n\(script)\n".utf8), permissions: .ownerReadWriteExecute)
     }
 
-    func exchange(
+    private func run<Value: Sendable>(until ready: NamedPipe?, releasing gate: NamedPipe? = nil, _ operation: @escaping @Sendable () async -> Value) async throws -> Value {
+        switch ready {
+        case nil: return await operation()
+        case let ready?:
+            defer { extendLifetime((ready, gate)) }
+            let task = Task { await operation() }
+            let signal = await Result { try await ready.descriptor.chunks().first { _ in true } }
+            task.cancel()
+            gate?.send()
+            let value = await task.value
+            expectNoDifference(try signal.get(), Data("R".utf8))
+            return value
+        }
+    }
+
+    private func exchange(
         _ name: String, answering reply: @escaping @Sendable (String, JSONValue?) -> String, during operation: @escaping @Sendable () async throws -> Void
     ) async throws -> [[String: JSONValue]] {
         let requests = try NamedPipe("\(name).in")
@@ -83,69 +98,49 @@ private struct Tools: Sendable {
         return frames.map(\.request)
     }
 
-    var initialization: [[String: JSONValue]] {
+    private var initialization: [[String: JSONValue]] {
         let identity = AppIdentity.current
         let title = CodexProtocol.InitializeParams.ClientInfo().title
         let info = ["name": identity.identifier, "version": identity.version, "title": title].compactMapValues { $0.map(JSONValue.string) }
         return [["method": .string("initialize"), "params": .object(["clientInfo": .object(info), "capabilities": .object(["experimentalApi": .bool(true)])])], ["method": .string("initialized")]]
     }
 
-    func log(of name: String) throws -> [String] { try String(contentsOf: home.appending(path: "\(name).log"), encoding: .utf8).split(separator: "\n").map(String.init) }
+    private func log(of name: String) throws -> [String] { try String(contentsOf: home.appending(path: "\(name).log"), encoding: .utf8).split(separator: "\n").map(String.init) }
 
-    func codexLogin(_ id: UUID) async throws -> CodexLogin {
+    private func codexLogin(_ id: UUID) async throws -> CodexLogin {
         let claims = Data(#"{"email":"ada","https://api.openai.com/auth":{"chatgpt_user_id":"ada"}}"#.utf8).base64EncodedString().replacing("=", with: "")
         try await CodexLogin.file(in: locations.codexHome(id)).write(Data(#"{"auth_mode":"chatgpt","tokens":{"id_token":"a.\#(claims).c","account_id":"org"}}"#.utf8))
         return try #require(try CodexLogin.stored(in: locations.codexHome(id)).held)
     }
-}
-
-extension NamedPipe {
-    fileprivate func cancel(_ task: Task<some Sendable, Never>) async throws {
-        let signal = try await descriptor.chunks().first { _ in true }
-        expectNoDifference(signal, Data("R".utf8))
-        task.cancel()
-    }
-}
-
-// --- [TESTS] ---------------------------------------------------------------------------
-
-@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ProviderClientTests {
 
     // --- [TOOLS]
 
     @Test func canceledReadEndsTheToolAndTheProcessesItStarted() async throws {
-        let tools = try Tools()
         let worker = try NamedPipe("worker", .readOnly)
-        let ready = try NamedPipe("ready")
         let gate = try NamedPipe("gate")
         defer { gate.send() }
-        try await tools.install(
+        try await install(
             "colab",
             #"""
             (trap "" TERM; exec 3>"${HOME}/worker"; printf W >&3; printf R >"${HOME}/ready"; read -r _ <"${HOME}/gate") &
             wait
             """#)
-        try await tools.locations.colabActiveFile.write(Data(#"{"type":"authorized_user","account":"ada","refresh_token":"token"}"#.utf8))
-        let read = try await ColabClient(locations: tools.locations, environment: tools.environment).usage(of: .named("ada", with: .colab), in: .active)
-        let reading = Task { await Result { () async throws(AccountError) in try await read().1 } }
-        defer {
-            reading.cancel()
-            _ = await reading.value
-        }
-        try await ready.cancel(reading)
-        #expect(await reading.value[case: \.failure]?.isCancellation == true)
-        let last = try await #require(throws: LinePeer.Truncated.self) { try await worker.line(within: .seconds(5)) }
+        try await locations.colabActiveFile.write(Data(#"{"type":"authorized_user","account":"ada","refresh_token":"token"}"#.utf8))
+        let read = try await ColabClient(locations: locations, environment: environment).usage(of: .init("ada", provider: .colab), in: .active)
+        let reading = try await run(until: NamedPipe("ready")) { await Result { () async throws(AccountError) in try await read().1 } }
+        #expect(reading[case: \.failure]?.isCancellation == true)
+        let last = try await #require(throws: LinePeer.Truncated.self) { try await worker.line() }
         #expect(last.text == "W")
     }
 
     private enum Exit: CaseIterable, Codable, Sendable { case signedIn, refused, canceled, undeletable }
 
     @Test(arguments: Exit.allCases) private func colabSignInKeepsItsLoginAloneInAPrivateFolder(exit: Exit) async throws {
-        let (tools, id) = (try Tools(), UUID())
+        let id = UUID()
         let ready = exit == .canceled ? try NamedPipe("ready") : nil
-        let gate = try NamedPipe("gate")
-        defer { gate.send() }
-        let file = tools.locations.colabFile(id)
+        let gate = try ready.map { _ in try NamedPipe("gate") }
+        defer { gate?.send() }
+        let file = locations.colabFile(id)
         let login = #"{"type":"authorized_user","account":"ada@example.com","refresh_token":"synthetic"}"#
         let ending =
             switch exit {
@@ -154,28 +149,16 @@ extension NamedPipe {
             case .canceled: #"printf R >"${HOME}/ready"; read -r _ <"${HOME}/gate""#
             case .undeletable: "/bin/mkdir kept; : > kept/file; /bin/chmod 500 kept; exit 23"
             }
-        try await tools.install("gcloud", #"printf '%s\n' "${CLOUDSDK_CONFIG}" "${PWD}" "$@" > "${0}.log"; \#(ending)"#)
-        let client = ColabClient(locations: tools.locations, environment: tools.environment)
-        let identity = try Account.named("ada@example.com").identity
-        let signIn = Task { await AccountError.failure { () async throws(AccountError) in try await client.authenticate(id: id, as: identity) } }
+        try await install("gcloud", #"printf '%s\n' "${CLOUDSDK_CONFIG}" "${PWD}" "$@" > "${0}.log"; \#(ending)"#)
+        let client = ColabClient(locations: locations, environment: environment)
+        let identity = try AccountIdentity(email: "ada@example.com")
+        let failure = try await run(until: ready) { await AccountError.failure { () async throws(AccountError) in try await client.authenticate(id: id, as: identity) } }
         let folder = file.deletingLastPathComponent()
-        func left() throws -> [URL] { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) }
-        defer {
-            signIn.cancel()
-            _ = await signIn.value
-            do {
-                try left().filter { $0.lastPathComponent.hasPrefix("gcloud-") }.forEach { staging in
-                    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: staging.appending(path: "kept").localPath.string)
-                }
-            } catch { Issue.record(error) }
-        }
-        try await ready?.cancel(signIn)
-        let failure = await signIn.value
         expectNoDifference(try file.contents(), exit == .signedIn ? Data(login.utf8) : nil)
         expectNoDifference(failure?.isCancellation, exit == .signedIn ? nil : exit == .canceled)
         expectNoDifference(failure?.errors.first?[case: \.process]?[case: \.exit]?.1, exit == .refused || exit == .undeletable ? .exited(23) : nil)
         expectNoDifference(failure?.errors.dropFirst().map { $0.is(\.file) } ?? [], exit == .undeletable ? [true] : [])
-        let arguments = try tools.log(of: "gcloud")
+        let arguments = try log(of: "gcloud")
         let staging = FilePath(try #require(arguments.first))
         expectNoDifference(staging.removingLastComponent(), try folder.localPath)
         expectNoDifference(arguments.dropFirst().first, staging.string)
@@ -187,12 +170,12 @@ extension NamedPipe {
             case .undeletable: [try #require(staging.lastComponent).string]
             case .refused, .canceled: []
             }
-        expectNoDifference(try left().map(\.lastPathComponent), remaining)
-        expectNoDifference(try FileManager.default.attributesOfItem(atPath: folder.localPath.string)[.posixPermissions] as? Int, 0o700)
+        let contents = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        expectNoDifference(contents.map(\.lastPathComponent), remaining)
+        expectNoDifference(try folder.status()?.permissions, .ownerReadWriteExecute)
     }
 
     @Test func leadingConnectionFailureOutranksItsCleanup() async throws {
-        let environment = try Tools().environment
         let tool = ProviderTool(.openAI, .name("codex"), environment: environment)
         let missing = await #expect(throws: SubprocessError.self) { try await tool.executable.resolveExecutablePath(in: .custom(environment)) }
         let refused = JSONRPCError.refused(.init(code: .internalError, message: "refused"))
@@ -202,7 +185,7 @@ extension NamedPipe {
         expectNoDifference(failures[1].cause[case: \.accountOnHold]?.absoluteString, "https://example.invalid/appeal")
         #expect(failures[2].isInternalRefusal)
         #expect(failures[3].isCancellation)
-        expectNoDifference(failures.map(\.errors.count), [2, 2, 2, 2])
+        #expect(failures.allSatisfy { $0.errors.count == 2 })
         #expect(failures.allSatisfy { $0.errors.last?[case: \.rpc]?.is(\.closed) == true })
         let expired = failures[2].replacingCause(with: .signInRequired(.openAI, .ended))
         expectNoDifference(expired.signIn, .ended)
@@ -212,9 +195,8 @@ extension NamedPipe {
     }
 
     @Test(arguments: [false, true]) func antigravitySignInSpeaksVersionedMessages(refused: Bool) async throws {
-        let tools = try Tools()
-        let client = AntigravityClient(locations: tools.locations, environment: tools.environment)
-        let frames = try await tools.exchange("agy") { method, _ in
+        let client = AntigravityClient(locations: locations, environment: environment)
+        let frames = try await exchange("agy") { method, _ in
             let reply = method == "authenticate" && refused ? #""error":{"code":-32603,"message":"declined"}"# : #""result":{}"#
             return #"{"jsonrpc":"2.0","id":"%s",\#(reply)}"#
         } during: {
@@ -237,12 +219,11 @@ extension NamedPipe {
     private enum Login: CaseIterable, Codable, Sendable { case completed, unopened, cancelRefused }
 
     @Test(arguments: Login.allCases) private func codexSignInTakesAnEarlyCompletionAndCancelsItsOwnLogin(login: Login) async throws {
-        let tools = try Tools()
         let started = [
             #"{"method":"account/login/completed","params":{"loginId":"other","success":false,"error":"unrelated"}}"#,
             #"{"method":"account/login/completed","params":{"loginId":"ours","success":true}}"#, #"{"id":"%s","result":{"loginId":"ours","authUrl":"https://example.invalid/open"}}"#
         ]
-        let frames = try await tools.exchange("codex") { method, _ in
+        let frames = try await exchange("codex") { method, _ in
             switch method {
             case "account/login/start": started.joined(separator: #"\n"#)
             case "account/login/cancel" where login == .cancelRefused: #"{"id":"%s","error":{"code":-32603,"message":"cancel refused"}}"#
@@ -250,7 +231,7 @@ extension NamedPipe {
             }
         } during: {
             await confirmation { opened in
-                let client = tools.codex { page in
+                let client = codex { page in
                     opened()
                     expectNoDifference(page.absoluteString, "https://example.invalid/open")
                     let outcome: Result<Void, Errno> = login == .completed ? .success(()) : .failure(.permissionDenied)
@@ -264,25 +245,24 @@ extension NamedPipe {
         }
         let start: [String: JSONValue] = ["method": .string("account/login/start"), "params": .object(["type": .string("chatgpt")])]
         let cancel: [String: JSONValue] = ["method": .string("account/login/cancel"), "params": .object(["loginId": .string("ours")])]
-        expectNoDifference(frames, tools.initialization + (login == .completed ? [start] : [start, cancel]))
+        expectNoDifference(frames, initialization + (login == .completed ? [start] : [start, cancel]))
     }
 
     @Test func damagedActiveCodexLoginLeavesOtherAccountsWritable() async throws {
-        let (tools, saved) = (try Tools(), UUID())
-        let login = try await tools.codexLogin(UUID())
-        try await CodexLogin.file(in: tools.home.appending(path: ".codex")).write(Data(#"{"auth_mode":"chatgpt","tokens":{"account_id":"org"}}"#.utf8))
-        try await tools.codex().write(login, to: .saved(saved))
-        expectNoDifference(try CodexLogin.stored(in: tools.locations.codexHome(saved)).held?.identity.accountID, "ada")
+        let saved = UUID()
+        let login = try await codexLogin(UUID())
+        try await CodexLogin.file(in: home.appending(path: ".codex")).write(Data(#"{"auth_mode":"chatgpt","tokens":{"account_id":"org"}}"#.utf8))
+        try await codex().write(login, to: .saved(saved))
+        expectNoDifference(try CodexLogin.stored(in: locations.codexHome(saved)).held?.identity.accountID, "ada")
     }
 
     private enum Interruption: String, CaseIterable, Codable, Sendable { case version, stop, refused, restart }
 
     @Test(arguments: Interruption.allCases) private func interruptedSwitchRestoresOnlyADaemonItStopped(at stage: Interruption) async throws {
-        let tools = try Tools()
-        let gate = try NamedPipe("gate")
         let canceled = stage == .version || stage == .stop
         let ready = canceled ? try NamedPipe("ready") : nil
-        try await tools.install(
+        let gate = try ready.map { _ in try NamedPipe("gate") }
+        try await install(
             "codex",
             #"""
             printf '%s\n' "$*" >> "${0}.log"
@@ -291,60 +271,52 @@ extension NamedPipe {
                 start) \#(stage == .restart ? "exit 23" : ":") ;;
             esac
             """#)
-        try await tools.home.appending(path: ".codex/app-server-daemon/settings.json").write(Data(#"{"featureOverrides":{"zeta":false,"alpha":true}}"#.utf8))
+        try await home.appending(path: ".codex/app-server-daemon/settings.json").write(Data(#"{"featureOverrides":{"zeta":false,"alpha":true}}"#.utf8))
         let writes = Recorded<Void>()
-        let request = Task {
+        let refusal = try await run(until: ready, releasing: gate) {
             await AccountError.failure { () async throws(AccountError) in
-                try await tools.codex().pausingServices { () async throws(AccountError) -> Void in
+                try await codex().pausingServices { () async throws(AccountError) -> Void in
                     writes.append(())
                     throw .keyringStorage
                 }
             }
         }
-        defer {
-            request.cancel()
-            gate.send()
-            _ = await request.value
-        }
-        try await ready?.cancel(request)
-        gate.send()
-        let failure = try #require(await request.value)
+        let failure = try #require(refusal)
         expectNoDifference(failure.isCancellation, canceled)
         expectNoDifference(failure.cause.is(\.keyringStorage), !canceled)
         expectNoDifference(failure.errors.count, stage == .restart ? 2 : 1)
         expectNoDifference(failure.errors.last?[case: \.process]?[case: \.exit]?.1, stage == .restart ? .exited(23) : nil)
         expectNoDifference(writes.elements.count, canceled ? 0 : 1)
         let restart = ["app-server daemon stop", "-c features.alpha=true -c features.zeta=false app-server daemon start"]
-        expectNoDifference(try tools.log(of: "codex"), ["app-server daemon version"] + (stage == .version ? [] : restart))
+        expectNoDifference(try log(of: "codex"), ["app-server daemon version"] + (stage == .version ? [] : restart))
     }
 
     @Test func bothCodexLocksHoldUntilTheSwitchEnds() async throws {
-        let tools = try Tools()
-        let locks = ["auth.json.lock", "auth.lock"].map { name in tools.home.appending(components: ".codex", name) }
+        let locks = ["auth.json.lock", "auth.lock"].map { name in home.appending(components: ".codex", name) }
         @Sendable func available() throws(AccountError) -> [Bool] { try AccountError.catching { try locks.map { lock in try OwnedFileDescriptor.tryOpenLocked(at: lock.localPath) != nil } } }
-        let frames = try await tools.exchange("codex") { _, _ in
+        let frames = try await exchange("codex") { _, _ in
             #"{"id":"%s","result":{"config":{}}}"#
         } during: {
-            let client = tools.codex()
+            let client = codex()
             defer { await client.shutdown() }
             let held = try await client.locking([.active]) { () async throws(AccountError) in try available() }
             expectNoDifference(held, [false, false])
             expectNoDifference(try available(), [true, true])
         }
-        expectNoDifference(frames, tools.initialization + [["method": .string("config/read"), "params": .object(["includeLayers": .bool(false)])]])
+        expectNoDifference(frames, initialization + [["method": .string("config/read"), "params": .object(["includeLayers": .bool(false)])]])
     }
 
     @Test(arguments: [false, true]) func internalCodexRefusalAsksWhetherTheLoginEnded(ended: Bool) async throws {
-        let (tools, id) = (try Tools(), UUID())
-        let login = try await tools.codexLogin(id)
-        let frames = try await tools.exchange("codex") { method, params in
+        let id = UUID()
+        let login = try await codexLogin(id)
+        let frames = try await exchange("codex") { method, params in
             switch method {
             case "account/rateLimits/read": #"{"id":"%s","error":{"code":-32603,"message":"renew"}}"#
             case "account/read": #"{"id":"%s","result":{"requiresOpenaiAuth":\#(params?["refreshToken"] == .bool(true) && ended)}}"#
             default: #"{"id":"%s","result":{}}"#
             }
         } during: {
-            let client = tools.codex()
+            let client = codex()
             defer { await client.shutdown() }
             let read = try await client.usage(of: Account(id: id, provider: .openAI, identity: login.identity), in: .saved(id))
             let refusal = try #require(await AccountError.failure { () async throws(AccountError) in _ = try await read() })
@@ -353,8 +325,8 @@ extension NamedPipe {
         }
         let limits: [String: JSONValue] = ["method": .string("account/rateLimits/read"), "params": .object(["excludeResetCreditDetails": .bool(true)])]
         func account(_ refresh: Bool) -> [String: JSONValue] { ["method": .string("account/read"), "params": .object(["refreshToken": .bool(refresh)])] }
-        let requests = Array(frames.dropFirst(tools.initialization.count))
-        expectNoDifference(Array(frames.prefix(tools.initialization.count)), tools.initialization)
+        let requests = Array(frames.dropFirst(initialization.count))
+        expectNoDifference(Array(frames.prefix(initialization.count)), initialization)
         expectNoDifference(requests.count, 3)
         #expect(requests.contains(account(false)))
         expectNoDifference(requests.filter { $0 != account(false) }, [limits, account(true)])

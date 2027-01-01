@@ -81,12 +81,7 @@ extension ProcessInfo {
         return UUID(uuid: try HostError.catching(query(&wait)) { code in .system(.hostUUID, code) })
     }
 
-    private func registryProperty(_ key: String, of service: String) throws(HostError) -> Any? {
-        switch RegistryEntry(matching: service) {
-        case let entry?: entry[key]
-        case nil: throw .absent(.registry(key))
-        }
-    }
+    private func registryProperty(_ key: String, of service: String) throws(HostError) -> Any? { try HostQuery.registry(key).require(RegistryEntry(matching: service))[key] }
 
     // --- [SYSTEM]
 

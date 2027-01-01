@@ -40,11 +40,10 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
         return target.constrained(to: extent.region, in: bounds)
     }
 
-    func isAvailable(in navigation: CanvasNavigation) -> Bool {
-        switch self {
-        case .zoomIn, .zoomOut, .fit: navigation.contains(.magnify)
-        case .resetRotation: navigation.contains(.rotate)
-        }
+    func target(from viewport: CanvasViewport, in bounds: CGRect? = nil, within extent: CanvasExtent, step: CGFloat, navigation: CanvasNavigation, anchor: CGPoint? = nil) -> CanvasViewport? {
+        let enabled = navigation.contains(self == .resetRotation ? .rotate : .magnify) && (self != .fit || extent.content != nil)
+        let next = enabled ? applying(to: viewport, in: bounds, within: extent, step: step, anchor: anchor) : viewport
+        return next == viewport ? nil : next
     }
 }
 
@@ -88,34 +87,30 @@ public struct CanvasZoomControls: View {
     private var extent: CanvasExtent { requestedExtent ?? inheritedExtent }
     private var destination: CanvasViewport { viewport.destination ?? viewport }
 
-    private var level: Text {
-        let format: FloatingPointFormatStyle<Double>.Percent = .percent.precision(.fractionLength(0))
-        return Text(Double(viewport.scale), format: format).monospacedDigit()
-    }
-
     public var body: some View {
         let bounds = bounds ?? viewport.bounds
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let presets = Array(canvasStyle.zoomPresets.filter(viewport.scaleRange.contains).uniqued())
+        let level = Text(Double(viewport.scale), format: canvasStyle.zoomFormat).monospacedDigit()
+        let label = Text("Zoom Level", bundle: .module)
+        let presets = Array(canvasStyle.zoomPresets.lazy.filter(viewport.scaleRange.contains).uniqued())
         GlassEffectContainer(spacing: spacing) {
             ControlGroup {
                 button(.zoomOut).labelStyle(.iconOnly)
 
-                switch (extent.content, presets) {
-                case _ where !navigation.contains(.magnify): level
-                case (nil, []): level
-                default:
+                if navigation.contains(.magnify), extent.content != nil || !presets.isEmpty {
                     Menu {
                         extent.content.map { _ in button(.fit) }
                         ForEach(presets, id: \.self) { scale in
                             let target = destination.transformed(to: scale, anchoredAt: center).constrained(to: extent.region, in: bounds)
                             Toggle(isOn: Binding(get: { destination.scale == target.scale }, set: { _ in viewport = viewport.flying(to: target) })) {
-                                Text(Double(scale), format: .percent.precision(.fractionLength(0...1)))
+                                Text(Double(scale), format: canvasStyle.zoomFormat)
                             }
                         }
                     } label: {
                         level
-                    }.accessibilityLabel(Text("Zoom Level", bundle: .module)).accessibilityValue(level)
+                    }.accessibilityLabel(label).accessibilityValue(level)
+                } else {
+                    level.accessibilityLabel(label).accessibilityValue(level)
                 }
 
                 button(.zoomIn).labelStyle(.iconOnly)
@@ -127,7 +122,7 @@ public struct CanvasZoomControls: View {
 
     private func button(_ action: CanvasZoomAction) -> some View {
         let controls = action.controls
-        let target = action.applying(to: destination, in: bounds, within: extent, step: canvasStyle.zoomStepFactor)
-        return Button(controls.title, systemImage: controls.symbol) { viewport = viewport.flying(to: target) }.disabled(!action.isAvailable(in: navigation) || target == destination)
+        let target = action.target(from: destination, in: bounds, within: extent, step: canvasStyle.zoomStepFactor, navigation: navigation)
+        return Button(controls.title, systemImage: controls.symbol) { target.map { viewport = viewport.flying(to: $0) } }.disabled(target == nil)
     }
 }

@@ -21,10 +21,9 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
     }
 
     public init?(zones: [CGRect], in bounds: CGRect) {
-        let input = [bounds] + zones
+        let input = chain([bounds], zones)
         let regions = input.prefix { $0.isFiniteNonEmpty && $0.minX < $0.maxX && $0.minY < $0.maxY && bounds.contains($0) }
-        let x = Set(regions.flatMap { [$0.minX, $0.maxX] }).sorted()
-        let y = Set(regions.flatMap { [$0.minY, $0.maxY] }).sorted()
+        let (x, y) = regions.gridLines
         let runs = regions.dropFirst().enumerated().sorted { left, right in left.element.minX < right.element.minX }.flatMap { index, zone in
             let rows = y.partitioningIndex(where: { $0 >= zone.minY })..<y.partitioningIndex(where: { $0 >= zone.maxY })
             let columns = x.partitioningIndex(where: { $0 >= zone.minX })..<x.partitioningIndex(where: { $0 >= zone.maxX })
@@ -118,13 +117,13 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
 
     // --- [EDITING]
 
-    public func splittingCell(_ zone: Int, along axis: LayoutAxis, fraction: Double) -> Self {
+    public func splittingCell(_ zone: Int, along axis: LayoutAxis, fraction: Double, tolerance: Double = 1e-9) -> Self {
         editing(along: axis) { tracks, lines in
             let edges = Self.boundaries(tracks)
             let occupied = lines.indices.filter { line in zone >= 0 && lines[line].contains(zone) }
             let cut = (fraction > 0 && fraction < 1 ? occupied.minAndMax() : nil).flatMap { span -> (tracks: [Double], lines: [[Int]], split: Int)? in
                 let target = edges[span.min] + (edges[span.max + 1] - edges[span.min]) * fraction
-                let boundary = occupied.dropFirst().first { line in abs(edges[line] - target) <= 1e-9 }
+                let boundary = occupied.dropFirst().first { line in abs(edges[line] - target) <= max(0, tolerance) }
                 let track = (span.min...span.max).first { line in target < edges[line + 1] }
                 return switch (boundary, track, track.map { line in target - edges[line] }) {
                 case (let boundary?, _, _): (tracks, lines, boundary)
@@ -175,7 +174,7 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
     public func dividers(along axis: LayoutAxis) -> [(index: Int, position: Double, crossPosition: Double)] {
         let (tracks, cross, lines) = oriented(along: axis)
         let (edges, crossEdges) = (Self.boundaries(tracks), Self.boundaries(cross))
-        return zip(lines, lines.dropFirst()).enumerated().compactMap { index, sides in
+        return lines.adjacentPairs().enumerated().compactMap { index, sides in
             cross.indices.filter { track in sides.0[track] != sides.1[track] }.max { first, second in cross[first] < cross[second] }.map { track in
                 (index, edges[index + 1], (crossEdges[track] + crossEdges[track + 1]) / 2)
             }

@@ -10,7 +10,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let single = HIDConnection.Selection(capacity: 1, reportIDs: [HIDReportID.allReports])
 private let sourceTime = SuspendingClock().systemEpoch + .milliseconds(30)
 private let hardware: (numerator: UInt32, denominator: UInt32) = (125, 3)
 
@@ -45,18 +44,18 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1))) struct EventTests {
+@Suite(.timeLimit(.minutes(1))) struct EventTests: Sendable {
+    private let fixture = DeviceFixture()
 
     // --- [DELIVERY]
 
     @Test func anOmittedNotificationIDKeepsTheWireIDTheSourceTimeAndTheReceiptInstant() async throws {
-        let fixture = DeviceFixture()
         let arrival = fixture.clock.now
-        try await fixture.open(object: nil, observing: single) { connection in
+        try await fixture.open(object: nil, observing: singleReport) { connection in
             let receipt = connection.beginReceipt()
             fixture.clock.advance(by: .milliseconds(17))
             connection.receive(bytes: wire("02 01 04 @8"), id: nil, timestamp: .coreHID(sourceTime), receipt: receipt)
-            let event = try #require(try await connection.events().first { _ in true })
+            let event = try await connection.events().requireFirst()
             #expect(event.connectionID == connection.id)
             #expect(event.receivedAt == arrival)
             #expect(event.receivedID == nil)
@@ -71,28 +70,24 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
 
     @Test func aGroupedElementOccurrenceKeepsEachNativeInstant() async throws {
         let keys = [HIDUsage.keyboardOrKeypad(.keyboardA), .keyboardOrKeypad(.keyboardB)].map { usage in HIDConnection.Element(type: .input, usage: usage, reportSize: 1) }
-        try await DeviceFixture().open(object: nil, elements: keys, observing: .init(capacity: 1, elements: keys.map(\.id))) { connection in
-            connection.receive(values: [
+        try await fixture.open(object: nil, elements: keys, observing: .init(capacity: 1, elements: keys.map(\.id))) { connection in
+            let samples: [HIDConnection.Value] = [
                 .init(id: keys[1].id, bytes: Data([1]), timestamp: .coreHID(sourceTime)), .init(id: keys[0].id, bytes: Data([0]), timestamp: .coreHID(sourceTime + .milliseconds(7)))
-            ])
+            ]
+            connection.receive(values: samples)
             let event = try await connection.events().first { _ in true }
             let values = if case .elements(let values)? = event?.input { values } else { [HIDConnection.Value]() }
-            expectNoDifference(values.map(\.id), [keys[1].id, keys[0].id])
-            expectNoDifference(values.map(\.timestamp), [.coreHID(sourceTime), .coreHID(sourceTime + .milliseconds(7))])
+            expectNoDifference(values, samples)
         }
     }
 
     // --- [ENDING]
 
     @Test func aDroppedPacketEndsCaptureAheadOfTheBufferedPress() async throws {
-        try await DeviceFixture().open(observing: single) { connection in
+        try await fixture.open(observing: singleReport) { connection in
             overflow(connection)
             var reader = try connection.events().makeAsyncIterator()
-            var refusal: (any Error)?
-            do { _ = try await reader.next() } catch { refusal = error }
-            #expect(refusal as? DeviceError == .inputLost)
-            let ended = try await reader.next()
-            #expect(ended == nil)
+            try await reader.expectEnd(throwing: .inputLost)
         }
     }
 
@@ -100,7 +95,7 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
         let (executor, escaped) = (ManualExecutor(), Deferred<Task<Bool, any Error>, Never>())
         defer { executor.release() }
         await #expect(throws: DeviceError.inputLost) {
-            try await DeviceFixture().open(observing: single) { connection in
+            try await fixture.open(observing: singleReport) { connection in
                 let events = try connection.events()
                 escaped.resolve(Task(executorPreference: executor) { try await !events.contains { _ in true } })
                 executor.runUntilIdle()
@@ -113,7 +108,7 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
     }
 
     @Test func releasingTheIteratorEndsCaptureWhileItsSequenceSurvives() async throws {
-        try await DeviceFixture().open(observing: single) { connection in
+        try await fixture.open(observing: singleReport) { connection in
             let events = try connection.events()
             connection.deliver("02 01 04")
             let first = try await events.first { _ in true }
@@ -127,30 +122,24 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
     @Test func cancellingASuspendedPullReportsOneCancellation() async throws {
         let executor = ManualExecutor()
         defer { executor.release() }
-        try await DeviceFixture().open(observing: single) { connection in
+        try await fixture.open(observing: singleReport) { connection in
             let events = try connection.events()
             let pull = Task(executorPreference: executor) {
                 var reader = events.makeAsyncIterator()
-                await #expect(throws: DeviceError.cancelled) { try await reader.next() }
-                return try await reader.next() == nil
+                try await reader.expectEnd(throwing: .cancelled)
             }
             executor.runUntilIdle()
             pull.cancel()
             executor.release()
-            let ended = try await pull.value
-            #expect(ended)
+            try await pull.value
         }
     }
 
     @Test func aRivalIteratorIsRefusedOnceAndLeavesTheFirstReading() async throws {
-        try await DeviceFixture().open(observing: single) { connection in
+        try await fixture.open(observing: singleReport) { connection in
             let events = try connection.events()
             var (first, rival) = (events.makeAsyncIterator(), events.makeAsyncIterator())
-            var refusal: (any Error)?
-            do { _ = try await rival.next() } catch { refusal = error }
-            #expect(refusal as? DeviceError == .busy)
-            let ended = try await rival.next()
-            #expect(ended == nil)
+            try await rival.expectEnd(throwing: .busy)
             connection.deliver("02 01 04")
             let event = try await first.next()
             #expect(event?.ordinal == 1)
@@ -159,23 +148,21 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
 
     @Test func captureEndsAtTheFirstAccessChangeEvenWhenSharedAccessReturns() async throws {
         let key = HIDConnection.Element(type: .input, usage: .keyboardOrKeypad(.keyboardA), reportSize: 8)
-        try await DeviceFixture().open(object: nil, elements: [key], observing: .init(capacity: 2, reportIDs: [HIDReportID.allReports], elements: [key.id])) { connection in
+        try await fixture.open(object: nil, elements: [key], observing: .init(capacity: 2, reportIDs: [HIDReportID.allReports], elements: [key.id])) { connection in
             var reader = try connection.events().makeAsyncIterator()
             connection.seized()
-            let unused = HIDConnection.Transport.updating { _ in
-                Issue.record("A retired element reached the returned client")
+            let updates = Recorded<HIDConnection.Update>()
+            let unused = HIDConnection.Transport.updating { step, _ in
+                updates.append(step)
                 return .missing
             }
             connection.unseized(descriptor: connection.descriptor, elements: [key], transport: unused)
             connection.deliver("02 01 04")
             _ = await connection.update([.read([key.id], pollDevice: false)], until: deadline)
+            expectNoDifference(updates.elements, [])
             let change = try #require(connection.lastAccessChange)
             #expect(change.ordinal == 1)
-            var refusal: (any Error)?
-            do { _ = try await reader.next() } catch { refusal = error }
-            #expect(refusal as? DeviceError == .accessChanged(change))
-            let ended = try await reader.next()
-            #expect(ended == nil)
+            try await reader.expectEnd(throwing: .accessChanged(change))
         }
     }
 
@@ -183,12 +170,12 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
 
     @Test(arguments: series) fileprivate func intervalsFollowTheSourceClockOfOneUninterruptedSeries(series: Series) async throws {
         let (id, count) = (HIDReportID(rawValue: 4), series.samples.count)
-        let conversation = Conversation(with: device(0x1234, 0x5678, input: [4: 2], feature: [4: 2]), Array(repeating: "get 04 > 04 5A", count: count))
+        let conversation = Conversation(with: device(0x1234, 0x5678, input: [4: 2], feature: [4: 2]), Array(repeating: Exchange(reading: 4, reply: "04 5A"), count: count), on: fixture)
         try await conversation.open(observing: allReports) { connection in
             try await series.samples.async.forEach { sample in
                 connection.receive(bytes: wire("04 01"), id: id, timestamp: .ioKit(sample.ticks), timebase: sample.ratio)
                 _ = try await connection.report(.feature, id: id, until: deadline)
-                conversation.fixture.clock.advance(by: .milliseconds(40))
+                fixture.clock.advance(by: .milliseconds(40))
             }
             let events = try await Array(connection.events().prefix(count))
             expectNoDifference(series.intervals.map { interval in events[interval.from].duration(to: events[interval.to]) }, series.intervals.map(\.elapsed))
@@ -196,7 +183,6 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
     }
 
     @Test func intervalsNeverSpanTwoReportsOrTwoOpenings() async throws {
-        let fixture = DeviceFixture()
         let histories: [[(packet: String, ticks: UInt64)]] = [[("04 01", 1_000_000), ("02 01 04", 1_240_000)], [("04 01", 1_240_000)]]
         let events = try await Array(
             histories.async.map { history in

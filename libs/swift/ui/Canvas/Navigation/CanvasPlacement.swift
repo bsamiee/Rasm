@@ -160,8 +160,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
 
     private var movementHandle: some View {
         handle.contentShape(.interaction, Rectangle()).focusable(canMove, interactions: .edit).focused($handleFocused).pointerDrag(
-            Drag.Configuration(minimumDistance: canvasStyle.handleDragMinimumDistance, isCancellableByScrollGesture: true, cancelsOnEscape: true), coordinateSpace: .canvasViewport, isEnabled: canMove,
-            onTransition: handleDragTransition
+            canvasStyle.handleDrag, coordinateSpace: .canvasViewport, isEnabled: canMove, onTransition: handleDragTransition
         ).onKeyPress(keys: KeyEquivalent.arrows.union([.escape])) { press in
             let held = press.heldModifiers
             let edge = held.isSubset(of: .shift) ? press.key.edge(in: .leftToRight) : nil

@@ -9,7 +9,7 @@ public enum DisplayChoice: RawRepresentable, Hashable, Codable, Sendable {
     case menuBar
     case id(UUID)
 
-    public init(rawValue: String) { self = ["focused": Self.focused, "menuBar": .menuBar][rawValue] ?? UUID(uuidString: rawValue).map(Self.id) ?? .notched }
+    public init(rawValue: String) { self = [Self.focused, .menuBar].first { $0.rawValue == rawValue } ?? UUID(uuidString: rawValue).map(Self.id) ?? .notched }
 
     public var rawValue: String {
         switch self {

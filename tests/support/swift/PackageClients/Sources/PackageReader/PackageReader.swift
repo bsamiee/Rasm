@@ -98,7 +98,7 @@ private struct Reading: Encodable {
         let openedWithoutCatalog: Bool
         let unregistered: String
 
-        init(halo: Halo) throws(any Error) {
+        init() throws(any Error) {
             do throws(RenderingError) {
                 _ = try RecordStorage<Ring>(fields: [.init("diameter", \.diameter), .init("color", \.color)])
                 computed = nil
@@ -113,17 +113,16 @@ private struct Reading: Encodable {
             preservedView = view == .grazing
 
             let catalog: DesignCatalog = ["halo": Halo.self]
+            let halo = try Halo(radius: 7.5)
             let original = try Design(Look(effects: EffectChain { halo }), knowing: catalog)
             var replacement = halo
             replacement.color = .black
-            let edited = try original.setting("effects", to: EffectChain { replacement }, knowing: catalog).text
-            design = edited
-            let saved = try Design(edited)
-            let expected = [try Halo(radius: 7.5, color: .black)]
-            let opened = try saved.value(Look.self, knowing: catalog).effects
-            let image = try saved.value(ImageEffectChain.self, at: "effects", knowing: catalog)
-            preservedHalo = (opened.parts as? [Halo]) == expected && opened.authoredColors == [.black]
-            preservedImageHalo = (image.parts as? [Halo]) == expected && image.authoredColors == [.black]
+            design = try original.setting("effects", to: EffectChain { replacement }, knowing: catalog).text
+            let saved = try Design(design)
+            let expected = [try Halo(radius: halo.radius, color: .black)]
+            func preservesHalo(_ group: some EffectGroup) -> Bool { (group.parts as? [Halo]) == expected && group.authoredColors == [.black] }
+            preservedHalo = try preservesHalo(saved.value(Look.self, knowing: catalog).effects)
+            preservedImageHalo = try preservesHalo(saved.value(ImageEffectChain.self, at: "effects", knowing: catalog))
             let unknown = try saved.value(Look.self)
             openedWithoutCatalog = unknown.effects.parts.first is Halo
             unregistered = try Design(unknown).text
@@ -135,13 +134,4 @@ private struct Reading: Encodable {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-@main struct PackageReader {
-    static func main() throws(any Error) {
-        #if HAS_RENDERING
-            let reading = try Reading(halo: Halo(radius: 7.5, color: .white))
-        #else
-            let reading = Reading()
-        #endif
-        print(String(decoding: try JSONEncoder().encode(reading), as: UTF8.self))
-    }
-}
+@main struct PackageReader { static func main() throws(any Error) { print(String(decoding: try JSONEncoder().encode(Reading()), as: UTF8.self)) } }

@@ -1,6 +1,5 @@
 public import CoreGraphics
 public import Desktop
-internal import Foundation
 public import Interface
 internal import MemberwiseInit
 public import SwiftUI
@@ -46,7 +45,7 @@ public struct CanvasViewport: Equatable, Sendable {
         let x: ClosedRange<CGFloat>
         let y: ClosedRange<CGFloat>
 
-        func clamped(_ offset: CGPoint) -> CGPoint { CGPoint(x: min(x.upperBound, max(x.lowerBound, offset.x)), y: min(y.upperBound, max(y.lowerBound, offset.y))) }
+        func clamped(_ offset: CGPoint) -> CGPoint { CGPoint(x: offset.x[within: x], y: offset.y[within: y]) }
     }
 
     public static let defaultScaleRange: ClosedRange<CGFloat> = 0.001...32
@@ -301,15 +300,16 @@ public struct CanvasRegion: Equatable, Sendable {
     public let backingScale: CGFloat
     public let world: CGRect
 
-    init(_ viewport: CanvasViewport) {
+    public init(_ viewport: CanvasViewport, overscan: CGFloat = CanvasStyle.standard.overscan) {
         scale = viewport.scale
         rotation = viewport.rotation
         backingScale = viewport.backingScale
         let extent = viewport.bounds.applying(viewport.inverseLinearTransform).size
-        let step = CGSize(width: extent.width / 2, height: extent.height / 2)
+        let step = CGSize(width: extent.width * overscan, height: extent.height * overscan)
         let visible = viewport.visibleWorldBounds()
         let origin = CGPoint(x: floor(visible.minX / step.width) * step.width, y: floor(visible.minY / step.height) * step.height)
-        world = !visible.isNull && origin.isFinite ? CGRect(origin: origin, size: CGSize(width: extent.width + step.width, height: extent.height + step.height)) : .null
+        let coverage = CGRect(origin: origin, size: CGSize(width: extent.width + step.width, height: extent.height + step.height))
+        world = overscan > 0 && coverage.isFiniteNonEmpty && coverage.contains(visible) ? coverage : visible
     }
 
     public var effectiveBackingScale: CGFloat { scale * backingScale }

@@ -69,11 +69,6 @@ public enum WindowEvent: Equatable, Sendable {
         }
     }
 
-    private struct Report {
-        let differs: (WindowState, WindowState) -> Bool
-        let notify: @MainActor (WindowObserver) -> Void
-    }
-
     private struct ContentFrame {
         weak var view: NSView?
         let token: NotificationCenter.ObservationToken
@@ -83,7 +78,7 @@ public enum WindowEvent: Equatable, Sendable {
 
     public private(set) weak var window: NSWindow?
     @ObservationIgnored public private(set) var currentState: WindowState
-    @ObservationIgnored private var reports: [PartialKeyPath<WindowState>: Report] = [:]
+    @ObservationIgnored private var reports: [PartialKeyPath<WindowState>: @MainActor (WindowObserver, WindowState, WindowState) -> Void] = [:]
     @ObservationIgnored private var observations: [NotificationCenter.ObservationToken] = []
     @ObservationIgnored private var contentFrame: ContentFrame?
     @ObservationIgnored fileprivate var handlers: OrderedDictionary<UUID, @MainActor (WindowEvent, WindowState) -> Void> = [:]
@@ -96,9 +91,14 @@ public enum WindowEvent: Equatable, Sendable {
 
     public subscript<Value: Equatable & SendableMetatype>(dynamicMember fact: KeyPath<WindowState, Value>) -> Value {
         switch reports[fact] {
-        case nil:
-            reports[fact] = Report(differs: { previous, next in previous[keyPath: fact] != next[keyPath: fact] }, notify: { observer in observer.withMutation(keyPath: \.[dynamicMember: fact]) {} })
         case .some: ()
+        case nil:
+            reports[fact] = { observer, previous, next in
+                switch previous[keyPath: fact] {
+                case next[keyPath: fact]: ()
+                default: observer.withMutation(keyPath: \.[dynamicMember: fact]) {}
+                }
+            }
         }
         access(keyPath: \.[dynamicMember: fact])
         return currentState[keyPath: fact]
@@ -133,41 +133,34 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     private func installObservers(on window: NSWindow, workspace: NSWorkspace) {
-        func observeWindow<Message: NotificationCenter.MainActorMessage>(_ messageType: Message.Type, emitting event: WindowEvent) -> NotificationCenter.ObservationToken
-        where Message.Subject == NSWindow { NotificationCenter.default.addObserver(of: window, for: messageType) { [weak self] _ in self?.synchronize(emitting: event) } }
-
-        func observeApplication<Message: NotificationCenter.MainActorMessage>(_ messageType: Message.Type, emitting event: WindowEvent) -> NotificationCenter.ObservationToken
-        where Message.Subject == NSApplication { NotificationCenter.default.addObserver(for: messageType) { [weak self] _ in self?.synchronize(emitting: event) } }
+        func observe<Message: NotificationCenter.MainActorMessage>(_ messageType: Message.Type, on subject: Message.Subject? = nil, emitting event: WindowEvent) -> NotificationCenter.ObservationToken
+        where Message.Subject: AnyObject { NotificationCenter.default.addObserver(of: subject, for: messageType) { [weak self] _ in self?.synchronize(emitting: event) } }
 
         observations = [
-            observeWindow(NSWindow.DidBecomeKeyMessage.self, emitting: .becameKey), observeWindow(NSWindow.DidResignKeyMessage.self, emitting: .resignedKey),
-            observeWindow(NSWindow.DidBecomeMainMessage.self, emitting: .becameMain), observeWindow(NSWindow.DidResignMainMessage.self, emitting: .resignedMain),
-            observeWindow(NSWindow.WillMoveMessage.self, emitting: .willMove), observeWindow(NSWindow.DidMoveMessage.self, emitting: .moved),
-            observeWindow(NSWindow.DidResizeMessage.self, emitting: .resized), observeWindow(NSWindow.WillStartLiveResizeMessage.self, emitting: .liveResizeBegan),
-            observeWindow(NSWindow.DidEndLiveResizeMessage.self, emitting: .liveResizeEnded), observeWindow(NSWindow.DidChangeScreenMessage.self, emitting: .changedScreen),
-            observeWindow(NSWindow.DidChangeBackingPropertiesMessage.self, emitting: .changedBackingProperties),
-            observeWindow(NSWindow.DidChangeOcclusionStateMessage.self, emitting: .changedOcclusion), observeWindow(NSWindow.WillMiniaturizeMessage.self, emitting: .willMiniaturize),
-            observeWindow(NSWindow.DidMiniaturizeMessage.self, emitting: .miniaturized), observeWindow(NSWindow.DidDeminiaturizeMessage.self, emitting: .deminiaturized),
-            observeWindow(NSWindow.WillEnterFullScreenMessage.self, emitting: .willEnterFullScreen), observeWindow(NSWindow.DidEnterFullScreenMessage.self, emitting: .enteredFullScreen),
-            observeWindow(NSWindow.DidExitFullScreenMessage.self, emitting: .exitedFullScreen), observeWindow(NSWindow.WillBeginSheetMessage.self, emitting: .willBeginSheet),
-            observeWindow(NSWindow.DidEndSheetMessage.self, emitting: .didEndSheet), observeWindow(NSWindow.WillCloseMessage.self, emitting: .willClose),
-            observeApplication(NSApplication.DidBecomeActiveMessage.self, emitting: .applicationActivated), observeApplication(NSApplication.WillResignActiveMessage.self, emitting: .willResignActive),
-            observeApplication(NSApplication.DidResignActiveMessage.self, emitting: .applicationDeactivated),
-            observeApplication(NSApplication.DidChangeScreenParametersMessage.self, emitting: .screenParametersChanged),
+            observe(NSWindow.DidBecomeKeyMessage.self, on: window, emitting: .becameKey), observe(NSWindow.DidResignKeyMessage.self, on: window, emitting: .resignedKey),
+            observe(NSWindow.DidBecomeMainMessage.self, on: window, emitting: .becameMain), observe(NSWindow.DidResignMainMessage.self, on: window, emitting: .resignedMain),
+            observe(NSWindow.WillMoveMessage.self, on: window, emitting: .willMove), observe(NSWindow.DidMoveMessage.self, on: window, emitting: .moved),
+            observe(NSWindow.DidResizeMessage.self, on: window, emitting: .resized), observe(NSWindow.WillStartLiveResizeMessage.self, on: window, emitting: .liveResizeBegan),
+            observe(NSWindow.DidEndLiveResizeMessage.self, on: window, emitting: .liveResizeEnded), observe(NSWindow.DidChangeScreenMessage.self, on: window, emitting: .changedScreen),
+            observe(NSWindow.DidChangeBackingPropertiesMessage.self, on: window, emitting: .changedBackingProperties),
+            observe(NSWindow.DidChangeOcclusionStateMessage.self, on: window, emitting: .changedOcclusion), observe(NSWindow.WillMiniaturizeMessage.self, on: window, emitting: .willMiniaturize),
+            observe(NSWindow.DidMiniaturizeMessage.self, on: window, emitting: .miniaturized), observe(NSWindow.DidDeminiaturizeMessage.self, on: window, emitting: .deminiaturized),
+            observe(NSWindow.WillEnterFullScreenMessage.self, on: window, emitting: .willEnterFullScreen), observe(NSWindow.DidEnterFullScreenMessage.self, on: window, emitting: .enteredFullScreen),
+            observe(NSWindow.DidExitFullScreenMessage.self, on: window, emitting: .exitedFullScreen), observe(NSWindow.WillBeginSheetMessage.self, on: window, emitting: .willBeginSheet),
+            observe(NSWindow.DidEndSheetMessage.self, on: window, emitting: .didEndSheet), observe(NSWindow.WillCloseMessage.self, on: window, emitting: .willClose),
+            observe(NSApplication.DidBecomeActiveMessage.self, emitting: .applicationActivated), observe(NSApplication.WillResignActiveMessage.self, emitting: .willResignActive),
+            observe(NSApplication.DidResignActiveMessage.self, emitting: .applicationDeactivated), observe(NSApplication.DidChangeScreenParametersMessage.self, emitting: .screenParametersChanged),
             workspace.notificationCenter.addObserver(of: workspace, for: NSWorkspace.ActiveSpaceDidChangeMessage.self) { [weak self] _ in await self?.synchronize(emitting: .activeSpaceChanged) }
         ]
         trackContentView(of: window)
     }
 
     private func trackContentView(of window: NSWindow) {
-        let content = window.contentView
-        contentFrame =
-            contentFrame?.view === content
-            ? contentFrame
-            : content.map { view in
-                view.postsFrameChangedNotifications = true
-                return ContentFrame(view: view, token: NotificationCenter.default.addObserver(of: view, for: NSView.FrameDidChangeMessage.self) { [weak self] _ in self?.synchronize() })
-            }
+        switch window.contentView {
+        case nil: contentFrame = nil
+        case let view? where contentFrame?.view !== view: contentFrame = ContentFrame(view: view, token: view.observeFrame { [weak self] in self?.synchronize() })
+        case .some: ()
+        }
     }
 
     private func deliver(_ event: WindowEvent?, _ updated: WindowState) {
@@ -188,7 +181,7 @@ public enum WindowEvent: Equatable, Sendable {
         case currentState: ()
         default:
             let previous = exchange(&currentState, with: updated)
-            reports.values.filter { $0.differs(previous, updated) }.forEach { $0.notify(self) }
+            reports.values.forEach { $0(self, previous, updated) }
         }
     }
 }
@@ -207,4 +200,13 @@ public enum WindowEvent: Equatable, Sendable {
     package convenience init(for window: NSWindow, _ handle: @escaping @MainActor (WindowEvent, WindowState) -> Void) { self.init(WindowObserver.observing(window), handle) }
 
     isolated deinit { observer.handlers[id] = nil }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSView {
+    func observeFrame(_ changed: @escaping @MainActor () -> Void) -> NotificationCenter.ObservationToken {
+        postsFrameChangedNotifications = true
+        return NotificationCenter.default.addObserver(of: self, for: NSView.FrameDidChangeMessage.self) { _ in changed() }
+    }
 }

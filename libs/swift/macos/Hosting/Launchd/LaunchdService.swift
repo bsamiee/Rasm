@@ -55,7 +55,7 @@ public struct LaunchdService: Sendable {
 
     private struct Declaration: Sendable {
         let file: URL
-        let plist: LaunchdPlist
+        let shutdownLimit: Duration?
         let executable: FilePath
 
         func fingerprint(using operations: Operations) async throws(HostingError) -> Data {
@@ -92,7 +92,7 @@ public struct LaunchdService: Sendable {
                 return try plist.map { data throws(HostingError) in
                     let job = try HostingError.catching(at: file) { try PropertyListDecoder().decode(LaunchdPlist.self, from: data) }
                     let executable = try HostingError.require(job.resolveExecutable(in: root), or: .noExecutable(file))
-                    return Self(kind: folder.kind(file.lastPathComponent), label: job.label, declaration: Declaration(file: file, plist: job, executable: executable))
+                    return Self(kind: folder.kind(file.lastPathComponent), label: job.label, declaration: Declaration(file: file, shutdownLimit: job.exitTimeout, executable: executable))
                 }
             }.compactMap(\.self)
         }
@@ -104,7 +104,7 @@ public struct LaunchdService: Sendable {
     public var status: SMAppService.Status { kind.service.status }
 
     var startsCurrentProcess: Bool { kind == .mainApp || declaration.map { declared in declared.executable.url.resolvingSymlinksInPath().standardizedFileURL == Self.executable } ?? false }
-    var shutdownLimit: Duration? { startsCurrentProcess ? declaration?.plist.exitTimeout : nil }
+    var shutdownLimit: Duration? { startsCurrentProcess ? declaration?.shutdownLimit : nil }
 
     @MainActor public func statuses<Events: AsyncSequence<Void, Never> & Sendable>(
         whenActivating application: NSApplication = .shared, refreshingOn events: Events = AsyncStream<Void> { $0.finish() }
@@ -129,9 +129,13 @@ public struct LaunchdService: Sendable {
             switch initial {
             case .requiresApproval: return .awaitingApproval
             case .enabled:
-                let current = try await declaration?.fingerprint(using: operations)
-                let isCurrent = current == nil || current == operations.stored(fingerprintKey)
-                return isCurrent ? .unchanged : try await replace(with: current, using: operations)
+                switch try await declaration?.fingerprint(using: operations) {
+                case let current? where current != operations.stored(fingerprintKey):
+                    try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)
+                    try await remove(using: operations)
+                    return try install(current, using: operations)
+                default: return .unchanged
+                }
             case .notRegistered, .notFound:
                 try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)
                 return try await install(declaration?.fingerprint(using: operations), using: operations)
@@ -149,12 +153,6 @@ public struct LaunchdService: Sendable {
 
     private func changing<Value>(_ mutation: () async throws(HostingError) -> Value) async throws(HostingError) -> Value {
         try await Self.locks.withLock(for: kind) { () async throws(HostingError) in try await withTaskCancellationShield(operation: mutation) }
-    }
-
-    private func replace(with fingerprint: Data?, using operations: Operations) async throws(HostingError) -> Registration {
-        try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)
-        try await remove(using: operations)
-        return try install(fingerprint, using: operations)
     }
 
     private func install(_ fingerprint: Data?, using operations: Operations) throws(HostingError) -> Registration {

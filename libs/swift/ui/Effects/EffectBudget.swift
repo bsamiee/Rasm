@@ -1,10 +1,12 @@
 internal import Algorithms
+internal import Containers
 internal import EffectsLayout
 public import Foundation
 public import Interface
 internal import MemberwiseInit
 internal import Rendering
 public import SwiftUI
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,6 +25,23 @@ public import SwiftUI
 }
 
 public struct EffectBudget: Hashable, Sendable {
+    public final class Caches: Hashable, Sendable {
+        public static let shared = Caches()
+
+        let windows: Mutex<BoundedCache<Warp.Lens.Fit, (center: SIMD2<Float>, scale: SIMD2<Float>)>>
+        let patterns: Mutex<BoundedCache<Ornament.Pattern, Data>>
+        let sheets: Mutex<BoundedCache<GlyphMosaic.Sheet, GlyphMosaic.Sheet.Drawn?>>
+
+        public init(lensFits: Int = 64, ornamentPatterns: Int = 64, ornamentBytes: Int = 16 << 20, glyphSheets: Int = 16, glyphBytes: Int = 128 << 20) {
+            windows = Mutex(BoundedCache(capacity: lensFits))
+            patterns = Mutex(BoundedCache(capacity: ornamentPatterns, costLimit: ornamentBytes) { _, rows in (rows.count, false) })
+            sheets = Mutex(BoundedCache(capacity: glyphSheets, costLimit: glyphBytes) { _, drawn in (drawn?.image.byteCount ?? 0, false) })
+        }
+
+        public static func == (lhs: Caches, rhs: Caches) -> Bool { lhs === rhs }
+        public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+    }
+
     @MemberwiseInit(.public) public struct Configuration: Hashable, Sendable {
         public static let standard = Self()
 
@@ -67,22 +86,32 @@ public struct EffectBudget: Hashable, Sendable {
     public let readsPerFrame: Int
     public let readsPerPixel: ClosedRange<Int>
     public let silhouetteSamples: Int
+    public let pictureTexels: Int
+    public let warpTexels: Int
+    public let gridRetention: Int
     public let sampleScale: Double
     public private(set) var transitionDuration: TimeInterval
     public private(set) var prefersTransitionCrossfade: Bool
+    public var caches: Caches
 
     public init(
         activity: RenderActivity = .active, permitsShaders: Bool = true, readsPerFrame: Int = 62_000_000, readsPerPixel: ClosedRange<Int> = EffectBudget.readsPerPixel, silhouetteSamples: Int = 4_096,
-        sampleScale: Double = 1, transitionDuration: TimeInterval = 0.28, prefersTransitionCrossfade: Bool = false
+        pictureTexels: Int = 1 << 18, warpTexels: Int = 1 << 14, gridRetention: Int = 8, sampleScale: Double = 1, transitionDuration: TimeInterval = 0.28, prefersTransitionCrossfade: Bool = false,
+        caches: Caches = .shared
     ) {
         self.activity = activity
         self.permitsShaders = permitsShaders
         self.readsPerFrame = max(0, readsPerFrame)
         self.readsPerPixel = readsPerPixel.clamped(to: 1...Int(effect_most_reads))
         self.silhouetteSamples = max(1, silhouetteSamples)
+        let texels = 1...(Int(Int32.max) / MemoryLayout<SIMD4<Float>>.stride)
+        self.pictureTexels = pictureTexels[within: texels]
+        self.warpTexels = warpTexels[within: texels]
+        self.gridRetention = max(2, gridRetention)
         self.sampleScale = sampleScale.isFinite ? min(max(0, sampleScale), 1) : 0
         self.transitionDuration = transitionDuration.isFinite ? max(0, transitionDuration) : 0
         self.prefersTransitionCrossfade = !permitsShaders || prefersTransitionCrossfade
+        self.caches = caches
     }
 
     public var isPaused: Bool { activity.isPaused }

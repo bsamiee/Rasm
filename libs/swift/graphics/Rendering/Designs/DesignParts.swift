@@ -28,7 +28,7 @@ package final class DesignParts: Sendable {
         var catalog: DesignCatalog
         var pictures: [String: FieldPicture] = [:]
         var added: [String: [String: JSONValue]] = [:]
-        var read: [String: Result<any SharedPart, RenderingError>] = [:]
+        var read: [String: [String: Result<any SharedPart, RenderingError>]] = [:]
         var keys: Set<String> = ["stage"]
         var names: [AnyHashable: String] = [:]
     }
@@ -167,7 +167,11 @@ package final class DesignParts: Sendable {
     private func part<Part: SharedPart>(named name: String) throws(RenderingError) -> Part {
         let place = DesignStep.inner(name, of: Part.section)
         let circular = RenderingError.refused(.init(.circular, at: place, stating: "\(place) reads itself"))
-        let (known, added) = named.withLock { named in (named.read.updateValue(named.read[place] ?? .failure(circular), forKey: place), named.added[Part.section]?[name]) }
+        let (known, added) = named.withLock { named in
+            let known = named.read[Part.section]?[name]
+            named.read[Part.section, default: [:]][name] = known ?? .failure(circular)
+            return (known, named.added[Part.section]?[name])
+        }
         let read =
             known
             ?? Result { () throws(RenderingError) -> any SharedPart in
@@ -175,7 +179,7 @@ package final class DesignParts: Sendable {
                 return try Part(stating: RenderingError.require(added ?? content[Part.section]?[name], or: unknown), by: self)
             }.mapError { error in error.under(place) }
         named.withLock { named in
-            named.read[place] = read
+            named.read[Part.section, default: [:]][name] = read
             switch read {
             case .success(let part): named.names[AnyHashable(part)] = named.names[AnyHashable(part)] ?? name
             case .failure: break
@@ -187,8 +191,7 @@ package final class DesignParts: Sendable {
     func settled(_ written: JSONValue) -> JSONValue {
         let added = added.filter { _, statements in !statements.isEmpty }
         let whole = added.reduce(written) { whole, section in whole.stating([section.key: .object(section.value.merging(whole[section.key]?.entries ?? [:]) { _, held in held })]) }
-        let read = named.withLock { named in named.read.keys.map { place in String(place.prefix { letter in letter != "." }) } }
-        let sections = Set(read).union(added.keys).union([Field.section])
+        let sections = named.withLock { named in Set(named.read.keys) }.union(added.keys).union([Field.section])
         let entries = Dictionary(uniqueKeysWithValues: sections.map { section in (section, whole[section]?.entries ?? [:]) })
         let live = whole.reachable(through: entries) { section, name in !mentions.contains(name) && added[section]?[name] == nil }
         func stem(_ name: String) -> String { name.replacing(/_\d+$/, with: "") }
@@ -211,7 +214,7 @@ package final class DesignParts: Sendable {
     }
 
     private func restated(_ name: String, in section: String) -> JSONValue? {
-        let part = named.withLock { named in named.read[DesignStep.inner(name, of: section)] }
+        let part = named.withLock { named in named.read[section]?[name] }
         return try? part?.get().statement(by: self)
     }
 
@@ -240,9 +243,7 @@ package final class DesignParts: Sendable {
             case .file(let url):
                 let path = url.path(from: directory)
                 let name = named.pictures[path].map { $0.source != picture.source } == true ? url.path(percentEncoded: false) : path
-                var file = FieldPicture.file(url)
-                file.region = picture.region
-                named.pictures[name] = file
+                named.pictures[name] = FieldPicture(.file(url), holds: .color, region: picture.region)
                 return name
             default:
                 try RenderingError.require(isShared, .unfit, stating: "A picture in memory has no path. A Design holds it under a name")
@@ -265,15 +266,14 @@ package final class DesignParts: Sendable {
             case (nil, .some): .made(try made())
             case (nil, nil): path.isEmpty ? .content : .file(URL(naming: path, relativeTo: directory))
             }
-        var picture = FieldPicture(source, holds: try choice("content", of: stated) ?? known?.holds ?? .color)
+        let holds: field_picture_content = try choice("content", of: stated) ?? known?.holds ?? .color
         let page = stated["page"].map { page in page.whole.flatMap { number in Int(exactly: number) } ?? -1 } ?? known?.page ?? 0
         try RenderingError.require(page >= 0, .invalid, at: "page", stating: "The page must be a nonnegative index")
         let sides = stated["region"].map { region in region.list?.count == 4 ? region.list?.compactMap(\.stated) ?? [] : [] }
         try RenderingError.require(sides.map { sides in sides.count == 4 } ?? true, .malformed, at: "region", stating: "A picture region needs an origin and two dimensions")
-        picture.page = page
-        picture.region = sides.map { sides in CGRect(x: sides[0], y: sides[1], width: sides[2], height: sides[3]) }
-        _ = try picture.region?.region(in: SIMD2(repeating: Int.max))
-        return picture
+        let region = sides.map { sides in CGRect(x: sides[0], y: sides[1], width: sides[2], height: sides[3]) }
+        _ = try region?.region(in: SIMD2(repeating: Int.max))
+        return FieldPicture(source, holds: holds, page: page, region: region)
     }
 
     package func path(of url: URL) -> String { url.path(from: directory) }

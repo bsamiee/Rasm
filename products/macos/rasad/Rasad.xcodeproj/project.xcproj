@@ -50,7 +50,7 @@
           "kind": "script",
           "name": "Sign Server",
           "input-paths": [
-            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/Rasad Server",
+            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/$(PRODUCT_NAME) Server",
             "$(SRCROOT)/$(CODE_SIGN_ENTITLEMENTS)",
             "$(SRCROOT)/../../../plugins/shared/tool/.mcp.json",
             "$(SRCROOT)/../../../.config/xcode/sign-server.sh",
@@ -60,7 +60,7 @@
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchAgents/$(PRODUCT_BUNDLE_IDENTIFIER).server.plist",
           ],
           "shell": "/bin/sh",
-          "script": "\"$SRCROOT/../../../.config/xcode/sign-server.sh\"",
+          "script": "\"$SCRIPT_INPUT_FILE_3\"",
         },
       ],
       "package-product-members": [

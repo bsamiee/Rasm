@@ -35,7 +35,7 @@ internal import Testing
         var owner: FrameRing? = try FrameRing.alone(on: device)
         weak let pending = owner
         let queue = try #require(owner?.commandQueue)
-        let retired = try await queue.held(by: #require(device.makeSharedEvent())) {
+        let retired = try await queue.held {
             _ = try await owner?.submit { _ in }
             owner = nil
             let held = try #require(pending)
@@ -48,15 +48,9 @@ internal import Testing
 
     @Test func aTicketAnswersEveryReaderAfterOneOfThemLeaves() async throws {
         let ring = try FrameRing.alone(on: device)
-        let ticket = try await ring.commandQueue.held(by: #require(device.makeSharedEvent())) {
+        let ticket = try await ring.commandQueue.held {
             let ticket = try await ring.submit { _ in }
-            let executor = ManualExecutor()
-            defer { executor.release() }
-            let leaving = Task(executorPreference: executor) { try await ticket.completion() }
-            executor.runUntilIdle()
-            leaving.cancel()
-            executor.runUntilIdle()
-            await #expect(throws: RenderingError.cancelled) { try await leaving.value }
+            await ticket.cancelReader()
             #expect(ring.inFlightCount == 1)
             return ticket
         }
@@ -67,9 +61,10 @@ internal import Testing
 
     @Test func threeFramesInFlightKeepTheirOwnMemoryAndTheNextThreeTakeItOver() async throws {
         let ring = try FrameRing.alone(on: device, scratch: ScratchArena.Configuration(initialCapacity: 256))
+        try #require(ring.depth == .triple)
         let gate = try #require(device.makeSharedEvent())
         let count = 512
-        let outputs = try (0..<3).map { _ in try device.output(of: UInt32.self, count: count) }
+        let outputs = try (0..<ring.depth.rawValue).map { _ in try device.output(of: UInt32.self, count: count) }
         let held = try await Array(
             (0..<8).async.map { round in
                 let numbers = outputs.indices.map { UInt32(round * outputs.count + $0) }
@@ -92,7 +87,7 @@ internal import Testing
                 #expect(try outputs.map { output in try Set(output.values(UInt32.self, count: count)) } == numbers.map { [$0] })
                 return Set(frames.map(\.slab))
             })
-        #expect(held[0].count == 3)
+        #expect(held[0].count == outputs.count)
         #expect(Set(held).count == 1)
     }
 
@@ -129,7 +124,6 @@ internal import Testing
         let source = try device.buffer([UInt32(0)])
         let target = try device.buffer([UInt32(0)])
         let executor = ManualExecutor()
-        defer { executor.release() }
         let frame = Task(executorPreference: executor) {
             try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1)], signaling: [QueueEventSignal(event: event, value: 2)]) { graph throws(RenderingError) in
                 try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: target, destinationOffset: 0, size: source.length) }

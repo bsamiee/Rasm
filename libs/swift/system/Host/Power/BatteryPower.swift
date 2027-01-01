@@ -20,12 +20,5 @@ extension BatteryPower {
         }
     }
 
-    public static var current: Self? {
-        get throws(HostError) {
-            switch RegistryEntry(matching: "AppleSmartBattery") {
-            case let battery?: try Self(battery.properties(for: .batteryPower))
-            case nil: nil
-            }
-        }
-    }
+    public static var current: Self? { get throws(HostError) { try (RegistryEntry(matching: "AppleSmartBattery")?.properties(for: .batteryPower)).map(Self.init) } }
 }

@@ -39,7 +39,11 @@ extension CGSize {
 extension Edge {
     public var isHorizontal: Bool { self == .leading || self == .trailing }
 
-    func oriented<Value>(_ along: Value, _ across: Value) -> (Value, Value) { (isHorizontal ? Axis.horizontal : .vertical).oriented(along, across) }
+    var axis: Axis { isHorizontal ? .horizontal : .vertical }
+
+    func oriented<Value>(_ along: Value, _ across: Value) -> (Value, Value) { axis.oriented(along, across) }
+
+    func outward(_ travel: CGVector) -> CGFloat { travel.dx * outwardNormal.dx + travel.dy * outwardNormal.dy }
 
     public var opposite: Self {
         switch self {

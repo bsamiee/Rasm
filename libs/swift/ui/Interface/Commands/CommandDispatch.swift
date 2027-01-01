@@ -60,7 +60,7 @@ let commandLogger = Logger(label: "Interface.Commands")
                     inventory[id].map { command in
                         var listed = command
                         listed.isEnabled = canSubmit(id) && allowsWindowRoute(id)
-                        listed.shortcuts = inventory.shortcuts(running: command)
+                        listed.shortcuts = Array(inventory.shortcuts(running: command))
                         return listed
                     }
                 }
@@ -70,16 +70,19 @@ let commandLogger = Logger(label: "Interface.Commands")
 
     public var collisions: [ShortcutCollision] { inventory.collisions }
 
-    static var front: [Command] { (WindowCommands.front?.admitted ?? []).flatMap(\.sections).flatMap(\.commands).uniqued(on: \.id) }
+    static var front: [Command] {
+        WindowCommands.front.map { window in
+            let centers = chain(window.keyboardCenters, window.admitted).uniqued(on: ObjectIdentifier.init)
+            return centers.flatMap(\.sections).flatMap(\.commands).uniqued(on: \.id)
+        } ?? []
+    }
 
     func placement(of group: CommandInventory.Section) -> CommandPlacement { group.source.flatMap { anchors[$0] } ?? .menu }
 
     func hint(for id: Command.ID) -> CommandShortcut? {
         switch windowCommands?.hints.modifiers {
         case let held? where !held.isEmpty && canSubmit(id) && allowsWindowRoute(id):
-            inventory[id].flatMap { command in KeyWindowCommands.shared.shortcut(for: command, from: inventory, in: self) }.flatMap { shortcut in
-                shortcut.modifiers.isSuperset(of: held) ? .keyboard(shortcut) : nil
-            }
+            inventory[id].flatMap { KeyWindowCommands.shared.shortcut(for: $0, from: inventory, in: self, holding: held) }.map(CommandShortcut.keyboard)
         default: nil
         }
     }
@@ -99,16 +102,17 @@ let commandLogger = Logger(label: "Interface.Commands")
 
     fileprivate func register(_ contribution: CommandContribution) {
         let previous = registrations[contribution.source]
-        let placement = contribution.offer.value.placement
+        let placement = contribution.section.value.placement
         switch placement {
-        case .menu where previous?.offer.value.placement.isMenu != false: ()
+        case .menu where previous?.section.value.placement.isMenu != false: ()
         case .menu: anchors[contribution.source] = nil
         default: anchors[contribution.source] = placement
         }
         switch previous {
         case let previous? where previous.isDeclared(as: contribution):
-            registrations[contribution.source]?.offer = contribution.offer
-            registrations[contribution.source]?.failureHandler = contribution.failureHandler
+            var updated = contribution
+            updated.lifetimes = previous.lifetimes
+            registrations[contribution.source] = updated
         case .some, nil:
             registrations[contribution.source] = contribution.continuing(previous)
             rebuild()
@@ -134,7 +138,7 @@ let commandLogger = Logger(label: "Interface.Commands")
         let next = Dictionary(candidates, uniquingKeysWith: { first, latest in first.rank == latest.rank ? latest : first }).mapValues(\.route)
         let routed = OrderedDictionary(
             uniqueKeysWithValues: ranked.map { contribution, _ in
-                (contribution.source, contribution.offer.value.commands.compactMap { command in next[command.id].flatMap { $0.source == contribution.source ? forwarded(command, along: $0) : nil } })
+                (contribution.source, contribution.section.value.commands.compactMap { command in next[command.id].flatMap { $0.source == contribution.source ? forwarded(command, along: $0) : nil } })
             })
         let declared = Set(registrations.values.lazy.flatMap(\.lifetimes.values))
         let retired = runners.filter { !declared.contains($0.key) }
@@ -144,13 +148,13 @@ let commandLogger = Logger(label: "Interface.Commands")
         reportCollisions()
 
         let grouped = registrations.values.filter { $0.scopeDepth != nil }.groupedByFirst { first, other in
-            let (menu, joined) = (first.offer.value, other.offer.value)
+            let (menu, joined) = (first.section.value, other.section.value)
             return menu.placement.isMenu && joined.placement.isMenu && menu.title == joined.title && first.scope == other.scope
         }
         groups = grouped.compactMap { contributions in
             let ids = contributions.flatMap { contribution in routed[contribution.source]?.map(\.id) ?? [] }
             let first = contributions[0]
-            return ids.isEmpty ? nil : CommandInventory.Section(title: first.offer.value.title, ids: ids, source: first.source, scope: first.scope)
+            return ids.isEmpty ? nil : CommandInventory.Section(title: first.section.value.title, ids: ids, source: first.source, scope: first.scope)
         }
         windowCommands?.reconcile()
         retired.values.forEach { $0.cancel() }
@@ -266,7 +270,7 @@ let commandLogger = Logger(label: "Interface.Commands")
     }
 
     private func declaration(of id: Command.ID, along route: Route) -> Command? {
-        windowCommands != nil && routes[id] == route && allowsWindowRoute(overlay: route.overlayID) ? registrations[route.source]?.offer.value.commands[id: id] : nil
+        windowCommands != nil && routes[id] == route && allowsWindowRoute(overlay: route.overlayID) ? registrations[route.source]?.section.value.commands[id: id] : nil
     }
 
     private func finish(_ id: Command.ID, along route: Route, by runner: ActionRun, as outcome: Result<Bool, any Error>?, in history: RecentCommands) {
@@ -290,35 +294,29 @@ enum WindowCommandAdmission: Equatable {
 }
 
 private struct CommandContribution: Equatable {
-    struct Offer {
-        let title: LocalizedStringResource
-        let placement: CommandPlacement
-        let commands: IdentifiedArrayOf<Command>
-    }
-
     weak var center: CommandCenter?
     let source: Namespace.ID
     let overlayID: Overlay.Presentation.ID?
     let scopeDepth: Int?
     let scope: CommandScope
-    var offer: Reference<Offer>
-    var failureHandler: Reference<@MainActor (any Error) -> Void>?
-    private(set) var lifetimes: [Command.ID: UUID] = [:]
+    let section: Reference<CommandSection>
+    let failureHandler: Reference<@MainActor (any Error) -> Void>?
+    var lifetimes: [Command.ID: UUID] = [:]
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.center === rhs.center && lhs.offer == rhs.offer && lhs.failureHandler == rhs.failureHandler && lhs.isPlaced(as: rhs) }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.center === rhs.center && lhs.section == rhs.section && lhs.failureHandler == rhs.failureHandler && lhs.isPlaced(as: rhs) }
 
     @MainActor func register() { center?.register(self) }
 
     func isDeclared(as other: Self) -> Bool {
-        isPlaced(as: other) && offer.value.placement.isMenu == other.offer.value.placement.isMenu && offer.value.title == other.offer.value.title
-            && offer.value.commands.elementsEqual(other.offer.value.commands) { command, other in command.isDeclared(as: other) }
+        isPlaced(as: other) && section.value.placement.isMenu == other.section.value.placement.isMenu && section.value.title == other.section.value.title
+            && section.value.commands.elementsEqual(other.section.value.commands) { command, other in command.isDeclared(as: other) }
     }
 
     func continuing(_ previous: Self?) -> Self {
         var next = self
         next.lifetimes = Dictionary(
-            uniqueKeysWithValues: offer.value.commands.map { command in
-                let continues = previous?.offer.value.commands[id: command.id]?.target == command.target
+            uniqueKeysWithValues: section.value.commands.map { command in
+                let continues = previous?.section.value.commands[id: command.id]?.target == command.target
                 return (command.id, (continues ? previous?.lifetimes[command.id] : nil) ?? UUID())
             })
         return next
@@ -347,16 +345,16 @@ private struct CommandContribution: Equatable {
 
     func owner(of id: Command.ID) -> CommandCenter? { centers.first { $0.routes[id] != nil } }
 
-    func shortcut(for command: Command, from inventory: CommandInventory, in center: CommandCenter? = nil) -> KeyboardShortcut? {
+    func shortcut(for command: Command, from inventory: CommandInventory, in center: CommandCenter? = nil, holding modifiers: EventModifiers = []) -> KeyboardShortcut? {
         let lineage = centers
         let ahead = lineage.prefix { $0 !== center }
-        let blocked = routing?.suspendsShortcuts == true || ahead.contains { $0.routes[command.id] != nil }
+        let blocked = routing?.suspendsShortcuts == true || center != nil && ahead.count == lineage.count || ahead.contains { $0.routes[command.id] != nil }
         return blocked
             ? nil
-            : inventory.shortcuts(running: command).firstNonNil { shortcut -> KeyboardShortcut? in
+            : inventory.shortcuts(running: command).firstNonNil { shortcut in
                 switch shortcut {
-                case .keyboard(let key): ahead.contains { $0.inventory.command(runBy: shortcut) != nil } ? nil : key
-                case .physical: nil
+                case .keyboard(let key) where key.modifiers.isSuperset(of: modifiers): ahead.contains { $0.inventory.command(runBy: shortcut) != nil } ? nil : key
+                case .keyboard, .physical: nil
                 }
             }
     }
@@ -395,7 +393,7 @@ private struct CommandContribution: Equatable {
             monitor: EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in self?.handle(event) == true ? nil : event
             }, touches: TouchObservation(in: window) { [weak self] location in self?.selectScope(at: location) },
             window: WindowObservation(for: window) { [weak self] event, _ in self?.handleWindowEvent(event) },
-            responder: window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.followResponder() } }
+            responder: window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.reconcile(followingResponder: true) } }
         )
     }
 
@@ -421,7 +419,7 @@ private struct CommandContribution: Equatable {
     private func handleWindowEvent(_ event: WindowEvent) {
         switch event {
         case .becameKey, .applicationActivated, .deminiaturized:
-            followResponder()
+            reconcile(followingResponder: true)
             KeyWindowCommands.shared.update(self, isKey: window?.isKeyWindow == true)
         case .resignedKey, .applicationDeactivated, .miniaturized, .willClose:
             disarmEscape()
@@ -470,30 +468,23 @@ private struct CommandContribution: Equatable {
         }
     }
 
-    func reconcile() {
+    func reconcile(followingResponder: Bool = false) {
         let eligible = eligibleCenters
-        let retained = selected.flatMap { current in eligible.first { $0 === current } }
+        let responder = followingResponder ? FocusRestoreStack.unwrapResponder(window?.firstResponder) : observedResponder
+        let changed = observedResponder !== responder
+        observedResponder = responder
+        let focused = changed || pointerSelection == nil ? owner(at: responderBounds, among: eligible) : nil
+        pointerSelection = changed && focused != nil ? nil : pointerSelection
         let next: CommandCenter? =
             switch pointerSelection {
             case .scope(let target): eligible.first { ObjectIdentifier($0) == target }
             case .outsideScopes: nil
-            case nil: owner(at: responderBounds, among: eligible) ?? retained ?? eligible.first
+            case nil: focused ?? eligible.first { $0 === selected } ?? eligible.first
             }
         switch next {
         case let updated where updated !== selected:
             reset()
             selected = updated
-        default: ()
-        }
-    }
-
-    private func followResponder() {
-        let responder = FocusRestoreStack.unwrapResponder(window?.firstResponder)
-        switch responder {
-        case let updated where updated !== observedResponder:
-            observedResponder = updated
-            pointerSelection = owner(at: responderBounds, among: eligibleCenters) == nil ? pointerSelection : nil
-            reconcile()
         default: ()
         }
     }
@@ -522,26 +513,22 @@ private struct CommandContribution: Equatable {
 
     private func handle(_ event: NSEvent) -> Bool {
         switch (event.type, window) {
-        case (.leftMouseDown, let window?) where event.window === window, (.rightMouseDown, let window?) where event.window === window, (.otherMouseDown, let window?) where event.window === window:
+        case (.keyDown, let window?), (.keyUp, let window?), (.flagsChanged, let window?):
+            return window.isKeyWindow && (event.window ?? NSApp.keyWindow) === window && handleKeyboard(event, in: window)
+        case (_, let window?) where event.window === window && [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type):
             followHints(holding: event.modifierFlags, isUsed: true)
             selectScope(at: event.locationInWindow)
             return false
-        case (.keyDown, let window?) where isDelivered(event, to: window), (.keyUp, let window?) where isDelivered(event, to: window),
-            (.flagsChanged, let window?) where isDelivered(event, to: window):
-            return handleKeyboard(event, in: window)
         default: return false
         }
     }
-
-    private func isDelivered(_ event: NSEvent, to window: NSWindow) -> Bool { (event.window ?? NSApp.keyWindow) === window && window.isKeyWindow }
 
     private func handleKeyboard(_ event: NSEvent, in window: NSWindow) -> Bool {
         switch event.type {
         case .keyDown where !EventMonitor.isEscape(event, in: window, since: .zero), .flagsChanged: disarmEscape()
         default: ()
         }
-        followResponder()
-        reconcile()
+        reconcile(followingResponder: true)
         switch keyboardCenters {
         case let centers where centers.isEmpty || window.hasMarkedText || suspendsShortcuts:
             reset()
@@ -556,7 +543,10 @@ private struct CommandContribution: Equatable {
         switch event.type {
         case .keyDown:
             focusInput.recordKeyboardInput(event)
-            return handleKeyDown(event, in: window, centers: centers)
+            let code = event.keyCode
+            let captured = !event.isARepeat && keys.press(code) && (selectsAll(event, in: window) || run(in: centers, by: event, in: window))
+            consumedKeys.formUnion(captured ? [code] : [])
+            return captured || event.isARepeat && keys.hardwareKey(for: code).map(consumedKeys.contains) == true
         case .keyUp:
             switch keys.release(event.keyCode) {
             case let released?: consumedKeys.remove(released)
@@ -567,13 +557,6 @@ private struct CommandContribution: Equatable {
             let side = gained.isDisjoint(with: PhysicalShortcut.aggregateModifiers) ? gained : nil
             return !gained.isEmpty && keys.shortcut.map { shortcut in run(in: centers) { $0.command(matching: shortcut, requiringSideGain: side)?.id } } == true
         }
-    }
-
-    private func handleKeyDown(_ event: NSEvent, in window: NSWindow, centers: [CommandCenter]) -> Bool {
-        let code = event.keyCode
-        let accepted = !event.isARepeat && keys.press(code) && (selectsAll(event, in: window) || run(in: centers, by: event, in: window))
-        consumedKeys.formUnion(accepted ? [code] : [])
-        return accepted || event.isARepeat && keys.hardwareKey(for: code).map(consumedKeys.contains) == true
     }
 
     private func selectsAll(_ event: NSEvent, in window: NSWindow) -> Bool {
@@ -644,7 +627,7 @@ extension NSEvent {
 }
 
 private struct CommandRegistration: ViewModifier {
-    let offer: Reference<CommandContribution.Offer>
+    let section: Reference<CommandSection>
 
     @Namespace private var source
 
@@ -659,7 +642,8 @@ private struct CommandRegistration: ViewModifier {
 
     func body(content: Content) -> some View {
         let contribution = CommandContribution(
-            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, scope: scope, offer: offer, failureHandler: failureHandler)
+            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, scope: scope ?? section.value.scope, section: section,
+            failureHandler: failureHandler)
         content.onAppear { install(contribution) }.onChange(of: contribution) { _, next in install(registered.map { _ in next }) }.onDisappear { install(nil) }
     }
 
@@ -679,13 +663,15 @@ private struct CommandRegistration: ViewModifier {
 extension EnvironmentValues {
     @Entry public var commandCenter: CommandCenter?
     @Entry var commandScopeDepth: Int? = 0
-    @Entry var commandScope = CommandScope()
+    @Entry var commandScope: CommandScope?
 }
 
 extension View {
     public func commands(_ title: LocalizedStringResource, placement: CommandPlacement = .menu, @CommandBuilder _ commands: () -> [Command]) -> some View {
-        modifier(CommandRegistration(offer: Reference(.init(title: title, placement: placement, commands: IdentifiedArray(commands(), uniquingIDsWith: { _, latest in latest })))))
+        self.commands(CommandSection(title, placement: placement, commands: commands))
     }
+
+    public func commands(_ section: CommandSection) -> some View { modifier(CommandRegistration(section: Reference(section))) }
 
     public func commandScope(_ scope: CommandScope) -> some View { environment(\.commandScope, scope) }
 

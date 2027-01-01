@@ -7,11 +7,11 @@ struct BarrierTracker: Sendable {
     struct Accesses: Sendable {
         private(set) var regions: [StorageIdentity.Region: ResourceAccess] = [:]
 
-        init(_ usages: [PassResourceUsage] = []) { add(usages) }
+        init(_ usages: [PassResourceUsage] = []) { replace(with: usages) }
 
         mutating func replace(with usages: [PassResourceUsage]) {
             regions.removeAll(keepingCapacity: true)
-            add(usages)
+            usages.forEach { usage in usage.storageRegions.forEach { region in regions[region, default: ResourceAccess()].formUnion(usage.access) } }
         }
 
         mutating func include(_ incoming: Self) -> Self {
@@ -23,10 +23,6 @@ struct BarrierTracker: Sendable {
                 regions[region, default: ResourceAccess()].formUnion(access)
             }
             return uncovered
-        }
-
-        private mutating func add(_ usages: [PassResourceUsage]) {
-            usages.forEach { usage in usage.storageRegions.forEach { region in regions[region, default: ResourceAccess()].formUnion(usage.access) } }
         }
     }
 
@@ -47,7 +43,7 @@ struct BarrierTracker: Sendable {
         private(set) var framework: MTLStages = []
 
         var isEmpty: Bool { waits.isEmpty && framework.isEmpty }
-        var producers: MTLStages { waits.values.reduce(into: []) { stages, after in stages.formUnion(after) } }
+        var producers: MTLStages { waits.values.reduce([]) { stages, after in stages.union(after) } }
 
         mutating func include(after: MTLStages, before: MTLStages, visibility: MTL4VisibilityOptions) {
             switch (after.isEmpty, before.isEmpty) {
@@ -73,11 +69,11 @@ struct BarrierTracker: Sendable {
         }
     }
 
-    private struct Mark: Equatable, Sendable {
-        var region: StorageIdentity.Region
-        var access: ResourceAccess
+    private struct Mark: Sendable {
+        let region: StorageIdentity.Region
+        let access: ResourceAccess
         let submission: UInt64
-        var isFramework: Bool
+        let isFramework: Bool
 
         func remaining(after written: [StorageIdentity.Region]) -> [Self] {
             let parts: [StorageIdentity.Region] = written.reduce([region]) { parts, taken in parts.flatMap { part in part.subtracting(taken) } }
@@ -90,7 +86,7 @@ struct BarrierTracker: Sendable {
     private var completed: UInt64 = 0
     private var recorded = 0
     private var mappings: [ObjectIdentifier: (texture: any MTLTexture, pages: VolumePages)] = [:]
-    private var sweepsPast = 256
+    private var sweepsPast = 0
 
     private var frameworkSubmission: UInt64?
     var followsFramework: Bool { frameworkSubmission.map { id in id == submission || id > completed } ?? false }
@@ -98,22 +94,21 @@ struct BarrierTracker: Sendable {
     // --- [SUBMISSIONS]
 
     mutating func beginSubmission(_ id: UInt64, completedThrough: UInt64) {
+        let (previous, retired) = (submission, completed)
         (submission, completed) = (id, completedThrough)
-        let isDue = recorded > sweepsPast
-        history =
-            !isDue
-            ? history
-            : history.compactMapValues { marks in
+        switch completed {
+        case previous...: discardHistory()
+        case _ where completed > retired && recorded > sweepsPast:
+            history = history.compactMapValues { marks in
                 let live = marks.filter(isPending)
                 return live.isEmpty ? nil : live
             }
-        (recorded, sweepsPast) = isDue ? (0, max(256, history.values.reduce(0) { total, marks in total + marks.count })) : (recorded, sweepsPast)
+            (recorded, sweepsPast) = (0, history.values.reduce(0) { total, marks in total + marks.count })
+        default: ()
+        }
     }
 
-    mutating func discardHistory(when isStale: Bool = true) {
-        history = isStale ? [:] : history
-        frameworkSubmission = isStale ? nil : frameworkSubmission
-    }
+    mutating func discardHistory(when isStale: Bool = true) { self = isStale ? Self(submission: submission, completed: completed, mappings: mappings) : self }
 
     private func isPending(_ mark: Mark) -> Bool { mark.submission == submission || mark.submission > completed }
 
@@ -150,9 +145,11 @@ struct BarrierTracker: Sendable {
     private mutating func record(_ accesses: Accesses, isFramework: Bool) {
         Dictionary(grouping: accesses.regions, by: \.key.storage).forEach { storage, used in
             let marks = used.map { region, access in Mark(region: region, access: access, submission: submission, isFramework: isFramework) }
-            let written = used.filter { _, access in !access.writes.isEmpty }.map(\.key)
-            let earlier = (history[storage] ?? []).filter { mark in isPending(mark) && !marks.contains(mark) }
-            history[storage] = earlier.flatMap { mark in mark.remaining(after: written) } + marks
+            let written = used.compactMap { region, access in access.writes.isEmpty ? nil : region }
+            let earlier = (history[storage] ?? []).filter { mark in
+                isPending(mark) && (mark.submission != submission || mark.isFramework != isFramework || accesses.regions[mark.region] != mark.access)
+            }
+            history[storage] = (written.isEmpty ? earlier : earlier.flatMap { mark in mark.remaining(after: written) }) + marks
         }
         recorded += accesses.regions.count
     }
@@ -160,12 +157,13 @@ struct BarrierTracker: Sendable {
     // --- [MAPPINGS]
 
     mutating func mapPages(of allocation: any MTLAllocation) {
-        let root = (allocation as? any MTLTexture)?.storageRoot as? any MTLTexture
-        let volume = root.flatMap { root in VolumePages.of(root).map { pages in (texture: root, pages: pages) } }
-        let waiting = volume.flatMap { volume in mappings[ObjectIdentifier(volume.texture)] == nil && volume.pages.needsMapping ? volume : nil }
-        waiting.map { texture, pages -> Void in
-            mappings[ObjectIdentifier(texture)] = (texture, pages)
-            record(Accesses([PassResourceUsage(resource: texture, access: .write(stages: .resourceState))]))
+        switch (allocation as? any MTLTexture)?.storageRoot {
+        case let texture as any MTLTexture where mappings[ObjectIdentifier(texture)] == nil:
+            VolumePages.of(texture).flatMap { pages in pages.needsMapping ? pages : nil }.map { pages in
+                mappings[ObjectIdentifier(texture)] = (texture, pages)
+                record(Accesses([PassResourceUsage(resource: texture, access: .write(stages: .resourceState))]))
+            }
+        default: ()
         }
     }
 

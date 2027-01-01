@@ -53,7 +53,7 @@ public struct HIDReport: Equatable, Sendable {
 
     public init(type: HIDReportType, id: HIDReportID?, payload: Data) {
         (self.type, self.id) = (type, id)
-        wireBytes = Data([id?.rawValue].compactMap(\.self)) + payload
+        wireBytes = id.map { Data([$0.rawValue]) + payload } ?? Data(payload)
     }
 
     public init(type: HIDReportType, id: HIDReportID?, wireBytes: Data) throws(DeviceError) {
@@ -68,7 +68,7 @@ public struct HIDReport: Equatable, Sendable {
     public var payload: Data { id == nil ? wireBytes : wireBytes.dropFirst() }
 
     subscript(offset: Int) -> UInt8 { wireBytes.bytes.load(fromByteOffset: offset, as: UInt8.self) }
-    subscript(ifPresent offset: Int) -> UInt8? { offset < wireBytes.count ? self[offset] : nil }
+    subscript(ifPresent offset: Int) -> UInt8? { (0..<wireBytes.count).contains(offset) ? self[offset] : nil }
 
     func word(at offset: Int, _ order: ByteOrder = .bigEndian) -> UInt16 { wireBytes.bytes.load(fromByteOffset: offset, as: UInt16.self, order) }
     func bytes(_ range: Range<Int>) -> Data { Data(wireBytes.dropFirst(range.lowerBound).prefix(range.count)) }

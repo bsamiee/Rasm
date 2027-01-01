@@ -19,7 +19,7 @@ struct MarkdownTests {
         ("a **b** [c](https://a.example)\n", ["**", "**", "[", "](https://a.example)"]), ("- [ ] a `b`\n", ["`", "`"]), ("---\n", []), ("[a]: https://a.example\n", []), ("| a | b |\n| - | - |\n", []),
         ("plain\n", []), ("> *a*", ["*", "*"])
     ]) func aMarkIsWhatNoTextCovers(source: String, marks: [String]) async {
-        let rendering = await MarkdownSourceRendering.render(source, configuration: .standard).whole
+        let rendering = await SourceRendering.render(source, configuration: .standard).whole
         let line = String(source.prefix { character in character != "\n" })
         let found = MarkdownMarks.ranges(in: line, at: 0, runs: rendering.runs.filter { run in run.range.location < line.utf16.count })
         let covered = found.ranges.map { range in (source as NSString).substring(with: NSRange(range)) }

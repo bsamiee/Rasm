@@ -39,7 +39,6 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto most_timings = 64UZ;
-constexpr auto unproven_share = 0.125;
 constexpr auto trial_spare = 4.0;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -72,7 +71,9 @@ auto seconds_between(std::int64_t begin, std::int64_t end) -> double {
 
 auto read(std::int64_t& place) -> std::int64_t { return std::atomic_ref{place}.load(std::memory_order_acquire); }
 
-auto exchanged(std::int64_t& place, std::int64_t expected, std::int64_t desired) -> bool { return std::atomic_ref{place}.compare_exchange_strong(expected, desired, std::memory_order_acq_rel); }
+auto exchanged(std::int64_t& place [[clang::lifetimebound]], std::int64_t expected, std::int64_t desired) -> std::optional<std::int64_t&> {
+    return std::atomic_ref{place}.compare_exchange_strong(expected, desired, std::memory_order_acq_rel) ? std::optional<std::int64_t&>{place} : std::nullopt;
+}
 
 auto advance(std::int64_t& place, std::int64_t time) -> void { __atomic_fetch_max(&place, time, __ATOMIC_ACQ_REL); }
 
@@ -111,7 +112,7 @@ auto dearer(const scheduling_cost& kept, const scheduling_cost& candidate) -> sc
 // --- [TURNS]
 
 Turn::~Turn() {
-    const auto released = claim_ != 0 && exchanged(clock_->next, claim_, 0) ? std::optional<std::int64_t&>{clock_->next} : std::nullopt;
+    const auto released = claim_ != 0 ? exchanged(clock_->next, claim_, 0) : std::nullopt;
     std::ranges::for_each(released, wake);
 }
 
@@ -160,16 +161,16 @@ auto Turn::acquire(bool committing) -> std::expected<std::chrono::steady_clock::
 // --- [TIMINGS]
 
 Timing::Timing(const scheduling_cost& neighbor)
-    : neighbor_{.work = neighbor.work, .seconds = neighbor.seconds, .rate = dearness(neighbor), .largest = neighbor.largest, .proven = neighbor.largest * unproven_share} {}
+    : neighbor_{.work = neighbor.work, .seconds = neighbor.seconds, .rate = dearness(neighbor), .largest = neighbor.largest} {}
 
 auto Timing::read(bool direct) const -> scheduling_cost {
     const std::scoped_lock held{lock_};
     const auto guessed = [&] {
         auto chosen = dearer(scheduling_cost_scale(trial_, trial_spare, trial_.largest), neighbor_);
-        chosen.proven = std::fmax(chosen.proven, trial_.proven);
+        chosen.proven = trial_.proven;
         return chosen;
     };
-    return direct ? std::ranges::max(cost_, trial_, {}, &scheduling_cost::proven) : known(cost_) ? cost_ : guessed();
+    return direct ? std::ranges::max(cost_, trial_, {}, &scheduling_cost::proven) : known(cost_) || !known(trial_) ? cost_ : guessed();
 }
 
 auto Timings::timing(std::uint64_t workload) -> std::shared_ptr<Timing> {
@@ -246,8 +247,10 @@ extern "C" auto scheduling_cost_estimate(scheduling_cost cost, double work) noex
 }
 
 extern "C" auto scheduling_cost_permits(scheduling_cost cost, double work, double seconds) noexcept -> std::uint32_t {
-    const auto overhead = fixed(cost);
-    return work <= 2.0 * cost.proven && overhead + cost.rate * work <= std::fmax(seconds, 2.0 * overhead) ? 1U : 0U;
+    const bool growing = work > cost.work;
+    const auto budget = growing ? seconds : std::fmax(seconds, 2.0 * fixed(cost));
+    const auto needed = growing && cost.rate <= 0.0 ? dearness(cost) * work : scheduling_cost_estimate(cost, work);
+    return known(cost) && work <= 2.0 * cost.proven && needed <= budget ? 1U : 0U;
 }
 
 extern "C" auto scheduling_cost_observe(scheduling_cost cost, double work, double seconds) noexcept -> scheduling_cost {

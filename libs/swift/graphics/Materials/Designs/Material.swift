@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Encoding
 internal import Foundation
 public import MaterialsLayout
@@ -113,7 +114,6 @@ extension MaterialMember {
     }
 
     public static func field(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self { Self(at: member) { statement, _ throws(RenderingError) in try statement.parts.stated(field) } }
-    public static func field(_ field: SurfaceField, at member: KeyPath<Record, UInt32>) -> Self { self.field(field.field, at: member) }
 
     public static func surface(_ surface: Material, at member: KeyPath<Record, UInt32>) -> Self {
         Self(at: member) { [number = surface.number] statement, place throws(RenderingError) in try statement.name(of: number, at: place) }
@@ -144,11 +144,6 @@ extension MaterialMember {
         _ member: KeyPath<Record, some FieldNumber>, following field: Field, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value, lane: field_lane = .x,
         reach: field_reach = .texel
     ) -> Self { varying(member, following: Following(field, at: knots, blend: blend, measure: measure, lane: lane, reach: reach)) }
-
-    public static func varying(
-        _ member: KeyPath<Record, some FieldNumber>, following field: SurfaceField, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value,
-        lane: field_lane = .x, reach: field_reach = .texel
-    ) -> Self { varying(member, following: field.field, at: knots, blend: blend, measure: measure, lane: lane, reach: reach) }
 
     private static func followed(_ member: FieldMember<Record>) -> Self {
         Self { statement, place, layout throws(RenderingError) in
@@ -185,15 +180,7 @@ final class MaterialStatement {
     init(on design: MaterialDesign) { self.design = design }
 
     var parts: DesignParts {
-        get throws(RenderingError) {
-            switch opened {
-            case let parts?: return parts
-            case nil:
-                let parts = try DesignParts(relativeTo: design.directory, within: design.content, holding: design.held)
-                opened = parts
-                return parts
-            }
-        }
+        get throws(RenderingError) { try opened.cached { () throws(RenderingError) in try DesignParts(relativeTo: design.directory, within: design.content, holding: design.held) } }
     }
 
     // --- [REFERENCES]
@@ -226,13 +213,9 @@ final class MaterialStatement {
     }
 
     func made() throws(RenderingError) -> MaterialDesign {
-        switch standing {
-        case let held?: return held
-        case nil:
+        try standing.cached { () throws(RenderingError) in
             let (edits, pictures) = try settled()
-            let made = try edits.isEmpty ? design : design.made(by: edits, holding: pictures)
-            standing = made
-            return made
+            return try edits.isEmpty ? design : design.made(by: edits, holding: pictures)
         }
     }
 
@@ -245,7 +228,7 @@ final class MaterialStatement {
             let made = try made()
             let shown = try showing(variant, on: made)
             let edits = try made.content["variants"]?[variant]?["edits"]?.entries ?? [:]
-            let own = shown.addresses(of: path).lazy.compactMap { key in edits[key].map { value in (key: key, value: value) } }.first
+            let own = shown.addresses(of: path).firstNonNil { key in edits[key].map { value in (key: key, value: value) } }
             let held: [String: JSONValue] =
                 switch (own?.value, shown.members(at: path).last?.parameter.kind) {
                 case (nil, _): [:]
@@ -316,12 +299,7 @@ final class MaterialStatement {
         return try stages(bodies) { index in index < formed ? "formed[\(index)]" : "weathered[\(index - formed)]" }
     }
 
-    func name(of number: UInt32, at place: String) throws(RenderingError) -> String {
-        switch latest[number] {
-        case let body?: return try name(of: body, at: place)
-        case nil: throw .refused(RenderingError.Refusal(.unknown, at: place, stating: "\(place) names a surface its stage does not stand on"))
-        }
-    }
+    func name(of number: UInt32, at place: String) throws(RenderingError) -> String { try name(of: latest[number], at: place) }
 
     private func bodies(of material: Material) -> [Material] { sequence(first: material, next: \.before).prefix { body in laid[ObjectIdentifier(body)] == nil }.reversed() }
 
@@ -340,11 +318,12 @@ final class MaterialStatement {
         return own + joined
     }
 
-    private func name(of body: ObjectIdentifier, at place: String) throws(RenderingError) -> String {
-        switch (laid[body], laid[body]?.name) {
-        case (nil, _): throw .refused(RenderingError.Refusal(.unknown, at: place, stating: "\(place) names a surface its stage does not stand on"))
-        case (_, let name?): return name
-        case (let stage?, nil):
+    private func name(of body: ObjectIdentifier?, at place: String) throws(RenderingError) -> String {
+        let target = body.flatMap { key in laid[key].map { stage in (key, stage) } }
+        let (body, stage) = try RenderingError.require(target, or: .refused(.init(.unknown, at: place, stating: "\(place) names a surface its stage does not stand on")))
+        switch stage.name {
+        case let name?: return name
+        case nil:
             let stem = stage.type.split(separator: "_", maxSplits: 1).last.map(String.init) ?? stage.type
             let name = (1...).lazy.map { count in "\(stem)_\(count)" }.first { [taken] name in !taken.contains(name) } ?? stem
             taken.insert(name)

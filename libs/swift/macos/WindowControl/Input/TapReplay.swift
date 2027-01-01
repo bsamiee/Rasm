@@ -1,7 +1,6 @@
 internal import Algorithms
-internal import CoreGraphics
+internal import CasePaths
 internal import DequeModule
-internal import Desktop
 internal import Foundation
 internal import Pointer
 
@@ -14,24 +13,10 @@ struct TapReplay: Sendable {
         let data: Data
     }
 
-    private enum Decision: Sendable {
+    @CasePathable fileprivate enum Decision: Sendable {
         case held
         case raising(EventTapRouter.Raise)
         case resolved(submits: Bool)
-
-        var request: EventTapRouter.Raise? {
-            switch self {
-            case .raising(let request): request
-            case .held, .resolved: nil
-            }
-        }
-
-        var submission: Bool? {
-            switch self {
-            case .resolved(let submits): submits
-            case .held, .raising: nil
-            }
-        }
     }
 
     var origin: InstalledTap?
@@ -42,11 +27,13 @@ struct TapReplay: Sendable {
     private var clicks: [MouseButton: UUID] = [:]
     private var wheel: WheelCapture<EventTapRouter.Raise>?
 
-    var buttons: Set<MouseButton> { Set(clicks.keys) }
-    var deadline: Duration? { sequences.values.lazy.compactMap(\.decision.request?.deadline).min() }
+    var buttons: Dictionary<MouseButton, UUID>.Keys { clicks.keys }
+    var deadline: Duration? { sequences.values.lazy.compactMap { entry in entry.decision[case: \.raising]?.deadline }.min() }
 
-    func isPending(_ request: EventTapRouter.Raise, at now: Duration) -> Bool { sequences[request.id]?.decision.request == request && request.deadline.map { deadline in now < deadline } != false }
-    func isRaising(_ id: UUID) -> Bool { sequences[id]?.decision.request != nil }
+    func isPending(_ request: EventTapRouter.Raise, at now: Duration) -> Bool {
+        sequences[request.id]?.decision[case: \.raising] == request && request.deadline.map { deadline in now < deadline } != false
+    }
+    func isRaising(_ id: UUID) -> Bool { sequences[id]?.decision.is(\.raising) == true }
 
     // --- [RECEIPTS]
 
@@ -82,7 +69,7 @@ struct TapReplay: Sendable {
 
     mutating func decide(_ id: UUID?, submits: Bool = true) {
         switch id {
-        case let id?: sequences[id] = sequences[id].flatMap { decision, outstanding in outstanding == 0 ? nil : (decision.submission == nil ? .resolved(submits: submits) : decision, outstanding) }
+        case let id?: sequences[id] = sequences[id].flatMap { decision, outstanding in outstanding == 0 ? nil : (decision.is(\.resolved) ? decision : .resolved(submits: submits), outstanding) }
         case nil: ()
         }
     }
@@ -95,12 +82,14 @@ struct TapReplay: Sendable {
     }
 
     mutating func withdraw(where isStale: (EventTapRouter.Raise) -> Bool) {
-        let stale = sequences.values.compactMap(\.decision.request).filter(isStale)
-        stale.forEach { request in decide(request.id) }
+        let stale = sequences.values.compactMap { entry in entry.decision[case: \.raising].flatMap { request in isStale(request) ? request.id : nil } }
+        stale.forEach { id in decide(id) }
     }
 
     mutating func takeReady() -> [Packet] {
-        let (ready, discarded) = packets.prefix { packet in sequences[packet.sequence]?.decision.submission != nil }.partitioned { packet in sequences[packet.sequence]?.decision.submission == false }
+        let (ready, discarded) = packets.prefix { packet in sequences[packet.sequence]?.decision.is(\.resolved) == true }.partitioned { packet in
+            sequences[packet.sequence]?.decision[case: \.resolved] == false
+        }
         packets.removeFirst(ready.count + discarded.count)
         discarded.forEach { packet in completed(packet.sequence) }
         return ready
@@ -136,11 +125,13 @@ struct TapReplay: Sendable {
 
     mutating func follow(_ sample: TapEventSample, copying: () -> Data?) -> Bool {
         switch sample.buttonChange {
+        case .button(let button, .down):
+            decide(clicks.removeValue(forKey: button))
+            return false
         case .button(let button, let phase):
             return clicks[button].map { id in
-                let copied = phase != .down && follow(id, copying: copying)
+                let copied = follow(id, copying: copying)
                 clicks[button] = phase == .up || !copied ? nil : id
-                decide(phase == .down ? id : nil)
                 return copied
             } ?? false
         default: return false

@@ -229,9 +229,9 @@ final class EditorViewport: NSScrollView {
     @discardableResult private func layOut(at offset: Int) -> CGRect? {
         textView.textLayoutManager.flatMap { manager in
             let place = min(max(0, offset), manager.offset(of: manager.documentRange.endLocation))
-            return manager.textRange(place..<place).flatMap { range in
-                _ = manager.textViewportLayoutController.relocateViewport(to: range.location)
-                return manager.textLayoutFragment(for: range.location)?.layoutFragmentFrame
+            return manager.location(at: place).flatMap { location in
+                _ = manager.textViewportLayoutController.relocateViewport(to: location)
+                return manager.textLayoutFragment(for: location)?.layoutFragmentFrame
             }
         }
     }
@@ -334,8 +334,8 @@ final class EditorTextView: NSTextView {
         super.drawBackground(in: rect)
         let origin = textContainerOrigin
         let line = currentLineColor.flatMap { color in
-            textLayoutManager.flatMap { manager in manager.textRange(selectedRange().location..<selectedRange().location).flatMap { caret in manager.textLayoutFragment(for: caret.location) } }.map {
-                fragment in (color: color, frame: fragment.layoutFragmentFrame)
+            textLayoutManager.flatMap { manager in manager.location(at: selectedRange().location).flatMap { caret in manager.textLayoutFragment(for: caret) } }.map { fragment in
+                (color: color, frame: fragment.layoutFragmentFrame)
             }
         }
         line?.color.setFill()
@@ -413,7 +413,7 @@ final class EditorTextView: NSTextView {
 
     var selections: [EditorSession.Selection] {
         textLayoutManager.map { manager in
-            manager.textSelections.filter { selection in !selection.isTransient }.map { selection in
+            manager.textSelections.lazy.filter { selection in !selection.isTransient }.map { selection in
                 let ranges = selection.textRanges.map { range in NSRange(manager.offset(of: range.location)..<manager.offset(of: range.endLocation)) }
                 return EditorSession.Selection(
                     ranges: ranges, affinity: selection.affinity, granularity: selection.granularity, isLogical: selection.isLogical, anchorPositionOffset: selection.anchorPositionOffset,
@@ -432,13 +432,12 @@ final class EditorTextView: NSTextView {
         case (.some, let manager?):
             manager.textSelections = next.compactMap { selection in
                 let ranges = selection.ranges.compactMap { range in manager.textRange(range.lowerBound..<range.upperBound) }
-                return ranges.first.map { first in
-                    let native =
-                        first.isEmpty && ranges.count == 1 && selection.granularity == .character
-                        ? NSTextSelection(first.location, affinity: selection.affinity) : NSTextSelection(ranges, affinity: selection.affinity, granularity: selection.granularity)
+                return ranges.first.map { _ in
+                    let native = NSTextSelection(ranges, affinity: selection.affinity, granularity: selection.granularity)
+                    native.typingAttributes = typingAttributes
                     native.isLogical = selection.isLogical
                     native.anchorPositionOffset = selection.anchorPositionOffset
-                    native.secondarySelectionLocation = selection.secondary.flatMap { offset in manager.textRange(offset..<offset)?.location }
+                    native.secondarySelectionLocation = selection.secondary.flatMap(manager.location(at:))
                     return native
                 }
             }
@@ -639,7 +638,7 @@ final class EditorTextView: NSTextView {
 
     // --- [ACCESSIBILITY]
 
-    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { controller?.offeredActions }
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { (super.accessibilityCustomActions() ?? []) + (controller?.offeredActions ?? []) }
 
     override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { super.accessibilityCustomRotors() + (controller?.offeredRotors ?? []) }
 
@@ -666,13 +665,11 @@ extension NSTextLayoutManager {
         } ?? []
     }
 
-    func offset(of location: any NSTextLocation) -> Int { textContentManager.map { content in content.offset(from: content.documentRange.location, to: location) } ?? 0 }
+    func offset(of location: any NSTextLocation) -> Int { offset(from: documentRange.location, to: location) }
+
+    func location(at offset: Int) -> (any NSTextLocation)? { location(documentRange.location, offsetBy: offset) }
 
     func textRange(_ range: Range<Int>) -> NSTextRange? {
-        textContentManager.flatMap { content in
-            content.location(content.documentRange.location, offsetBy: range.lowerBound).flatMap { lower in
-                content.location(lower, offsetBy: range.count).flatMap { upper in NSTextRange(location: lower, end: upper) }
-            }
-        }
+        location(at: range.lowerBound).flatMap { lower in location(lower, offsetBy: range.count).flatMap { upper in NSTextRange(location: lower, end: upper) } }
     }
 }

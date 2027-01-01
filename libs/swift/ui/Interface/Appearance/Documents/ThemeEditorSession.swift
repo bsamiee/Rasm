@@ -103,10 +103,7 @@ public import SwiftUI
             let restored = session.savedDraft == inverse ? session.source.document : inverse
             session.restore(restored, action: action, undoManager: undoManager)
         }
-        switch action {
-        case let action?: undoManager?.setActionName(action)
-        case nil: ()
-        }
+        action.map { undoManager?.setActionName($0) }
         (draft, failedSave) = (document, nil)
     }
 
@@ -116,13 +113,10 @@ public import SwiftUI
 
     private func observePreview() async {
         let current = UUID()
-        activation = Task.isCancelled ? activation : current
-        switch await Result(catching: { () async throws(InterfaceError) in
+        do throws(InterfaceError) {
             try InterfaceError.checkCancellation()
-            return try await store.updates()
-        }) {
-        case .failure(let error): publish(.failure(error), during: current)
-        case .success(let updates):
+            activation = current
+            let updates = try await store.updates()
             await combineLatest(Observations { self.draft }, updates.results()).prefix { _ in !Task.isCancelled }.forEach { document, update in
                 switch update {
                 case .failure(let error): publish(.failure(error), during: current)
@@ -130,7 +124,7 @@ public import SwiftUI
                 case .success: ()
                 }
             }
-        }
+        } catch { publish(.failure(error), during: current) }
     }
 
     private func publish(_ reading: Result<Reading, InterfaceError>, during current: UUID) {
@@ -181,12 +175,7 @@ private struct StoredThemeModifier: ViewModifier {
     func body(content: Content) -> some View {
         let selection = document.map { document in Selection(store: ObjectIdentifier(store), document: document) }
         let shown = applied.flatMap { $0.selection == selection ? $0 : nil }
-        return content.modifier(ThemeDocumentModifier(document: shown?.theme)).onChange(of: shown?.failure?.reason) {
-            switch shown?.failure {
-            case let failure?: onFailure?(failure)
-            case nil: ()
-            }
-        }.task(id: selection) {
+        return content.modifier(ThemeDocumentModifier(document: shown?.theme)).onChange(of: shown?.failure?.reason) { shown?.failure.map { onFailure?($0) } }.task(id: selection) {
             switch selection {
             case let selection?: await follow(selection)
             case nil: applied = nil
@@ -195,13 +184,9 @@ private struct StoredThemeModifier: ViewModifier {
     }
 
     private func follow(_ selection: Selection) async {
-        let ended = await Result { () async throws(InterfaceError) in
+        do throws(InterfaceError) {
             try await store.updates().forEach { catalog in receive(catalog.resolutions[selection.document] ?? .failure(.staleDocument(selection.document)), for: selection) }
-        }
-        switch ended {
-        case .success: ()
-        case .failure(let error): receive(.failure(error), for: selection)
-        }
+        } catch { receive(.failure(error), for: selection) }
     }
 
     private func receive(_ outcome: Result<ThemeDocument.Resolved, InterfaceError>, for selection: Selection) {

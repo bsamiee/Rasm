@@ -365,7 +365,7 @@ extension WindowController {
                 }.map { record in WindowSnapshot.ID(rawValue: record.id) }
             }
         }
-        _ = try await apply(.focusObserved(focused), reconciling: restored)
+        try await apply(.focusObserved(focused), reconciling: restored)
     }
 
     private func observeFrontmost(_ change: Result<RunningApplication?, ApplicationError>, in session: WindowServerSession) async {

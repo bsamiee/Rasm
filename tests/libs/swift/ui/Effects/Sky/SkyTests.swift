@@ -1,4 +1,3 @@
-internal import CoreGraphics
 internal import CustomDump
 internal import EffectsLayout
 internal import Foundation
@@ -11,7 +10,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SkyTests {
-    private static let frame = EffectFrame(size: CGSize(width: 4, height: 4))
+    private static let frame = EffectFrame(size: .square(4))
 
     private static func picture(_ name: String) -> FieldPicture { .file(URL(filePath: "/\(name).png")) }
 
@@ -24,22 +23,22 @@ struct SkyTests {
         var bare = unsafe Clouds.Deck(.poster, inks: [])
         #expect(bare.inks.isEmpty)
         unsafe bare.form = .poster
-        unsafe bare.form.seed &+= 1
+        bare.form.seed &+= 1
         expectNoDifference(bare.inks, painted.inks)
         #expect(Clouds([bare]).refusals.isEmpty)
     }
 
     @Test func anOtherwiseStillSkyTracksDelayedAndStaggeredBirths() {
         var deck = unsafe Clouds.Deck(.poster)
-        unsafe deck.form.wind = .zero
-        unsafe deck.form.edge.boiling = 0
-        unsafe deck.form.life = .init()
+        deck.form.wind = .zero
+        deck.form.edge.boiling = 0
+        deck.form.life = .init()
         var sky = Clouds([deck])
-        unsafe sky.drawing.half_life = 0
+        sky.drawing.half_life = 0
         #expect(!sky.drivers.contains(.clock))
-        unsafe sky.decks[0].form.life.begun = 1
+        sky.decks[0].form.life.begun = 1
         #expect(sky.drivers.contains(.clock))
-        unsafe sky.decks[0].form.life = effect_cloud_life(begun: 0, staggered: 2, growing: 0, lasting: 0, renewed: 0)
+        sky.decks[0].form.life = effect_cloud_life(begun: 0, staggered: 2, growing: 0, lasting: 0, renewed: 0)
         #expect(sky.drivers.contains(.clock))
     }
 

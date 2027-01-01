@@ -23,7 +23,7 @@ internal import WindowServer
     private var instances: Set<UUID> = []
     private var unresolved: [HiddenWindowRecord]
     private var gone: Set<CGWindowID> = []
-    private var attempted: Set<CGWindowID> = []
+    private var hasSubmitted = false
     private var covered: Set<UUID> = []
     private var failures: [WindowServerError] = []
     private var progress = 0.0
@@ -47,11 +47,13 @@ internal import WindowServer
         }
         pictures?.show { [weak self] in self?.reconcile() }
         _ = await motion.steps(clock: session.clock).first { @MainActor @Sendable position in
-            step(to: position)
+            progress = position
+            pictures?.advance(to: progress, keeping: instances)
+            reconcile()
             return active.isEmpty || !failures.isEmpty || Task.isCancelled
         }
         failures += [WindowServerError.failure(of: WindowServerError.checkCancellation)].compactMap(\.self)
-        let report = attempted.isEmpty ? await settle() : await withTaskCancellationShield { await settle() }
+        let report = hasSubmitted ? await withTaskCancellationShield { await settle() } : await settle()
         return (report, failures)
     }
 
@@ -66,12 +68,6 @@ internal import WindowServer
         pictures?.advance(to: progress, keeping: instances)
         try WindowServerError(uncertain)?.raise()
         try save()
-    }
-
-    private func step(to position: Double) {
-        progress = position
-        pictures?.advance(to: progress, keeping: instances)
-        reconcile()
     }
 
     private func reconcile() {
@@ -90,18 +86,18 @@ internal import WindowServer
         try WindowServerError(uncertain)?.raise()
         try WindowServerError.require(active.allSatisfy { move in batch.isAttached(move.from, move.to) }, .cancelled)
         let live = pictures?.presented.intersection(instances) ?? []
-        let changing = active.filter { move in move.window.instance.map { instance in live.contains(instance) && covered.contains(instance) } != true }
-        let operations = changing.flatMap { move -> [WindowTransactionOperation] in
-            let isShown = move.window.instance.map(live.contains) == true
+        let operations = active.flatMap { move -> [WindowTransactionOperation] in
+            let shown = move.window.instance.map(live.contains) == true
             let wasShown = move.window.instance.map(covered.contains) == true
-            return isShown
-                ? [.alpha(move.id, 0)]
-                : [
-                    listed[id: move.id].map { row in WindowTransactionOperation.transform(move.id, move.transform(at: Float(progress), from: row.bounds)) },
-                    wasShown ? .alpha(move.id, move.window.opacity) : nil
-                ].compactMap(\.self)
+            switch (shown, wasShown) {
+            case (true, true): return []
+            case (true, false): return [.alpha(move.id, 0)]
+            case (false, _):
+                let transform = listed[id: move.id].map { row in WindowTransactionOperation.transform(move.id, move.transform(at: Float(progress), from: row.bounds)) }
+                return [transform, wasShown ? .alpha(move.id, move.window.opacity) : nil].compactMap(\.self)
+            }
         }
-        attempted.formUnion(changing.map(\.id))
+        hasSubmitted = hasSubmitted || !active.isEmpty
         try session.hud.commit(operations, moving: active, at: progress, on: session.connection)
         covered = live
     }
@@ -122,7 +118,7 @@ internal import WindowServer
             active = kept
             instances.subtract(retiring.lazy.compactMap(\.window.instance))
             covered.formIntersection(instances)
-            let restoration = session.alphas.reveal(retiring.filter { move in attempted.contains(move.id) && !gone.contains(move.id) }.map(\.original))
+            let restoration = session.alphas.reveal(hasSubmitted ? retiring.compactMap { move in gone.contains(move.id) ? nil : move.original } : [])
             gone.formUnion(restoration.gone)
             unresolved += restoration.pending
             failures += [restoration.failure, WindowServerError.failure(of: save)].compactMap(\.self)
@@ -188,7 +184,7 @@ struct FrameBatch: Sendable {
 
     private func confirmed(_ request: FrameWriteRequest, in record: WindowRecord) throws(WindowServerError) -> WindowSnapshot {
         let owner = try WindowServerError.require(desktop.windows[.init(rawValue: request.windowID)], or: .noSuchProcess)
-        try WindowServerError.require(owner.pid == request.pid, .noSuchProcess)
+        try WindowServerError.require(owner.pid == request.pid && (request.expectedProcess == nil || request.expectedProcess == owner.process), .noSuchProcess)
         _ = try WindowServerSession.confirm(owner, in: record)
         return owner
     }

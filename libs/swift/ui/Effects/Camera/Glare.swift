@@ -16,7 +16,7 @@ internal import SwiftUI
     @TaggedCodable(tag: "kind") public enum Cause: Equatable, Sendable {
         case halo(share: SIMD3<Float> = SIMD3(repeating: 0.12), reach: EffectLength = .share(0.5), core: EffectLength = .share(0.001), falloff: Float = 0.25, channels: SIMD3<Float> = .one)
         case soft(share: SIMD3<Float>, deviation: EffectLength, channels: SIMD3<Float> = .one)
-        case film(share: SIMD3<Float>, base: EffectLength, index: Float = 1.5)
+        case film(share: SIMD3<Float>, base: EffectLength = 0, index: Float = 1.5, sideInMeters: Float = 0.01, thicknessInMeters: Float = 0)
         case eye(years: Float = 35)
         case lobe(share: SIMD3<Float>, core: EffectLength, slope: Float, hole: EffectLength = 0, reach: EffectLength = 0)
     }
@@ -31,6 +31,7 @@ internal import SwiftUI
     public var causes: [Cause] = [.halo()]
     public var air: Air? = nil
     public var radian: EffectLength = .share(1)
+    public var minimumPixels: Float = 1 / 1024
     public var threshold: Float = 0
     public var knee: Float = 0
     public var tint: EffectColor = .white
@@ -46,8 +47,9 @@ internal import SwiftUI
     private func record(
         in frame: EffectFrame, stored encoding: shading_color_encoding = .init()
     ) -> (glare: imaging_glare, causes: [imaging_glare_cause], reach: Double, refusals: [RenderingError.Refusal], excess: RenderingError?) {
-        let stated = causes.map { cause in cause.stated(in: frame) }
         let (side, turned) = (Float(frame.pixels(.share(1))), max(Float(frame.pixels(radian)), .leastNormalMagnitude))
+        let least = imaging_glare_lobe.held(minimumPixels / max(side, 1), at: \.core)
+        let stated = causes.map { cause in cause.stated(in: frame, minimum: least) }
         let spreads = stated.map { part in imaging_glare_caused(part.cause, side, turned) }
         let lobes = spreads.reductions(0) { held, spread in held + Int(spread.count) }.dropFirst()
         let (most, room) = (Int(imaging_glare_lobe_limit), Int(imaging_glare_cause_limit))
@@ -128,23 +130,25 @@ internal import SwiftUI
 }
 
 extension Glare.Cause {
-    fileprivate func stated(in frame: EffectFrame) -> (cause: imaging_glare_cause, reach: Double?, refusals: [RenderingError.Refusal]) {
-        let side = Double(max(1, min(frame.bounds.width, frame.bounds.height)))
-        let least = Float(min(frame.pixelSize.width, frame.pixelSize.height) / side) / 1024
-        let length = { (length: EffectLength) in max(Float(frame.points(length) / side), least) }
+    fileprivate func stated(in frame: EffectFrame, minimum least: Float) -> (cause: imaging_glare_cause, reach: Double?, refusals: [RenderingError.Refusal]) {
+        let side = frame.shortSide
+        let shareOfSide = { (length: EffectLength) in Float(frame.points(length) / side) }
+        let length = { (length: EffectLength) in max(shareOfSide(length), least) }
         let lengths = { (size: EffectLength, channels: SIMD3<Float>) in packed_float3(pointwiseMax(length(size) * channels, SIMD3(repeating: least))) }
         var cause = imaging_glare_cause()
         switch self {
         case .halo(let share, let reach, let core, let falloff, let channels):
             let halo = imaging_glare_halo(share: packed_float3(share), reach: lengths(reach, channels), core: length(core), falloff: falloff)
             (cause.kind, cause.halo) = (.halo, halo.held)
-            return (cause, frame.points(reach) * Double(channels.max()), halo.refusals)
+            return (cause, side * Double(SIMD3<Float>(cause.halo.reach).max()), halo.refusals)
         case .soft(let share, let deviation, let channels):
             let soft = imaging_glare_soft(share: packed_float3(share), deviation: lengths(deviation, channels))
             (cause.kind, cause.soft) = (.soft, soft.held)
-            return (cause, 4 * frame.points(deviation) * Double(channels.max()), soft.refusals)
-        case .film(let share, let base, let index):
-            let film = imaging_glare_film(share: packed_float3(share), thickness: 0.01 * length(base), index: index, side: 0.01)
+            return (cause, 4 * side * Double(SIMD3<Float>(cause.soft.deviation).max()), soft.refusals)
+        case .film(let share, let base, let index, let meters, let thickness):
+            let span = imaging_glare_film.held(meters, at: \.side)
+            let depth = max(thickness + span * shareOfSide(base), span * least)
+            let film = imaging_glare_film(share: packed_float3(share), thickness: depth, index: index, side: meters)
             (cause.kind, cause.film) = (.film, film.held)
             return (cause, nil, film.refusals)
         case .eye(let years):
@@ -153,9 +157,9 @@ extension Glare.Cause {
             return (cause, nil, eye.refusals)
         case .lobe(let share, let core, let slope, let hole, let reach):
             let isEndless = slope > 2 && frame.points(reach) <= 0
-            let lobe = imaging_glare_lobe(share: packed_float3(share), core: length(core), slope: slope, hole: Float(frame.points(hole) / side), reach: isEndless ? 0 : length(reach))
+            let lobe = imaging_glare_lobe(share: packed_float3(share), core: length(core), slope: slope, hole: shareOfSide(hole), reach: isEndless ? 0 : length(reach))
             (cause.kind, cause.lobe) = (.lobe, lobe.held)
-            return (cause, isEndless ? nil : frame.points(reach), lobe.refusals)
+            return (cause, isEndless ? nil : side * Double(cause.lobe.reach), lobe.refusals)
         }
     }
 }
@@ -163,5 +167,9 @@ extension Glare.Cause {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == Glare {
-    public static var halation: Self { Self(causes: [.soft(share: SIMD3(0.24, 0.084, 0), deviation: .share(12.8 / 3240), channels: SIMD3(1, 0.35, 0.35))], threshold: 0.65, knee: 0.15) }
+    public static var halation: Self {
+        let glare = unsafe imaging_glare_scene.halation.glare
+        let edge = Glare.Cause.soft(share: SIMD3(imaging_glare_soft.redEdge.share), deviation: .share(12.8 / 3240), channels: SIMD3(1, 0.35, 0.35))
+        return Self(causes: [edge], threshold: glare.threshold, knee: glare.knee)
+    }
 }

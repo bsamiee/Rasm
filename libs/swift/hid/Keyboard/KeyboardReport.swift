@@ -92,8 +92,9 @@ public struct KeyboardReport: Sendable {
             let numbered = sources.compactMap { source in descriptor.fields[source.index].reportID.map { id in (id, source.index) } }
             reports = Dictionary(grouping: numbered, by: \.0).mapValues { group in group.map(\.1) }
             ranges = reports.keys.sorted().map { id in id...id }
-            ids = sources.flatMap { source in source.routes.map(\.id) }
-            routes = sources.flatMap(\.routes).keyed(by: \.id)
+            let routes = sources.flatMap(\.routes)
+            ids = routes.map(\.id)
+            self.routes = routes.keyed(by: \.id)
             (self.output, fields) = (output, descriptor.fields)
             try setSwappingISO(swappingISO)
         }
@@ -111,20 +112,21 @@ public struct KeyboardReport: Sendable {
         private static func controls(of field: HIDConnection.Descriptor.Field, in bytes: Data, at offset: Int) -> [Control]? {
             let lower = field.logicalMinimum ?? 0
             let upper = field.logicalMaximum ?? 1
-            let complete = field.count <= (bytes.count * 8 - offset) / field.size
-            let slots = (0..<(complete ? field.count : 0)).map { position -> (isKnown: Bool, control: Control?) in
-                let bits = bytes.bits(at: offset + position * field.size, width: field.size, signed: lower < 0)
-                switch bits {
-                case nil: return (false, nil)
-                case let value? where value < lower || value > upper: return (field.hasNullState || !field.isVariable && value == 0, nil)
-                case 0? where field.isVariable: return (true, nil)
-                case let value?:
-                    let usage = field.usage(at: field.isVariable ? position : Int(value - lower))?.canonical
-                    let control = usage.flatMap { usage in usage.isKey ? Control(offset: field.offset + (field.isVariable ? position * field.size : 0), usage: usage) : nil }
-                    return (usage?.isKeyboardError == false, control)
+            func control(at position: Int) throws(DeviceError) -> Control? {
+                let value = bytes.bits(at: offset + position * field.size, width: field.size, signed: lower < 0)
+                switch value {
+                case _ where value < lower || value > upper:
+                    try DeviceError.require(field.hasNullState || !field.isVariable && value == 0, .inputLost)
+                    return nil
+                case 0 where field.isVariable: return nil
+                default:
+                    let usage = try DeviceError.require(field.usage(at: field.isVariable ? position : Int(value - lower))?.canonical, or: .inputLost)
+                    try DeviceError.require(!usage.isKeyboardError, .inputLost)
+                    return usage.isKey ? Control(offset: field.offset + (field.isVariable ? position * field.size : 0), usage: usage) : nil
                 }
             }
-            return complete && slots.allSatisfy(\.isKnown) ? slots.compactMap(\.control) : nil
+            let complete = field.count <= (bytes.count * UInt8.bitWidth - offset) / field.size
+            return complete ? try? (0..<field.count).compactMap(control(at:)) : nil
         }
 
         // --- [INPUT]
@@ -243,11 +245,12 @@ extension HIDConnection.Descriptor.Field {
 }
 
 extension Data {
-    fileprivate func bits(at offset: Int, width: Int, signed: Bool) -> Int64? {
-        let (length, padding) = ((offset % 8 + width + 7) / 8, 64 - width)
-        let bytes = dropFirst(offset / 8).prefix(length)
-        let read = bytes.reversed().reduce(Int64.zero) { value, byte in value << 8 | Int64(byte) }
-        let aligned = (read >> (offset % 8)) << padding
-        return bytes.count == length ? signed ? aligned >> padding : Int64(UInt64(bitPattern: aligned) >> padding) : nil
+    fileprivate func bits(at offset: Int, width: Int, signed: Bool) -> Int64 {
+        let (byte, bit) = offset.quotientAndRemainder(dividingBy: UInt8.bitWidth)
+        let last = (offset + width - 1) / UInt8.bitWidth
+        let read = (byte...last).reversed().reduce(Int64.zero) { value, index in value << UInt8.bitWidth | Int64(self[startIndex + index]) }
+        let padding = Int64.bitWidth - width
+        let aligned = (read >> bit) << padding
+        return signed ? aligned >> padding : Int64(UInt64(bitPattern: aligned) >> padding)
     }
 }

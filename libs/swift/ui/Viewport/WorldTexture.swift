@@ -8,8 +8,12 @@ public import ViewportLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension viewport_texture {
-    public static func repeated(every tile: Float, as map: viewport_texture_map = .color) -> Self {
-        Self(camera: .init(), frame: .init(), tile: tile, turn: 0, sharpness: 4, shifting: 1, turning: 1, blend: 2, relief: 1, material: viewport_every_surface, map: map, seed: 0)
+    public static func repeated(
+        every tile: Float, as map: viewport_texture_map = .color, turn: Float = 0, sharpness: Float = 4, shifting: Float = 1, turning: Float = 1, blend: Float = 2, relief: Float = 1, seed: UInt32 = 0,
+        on material: UInt32 = viewport_every_surface
+    ) -> Self {
+        Self(
+            camera: .init(), frame: .init(), tile: tile, turn: turn, sharpness: sharpness, shifting: shifting, turning: turning, blend: blend, relief: relief, material: material, map: map, seed: seed)
     }
 }
 
@@ -35,7 +39,6 @@ extension ViewportSurfaces {
         try RenderingError.requireMatchingExtent([points.texture, scene, nearest].compactMap(\.self), picture, sampling: [image])
         let record = try board.with { board throws(RenderingError) in (board.camera, board.plane) = (try view, try plane.record(from: camera.origin)) }
         let inputs: [viewport_board_role: (any MTLTexture)?] = [.picture: image, .scene: scene, .nearest: nearest]
-        return Pass.Plan(
-            unsafe viewport_board_plan, record, size: picture.extent, reading: reading(inputs), writing: writing([viewport_board_role.result: picture]), library: EffectLibrary.planLibrary)
+        return Pass.Plan(unsafe viewport_board_plan, record, reading: reading(inputs), writing: writing([viewport_board_role.result: picture]), library: EffectLibrary.planLibrary)
     }
 }

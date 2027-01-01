@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <concepts>
 #include <format>
@@ -19,6 +20,7 @@
 #include "data/outcomes/traversal.hxx"
 #include "graphics/shading/kernel.h"
 
+#include "placement.h"
 #include "plan.hxx"
 #include "queue.h"
 #include "transients.hxx"
@@ -576,9 +578,17 @@ auto compute_work(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipel
     const bool fixed = simd_all(stated > 0U);
     const simd_ulong3 one{1U, 1U, 1U};
     const auto grid = grid_dimensions(pass.grid);
+    const Bound_stage bindings{pass};
+    const bool strided = std::ranges::any_of(bindings.ranges(), [](const Range& range) static { return range.stride > 0U; });
+    const auto reachable = strided ? scheduling_axis_flags_x : slots.buffers[shading_grid_origin_slot] ? scheduling_axis_flags_all : scheduling_axis_flags_none;
+    const auto cut = pass.counted ? 0U : unsigned{pass.cut} & unsigned{reachable};
+    const auto statically_used = state.staticThreadgroupMemoryLength;
+    const bool chosen = pass.group || counts_groups(pass) || slots.scratch || fixed;
+    const bool single_simd = !chosen && cut == unsigned{scheduling_axis_flags_all} && pass.memory.empty() && statically_used == 0U && grid.x <= most / grid.y / grid.z;
     const auto flexible = [&] {
-        const auto width = std::min({lanes, bounds.width, most});
-        const auto rows = most / width;
+        const auto row = std::min({lanes, bounds.width, most});
+        const auto width = single_simd ? std::min(row, std::bit_ceil(pass.grid.width)) : row;
+        const auto rows = (single_simd ? std::min(lanes, most) : most) / width;
         const auto height = std::clamp(pass.grid.height, 1UZ, std::min(bounds.height, rows));
         return simd_ulong3{width, height, std::clamp(pass.grid.depth, 1UZ, std::min(bounds.depth, rows / height))};
     };
@@ -596,12 +606,8 @@ auto compute_work(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipel
     const auto origin = grid_dimensions(pass.origin);
     const auto biggest = std::numeric_limits<std::uint32_t>::max();
     const bool fits = allowed && simd_all(grid <= biggest / scale) && simd_all(extent <= biggest) && simd_all(origin <= biggest) && simd_all(extent - 1U <= biggest - origin);
-    const Bound_stage bindings{pass};
     const auto memory = state.device.maxThreadgroupMemoryLength;
-    const auto statically_used = state.staticThreadgroupMemoryLength;
     const auto needed = std::ranges::fold_left(group_memory(pass), 0UZ, [](std::size_t held, const Group_memory& group) static { return std::saturating_add(held, group.bytes); });
-    const bool strided = std::ranges::any_of(bindings.ranges(), [](const Range& range) static { return range.stride > 0U; });
-    const auto reachable = strided ? scheduling_axis_flags_x : slots.buffers[shading_grid_origin_slot] ? scheduling_axis_flags_all : scheduling_axis_flags_none;
     const auto amount = [wanted, lanes, fixed, weight = pass.weight](simd_ulong3 part) { return dispatch_work(wanted, dispatch_threads(wanted, part, fixed), lanes, weight); };
     const bool scratch = (!slots.scratch || needed > 0U) && needed <= memory - std::min(memory, statically_used);
     return valid({{.holds = allowed, .reason = "requests a group outside the pipeline's dimensions"},
@@ -615,17 +621,15 @@ auto compute_work(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipel
         .transform_error(
             [&](const Failure& cause) { return Failure{.cause = cause.cause, .message = std::format("'{}' in groups of {} {}", pass.kernel.name, format_dimensions(wanted), cause.message)}; })
         .transform([&] {
-            const auto cut = pass.counted ? 0U : unsigned{pass.cut} & unsigned{reachable};
             const simd_ulong3 axes{cut & 1U, (cut >> 1U) & 1U, (cut >> 2U) & 1U};
             const auto along = [&](simd_ulong3 sides) -> simd_ulong3 { return sides * axes + extent * (1U - axes); };
             const auto grain = along(wanted);
-            const bool chosen = pass.group || counts_groups(pass) || slots.scratch || fixed;
             std::vector<Storage> accesses{};
             collect(accesses, pass, pipeline);
             return Work{
                 .extent = extent,
                 .grain = grain,
-                .finest = chosen ? grain : along(simd_ulong3{lanes, 1U, 1U}),
+                .finest = chosen || single_simd ? grain : along(simd_ulong3{lanes, 1U, 1U}),
                 .amount = amount,
                 .encode =
                     [wanted, fixed, slots, state, &pass, origin](Command_slot& frame, std::span<const Storage> touched, simd_ulong3 first, simd_ulong3 part) {
@@ -834,15 +838,22 @@ auto Workloads::add(const std::shared_ptr<Timing>& timing, double work) -> void 
 }
 
 auto Workloads::learn(double elapsed, bool trial) const -> void {
-    const auto whole = std::ranges::fold_left(entries | std::views::values | std::views::transform(&Entry::work), 0.0, std::plus{});
+    const bool priced = predicted > 0.0 && std::isfinite(predicted);
+    const auto whole = priced ? predicted : std::ranges::fold_left(entries | std::views::values | std::views::transform(&Entry::work), 0.0, std::plus{});
     std::ranges::for_each(entries, [&](const auto& entry) {
         const auto& [timing, workload] = entry;
         const auto count = static_cast<double>(workload.dispatches);
         const bool alone = entries.size() == 1U && workload.dispatches == 1U;
-        const auto taken = elapsed * workload.work / whole / count;
+        const auto amount = workload.work / count;
+        const auto share = whole > 0.0 ? (priced ? workload.predicted : workload.work) / whole : 0.0;
+        const auto taken = elapsed * share / count;
         timing->update(trial, [&](const scheduling_cost& prior) {
-            const auto adjusted = [&] { return scheduling_cost_scale(prior, std::pow(elapsed / predicted, workload.predicted / predicted), workload.largest); };
-            return alone || !known(prior) ? scheduling_cost_observe(prior, workload.work / count, taken) : std::isfinite(predicted) ? adjusted() : prior;
+            const auto adjusted = [&] {
+                const auto measured = scheduling_cost_scale(prior, 1.0, workload.largest);
+                const auto change = taken / scheduling_cost_estimate(measured, amount);
+                return scheduling_cost_scale(measured, change < 1.0 ? std::midpoint(change, 1.0) : change, workload.largest);
+            };
+            return alone || !known(prior) ? scheduling_cost_observe(prior, amount, taken) : priced && share > 0.0 ? adjusted() : prior;
         });
     });
 }

@@ -32,6 +32,7 @@
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/members.hxx"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/preparation.h"
 #include "graphics/shading/weather.h"
@@ -180,7 +181,10 @@ constexpr decltype(field_type::constant) climate_value = [](const void* setting,
 
 // --- [SURFACES]
 
-constexpr decltype(field_type::made) vine_tree = [](const void* record, void* _Nullable bytes) static { return field_kind_type(field_kind_stroke)->made(record, bytes); };
+constexpr decltype(field_type::made) vine_tree = [](const void* record, void* _Nullable bytes) static {
+    const auto stroke = graphics::shading::field_layout(field_kind_stroke, {});
+    return stroke && stroke->made != nullptr ? stroke->made(record, bytes) : field_made{.reason = field_refusal_type};
+};
 
 #define SURFACE_FIELD_TYPE(type) \
     field_type{ \

@@ -40,12 +40,7 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
     public private(set) var active: Active?
     public private(set) var viewportSize: CGSize
 
-    public init(key: Key, source: Source, viewportSize: CGSize = .zero) {
-        presentedKey = key
-        presentedSource = source
-        active = nil
-        self.viewportSize = viewportSize
-    }
+    public init(key: Key, source: Source, viewportSize: CGSize = .zero) { (presentedKey, presentedSource, self.viewportSize) = (key, source, viewportSize) }
 
     public var isTransitioning: Bool { active != nil }
     public var latestKey: Key { active?.toKey ?? presentedKey }
@@ -57,45 +52,29 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
         key: Key, source: Source, transition: any PairedTransition, at timestamp: TimeInterval, duration: TimeInterval, curve: UnitCurve = .easeInOut, motionPolicy: Motion.Policy
     ) {
         switch active {
-        case _ where !motionPolicy.permitsCrossfade || !duration.isFinite || duration <= 0:
-            presentedKey = key
-            presentedSource = source
-            active = nil
+        case _ where !motionPolicy.permitsCrossfade || !duration.isFinite || duration <= 0: (presentedKey, presentedSource, active) = (key, source, nil)
         case nil where key == presentedKey: presentedSource = source
-        case nil:
-            active = Active(
-                fromKey: presentedKey, fromSource: presentedSource, toKey: key, toSource: source, transition: transition, startedAt: timestamp, curve: curve, interval: duration, startShare: 0)
         case let flight? where key == flight.toKey: active?.toSource = source
-        case let flight? where key == flight.fromKey:
-            presentedKey = flight.toKey
-            presentedSource = flight.toSource
+        case let flight:
+            let returning = flight?.fromKey == key ? flight : nil
+            let progress = flight?.progress(at: timestamp) ?? 0
+            let start = returning == nil ? 0 : curve.inverse.value(at: 1 - progress)
+            (presentedKey, presentedSource) = returning != nil || progress >= 0.5 ? (latestKey, latestSource) : (presentedKey, presentedSource)
             active = Active(
-                fromKey: flight.toKey, fromSource: flight.toSource, toKey: key, toSource: source, transition: flight.transition, startedAt: timestamp, curve: curve, interval: duration,
-                startShare: curve.inverse.value(at: 1 - flight.progress(at: timestamp)), reversed: !flight.reversed)
-        case let flight?:
-            let current = flight.progress(at: timestamp)
-            let anchor = current >= 0.5 ? (key: flight.toKey, source: flight.toSource) : (key: flight.fromKey, source: flight.fromSource)
-            presentedKey = anchor.key
-            presentedSource = anchor.source
-            active = Active(fromKey: anchor.key, fromSource: anchor.source, toKey: key, toSource: source, transition: transition, startedAt: timestamp, curve: curve, interval: duration, startShare: 0)
+                fromKey: presentedKey, fromSource: presentedSource, toKey: key, toSource: source, transition: returning?.transition ?? transition, startedAt: timestamp, curve: curve,
+                interval: duration, startShare: start, reversed: returning?.reversed == false)
         }
     }
 
-    @discardableResult public mutating func settle(at timestamp: TimeInterval) -> Bool {
+    @discardableResult public mutating func settle(at timestamp: TimeInterval) -> Bool { settle(active?.id, at: timestamp) }
+
+    @discardableResult fileprivate mutating func settle(_ id: UUID?, at timestamp: TimeInterval) -> Bool {
         switch active {
-        case let flight? where flight.share(at: timestamp) >= 1:
-            presentedKey = flight.toKey
-            presentedSource = flight.toSource
-            active = nil
+        case let flight? where flight.id == id && flight.share(at: timestamp) >= 1:
+            (presentedKey, presentedSource, active) = (flight.toKey, flight.toSource, nil)
             return true
         default: return false
         }
-    }
-
-    fileprivate func settled(at timestamp: TimeInterval) -> Self {
-        var state = self
-        state.settle(at: timestamp)
-        return state
     }
 }
 
@@ -140,9 +119,10 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
     public var body: some View {
         let runs = policy.heldTime == nil && policy.scenePhase != .background && policy.isWindowVisible && !policy.resolved().activity.isPaused && policy.motion.permitsCrossfade
         let time = clock.holding(policy.heldTime)
-        ImageCrossing(state: state, clock: time, runs: runs, destinationImage: destinationImage, content: content) { id, time in state = state.active?.id == id ? state.settled(at: time) : state }
-            .onGeometryChange(for: CGSize.self, of: \.size) { size in state.resize(to: size) }.onChange(of: runs, initial: true) { _, runs in clock = clock.running(runs, at: CACurrentMediaTime()) }
-            .onChange(of: input, initial: true) { present() }.onChange(of: policy.motion.permitsCrossfade) { present() }
+        ImageCrossing(state: state, clock: time, runs: runs, destinationImage: destinationImage, content: content) { id, time in state.settle(id, at: time) }.onGeometryChange(
+            for: CGSize.self, of: \.size
+        ) { size in state.resize(to: size) }.onChange(of: runs, initial: true) { _, runs in clock = clock.running(runs, at: CACurrentMediaTime()) }.onChange(of: input, initial: true) { present() }
+            .onChange(of: policy.motion.permitsCrossfade) { present() }
     }
 
     private func present() {

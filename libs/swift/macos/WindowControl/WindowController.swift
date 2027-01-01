@@ -1,14 +1,13 @@
 public import AccessibilityControl
 internal import Algorithms
+public import AppKit
 internal import Applications
 internal import AsyncAlgorithms
 internal import Clocks
 internal import Concurrency
 internal import Containers
-internal import CoreGraphics
 internal import Desktop
 internal import Encoding
-internal import Files
 public import Foundation
 internal import Host
 internal import IdentifiedCollections
@@ -16,7 +15,6 @@ public import Keyboard
 public import Logging
 internal import MemberwiseInit
 public import Privacy
-internal import Processes
 public import ServiceLifecycle
 internal import System
 internal import Tagged
@@ -27,6 +25,7 @@ public import WindowServer
 public actor WindowController: Service {
     @MemberwiseInit(.public) public struct ServerPolicy: Equatable, Sendable {
         public var accessibility: AccessibilityClient.Policy = .init()
+        public var controlRoles: Set<NSAccessibility.Role> = [.button, .radioButton, .checkBox, .popUpButton, .menuButton, .comboBox, .textArea, .textField, .slider, .link]
         public var windows: ServerConnection.WindowPolicy = .init()
         public var parking: ParkPolicy = .automatic()
         @Init(default: nil) public var menuBarMessagingTimeout: Duration?
@@ -86,15 +85,13 @@ public actor WindowController: Service {
         server: ServerPolicy = .init(), effects: (@Sendable (DesktopEffect) async -> Void)? = nil, operations: Operations? = nil, clock: any Clock<Duration> = ContinuousClock(),
         logger: Logging.Logger = Logging.Logger(label: "WindowControl")
     ) {
-        var initial = initialState
-        initial.settings.clamp()
-        state = initial
+        state = initialState
         self.server = server
         (self.stateDirectory, self.recovery, self.scheme, self.effects, self.logger) = (stateDirectory, recovery, scheme, effects, logger)
         (requesting, supplied, self.clock, feedback) = (permissions, operations, AnyClock(clock), Broadcast<DesktopEvent>())
-        settingsFile = stateDirectory.map { directory in WindowSettingsFile(path: directory.appending("window-settings.json"), defaults: initial.settings) }
+        settingsFile = stateDirectory.map { directory in WindowSettingsFile(path: directory.appending("window-settings.json"), defaults: initialState.settings) }
         self.layoutPersistence = layoutPersistence ?? stateDirectory.map { directory in LayoutPersistence.file(directory: directory.appending("layouts")) { error in logger.warning("\(error)") } }
-        hud = HUDPresenter(clock: clock, settings: initial.settings.overlays, appearance: appearance, requestingScreenCapture: permissions.contains(.screenCapture), send: feedback.yield)
+        hud = HUDPresenter(clock: clock, settings: initialState.settings.overlays, appearance: appearance, requestingScreenCapture: permissions.contains(.screenCapture), send: feedback.yield)
     }
 
     public static var defaultDirectory: URL { .applicationSupportDirectory.appending(component: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName) }
@@ -165,7 +162,7 @@ public actor WindowController: Service {
         try await lock.withLock { () async throws(WindowControlError) in
             let shortcuts = await inputs.registrar.take()?.restore()
             (state.bindings, inputs.registrations) = (BindingStore(), [:])
-            let desktop = await WindowControlError.failure { () async throws(WindowControlError) in _ = try await apply(.shutdown) }
+            let desktop = await WindowControlError.failure { () async throws(WindowControlError) in try await apply(.shutdown) }
             await hud.shutdown()
             shown = DesktopOverlays()
             let parked = await live.take()?.session.close()
@@ -234,27 +231,25 @@ public actor WindowController: Service {
         try await withDesktop { () async throws(WindowControlError) in
             try loadSettings()
             let previous = state.settings
-            var next = previous
-            edit(&next)
-            next.clamp()
-            let revision = try settingsFile?.save(next, excludingDisplays: temporaryDisplays)
-            do throws(WindowControlError) { try await stage(next, over: previous) } catch {
+            let requested = previous.with(edit)
+            let revision = try settingsFile?.save(requested, excludingDisplays: temporaryDisplays)
+            do throws(WindowControlError) { try await stage(requested, over: previous) } catch {
                 throw error.adding([revision?.diagnostic, WindowControlError.failure { () throws(WindowControlError) in try revision?.rollback() }])
             }
-            let filtered = previous.input.windows == next.input.windows ? nil : session
+            let filtered = previous.input.windows == requested.input.windows ? nil : session
             let exclusions =
                 switch filtered {
-                case let session?: await removeExcludedWindows(from: session, matching: next.input.windows)
+                case let session?: await removeExcludedWindows(from: session, matching: requested.input.windows)
                 case nil: [WindowControlError]()
                 }
-            next.input.windows = exclusions.isEmpty ? next.input.windows : previous.input.windows
+            let next = exclusions.isEmpty ? requested : requested.with { $0.input.windows = previous.input.windows }
             let parking = (previous.policy.frameWrite, previous.policy.spaceSwitchTimeout) == (next.policy.frameWrite, next.policy.spaceSwitchTimeout) ? nil : session?.parkRegistry
             await parking?.configure(framePolicy: next.policy.frameWrite, settlingWithin: next.policy.spaceSwitchTimeout)
             let unsaved = WindowControlError.failure { () throws(WindowControlError) in
                 let file = exclusions.isEmpty ? nil : settingsFile
                 try file?.save(next, excludingDisplays: temporaryDisplays).diagnostic?.raise()
             }
-            let unconfigured = await WindowControlError.failure { () async throws(WindowControlError) in _ = try await apply(.settingsChanged(next)) }
+            let unconfigured = await WindowControlError.failure { () async throws(WindowControlError) in try await apply(.settingsChanged(next)) }
             let tap = previous.input.eventTap == next.input.eventTap ? nil : await configureEventTap(next.input.eventTap)
             let devices =
                 previous.input.multitouch == next.input.multitouch ? nil : WindowControlError.failure { () throws(WindowControlError) in try inputs.refreshDevices(policy: next.input.multitouch) }
@@ -275,9 +270,9 @@ public actor WindowController: Service {
     }
 
     private func loadLayouts() async throws(WindowControlError) {
-        switch try await layoutPersistence?.loadAll() {
-        case let layouts?: state.workspaceLayouts = layouts.keyed(by: \.id)
-        case nil: ()
+        switch layoutPersistence {
+        case let store?: state.workspaceLayouts = try await store.loadAll().keyed(by: \.id)
+        case nil: return
         }
     }
 
@@ -289,7 +284,7 @@ public actor WindowController: Service {
             state.settings = settings
             logger.warning("Settings this version cannot read keep their defaults: \(refused)")
         case (let settings, nil)?: state.settings = settings
-        case nil: ()
+        case nil: return
         }
     }
 
@@ -309,7 +304,7 @@ public actor WindowController: Service {
         case let bindings?:
             inputs.tap?.cancelSwitcher()
             state.bindings = bindings
-        case nil: ()
+        case nil: return
         }
     }
 
@@ -328,12 +323,12 @@ public actor WindowController: Service {
         case let window? where try WindowControlError.catching({ try window.matches(record) && WindowServerSession.isLiving(window.process) }): try await restore(window, from: record)
         case .some, nil: ()
         }
-        _ = try await apply(.windowServer(.window(record.id, .destroyed)))
+        try await apply(.windowServer(.window(record.id, .destroyed)))
     }
 
     private func restore(_ window: WindowSnapshot, from record: WindowRecord) async throws(WindowControlError) {
         switch state.interactionMode {
-        case .dragging(let drag) where drag.windowID == window.id: _ = try await apply(.interactionCancelled)
+        case .dragging(let drag) where drag.windowID == window.id: try await apply(.interactionCancelled)
         default: ()
         }
         switch state.managed[window.id] {
@@ -350,7 +345,7 @@ public actor WindowController: Service {
 
     // --- [EVENTS]
 
-    func dispatch(_ event: DesktopEvent) async { await observe { () async throws(WindowControlError) in _ = try await apply(event) } }
+    func dispatch(_ event: DesktopEvent) async { await observe { () async throws(WindowControlError) in try await apply(event) } }
 
     @discardableResult func apply(observations: [DesktopEvent]) async -> [WindowControlError] {
         publication.nest(1)
@@ -359,7 +354,7 @@ public actor WindowController: Service {
             followWindows()
             publication.publish(state)
         }
-        return await collecting(observations) { event async throws(WindowControlError) in _ = try await self.apply(event) }
+        return await collecting(observations) { event async throws(WindowControlError) in try await self.apply(event) }
     }
 
     private func collecting<Element: Sendable>(_ elements: [Element], _ body: @escaping @Sendable (Element) async throws(WindowControlError) -> Void) async -> [WindowControlError] {

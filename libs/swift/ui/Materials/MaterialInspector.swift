@@ -38,12 +38,8 @@ struct MaterialInspector: View {
         }.id(editing.document.identity).formStyle(.grouped).editCommit(.atEnd).undoable(nil).fileImporter(
             isPresented: $isLinking, allowedContentTypes: linking?.isColor == false ? [.image] : [.image, .pdf], allowsMultipleSelection: false,
             onCompletion: { outcome in
-                switch (linking.take(), outcome) {
-                case (let link?, .success(let files)) where link.editing.isCurrent:
-                    switch files.first {
-                    case let url?: link.editing.link(url, at: link.place)
-                    case nil: ()
-                    }
+                switch (linking.take(), outcome.map(\.first)) {
+                case (let link?, .success(let url?)) where link.editing.isCurrent: link.editing.link(url, at: link.place)
                 case (let link?, .failure(let error)) where link.editing.isCurrent: link.editing.refuse(error, at: link.place)
                 default: ()
                 }
@@ -87,7 +83,7 @@ private struct MaterialSource<Content: View>: View {
             Picker(LocalizedStringResource("Field", bundle: .module), selection: chosen) {
                 Text(verbatim: "–").tag(Int?.none)
                 ForEach(fields.enumerated().filter { index, step in step.name != nil || index == field }, id: \.offset) { index, step in
-                    Text(verbatim: step.name ?? "\(index + 1)").tag(Int?.some(index)).disabled(step.name == nil)
+                    Text(verbatim: step.name ?? "\(index + 1)").disabled(step.name == nil)
                 }
             }
             MaterialChoice(title: LocalizedStringResource("Lane", bundle: .module), selection: editing.binding(lane, at: place) { lane in .source(place, lane: lane) })
@@ -134,7 +130,7 @@ private struct MaterialPart: View {
         stage.map(\.presets).flatMap { presets in presets.isEmpty ? nil : presets }.map { presets in
             Picker(LocalizedStringResource("Preset", bundle: .module), selection: scope.editing.binding(preset, at: place) { name in .write("\(place).base", name) }) {
                 Text(verbatim: "–").tag("")
-                ForEach(presets.elements, id: \.key) { name, look in Text(verbatim: look.title).tag(name) }
+                ForEach(presets.elements, id: \.key) { _, look in Text(verbatim: look.title) }
             }
         }
     }
@@ -148,24 +144,19 @@ private struct MaterialDrawingRows: View {
     let drawing: MaterialDesign.Drawing
     let editing: MaterialEditing
 
-    private var letter: Int {
-        chosen.flatMap { letter in (0...drawing.letters.count).contains(letter) ? letter : nil } ?? drawing.raised.filter { mark in mark > 0 && mark <= drawing.letters.count }.min()
-            ?? min(1, drawing.letters.count)
-    }
-
     var body: some View {
         let maximum = Int(UInt32.max)
-        let rows = drawing.columns > 0 ? drawing.rows : 0
+        let (rows, lines) = (drawing.rows, drawing.lines)
         let minimum = max(1, drawing.across.limits.lowerBound.rounded(.up))
-        let limit = min(Double(maximum / max(1, rows)), drawing.across.limits.upperBound.rounded(.down))
-        let brush = letter
-        Picker(LocalizedStringResource("Letter", bundle: .module), selection: Binding(get: { letter }, set: { letter in chosen = letter })) {
+        let limit = min(Double(maximum / rows), drawing.across.limits.upperBound.rounded(.down))
+        let brush = chosen.flatMap { letter in (0...drawing.letters.count).contains(letter) ? letter : nil } ?? drawing.raised.min() ?? min(1, drawing.letters.count)
+        Picker(LocalizedStringResource("Letter", bundle: .module), selection: Binding(get: { brush }, set: { letter in chosen = letter })) {
             Text(verbatim: "–").tag(0)
             ForEach(drawing.letters.enumerated(), id: \.offset) { index, name in Text(verbatim: name ?? "\(index + 1)").tag(index + 1) }
         }
         Group {
             switch (Int(exactly: minimum), Int(exactly: limit)) {
-            case (let low?, let high?) where low <= high && rows > 0:
+            case (let low?, let high?) where low <= high:
                 Stepper(value: count(drawing.columns) { columns in drawing.sized(columns: columns, rows: rows) }, in: low...high) { Text(verbatim: "\(drawing.across.title) \(drawing.columns)") }.help(
                     Text(verbatim: drawing.across.meaning))
             default: MaterialFailure(error: RenderingError.unmet(.parameters), isBrief: true)
@@ -173,7 +164,11 @@ private struct MaterialDrawingRows: View {
             switch drawing.columns {
             case 1...maximum:
                 Stepper(value: count(rows) { rows in drawing.sized(columns: drawing.columns, rows: rows) }, in: 1...(maximum / drawing.columns)) { Text("Rows \(rows)", bundle: .module) }
-                CellEditor(Text(verbatim: drawing.parameter.title), columns: drawing.columns, marks: drawing.squares.map(mark), onEditingChanged: settle) { cells in
+                let marks = drawing.squares.map { letter in
+                    let name = letter > 0 && drawing.letters.indices.contains(letter - 1) ? drawing.letters[letter - 1] ?? "\(letter)" : nil
+                    return CellEditor.Mark(name, isFilled: drawing.raised.isEmpty ? letter == brush && letter > 0 : drawing.raised.contains(letter))
+                }
+                CellEditor(Text(verbatim: drawing.parameter.title), columns: drawing.columns, marks: marks, onEditingChanged: settle) { cells in
                     switch stroke {
                     case let id? where cells.contains(where: { cell in drawing.squares.indices.contains(cell) && drawing.squares[cell] != brush }):
                         editing.commit([drawing.painted(brush, at: cells)], at: drawing.place, in: id)
@@ -183,22 +178,17 @@ private struct MaterialDrawingRows: View {
             default: EmptyView()
             }
         }.contextMenu { drawing.isStated ? restoring(drawing.restored) : nil }
-        ForEach(drawing.lines) { line in
+        ForEach(lines) { line in
             Group {
-                Stepper(value: count(line.numbers.count) { count in drawing.counted(line, count) }, in: 0...Int(UInt32.max)) { Text(verbatim: "\(line.parameter.title) \(line.numbers.count)") }.help(
+                Stepper(value: count(line.numbers.count) { count in drawing.counted(line, count) }, in: 0...maximum) { Text(verbatim: "\(line.parameter.title) \(line.numbers.count)") }.help(
                     Text(verbatim: line.parameter.meaning))
                 line.numbers.isEmpty || line.limit <= 0 || line.numbers.count > Int.max / line.limit ? nil : lane(line)
             }.contextMenu { line.isStated ? restoring(drawing.restored(line)) : nil }
         }
-        let counts = drawing.lines.map { line in line.numbers.isEmpty ? max(line.limit, 1) : line.numbers.count }
+        let counts = lines.map { line in line.numbers.isEmpty ? max(line.limit, 1) : line.numbers.count }
         let cloth = counts.count == 2 && counts[0] <= Int.max / counts[1] ? drawing.cloth : nil
         cloth.map { cloth in CellEditor(Text("Cloth", bundle: .module), columns: cloth.ends, marks: cloth.isWarpUp.map { isUp in CellEditor.Mark(isFilled: isUp) }, side: cellSize) }
         editing.refusal(at: drawing.place).map { error in MaterialFailure(error: error, isBrief: true) }
-    }
-
-    private func mark(_ letter: Int) -> CellEditor.Mark {
-        let name = letter > 0 && drawing.letters.indices.contains(letter - 1) ? drawing.letters[letter - 1] ?? "\(letter)" : nil
-        return CellEditor.Mark(name, isFilled: drawing.raised.isEmpty ? letter == self.letter && letter > 0 : drawing.raised.contains(letter))
     }
 
     private func lane(_ line: MaterialDesign.Drawing.Line) -> some View {
@@ -235,12 +225,7 @@ private struct MaterialControlRow: View {
     private var place: String { control.place }
     private var title: String { control.parameter.title }
     private var part: MaterialLibrary.Stage? { control.parameter.part.flatMap { part in scope.design.library.stages[part] } }
-    private var lanes: Range<Int> { 0..<(1...4 ~= control.parameter.lanes ? control.parameter.lanes : 0) }
-
-    private var starts: [Double] {
-        let (usual, limits) = (control.parameter.listed.usual.lowerBound, control.parameter.listed.limits)
-        return Array(repeating: usual.isFinite ? usual : min(max(0, limits.lowerBound), limits.upperBound), count: lanes.count)
-    }
+    private var lanes: Range<Int> { 0..<(1...SIMD4<Float>.scalarCount ~= control.parameter.lanes ? control.parameter.lanes : 0) }
 
     var body: some View {
         let parameter = control.parameter
@@ -250,7 +235,10 @@ private struct MaterialControlRow: View {
             let number: Int128? = parameter.isCombined ? selected.mask : selected.first?.value
             choice(selected.count == names.count ? number : nil)
         case (.choice, .numbers(let numbers)): choice(numbers.first.flatMap { number in Int128(exactly: number) })
-        case (_, .numbers(let numbers)) where control.accepts(numbers.count): MaterialNumbers(control: control, numbers: numbers, scope: scope)
+        case (_, .numbers(let numbers)) where control.accepts(numbers.count):
+            parameter.kind == .color && numbers.count >= SIMD3<Float>.scalarCount ? MaterialWell(control: control, numbers: numbers, editing: editing) : nil
+            ForEach(numbers.indices, id: \.self) { lane in MaterialChannel(control: control, numbers: numbers, lane: lane, editing: editing) }
+            MaterialFollowers(control: control, numbers: numbers, scope: scope)
         case (_, .choice), (_, .numbers): MaterialFailure(error: RenderingError.unmet(.parameters), isBrief: true)
         case (_, .reference(let number)): reference(number)
         case (_, .word(let word)): MaterialWord(title: title, word: editing.binding(word, at: place) { word in .write(place, word) }).id(ObjectIdentifier(scope.design))
@@ -268,7 +256,7 @@ private struct MaterialControlRow: View {
         case (_, .response) where lanes.isEmpty, (_, .guide) where lanes.isEmpty: MaterialFailure(error: RenderingError.unmet(.parameters), isBrief: true)
         case (_, .response(let response)):
             DisclosureGroup {
-                MaterialResponse(response, at: place, of: control.parameter, over: lanes, falling: starts, editing: editing)
+                MaterialResponse(response, at: place, of: parameter, over: lanes, editing: editing).id(lanes)
             } label: {
                 Text(verbatim: title)
             }
@@ -276,13 +264,11 @@ private struct MaterialControlRow: View {
             MaterialSource(title: title, field: field, lane: lane, place: place, scope: scope) { name in
                 .guide(place, field: name)
             } content: {
-                ForEach(0..<2, id: \.self) { axis in
-                    NumberField(
-                        axis == 0 ? LocalizedStringResource("Width of the guide", bundle: .module) : LocalizedStringResource("Height of the guide", bundle: .module),
-                        value: editing.binding(Double(extent[axis]), at: place) { number in .guide(place, extent: axis == 0 ? SIMD2(Float(number), extent.y) : SIMD2(extent.x, Float(number))) },
-                        scale: NumericScale(in: 0...Double(Float.greatestFiniteMagnitude)))
-                }
-                MaterialResponse(response, at: place, of: control.parameter, over: lanes, falling: starts, editing: editing)
+                let size = editing.binding(extent, at: place) { size in .guide(place, extent: size) }
+                let scale = NumericScale(in: 0...Double(Float.greatestFiniteMagnitude))
+                NumberField(LocalizedStringResource("Width of the guide", bundle: .module), value: size.x.real, scale: scale)
+                NumberField(LocalizedStringResource("Height of the guide", bundle: .module), value: size.y.real, scale: scale)
+                MaterialResponse(response, at: place, of: parameter, over: lanes, editing: editing).id(lanes)
             }
         }
     }
@@ -322,12 +308,11 @@ private struct MaterialControlRow: View {
     private func cases(_ value: Int128) -> some View {
         let choices = control.parameter.listed.cases
         let scale = control.parameter.scale(at: Double(value))
-        let name = choices.first { choice in choice.value == value }?.name
-        func number(_ choice: RecordParameter.Case) -> Double? { Double(exactly: choice.value).flatMap { number in !scale.isEmpty && scale.nearestStop(to: number) == number ? number : nil } }
-        let chosen = editing.binding(name, at: place) { name in choices.first { choice in choice.name == name }.flatMap(number).map { number in .set(place, number) } }
+        func number(_ raw: Int128) -> Double? { Double(exactly: raw).flatMap { number in !scale.isEmpty && scale.nearestStop(to: number) == number ? number : nil } }
+        let chosen = editing.binding(value, at: place) { raw in number(raw).map { number in .set(place, number) } }
         return Picker(selection: chosen) {
-            name == nil ? Text(value, format: IntegerFormatStyle<Int128>()).tag(String?.none) : nil
-            ForEach(choices, id: \.name) { choice in Text(verbatim: choice.title).tag(String?.some(choice.name)).disabled(number(choice) == nil) }
+            choices.contains { choice in choice.value == value } ? nil : Text(value, format: IntegerFormatStyle<Int128>()).tag(value)
+            ForEach(choices, id: \.name) { choice in Text(verbatim: choice.title).tag(choice.value).disabled(number(choice.value) == nil) }
         } label: {
             Text(verbatim: title)
         }
@@ -388,11 +373,9 @@ private struct MaterialWord: View {
     @Binding var word: String
 
     var body: some View {
-        TextField(text: Binding(get: { draft ?? word }, set: { value in draft = value })) { Text(verbatim: title) }.focused($isFocused).onSubmit(submit).onFieldKey([.escape]) { _ in
-            let changed = draft != nil
-            draft = nil
-            return changed
-        }.onChange(of: isFocused) { _, focused in (focused ? nil : submit)?() }
+        TextField(text: $draft[dynamicMember: \.[default: word]]) { Text(verbatim: title) }.focused($isFocused).onSubmit(submit).onFieldKey([.escape]) { _ in draft.take() != nil }.onChange(
+            of: isFocused
+        ) { _, focused in (focused ? nil : submit)?() }
     }
 
     private func submit() {
@@ -404,26 +387,6 @@ private struct MaterialWord: View {
 }
 
 // --- [NUMBERS]
-
-private struct MaterialNumbers: View {
-    let control: MaterialDesign.Control
-    let numbers: [Double]
-    let scope: MaterialScope
-
-    private var editing: MaterialEditing { scope.editing }
-
-    var body: some View {
-        control.parameter.kind == .color && numbers.count >= 3
-            ? MaterialWell(title: control.parameter.title, numbers: numbers, isFixed: (0..<3).allSatisfy(control.isFollowing)) { picked in
-                switch control.live(in: editing)?.setting(picked) {
-                case let edits? where editing.isCurrent && !edits.isEmpty: editing.commit(edits, at: control.place)
-                default: ()
-                }
-            } : nil
-        ForEach(numbers.indices, id: \.self) { lane in MaterialChannel(control: control, numbers: numbers, lane: lane, editing: editing) }
-        MaterialFollowers(control: control, numbers: numbers, scope: scope)
-    }
-}
 
 private struct MaterialChannel: View {
     @State private var group: UUID?
@@ -437,7 +400,6 @@ private struct MaterialChannel: View {
     private var live: MaterialDesign.Control? { editing.isCurrent ? control : control.live(in: editing) }
 
     var body: some View {
-        let title = numbers.count == 1 ? control.parameter.title : "\(control.parameter.title) \(lane + 1)"
         let value = Binding<Double>(
             get: { live?.number(at: lane) ?? numbers[lane] },
             set: { number, transaction in
@@ -447,7 +409,7 @@ private struct MaterialChannel: View {
                 default: ()
                 }
             })
-        ParameterControl(control.parameter.listed, titled: title, value: value) { isEditing in
+        ParameterControl(control.parameter.listed, titled: control.parameter.laneTitle(lane), value: value) { isEditing in
             editing.finish(group.take())
             group = isEditing && editing.isCurrent ? editing.begin(key, from: value.wrappedValue) : nil
         }.editCommit(.continuously).disabled(control.isFollowing(lane)).onDisappear { editing.finish(group.take()) }
@@ -463,14 +425,13 @@ private struct MaterialFollowers: View {
     private var editing: MaterialEditing { scope.editing }
 
     var body: some View {
-        let isSingle = numbers.count == 1
         Menu(LocalizedStringResource("Follow a field", bundle: .module), systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
-            isSingle ? nil : Menu(LocalizedStringResource("All lanes", bundle: .module)) { sources(for: 0..<numbers.count) }
+            numbers.count > 1 ? Menu(LocalizedStringResource("All lanes", bundle: .module)) { sources(for: numbers.indices) } : nil
             ForEach(numbers.indices.filter { lane in !control.following.contains { held in held.lanes.contains(lane) } }, id: \.self) { lane in
                 Menu {
                     sources(for: lane..<(lane + 1))
                 } label: {
-                    Text(verbatim: isSingle ? control.parameter.title : "\(control.parameter.title) \(lane + 1)")
+                    Text(verbatim: control.parameter.laneTitle(lane))
                 }
             }
         }.fixedSize()
@@ -513,21 +474,23 @@ private struct MaterialFollowers: View {
 private struct MaterialWell: View {
     @Environment(\.self) private var environment
 
-    let title: String
+    let control: MaterialDesign.Control
     let numbers: [Double]
-    let isFixed: Bool
-    let change: ([Int: Double]) -> Void
+    let editing: MaterialEditing
 
     var body: some View {
-        let shown = numbers.prefix(3).map { number in Float(number) }
+        let shown = SIMD3<Float>(numbers.prefix(SIMD3<Float>.scalarCount).lazy.map { Float($0) })
         let color = Binding<SwiftUI.Color>(
-            get: { SwiftUI.Color(SwiftUI.Color.Resolved(colorSpace: .sRGBLinear, red: shown[0], green: shown[1], blue: shown[2])) },
-            set: { color in
-                let picked = color.resolvedHDR(in: environment)
-                let lanes = [picked.linearRed, picked.linearGreen, picked.linearBlue].enumerated().filter { lane, light in light != shown[lane] }
-                (lanes.isEmpty ? nil : change)?(Dictionary(uniqueKeysWithValues: lanes.map { lane, light in (lane, Double(light)) }))
+            get: { SwiftUI.Color(SwiftUI.Color.Resolved(colorSpace: .sRGBLinear, red: shown.x, green: shown.y, blue: shown.z)) },
+            set: { color, transaction in
+                let rgb = color.resolvedHDR(in: environment).linearRGB
+                let changes = Dictionary(uniqueKeysWithValues: rgb.indices.compactMap { lane in rgb[lane] == shown[lane] ? nil : (lane, Double(rgb[lane])) })
+                switch control.live(in: editing)?.setting(changes) {
+                case let edits? where editing.isCurrent && !edits.isEmpty: editing.commit(edits, at: control.place, transaction: transaction)
+                default: ()
+                }
             })
-        ColorPicker(selection: color, supportsOpacity: false) { Text(verbatim: title) }.disabled(isFixed)
+        ColorPicker(selection: color, supportsOpacity: false) { Text(verbatim: control.parameter.title) }.disabled(shown.indices.allSatisfy(control.isFollowing))
     }
 }
 
@@ -544,7 +507,8 @@ extension MaterialDesign.Control {
     fileprivate func accepts(_ count: Int) -> Bool {
         let domain = 0..<count
         let ranges = following.map(\.lanes)
-        return (1...4).contains(count) && parameter.lanes == count && ranges.allSatisfy { range in range.lowerBound >= 0 && range.upperBound <= count && (range.count == 1 || range == domain) }
+        return (1...SIMD4<Float>.scalarCount).contains(count) && parameter.lanes == count
+            && ranges.allSatisfy { range in range.lowerBound >= 0 && range.upperBound <= count && (range.count == 1 || range == domain) }
             && Set(ranges.joined()).count == ranges.reduce(0) { total, range in total + range.count }
     }
 

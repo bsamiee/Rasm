@@ -12,7 +12,6 @@ internal import Encoding
 internal import Foundation
 internal import Imaging
 internal import OrderedCollections
-internal import Processes
 internal import System
 internal import WindowServer
 
@@ -35,38 +34,6 @@ extension ActionStep {
                 }
         }
     }
-
-    struct PressExpectation: Sendable {
-        let beforeMark: AttributeObservation<Element>?
-        let beforeValue: AttributeScalar?
-    }
-}
-
-extension ActionStep.PressExpectation {
-    func changed(by action: NSAccessibility.Action, on element: Element) async throws(AccessibilityError) -> Bool {
-        let evidence: [(NSAccessibility.Attribute, Bool)] = [(.menuItemMarkChar, beforeMark != nil), (.value, beforeValue != nil)]
-        let names = evidence.filter { $0.1 }.map { $0.0 }
-        return try await action == .press && !names.isEmpty ? changed(on: element, reading: names) : false
-    }
-
-    private func changed(on element: Element, reading names: [NSAccessibility.Attribute]) async throws(AccessibilityError) -> Bool {
-        let read = try await element.snapshot(.init(attributes: names, retryingOmissions: true, excludingProtectedContent: true))
-        let mark = read.observations.first { $0.name == .menuItemMarkChar }?.observation
-        switch (read.canDisclose, beforeMark, mark) {
-        case (false, _, _): return false
-        case (true, .value(.text(let before))?, .value(.text(let after))?) where before != after: return true
-        case (true, .refused(.noValue)?, .value(.text(let after))?) where !after.isEmpty: return true
-        case (true, .value(.text(let before))?, .refused(.noValue)?) where !before.isEmpty: return true
-        default:
-            let value = try read.observations.first { $0.name == .value }?.observation.value()?.scalar
-            switch (beforeValue, value) {
-            case (let before?, let after?) where before != after: return true
-            default:
-                _ = try mark?.value()
-                return false
-            }
-        }
-    }
 }
 
 extension ActionStep.Delivery {
@@ -77,15 +44,9 @@ extension ActionStep.Delivery {
         let selection: Range<Int>?
 
         func change(from before: Self, ignoringSelection: Bool) -> ActionStep.StepOutcome.Evidence.Change? {
-            func differs<Value: Equatable>(_ field: KeyPath<Self, Value?>) -> Bool {
-                switch (before[keyPath: field], self[keyPath: field]) {
-                case (let first?, let last?): first != last
-                default: false
-                }
-            }
-            return switch element {
-            case before.element where differs(\.value) || differs(\.characters): .value
-            case before.element where !ignoringSelection && differs(\.selection): .selection
+            switch element {
+            case before.element where changed(from: before.value, to: value) || changed(from: before.characters, to: characters): .value
+            case before.element where !ignoringSelection && changed(from: before.selection, to: selection): .selection
             default: nil
             }
         }
@@ -93,6 +54,34 @@ extension ActionStep.Delivery {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func changed<Value: Equatable>(from before: Value?, to after: Value?) -> Bool {
+    switch (before, after) {
+    case (let before?, let after?): before != after
+    default: false
+    }
+}
+
+extension ElementSnapshot<Element> {
+    func changedAfterPress() async throws(AccessibilityError) -> Bool {
+        let beforeMark = canDisclose && role == .menuItem ? observations.first { $0.name == .menuItemMarkChar }?.observation : nil
+        let beforeValue = canDisclose ? values[.value]?.scalar : nil
+        let attributes: [NSAccessibility.Attribute?] = [beforeMark.map { _ in .menuItemMarkChar }, beforeValue.map { _ in .value }]
+        let names = attributes.compactMap(\.self)
+        let read = try await names.isEmpty ? nil : id.snapshot(.init(attributes: names, retryingOmissions: true, excludingProtectedContent: true))
+        let fields = read?.canDisclose == true ? read?.observations : nil
+        let mark = fields?.first { $0.name == .menuItemMarkChar }?.observation
+        switch (beforeMark, mark) {
+        case (.value(.text(let before))?, .value(.text(let after))?) where before != after: return true
+        case (.refused(.noValue)?, .value(.text(let after))?) where !after.isEmpty: return true
+        case (.value(.text(let before))?, .refused(.noValue)?) where !before.isEmpty: return true
+        case _ where try changed(from: beforeValue, to: fields?.first { $0.name == .value }?.observation.value()?.scalar): return true
+        default:
+            _ = try mark?.value()
+            return false
+        }
+    }
+}
 
 extension ActionStep.Delivery {
 

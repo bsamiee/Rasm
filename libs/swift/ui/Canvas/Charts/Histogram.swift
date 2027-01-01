@@ -127,12 +127,10 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
 
     private var chart: some View {
         let (valueTitle, countTitle) = (Text(values.title), Text(counts.title))
-        let label: ((AxisValue) -> String?)? = values.text.map { [locale] text in { tick in tick.as(Double.self).map { value in text(value, locale) } } }
-        let countLabel: ((AxisValue) -> String?)? = counts.text.map { [locale] text in { tick in tick.as(Int.self).map { value in text(value, locale) } } }
         return Chart {
             BarPlot(data.bins, xStart: .value(valueTitle, \.range.lowerBound), xEnd: .value(valueTitle, \.range.upperBound), y: .value(countTitle, \.count)).foregroundStyle(
                 style.histogramColor ?? accent)
-        }.modifier(ChartAppearance(series: [Int](), xLabel: label, yLabel: countLabel))
+        }.modifier(ChartAppearance(series: [Int](), category: ChartBand.init, xLabel: values.axisLabel(in: locale), yLabel: counts.axisLabel(in: locale)))
     }
 
     private var table: @Sendable () -> [[String]] {
@@ -151,7 +149,7 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
             valueText: { [locale] value in Int(exactly: value).map { readings.text(of: $0, in: locale) } ?? value.formatted(.number.locale(locale)) }, layoutDirection: layoutDirection,
             content: { [data, locale, description, title = values.title] in
                 let names = data.bins.map { bin in readings.label(of: bin, in: locale) }
-                let labels = Set(names).count == names.count ? names : names.enumerated().map { index, name in ChartSpeech.numbered(name, at: index, in: locale) }
+                let labels = ChartSpeech.categories(names, in: locale)
                 let points = zip(labels, data.bins).map { label, bin in AXDataPoint(x: label, y: Double(bin.count)) }
                 let axis = AXCategoricalDataAxisDescriptor(title: title.resolved(in: locale), categoryOrder: labels)
                 return (axis, [AXDataSeriesDescriptor(name: count, isContinuous: false, dataPoints: points)], (description?.summary ?? summary)?.resolved(in: locale))

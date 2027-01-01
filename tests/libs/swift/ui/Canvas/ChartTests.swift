@@ -260,16 +260,14 @@ struct ChartTests {
         let model = try Self.apia
         let readings = ActivityReadings(model: model, locale: .testPOSIX, ratio: 0.5)
         var measured: ChartProxy?
-        let chart = Chart { PointMark(x: .value("Week", 1.5), y: .value("Day", 7)) }.chartXScale(domain: 0.0...2.0, range: .plotDimension(padding: 0), type: .linear).chartYScale(
-            domain: Array((1...7).reversed()), type: .category
-        ).chartOverlay { proxy in GeometryReader { geometry in Color.clear.onChange(of: geometry.size, initial: true) { measured = proxy } } }
+        let chart = ActivityMarks(readings: readings, colors: [], weeks: 0...(model.weekCount - 1)).chartOverlay { proxy in Color.clear.onChange(of: proxy.plotSize, initial: true) { measured = proxy }
+        }
         let host = Offscreen(layoutDirection: direction).host(chart, size: CGSize(width: 300, height: 200))
         try withExtendedLifetime(host) {
             let proxy = try #require(measured)
             func hit(_ week: Double, _ weekday: Int) throws -> Date? {
-                let x = try #require(proxy.position(forX: week))
-                let y = try #require(proxy.position(forY: weekday))
-                return readings.position(at: CGPoint(x: x, y: y), in: proxy)
+                let point = try #require(proxy.position(for: (x: week, y: ChartBand(weekday))))
+                return readings.position(at: point, in: proxy)
             }
             expectNoDifference(try hit(1.5, 7), model.lastDay)
             expectNoDifference(try hit(1.5, 6), nil)

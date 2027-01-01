@@ -60,10 +60,10 @@ public struct SoftwareUpdate: Service {
         func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error: (any Error)?) { finishCycle(error) }
 
         func finishCycle(_ error: (any Error)?) {
-            let (hosted, installed) = (Self.location(of: bundle), Self.location(of: application.mainBundle))
+            lazy var installed = Self.location(of: application.mainBundle)
             switch error.flatMap(SoftwareUpdate.failure) {
             case let failure?: logger.error("Software update check failed", error: failure)
-            case nil where error == nil && configuration.reopenReplacedBundleInBackground && hosted == installed: replacements.continuation.yield(installed)
+            case nil where error == nil && configuration.reopenReplacedBundleInBackground && Self.location(of: bundle) == installed: replacements.continuation.yield(installed)
             case nil: ()
             }
         }
@@ -91,11 +91,14 @@ public struct SoftwareUpdate: Service {
 
         func showing(_ update: AnyObject, driverWillShow: Bool, userInitiated: Bool) {
             let promotes = configuration.promotesAccessoryPolicyForUpdates && driverWillShow && application.policy() == .accessory
-            let refusal: HostingError? = promotes && !application.setPolicy(.regular) ? .activationRefused(.regular) : nil
-            restore = promotes && refusal == nil ? .accessory : restore
-            switch refusal {
-            case let refusal?: logger.warning("Could not promote the application activation policy for a software update", error: refusal)
-            case nil: mark(promotes && !userInitiated ? update : nil)
+            let promoted = promotes && application.setPolicy(.regular)
+            restore = promoted ? .accessory : restore
+            switch configuration.badgeLabel {
+            case _ where promotes && !promoted: logger.warning("Could not promote the application activation policy for a software update", error: HostingError.activationRefused(.regular))
+            case let label? where promoted && !userInitiated && badge == nil && application.badge() == nil:
+                badge = (update, label)
+                application.setBadge(label)
+            default: ()
             }
         }
 
@@ -115,15 +118,6 @@ public struct SoftwareUpdate: Service {
             switch restore.take() {
             case let policy? where application.policy() == .regular && !application.setPolicy(policy):
                 logger.warning("Could not restore the application activation policy after showing a software update", error: HostingError.activationRefused(policy))
-            default: ()
-            }
-        }
-
-        private func mark(_ update: AnyObject?) {
-            switch (update, badge?.label ?? application.badge(), configuration.badgeLabel) {
-            case (let update?, nil, let label?):
-                badge = (update, label)
-                application.setBadge(label)
             default: ()
             }
         }

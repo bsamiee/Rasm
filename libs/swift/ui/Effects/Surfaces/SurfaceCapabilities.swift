@@ -84,7 +84,7 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
     }
 
     public func resolvedFrameRateRange(for configuration: MetalSurfaceConfiguration, renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
-        configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget).limited(to: Float(maximumFramesPerSecond))
+        configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget, maximum: maximumFramesPerSecond)
     }
 
     public func fallbacks(for configuration: MetalSurfaceConfiguration) -> [SurfaceFallback] {

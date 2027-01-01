@@ -110,7 +110,7 @@ private:
 }
 
 #ifdef __OBJC__
-struct simulation_fluid {
+extern "C" struct simulation_fluid {
     graphics::simulation::Handle<graphics::simulation::Fluid> held;
 };
 #endif

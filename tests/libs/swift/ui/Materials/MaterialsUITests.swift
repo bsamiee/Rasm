@@ -20,8 +20,8 @@ struct MaterialsUITests {
     }
 
     @Test(arguments: [0..<1, 1..<2]) func knotsAtOnePlaceKeepTheOrderTheyWereStatedIn(lanes: Range<Int>) {
-        let knots: [(at: Float, value: Float)] = [(1, 4), (0.5, 2), (0, 1), (0.5, 3)]
-        let response = MaterialResponse.Draft(FieldResponse(knots: knots.map { at, value in FieldResponse.Knot(at, value) }), over: lanes).response
+        let stated = FieldResponse(knots: [.init(1, 4), .init(0.5, 2), .init(0, 1), .init(0.5, 3)])
+        let response = MaterialResponse.Draft(stated, over: lanes).response
         expectNoDifference(response.knots.map(\.at), [0, 0.5, 0.5, 1])
         expectNoDifference(response.knots.map(\.value.x), [1, 2, 3, 4])
     }
@@ -32,7 +32,7 @@ struct MaterialsUITests {
     }
 
     @Test(arguments: [(1, true), (.nan, false), (.infinity, false)] as [(Float, Bool)]) func aDraftHoldsOnlyNumbersAResponseCanStore(value: Float, isFinite: Bool) {
-        #expect(MaterialResponse.Draft(FieldResponse(knots: [FieldResponse.Knot(0, value)]), over: 0..<1).isFinite == isFinite)
+        #expect(MaterialResponse.Draft(FieldResponse(knots: [.init(0, value)]), over: 0..<1).isFinite == isFinite)
     }
 
     // --- [PREVIEW]

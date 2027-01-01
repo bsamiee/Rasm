@@ -250,9 +250,9 @@ private struct GradientBar: View {
             } label: {
                 Text(.gradientStop)
             }.labelsHidden().fixedSize()
-            IconButton(LocalizedStringResource.addStop, systemImage: "plus") { insert(at: gradient.value.openLocation) }
-            IconButton(LocalizedStringResource.spaceStopsEvenly, systemImage: "distribute.horizontal.center") { gradient.set(gradient.value.distributed()) }
-            IconButton(LocalizedStringResource.removeStop, systemImage: "trash", role: .destructive) { remove(selection) }.disabled(stops.count < 3)
+            IconButton(Text(.addStop), icon: .system("plus")) { insert(at: gradient.value.openLocation) }
+            IconButton(Text(.spaceStopsEvenly), icon: .system("distribute.horizontal.center")) { gradient.set(gradient.value.distributed()) }
+            IconButton(Text(.removeStop), icon: .system("trash"), role: .destructive) { remove(selection) }.disabled(stops.count < 3)
         }
     }
 

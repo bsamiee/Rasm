@@ -40,6 +40,8 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct PermissionAccessTests {
+    private let windowSize = CGSize(width: 420, height: 240)
+    private let items = ["camera", "microphone"].map { id in PermissionList.Item(permission(id), symbol: .system("lock")) }
 
     // --- [READINGS]
 
@@ -114,9 +116,9 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
                 open.yield(url)
                 return .handled
             })
-        try await Offscreen().withWindow(rows, size: CGSize(width: 420, height: 240)) { window in
+        try await Offscreen().withWindow(rows, size: windowSize) { window in
             var presses = triggers.makeAsyncIterator()
-            _ = try #require(await presses.next(isolation: #isolation))
+            _ = try await presses.requireNext()
             window.layoutIfNeeded()
             expectNoDifference(fallback.elements, [false])
             expectNoDifference(registrations.elements, [[camera]])
@@ -126,9 +128,9 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
             let message = await messages.next(isolation: #isolation)
             expectNoDifference(message, "Camera allowed")
             expectNoDifference(registrations.elements, [[camera], [camera]])
-            try #require(await removals.contains { _ in true })
+            try await removals.requireFirst()
             change.yield([camera: .denied])
-            let press = try #require(await presses.next(isolation: #isolation))
+            let press = try await presses.requireNext()
             press()
             var links = destinations.makeAsyncIterator()
             let destination = await links.next(isolation: #isolation)
@@ -139,7 +141,6 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
     // --- [ROWS]
 
     @Test @MainActor func aLineDividesEachRowFromTheNext() {
-        let items = ["camera", "microphone"].map { id in PermissionList.Item(permission(id), symbol: .system("lock")) }
         func height(spacing: CGFloat) -> CGFloat {
             let stack = DividedStack(spacing: spacing) {
                 PermissionList(items, forResponsibleProcess: true)
@@ -157,11 +158,11 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
         let asked = Recorded<Bool>()
         let camera = permission("camera")
         let granted = permission("microphone", .granted)
-        let items = [granted, camera, granted].map { permission in PermissionList.Item(permission, symbol: .system("lock")) }
+        let repeated = [granted, camera, granted].map { permission in PermissionList.Item(permission, symbol: .system("lock")) }
         let counts = Recorded<Int>()
         let list = Group(
             subviews: Group {
-                PermissionList(items, forResponsibleProcess: responsible).rows(
+                PermissionList(repeated, forResponsibleProcess: responsible).rows(
                     observe: { permissions in
                         read.yield(permissions)
                         return (AsyncStream<[Permission: Permission.Status]> { changes in changes.yield([camera: .notDetermined, granted: .granted]) }, [])
@@ -176,17 +177,17 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
                 Text("Own row")
             }
         ) { subviews in VStack { subviews }.onChange(of: subviews.count, initial: true) { _, count in counts.append(count) } }.buttonStyle(TriggerStyle { press in trigger.yield(press) })
-        try await Offscreen().withWindow(list, size: CGSize(width: 420, height: 240)) { _ in
+        try await Offscreen().withWindow(list, size: windowSize) { _ in
             var readings = reads.makeAsyncIterator()
             var presses = triggers.makeAsyncIterator()
             var requests = questions.makeAsyncIterator()
-            let press = try #require(await presses.next(isolation: #isolation))
+            let press = try await presses.requireNext()
             let opening = await readings.next(isolation: #isolation)
             expectNoDifference(opening, [granted, camera])
             expectNoDifference(asked.elements, [])
             press()
             press()
-            let request = try #require(await requests.next(isolation: #isolation))
+            let request = try await requests.requireNext()
             expectNoDifference(request.input, [camera])
             request.answer([.notDetermined(camera, to: "Studio")])
             let refreshed = await readings.next(isolation: #isolation)
@@ -196,10 +197,9 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
         expectNoDifference(Set(counts.elements), [3])
     }
 
-    @Test(arguments: Container.allCases) @MainActor private func eachRowAsksForItsOwnPermissionInAnyContainer(container: Container) async throws {
-        let (questions, question) = AsyncStream<String>.makeStream()
+    @Test(arguments: Container.allCases) @MainActor private func eachRowAsksForItsOwnPermissionInAnyContainer(container: Container) async {
+        let (questions, question) = AsyncStream<[Permission]>.makeStream()
         let granted = Recorded<Permission>()
-        let items = ["camera", "microphone"].map { id in PermissionList.Item(permission(id), symbol: .system("lock")) }
         let rows = Group {
             PermissionList(items, forResponsibleProcess: true).rows(
                 observe: { permissions in
@@ -207,10 +207,8 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
                     return (AsyncStream<[Permission: Permission.Status]> { changes in changes.yield(answer) }, [])
                 },
                 request: { permissions, _ in
-                    permissions.forEach { permission in
-                        granted.append(permission)
-                        question.yield(permission.id)
-                    }
+                    permissions.forEach(granted.append)
+                    question.yield(granted.elements)
                     return []
                 }, center: NotificationCenter(), announce: { _ in })
             Text("Own row")
@@ -221,11 +219,10 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
             case .stack: DividedStack { rows }
             }
         }.buttonStyle(TriggerStyle { press in Task { press() } }).environment(\.openURL, OpenURLAction { _ in .discarded })
-        await Offscreen().withWindow(mounted, size: CGSize(width: 420, height: 240)) { _ in
-            var asked = questions.makeAsyncIterator()
-            let first = await asked.next(isolation: #isolation)
-            let second = await asked.next(isolation: #isolation)
-            expectNoDifference(Set([first, second]), ["camera", "microphone"])
+        await Offscreen().withWindow(mounted, size: windowSize) { _ in
+            let expected = items.map(\.permission.id).sorted()
+            let asked = await questions.first { @Sendable requests in requests.count >= expected.count }
+            expectNoDifference(asked?.map(\.id).sorted(), expected)
         }
     }
 }

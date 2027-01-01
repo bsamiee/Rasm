@@ -26,12 +26,13 @@ public struct GPU: CaseResource {
         let epoch = try ProcessInfo.processInfo.bootSessionUUID
         let device = try #require(MTLCreateSystemDefaultDevice(), "This host has no Metal device")
         let queue = try #require(device.makeMTL4CommandQueue(), "\(device.name) has no Metal 4 queue")
-        return Self(device: device, queue: queue, turn: MachineLock(URL(filePath: "/tmp/gpu-tests.lock"), epoch: epoch.uuidString))
+        return Self(queue: queue, turn: MachineLock(URL(filePath: "/tmp/gpu-tests.lock"), epoch: epoch.uuidString))
     }
 
-    public let device: any MTLDevice
     public let queue: any MTL4CommandQueue
     private let turn: MachineLock
+
+    public var device: any MTLDevice { queue.device }
 
     public static func provide(_ need: Need, to body: @Sendable (Self) async throws -> Void) async throws {
         let gpu = try shared.get()
@@ -51,7 +52,8 @@ public struct GPU: CaseResource {
 }
 
 extension MTL4CommandQueue {
-    package func held<Value>(by gate: any MTLSharedEvent, sourceLocation: SourceLocation = #Testing::sourceLocation, _ body: () async throws -> Value) async throws -> Value {
+    package func held<Value>(by event: (any MTLSharedEvent)? = nil, sourceLocation: SourceLocation = #Testing::sourceLocation, _ body: () async throws -> Value) async throws -> Value {
+        let gate = try event ?? #require(device.makeSharedEvent(), sourceLocation: sourceLocation)
         let opened = gate.signaledValue + 1
         let pending = Mutex<(any MTLSharedEvent)?>(gate)
         @Sendable func open() -> Bool {

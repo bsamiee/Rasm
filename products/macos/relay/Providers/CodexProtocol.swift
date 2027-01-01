@@ -6,7 +6,6 @@ internal import Foundation
 internal import Hosting
 internal import IdentifiedCollections
 internal import JSONRPC
-internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -89,14 +88,6 @@ nonisolated enum CodexProtocol {
         private func holds(_ identity: AccountIdentity) -> Bool { account?.type == .known(.chatgpt) && userId == identity.accountID && workspaceRouting?.chatgptAccountId == identity.organizationID }
     }
 
-    struct RateLimitWindow: Decodable, Sendable {
-        let usedPercent: Int32
-        let windowDurationMins: AccountUsage.Reported<Int>?
-        let resetsAt: AccountUsage.Reported<Int>?
-
-        var minutes: Int? { windowDurationMins?.value.flatMap { minutes in minutes > 0 ? minutes : nil } }
-    }
-
     struct RateLimitSnapshot: Decodable, Sendable {
         enum Reached: String, Sendable {
             case rateLimitReached = "rate_limit_reached"
@@ -114,45 +105,53 @@ nonisolated enum CodexProtocol {
             }
         }
 
+        struct Window: Decodable, Sendable {
+            let usedPercent: Int32
+            let windowDurationMins: AccountUsage.Reported<Int>?
+            let resetsAt: AccountUsage.Reported<Int>?
+        }
+
         struct SpendControl: Decodable, Sendable {
             let limit: String
-            let used: String?
-            let unit: String?
+            let used: AccountUsage.Reported<String>?
+            let unit: AccountUsage.Reported<AccountUsage.SpendUnit>?
             let remainingPercent: AccountUsage.Reported<Int>?
             let resetsAt: AccountUsage.Reported<Int>?
 
             var unlimitedSpend: AccountUsage.UnlimitedSpend? {
-                let amount = (isUnlimited ? used : nil).flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
-                return amount.map { amount in .init(amount: amount, unit: unit.map(AccountUsage.SpendUnit.init(rawValue:)) ?? .credit) }
+                let amount = (isUnlimited ? used?.value : nil).flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
+                return amount.map { amount in .init(amount: amount, unit: unit == nil ? .credit : unit?.value) }
             }
 
             private var isUnlimited: Bool { limit == "unlimited" }
 
-            func window(in bucketID: String?, named name: String?, observedAt: Date) -> Relay.RateLimitWindow? {
+            func window(in bucketID: String?, named name: String?, observedAt: Date) -> RateLimitWindow? {
                 (isUnlimited ? nil : remainingPercent?.value).flatMap { remaining in
-                    let percent = Relay.RateLimitWindow.validPercent.upperBound - Double(remaining)
-                    return try? Relay.RateLimitWindow(kind: RateLimitKind(.spendControl(bucketID)), percent: percent, resetsAt: resetsAt?.date, observedAt: observedAt, bucketName: name)
+                    let percent = RateLimitWindow.validPercent.upperBound - Double(remaining)
+                    return try? RateLimitWindow(kind: .init(.spendControl(bucketID)), percent: percent, resetsAt: resetsAt?.date, observedAt: observedAt, bucketName: name)
                 }
             }
         }
 
         let limitId: String?
         let limitName: AccountUsage.Reported<String>?
-        let normalModelSlug: String?
-        let primary: AccountUsage.Reported<RateLimitWindow>?
-        let secondary: AccountUsage.Reported<RateLimitWindow>?
+        let normalModelSlug: AccountUsage.Reported<String>?
+        let primary: AccountUsage.Reported<Window>?
+        let secondary: AccountUsage.Reported<Window>?
         let individualLimit: AccountUsage.Reported<SpendControl>?
-        let spendControlReached: Bool?
-        let rateLimitReachedType: OpenEnum<Reached>?
+        let spendControlReached: AccountUsage.Reported<Bool>?
+        let rateLimitReachedType: AccountUsage.Reported<OpenEnum<Reached>>?
 
-        var name: String? { limitName?.value?.filled ?? normalModelSlug?.filled }
+        var name: String? { limitName?.value?.filled ?? normalModelSlug?.value?.filled }
 
-        func windows(in bucketID: String?, named name: String?, observedAt: Date) -> [Relay.RateLimitWindow] {
-            [(primary?.value, false), (secondary?.value, true)].compactMap { reported, isSecondary in
+        func windows(in bucketID: String?, named name: String?, observedAt: Date) -> [RateLimitWindow] {
+            let scope = bucketID.map(RateLimitKind.Scope.metered) ?? .account
+            return [(primary?.value, false), (secondary?.value, true)].compactMap { reported, isSecondary in
                 reported.flatMap { window in
-                    try? Relay.RateLimitWindow(
-                        kind: RateLimitKind(bucketID.map(RateLimitKind.Scope.metered) ?? .account, minutes: window.minutes, isSecondary: isSecondary && window.minutes == nil),
-                        percent: Double(window.usedPercent), resetsAt: window.resetsAt?.date, observedAt: observedAt, bucketName: name)
+                    let minutes = window.windowDurationMins?.value.flatMap { $0 > 0 ? $0 : nil }
+                    return try? RateLimitWindow(
+                        kind: .init(scope, minutes: minutes, isSecondary: isSecondary && minutes == nil), percent: Double(window.usedPercent), resetsAt: window.resetsAt?.date, observedAt: observedAt,
+                        bucketName: name)
                 }
             }
         }
@@ -160,48 +159,33 @@ nonisolated enum CodexProtocol {
 
     struct AccountRateLimits: Decodable, Sendable {
         let accountId: String?
-        let ordinaryUsageAllowed: Bool?
+        let ordinaryUsageAllowed: AccountUsage.Reported<Bool>?
         let rateLimits: AccountUsage.Reported<RateLimitSnapshot>?
         let rateLimitsByLimitId: AccountUsage.Reported<[String: AccountUsage.Reported<RateLimitSnapshot>]>?
 
         func usage(identity: AccountIdentity, observedAt: Date) throws(AccountError) -> AccountUsage {
             switch accountId {
             case let account? where account != identity.organizationID: throw AccountError.usageWorkspaceMismatch(reported: account)
-            default: return try usage(observedAt: observedAt)
+            default: break
             }
-        }
-
-        private func usage(observedAt: Date) throws(AccountError) -> AccountUsage {
             let codex = "codex"
-            let reports = rateLimitsByLimitId?.value?.compactMapValues(\.value) ?? [:]
-            let listed = reports.filter { id, report in (report.limitId ?? id) == id }.mapValues { [$0] }
+            let listed = rateLimitsByLimitId?.value?.compactMapKeyedValues { id, report in report.value.flatMap { snapshot in (snapshot.limitId ?? id) == id ? [snapshot] : nil } } ?? [:]
             let legacy = (rateLimits?.value).map { snapshot in [snapshot.limitId ?? codex: [snapshot]] } ?? [:]
             let buckets = listed.merging(legacy) { stated, legacy in stated + legacy }
-            let names = buckets.filter { id, _ in id != codex }.compactMapKeyedValues { id, sources in sources.firstNonNil(\.name) ?? id }
-            let occurrences = names.values.lazy.map { ($0, 1) }
-            let uses = [String: Int](occurrences, uniquingKeysWith: +)
+            let names = buckets.compactMapKeyedValues { id, sources in id == codex ? nil : sources.firstNonNil(\.name) ?? id }
+            let uses = [String: Int](names.values.lazy.map { ($0, 1) }, uniquingKeysWith: +)
             let windows = buckets.sorted { first, second in second.key != codex && (first.key == codex || first.key < second.key) }.flatMap { id, sources in
                 let bucket = names[id].map { name in (id: id, name: uses[name] == 1 ? name : "\(name) (\(id))") }
-                let rolling = OrderedDictionary(
-                    sources.flatMap { source in OrderedDictionary(grouping: source.windows(in: bucket?.id, named: bucket?.name, observedAt: observedAt), by: \.kind) },
-                    uniquingKeysWith: { stated, _ in stated })
-                return rolling.values.joined().sorted { lhs, rhs in (lhs.kind.minutes ?? 0) < (rhs.kind.minutes ?? 0) }
-                    + sources.lazy.compactMap { $0.individualLimit?.value }.prefix(1).compactMap { limit in limit.window(in: bucket?.id, named: bucket?.name, observedAt: observedAt) }
+                let rolling = sources.flatMap { source in IdentifiedArray(tightest: source.windows(in: bucket?.id, named: bucket?.name, observedAt: observedAt)) }.uniqued(on: \.kind)
+                let spend = sources.firstNonNil(\.individualLimit?.value)?.window(in: bucket?.id, named: bucket?.name, observedAt: observedAt)
+                return rolling.sorted { lhs, rhs in (lhs.kind.minutes ?? 0) < (rhs.kind.minutes ?? 0) } + [spend].compactMap(\.self)
             }
             let account = buckets[codex] ?? []
-            let reached = account.firstNonNil { source -> AccountUsage.Restriction? in
-                switch source.rateLimitReachedType {
-                case .known(let reason): reason.restriction
-                case .unknown, nil: nil
-                }
-            }
-            let stated: [AccountUsage.Restriction: Bool?] = [.spendControl: account.firstNonNil(\.spendControlReached), .includedUsage: ordinaryUsageAllowed.map(!)]
+            let reached = account.firstNonNil { $0.rateLimitReachedType?.value?.known?.restriction }
+            let stated: [AccountUsage.Restriction: Bool?] = [.spendControl: account.firstNonNil(\.spendControlReached?.value), .includedUsage: ordinaryUsageAllowed?.value.map(!)]
             let blocks = stated.compactMapValues(\.self).merging(reached.map { [$0: true] } ?? [:]) { _, reached in reached }
             let spend = account.firstNonNil(\.individualLimit?.value)?.unlimitedSpend
-            return switch windows {
-            case []: throw AccountError.usageUnavailable(.openAI, blocks: blocks, unlimitedSpend: spend)
-            default: AccountUsage(windows: IdentifiedArray(tightest: windows), observedAt: observedAt, blocks: blocks, unlimitedSpend: spend)
-            }
+            return try AccountUsage(.openAI, reporting: windows, blocks: blocks, unlimitedSpend: spend)
         }
     }
 

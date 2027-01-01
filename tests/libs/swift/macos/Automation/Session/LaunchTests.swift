@@ -17,8 +17,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func running(_ status: InstanceState.Activity.Status, prompting: Bool = false) -> InstanceState {
-    let dialog = InstanceState.Window(owner: 501, number: 7, frame: .zero, layer: 0, onScreen: false, prompting: prompting, presented: false)
+func running(_ status: InstanceState.Activity.Status, prompting: Bool = false, presented: Bool = false) -> InstanceState {
+    let dialog = InstanceState.Window(owner: 501, number: 7, frame: .zero, layer: 0, onScreen: presented, prompting: prompting, presented: presented)
     return .running(InstanceState.Activity(status: status, active: true, windows: [dialog], usage: nil, statusItems: nil))
 }
 
@@ -68,7 +68,7 @@ private func running(_ status: InstanceState.Activity.Status, prompting: Bool = 
         ] as [([Permission.Status], [Bool?], AutomationError?)]) func consentIsAskedForOnlyWhereItWasNeverDecided(answers: [Permission.Status], consents: [Bool?], failure: AutomationError?) async
     {
         let (prompts, told) = (Recorded<Bool>(), Recorded<Bool?>())
-        let result = await Result { () async throws(AutomationError) in
+        let result = await AutomationError.failure { () async throws(AutomationError) in
             try await ApplicationSession.requireConsent(
                 status: { isPrompting async throws(AutomationError) in
                     prompts.append(isPrompting)
@@ -77,7 +77,7 @@ private func running(_ status: InstanceState.Activity.Status, prompting: Bool = 
         }
         expectNoDifference(prompts.elements, answers.count == 1 ? [false] : [false, true])
         expectNoDifference(told.elements, consents)
-        expectNoDifference(result.failure, failure)
+        expectNoDifference(result, failure)
     }
 
     // --- [PUBLICATION]
@@ -85,15 +85,15 @@ private func running(_ status: InstanceState.Activity.Status, prompting: Bool = 
     @Test(arguments: [true, false]) func aLaunchPastItsLimitEndsOnceWithThatFailureAlone(isFinishing: Bool) async {
         let clock = HeldClock()
         let (events, output) = AsyncStream<LaunchEvent>.makeStream()
-        let (_, emit, finish) = LaunchEvent.publication(output, within: .seconds(1), clock: clock)
-        [running(.launching), running(.launching), running(.responding)].forEach { state in emit(.state(state: state)) }
-        clock.advance(by: .seconds(1))
-        let late: () -> Void = isFinishing ? { finish(nil) } : { emit(.state(state: running(.launching))) }
-        late()
+        let limit = Duration.seconds(1)
+        let (launching, ready) = (running(.launching), running(.responding))
+        let (_, emit, finish) = LaunchEvent.publication(output, within: limit, clock: clock)
+        [launching, launching, ready].forEach { state in emit(.state(state: state)) }
+        clock.advance(by: limit)
+        isFinishing ? finish(nil) : emit(.state(state: launching))
         finish(.refused)
         let received = await Array(events)
-        expectNoDifference(received.compactMap { event in event[case: \.state] }, [running(.launching), running(.responding)])
-        expectNoDifference(received.compactMap { event in event[case: \.failed] }, [.pastReplyDeadline(.seconds(1))])
-        expectNoDifference(received.count, 3)
+        expectNoDifference(received.map { event in event[case: \.state] }, [launching, ready, nil])
+        expectNoDifference(received.map { event in event[case: \.failed] }, [nil, nil, .pastReplyDeadline(limit)])
     }
 }

@@ -82,19 +82,17 @@ public import SimulationLayout
     // --- [DRAWING]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try textures.inked(by: [primaryColor, secondaryColor], opacity: opacity, in: frame, label: "Effects.Reaction", into: &graph) { inks, graph throws(RenderingError) in
-            pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
+        try textures.inked(opacity: opacity, in: frame, label: "Effects.Reaction", into: &graph) { ink, graph throws(RenderingError) in
+            let grown = try grown(from: textures, in: frame, into: &graph)
+            let (scale, offset): (Float, Float) =
+                switch parameters.model {
+                case .gray_scott: (-2, 2)
+                case .fitzhugh_nagumo: (4, 0)
+                }
+            let ground = grown.lane(1, scale: scale, offset: offset).combined(.least, with: .value(1))
+            let foreground = grown.lane(0, scale: 4).combined(.least, with: .value(1))
+            return ground.combined(.product, with: ink(secondaryColor)).combined(.over, with: ink(primaryColor), within: foreground)
         }
-    }
-
-    private func pigment(of grown: Grown, in inks: [SIMD4<Float>]) -> Field {
-        let (scale, offset): (Float, Float) =
-            switch parameters.model {
-            case .gray_scott: (-2, 2)
-            case .fitzhugh_nagumo: (4, 0)
-            }
-        let ground = grown.lane(1, scale: scale, offset: offset).combined(.least, with: .value(1))
-        return ground.combined(.product, with: .value(inks[1])).combined(.over, with: .value(inks[0]), within: grown.lane(0, scale: 4).combined(.least, with: .value(1)))
     }
 
     // --- [STEPS]

@@ -82,10 +82,10 @@ extension FilePath {
         }
     }
 
-    func followingLinks(creatingParents: Bool = false, crossing: (FilePath) -> Void = { _ in }) throws(Errno) -> (path: FilePath, links: [FilePath]) {
+    func followingLinks(creatingParents: Bool = false, crossing: (FilePath) -> Void = { _ in }) throws(Errno) -> FilePath {
         var directory: FilePath = try isAbsolute ? "/" : FilePath(".").resolved()
         var pending = Array(components.reversed())
-        var links: [FilePath] = []
+        var remaining = MAXSYMLINKS
         while let component = pending.popLast() {
             let candidate = directory.appending(component)
             switch component.kind {
@@ -96,8 +96,8 @@ extension FilePath {
                 do throws(Errno) {
                     let target = try candidate.linkTarget(requiringFile: creatingParents && pending.isEmpty)
                     crossing(candidate)
-                    try Errno.require(links.count < Int(MAXSYMLINKS), .tooManySymbolicLinkLevels)
-                    links.append(candidate)
+                    try Errno.require(remaining > 0, .tooManySymbolicLinkLevels)
+                    remaining -= 1
                     directory = target.isAbsolute ? "/" : directory
                     pending.append(contentsOf: target.components.reversed())
                 } catch .invalidArgument { directory = candidate } catch .noSuchFileOrDirectory where creatingParents && !pending.isEmpty {
@@ -105,10 +105,10 @@ extension FilePath {
                         try candidate.makeDirectory(permissions: [.ownerReadWriteExecute, .groupReadWriteExecute, .otherReadWriteExecute])
                         directory = candidate
                     } catch .fileExists { pending.append(component) }
-                } catch .noSuchFileOrDirectory { return (candidate.appending(pending.reversed()), links) }
+                } catch .noSuchFileOrDirectory { return candidate.appending(pending.reversed()) }
             }
         }
-        return (directory, links)
+        return directory
     }
 
     private func linkTarget(requiringFile: Bool) throws(Errno) -> FilePath {
@@ -125,43 +125,40 @@ extension FilePath {
 
     // --- [TRAVERSAL]
 
-    func forEachEntry(descending: Bool = true, _ visit: (FilePath, Stat) throws(FileError) -> Void) throws(FileError) {
+    func forEachEntry(descending: Bool = true, followingRoot: Bool = false, _ visit: (FilePath, Stat) throws(FileError) -> Void) throws(FileError) {
+        let options: Int32 = FTS_PHYSICAL | FTS_NOCHDIR | (followingRoot ? FTS_COMFOLLOW : 0)
         var name = unsafe withPlatformString { path in unsafe Array(UnsafeBufferPointer(start: path, count: length + 1)) }
         let (opened, code) = name.withUnsafeMutableBufferPointer { name in
             unsafe [name.baseAddress, nil].withUnsafeBufferPointer { roots in
-                let tree = unsafe fts_open(roots.baseAddress, FTS_PHYSICAL | FTS_NOCHDIR, nil)
+                let tree = unsafe fts_open(roots.baseAddress, options, nil)
                 return unsafe (tree, errno)
             }
         }
         let tree = try unsafe FileError.require(opened, or: .system(Errno(rawValue: code), at: self))
+        func next() throws(FileError) -> UnsafeMutablePointer<FTSENT>? {
+            errno = 0
+            let (entry, code) = unsafe (fts_read(tree), errno)
+            try unsafe FileError.require(entry != nil || code == 0, .system(Errno(rawValue: code), at: self))
+            return unsafe entry
+        }
         try FileError.withCleanup { () throws(FileError) in
-            while let entry = try unsafe nextEntry(in: tree, descending: descending) { try visit(entry.path, entry.status) }
+            while let entry = try unsafe next() {
+                let record = unsafe entry.pointee
+                let name = try unsafe FileError.require(record.fts_path, or: .system(.ioError, at: self))
+                let path = unsafe FilePath(platformString: name)
+                switch unsafe Int32(record.fts_info) {
+                case FTS_DP: continue
+                case FTS_DNR, FTS_ERR, FTS_NS: throw .system(unsafe record.fts_errno == 0 ? .ioError : Errno(rawValue: record.fts_errno), at: path)
+                case FTS_DC: throw .system(.tooManySymbolicLinkLevels, at: path)
+                case FTS_D, FTS_DEFAULT, FTS_F, FTS_SL, FTS_SLNONE:
+                    let status = try unsafe FileError.require(record.fts_statp, or: .system(.ioError, at: path))
+                    try unsafe FileError.require(descending || Int32(record.fts_info) != FTS_D || fts_set(tree, entry, FTS_SKIP) == 0, .system(.ioError, at: path))
+                    try unsafe visit(path, Stat(rawValue: status.pointee))
+                default: throw .system(.ioError, at: path)
+                }
+            }
         } cleanup: { () throws(FileError) in
             try FileError.catching(at: self) { _ = try fileCall { unsafe fts_close(tree) } }
-        }
-    }
-
-    private func nextEntry(in tree: UnsafeMutablePointer<FTS>, descending: Bool) throws(FileError) -> (path: FilePath, status: Stat)? {
-        errno = 0
-        let entry = unsafe fts_read(tree)
-        let code = errno
-        switch unsafe entry?.pointee {
-        case nil:
-            try FileError.require(code == 0, .system(Errno(rawValue: code), at: self))
-            return nil
-        case let record?:
-            let name = try unsafe FileError.require(record.fts_path, or: .system(.ioError, at: self))
-            let path = unsafe FilePath(platformString: name)
-            switch unsafe Int32(record.fts_info) {
-            case FTS_DP: return try unsafe nextEntry(in: tree, descending: descending)
-            case FTS_DNR, FTS_ERR, FTS_NS: throw .system(unsafe record.fts_errno == 0 ? .ioError : Errno(rawValue: record.fts_errno), at: path)
-            case FTS_DC: throw .system(.tooManySymbolicLinkLevels, at: path)
-            case FTS_D, FTS_DEFAULT, FTS_F, FTS_SL, FTS_SLNONE:
-                let status = try unsafe FileError.require(record.fts_statp, or: .system(.ioError, at: path))
-                try unsafe FileError.require(descending || Int32(record.fts_info) != FTS_D || fts_set(tree, entry, FTS_SKIP) == 0, .system(.ioError, at: path))
-                return (path, unsafe Stat(rawValue: status.pointee))
-            default: throw .system(.ioError, at: path)
-            }
         }
     }
 }

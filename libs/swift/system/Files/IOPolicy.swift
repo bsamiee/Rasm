@@ -67,7 +67,7 @@ public enum IOPolicy: Hashable, Sendable {
 
     @_disfavoredOverload public func withApplied<Value, Failure: Error>(to scope: Scope? = nil, _ body: () throws(Failure) -> Value) throws(any Error) -> Value {
         let (outcome, restored) = try applied(to: scope, body)
-        return try outcome.joined(with: restored)
+        return try outcome.joined(classifyingWith: restored)
     }
 
     private func applied<Value, Failure: Error>(to scope: Scope?, _ body: () throws(Failure) -> Value) throws(Errno) -> (outcome: Result<Value, Failure>, restored: FileError?) {

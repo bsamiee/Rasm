@@ -11,12 +11,6 @@ internal import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct Stipple: ComputeEffect, LayerEffect, Simulated {
-    private struct Read {
-        let form: (any MTLTexture)?
-        let stamp: (any MTLTexture)?
-        let moved: (any MTLTexture)?
-    }
-
     public var drawing: imaging_stipple = .pen
     public var least: EffectLength? = nil
     public var greatest: EffectLength? = nil
@@ -39,20 +33,20 @@ internal import SwiftUI
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let placed = try placed(in: frame, over: frame.context.working(for: textures.content())).held
-        func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> Read {
-            Read(
+        func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> (form: (any MTLTexture)?, stamp: (any MTLTexture)?, moved: (any MTLTexture)?) {
+            (
                 form: try graph.texture(laying: form?.holding(.data), over: textures, in: frame), stamp: try graph.texture(of: stamp?.holding(.data), over: textures, in: frame),
-                moved: try graph.texture(of: motion, over: textures, in: frame))
+                moved: try graph.texture(of: motion, over: textures, in: frame)
+            )
         }
         try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
             let key = ComputeEffectSession.Identity(input.pixelFormat, placed.dots, placed.jitter, placed.seed)
-            let standing = Read(form: form.map { _ in input }, stamp: stamp.map { _ in input }, moved: input)
             let settling = drivers.contains(.clock) ? clock : nil
             return try textures.passes(Self.self, for: key, of: input, into: output, by: settling, reading: read(in:_:), in: frame, into: &graph) {
                 step, given, picture, stream throws(RenderingError) in
-                let given = given ?? standing
-                let moved = motion.map { motion in (picture: given.moved ?? input, field: motion.reading(over: input) ?? shading_motion_field()) }
-                return placed.plan(of: input, along: given.form, stamp: given.stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: stream.map { _ in step.index })
+                let moved = motion.map { motion in (picture: given?.moved ?? input, field: motion.reading(over: input) ?? shading_motion_field()) }
+                let inputs = given ?? (form: form.map { _ in input }, stamp: stamp.map { _ in input }, moved: nil)
+                return placed.plan(of: input, along: inputs.form, stamp: inputs.stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: stream.map { _ in step.index })
             }
         }
     }

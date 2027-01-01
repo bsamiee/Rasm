@@ -6,7 +6,6 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import Hosting
-internal import IdentifiedCollections
 internal import Logging
 internal import Processes
 internal import Subprocess
@@ -33,10 +32,10 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
         let scope: Scope?
 
         var rateLimitKind: RateLimitKind? {
-            switch (kind, scope?.model) {
-            case (.known(.weeklyAll), _): .weekly
-            case (.known(.weeklyScoped), .some(let model)): RateLimitKind(.model(model.displayName))
-            case (.known(.weeklyScoped), .none), (.unknown, _): nil
+            switch kind.known {
+            case .weeklyAll: .weekly
+            case .weeklyScoped: scope?.model.map { RateLimitKind(.model($0.displayName)) }
+            case nil: nil
             }
         }
     }
@@ -47,14 +46,11 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
     let rateLimits: RateLimits?
 
     func usage(observedAt: Date, signInExpiresAt: Date?) throws(AccountError) -> AccountUsage {
-        switch rateLimits?.limits?.compactMap({ limit in limit.rateLimitKind.map { kind in (kind: kind, limit: limit) } }) {
-        case let windows? where rateLimitsAvailable != false && !windows.isEmpty:
-            let reported = try windows.mapCollectingErrors { entry throws(AccountError) in
-                try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt, observedAt: observedAt)
-            }
-            return AccountUsage(windows: IdentifiedArray(tightest: reported), observedAt: observedAt, signInExpiresAt: signInExpiresAt)
-        default: throw AccountError.usageUnavailable(.claude)
+        let limits = rateLimitsAvailable == false ? [] : rateLimits?.limits ?? []
+        let windows = try limits.lazy.compactMap { limit in limit.rateLimitKind.map { ($0, limit) } }.mapCollectingErrors { kind, limit throws(AccountError) in
+            try RateLimitWindow(kind: kind, percent: limit.percent, resetsAt: limit.resetsAt, observedAt: observedAt)
         }
+        return try AccountUsage(.claude, reporting: windows, signInExpiresAt: signInExpiresAt)
     }
 }
 
@@ -86,9 +82,7 @@ actor ClaudeClient: ProviderClient {
     }
 
     private nonisolated func credentials(in store: LoginStore, under accounts: URL? = nil) -> ClaudeCredentialStore {
-        switch store {
-        case .active: active
-        case .saved(let id):
+        store.resolve(active: active) { id in
             ClaudeCredentialStore(
                 home: locations.home, environment: ["CLAUDE_CONFIG_DIR": FilePath(locations.claudeDirectory(id, under: accounts).path(percentEncoded: false)).string], username: username)
         }
@@ -102,9 +96,7 @@ actor ClaudeClient: ProviderClient {
         case nil:
             let current = try await stored(in: store)
             switch (store, current) {
-            case (.active, .unidentified):
-                try await identify([store])
-                return try await stored(in: store)
+            case (.active, .unidentified): return try await children.withLock { () async throws(AccountError) in try await self.identified(store).0 }
             default: return current
             }
         }
@@ -188,7 +180,7 @@ actor ClaudeClient: ProviderClient {
     func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] {
         let storageLock = ClaudeCredentialStore.storageWriteLockfile(in: active.directory)
         return [
-            FileEvent.changes(of: [active.configFile]) { [active] () throws(AccountError) in try active.identity() },
+            FileEvent.changes(of: [active.configFile, active.directoryConfigFile]) { [active] () throws(AccountError) in try active.identity() },
             FileEvent.values(of: [storageLock], selfEvents: .ignore) { () throws(FileError) in try storageLock.status(followingLinks: false) != nil }.map { held in try held.get() }.filter { held in
                 !held
             }.map { _ in () }
@@ -258,7 +250,7 @@ actor ClaudeClient: ProviderClient {
     func authenticate(id: UUID, as expected: AccountIdentity?) async throws(AccountError) {
         let store = LoginStore.saved(id)
         let email: [String] = expected?.email.map { ["--email", $0] } ?? []
-        try await run(Arguments(["auth", "login", "--claudeai"] + email), in: store, within: .seconds(300), output: .discarded)
+        try await run(Arguments(["auth", "login", "--claudeai"] + email), in: store, within: ProviderTool.signInLimit, output: .discarded)
         switch try await stored(in: store) {
         case .unidentified: try await identify([store])
         case .held, .ended: break
@@ -283,10 +275,8 @@ actor ClaudeClient: ProviderClient {
                 case nil: try await report(from: store, holding: held.token)
                 }
             let usage = try result.usage(observedAt: .now, signInExpiresAt: held.token.loginEnds)
-            switch try credentials(in: store).identity() {
-            case let current? where current.isSameAccount(as: account.identity): return (held.identity, usage)
-            case .some, nil: throw AccountError.activeAccountChanged(.claude)
-            }
+            try AccountError.require(credentials(in: store).identity()?.isSameAccount(as: account.identity) == true, .activeAccountChanged(.claude))
+            return (held.identity, usage)
         } catch where !error.isCancellation && !Task.isCancelled {
             switch await Result(catching: { () async throws(AccountError) in try await stored(in: store).login(of: account, in: store) }) {
             case .failure(let ended) where ended.signIn != nil || ended.cause.is(\.activeAccountChanged): throw ended
@@ -320,13 +310,10 @@ actor ClaudeClient: ProviderClient {
         try AccountError.checkCancellation()
         let output =
             token?.refreshesSoon == false ? try await printed(within: .seconds(60)) : try await withTaskCancellationShield { () async throws(AccountError) in try await printed(within: .seconds(180)) }
-        let reports = try output.split(separator: UInt8(ascii: "\n")).map { line throws(AccountError) in
-            try AccountError.catching { try JSONDecoder.snakeCase.decode(ClaudeStreamMessage.self, from: line).response?.response }
+        let report = try AccountError.catching {
+            try output.split(separator: UInt8(ascii: "\n")).firstNonNil { line in try JSONDecoder.snakeCase.decode(ClaudeStreamMessage.self, from: line).response?.response }
         }
-        switch reports.firstNonNil(\.self) {
-        case let report?: return report
-        case nil: throw AccountError.usageUnavailable(.claude)
-        }
+        return try AccountError.require(report, or: .usageUnavailable(.claude))
     }
 
     @discardableResult private func run<Output: OutputProtocol>(

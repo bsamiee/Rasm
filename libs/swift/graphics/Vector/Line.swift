@@ -57,17 +57,17 @@ extension VectorLine {
             connected.chunked { point, _ in point.width.sign != .minus }.map { run in run.chunked { first, second in first.place == second.place }.compactMap(\.last) }
         }
         let lengths = runs.map { run in run.adjacentPairs().map { one, other -> Double in simd_distance(SIMD2<Double>(one.place), SIMD2<Double>(other.place)) } }
-        let starts = lengths.map { run in run.reduce(0) { sum, length in sum + length } }.offsets
+        let starts = lengths.reductions(0.0) { (total: Double, run: [Double]) in total + run.reduce(0.0, +) }
         let total = starts.last ?? 0
         let end: Double = shown <= 0 ? 0 : shown < 1 && total > 0 ? Double(Float(total * Double(shown))) : .infinity
         return zip(runs, zip(starts, lengths)).map { run, measured -> [(point: Point, distance: Float)] in
-            let placed = zip(run, measured.1.reductions(measured.0, +)).map { point, distance in (point: point, distance: distance) }
+            let placed = zip(run, measured.1.lazy.reductions(measured.0, +)).map { point, distance in (point: point, distance: distance) }
             let whole = placed.prefix { station in station.distance < end }
             let cut = zip(whole.suffix(1), placed.dropFirst(whole.count)).map { from, to in
                 let share = (end - from.distance) / (to.distance - from.distance)
                 return (point: end == to.distance ? to.point : from.point.mixed(with: to.point, by: share), distance: end)
             }
-            return (whole + cut).map { station in (point: station.point, distance: Float(station.distance)) }
+            return chain(whole, cut).map { station in (point: station.point, distance: Float(station.distance)) }
         }.filter { run in !run.isEmpty }
     }
 
@@ -82,7 +82,7 @@ extension VectorLine {
         }
         let pieces = tolerance > 0 && tolerance.isFinite ? VectorSegment.contours(of: path.flattened(threshold: CGFloat(tolerance))).joined().map(\.endpoints) : []
         let places: [SIMD2<Float>] = pieces.prefix(1).map(\.start) + pieces.map(\.end)
-        let lengths = places.lazy.adjacentPairs().map { one, other in simd_distance(SIMD2<Double>(one), SIMD2<Double>(other)) }.offsets
+        let lengths = places.adjacentPairs().reductions(0.0) { total, pair in total + simd_distance(SIMD2<Double>(pair.0), SIMD2<Double>(pair.1)) }
         let whole = lengths.last ?? 0
         return zip(places, lengths).map { place, length in
             let share = whole > 0 ? length / whole : 0
@@ -117,7 +117,7 @@ extension VectorLine {
         }
         _ = try UInt32(rows: drawn.count)
         let joints = drawn.map { line, runs in line.joints(runs) }
-        let firsts = joints.map(\.count).offsets
+        let firsts = joints.lazy.reductions(0) { total, row in total + row.count }
         let paths = try zip(joints, firsts).map { joints, first throws(RenderingError) in
             vector_ribbon_path(first_joint: try UInt32(rows: first, adding: joints.count), joint_count: UInt32(joints.count), closed: 0)
         }
@@ -126,8 +126,8 @@ extension VectorLine {
         }
         _ = try UInt32(rows: pens.count)
         let ribbons = pens.enumerated().flatMap { index, pen in
-            let counts = drawn[pen.path].runs.map(\.count)
-            return zip(counts, counts.offsets).map { count, first -> vector_ribbon in
+            let counts = drawn[pen.path].runs.lazy.map(\.count)
+            return zip(counts, counts.reductions(0, +)).map { count, first -> vector_ribbon in
                 let (values, last, absent) = (joints[pen.path], first + count - 1, UInt32(vector_shape.absent_index))
                 let start = vector_ribbon_end(piece: UInt32(first), share: 0, values: values[first].values)
                 let end = vector_ribbon_end(piece: UInt32(max(last - 1, first)), share: count > 1 ? 1 : 0, values: values[last].values)

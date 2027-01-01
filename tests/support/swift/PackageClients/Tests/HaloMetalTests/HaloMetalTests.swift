@@ -15,20 +15,22 @@ internal import Testing
     private let black = SIMD4<Float16>(0, 0, 0, 1)
     private let tint = SIMD4<Float16>(0.125, 0.5, 0.75, 1)
 
-    private var halo: Halo {
-        get throws {
-            let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
-            let color = try #require(CGColor(colorSpace: space, components: [0.125, 0.5, 0.75, 1]))
-            return try Halo(radius: 7.5, color: .stated(Color(cgColor: color)))
-        }
+    private let halo: Halo
+    private let renderer: Renderer
+
+    init() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+        let components = tint.indices.map { [tint] in CGFloat(tint[$0]) }
+        let color = try #require(CGColor(colorSpace: space, components: components))
+        halo = try Halo(radius: 7.5, color: .stated(Color(cgColor: color)))
+        renderer = try Renderer(device: GPU.current.device)
     }
 
     @MainActor private func draw(_ effect: some DrawnEffect, named entry: String, atFive expected: SIMD4<Float16>) async throws {
-        let gpu = try GPU.current
-        let ring = try Renderer(device: gpu.device).offscreen
-        let source = try gpu.device.texture(.rgba16, 21, 21) { _, _ in black }
+        let ring = renderer.offscreen
+        let source = try renderer.device.texture(.rgba16, 21, 21) { _, _ in black }
         let frame = EffectFrame(covering: source)
-        let output = try gpu.device.output(.rgba16, source.width, source.height)
+        let output = try renderer.device.output(.rgba16, source.width, source.height)
         let textures = EffectTextures(source: source, destination: output, session: ComputeEffectSession(ring: ring))
         _ = try await ring.submit { graph throws(RenderingError) in try graph.encode(effect, textures, in: frame) }.completion()
         let texture = try output.raster(.rgba16)
@@ -64,8 +66,6 @@ internal import Testing
     }
 
     @Test func theLibraryPublishesTheShaderAndItsRecordLayout() async throws {
-        let gpu = try GPU.current
-        let renderer = try Renderer(device: gpu.device)
         let library = try renderer.pipelineLibrary(bundle: Halo.shaders)
         let digest = try #require(Halo.shaders.digest)
         let entries = ["Ring", "Ring_varied", "Ring_view", "Ring_view_varied", String(format: "layout_%016llx", digest)]
@@ -90,7 +90,7 @@ internal import Testing
 
         let ring = Ring(radius: 7.5, color: SIMD4(tint))
         let bytes = try RecordRows([ring], storage: halo.storage).bytes
-        try #require(bytes.count == 32)
+        try #require(bytes.count == MemoryLayout<SIMD8<Float>>.stride)
         let values = bytes.bytes.load(fromByteOffset: 0, as: SIMD8<Float>.self)
         #expect(values == SIMD8(7.5, 0, 0, 0, 0.125, 0.5, 0.75, 1))
     }

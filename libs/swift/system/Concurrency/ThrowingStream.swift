@@ -11,8 +11,6 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
 
         fileprivate var input: Input?
 
-        public mutating func next() async throws(Failure) -> Element? { try await next(isolation: #isolation) }
-
         public mutating func next(isolation actor: isolated (any Actor)?) async throws(Failure) -> Element? {
             switch input.take() {
             case nil: return nil
@@ -38,8 +36,7 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
             nonmutating set {
                 let (reason, previous) = ending.termination.withLock { held in (held.reason, exchange(&held.cleanup, with: held.reason == nil ? newValue : nil)) }
                 extendLifetime(previous)
-                let late: (@Sendable () -> Void)? = reason.map { reason in { @Sendable in newValue?(reason) } }
-                late?()
+                reason.map { reason -> Void in newValue?(reason) }
             }
         }
 
@@ -135,12 +132,7 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
         _ produce: @escaping @Sendable (Continuation) async throws(Failure) -> Void
     ) {
         let (stream, continuation) = Self.makeStream(bufferingPolicy: bufferingPolicy)
-        let producer = Task(name: name, executorPreference: executorPreference) {
-            do throws(Failure) {
-                try await produce(continuation)
-                continuation.finish()
-            } catch { continuation.finish(throwing: error) }
-        }
+        let producer = Task(name: name, executorPreference: executorPreference) { continuation.finish(with: await Result { () async throws(Failure) in try await produce(continuation) }) }
         continuation.ending.termination.withLock { held in held.reason == nil ? exchange(&held.producer, with: producer) : producer }?.cancel()
         self = stream
     }

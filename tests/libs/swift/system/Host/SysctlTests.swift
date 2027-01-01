@@ -14,10 +14,17 @@ extension Sysctl {
         unsafe query = { name, buffer, size in
             let value = values[name]
             let room = exchange(&size, with: value?.count ?? 0)
-            let isRefused = value == nil || (unsafe buffer != nil && room < size)
-            _ = unsafe isRefused ? 0 : value?.copyBytes(to: UnsafeMutableRawBufferPointer(start: buffer, count: buffer == nil ? 0 : size))
-            errno = value == nil ? ENOENT : ENOMEM
-            return isRefused ? -1 : 0
+            switch unsafe (value, buffer) {
+            case (nil, _):
+                errno = ENOENT
+                return -1
+            case (_, .some) where room < size:
+                errno = ENOMEM
+                return -1
+            case (let value?, let buffer?) where !value.isEmpty: _ = unsafe value.copyBytes(to: UnsafeMutableRawBufferPointer(start: buffer, count: size))
+            default: break
+            }
+            return 0
         }
     }
 }

@@ -45,6 +45,8 @@ extension SheetGeometry {
     public func place(in transition: inout effect_transition) { transition[keyPath: Self.member] = held }
 }
 
+extension LayerGeometry where Self: NativeRecord { public static var view: String { "\(Self.self)_view" } }
+
 public struct FlatGeometry: LayerGeometry {
     public static let code = effect_transition_geometry.flat
     public static let view = "effect_transition_flat_view"
@@ -62,22 +64,24 @@ public struct FlatGeometry: LayerGeometry {
 
 public struct TransitionFieldGrid: Hashable, Sendable {
     public let columns: Int
-    public let rows: Int
     let samples: [SIMD4<Float>]
 
-    public init?(columns: Int, rows: Int, vectors: [SIMD2<Float>]) { self.init(columns: columns, rows: rows, samples: vectors.map { vector in SIMD4(vector.x, vector.y, 0, 1) }) }
+    public var rows: Int { samples.count / columns }
 
-    public init?(columns: Int, rows: Int, samples: [SIMD4<Float>]) {
-        switch (columns, rows) {
-        case (1..., 1...) where rows == samples.count / columns && samples.count.isMultiple(of: columns) && samples.count <= Int(Int32.max / 4):
+    public init?(columns: Int, rows: Int? = nil, vectors: [SIMD2<Float>]) { self.init(columns: columns, rows: rows, samples: vectors.lazy.map { vector in SIMD4(vector.x, vector.y, 0, 1) }) }
+
+    public init?(columns: Int, rows: Int? = nil, values: [Float]) { self.init(columns: columns, rows: rows, samples: values.lazy.map { value in SIMD4(value, 0, 0, 1) }) }
+
+    public init?(columns: Int, rows: Int? = nil, samples: some Collection<SIMD4<Float>>) {
+        let count = samples.count
+        let limit = Int(Int32.max) / SIMD4<Float>.scalarCount
+        switch (columns, count) {
+        case (1..., 1...limit) where count.isMultiple(of: columns) && (rows == nil || rows == count / columns):
             self.columns = columns
-            self.rows = rows
             self.samples = samples.map { vector in .zero.replacing(with: vector, where: simd_abs(vector) .<= .greatestFiniteMagnitude) }
         default: return nil
         }
     }
-
-    public init?(columns: Int, rows: Int, values: [Float]) { self.init(columns: columns, rows: rows, vectors: values.map { value in SIMD2(value, 0) }) }
 }
 
 extension TransitionFieldGrid {
@@ -105,13 +109,6 @@ extension TransitionGuide {
 // --- [SCENES]
 
 public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
-    private struct Paint: Equatable, Sendable {
-        let place: any WritableKeyPath<effect_transition, SIMD4<Float>> & Sendable
-        let color: EffectColor
-
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.place == rhs.place && lhs.color == rhs.color }
-    }
-
     public var scene: effect_transition_scene
     public var geometry: Geometry
     public var guide: TransitionGuide? = nil
@@ -120,7 +117,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
     public var light: LayerLamp? = nil
     public var measuresPoints = false
     public var followsLayoutDirection = true
-    private var paints: [Paint] = []
+    private var paints: [(place: any WritableKeyPath<effect_transition, SIMD4<Float>> & Sendable, color: EffectColor)] = []
 
     public init(_ geometry: Geometry, scene: effect_transition_scene = .init()) { (self.scene, self.geometry) = (scene, geometry) }
 
@@ -133,8 +130,9 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
 
     fileprivate init(preset: effect_transition) { self.init(Geometry(of: preset), scene: preset.scene) }
 
-    public var drivers: EffectDriver { EffectDriver([guide?.input.field?.drivers, density?.drivers, light?.drivers].compactMap(\.self)) }
-    public var authoredColors: [EffectColor] { [light?.color].compactMap(\.self) + paints.map(\.color) }
+    private var fields: [Field] { [guide?.input.field, density].compactMap(\.self) }
+    public var drivers: EffectDriver { fields.drivers.union(light?.drivers ?? []) }
+    public var authoredColors: [EffectColor] { [light?.color].compactMap(\.self) + paints.map(\.color) + fields.authoredColors }
     public var duration: TimeInterval? { duration(in: CGSize(width: 1, height: 1)) }
 
     public var record: effect_transition {
@@ -145,7 +143,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
     }
 
     public func painting(_ place: any WritableKeyPath<effect_transition, SIMD4<Float>> & Sendable, _ color: EffectColor) -> Self {
-        with { transition in transition.paints = paints.filter { paint in !(paint.place == place) } + [Paint(place: place, color: color)] }
+        with { transition in transition.paints = paints.filter { paint in !(paint.place == place) } + [(place, color)] }
     }
 
     public func duration(in size: CGSize) -> TimeInterval? {
@@ -156,10 +154,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         return seconds > 0 ? TimeInterval(seconds) : nil
     }
 
-    public func refusals(in stage: TransitionStage) -> [RenderingError.Refusal] {
-        let parts: [[RenderingError.Refusal]] = [stated(in: stage).scene.refusals, geometry.refusals, guide?.input.field?.refusals ?? [], density?.refusals ?? []]
-        return Array(parts.joined())
-    }
+    public func refusals(in stage: TransitionStage) -> [RenderingError.Refusal] { stated(in: stage).scene.refusals + geometry.refusals + fields.flatMap(\.refusals) }
 
     func held(in stage: TransitionStage) -> effect_transition {
         var record = stated(in: stage)
@@ -171,7 +166,8 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         let (budget, context) = (stage.frame.budget, stage.frame.context)
         let scaled = { (count: UInt32) in UInt32(max(1, (Double(count) * budget.sampleScale).rounded())) }
         let lamp = light?.seen(from: stage.frame.bounds.size, in: context)
-        var record = paints.reduce(into: self.record) { record, paint in record[keyPath: paint.place] = paint.color.light(at: paint.place, in: context) }
+        var record = self.record
+        paints.forEach { place, color in record[keyPath: place] = color.light(at: place, in: context) }
         let size = stage.frame.bounds.size
         let seconds = duration(in: size)
         record.scene.timing.seconds = Float(seconds ?? 0)
@@ -189,8 +185,9 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
 
 extension PictureTransition: Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.scene == rhs.scene && lhs.geometry.matches(rhs.geometry) && (lhs.guide, lhs.motion, lhs.density, lhs.light, lhs.paints) == (rhs.guide, rhs.motion, rhs.density, rhs.light, rhs.paints)
+        lhs.scene == rhs.scene && lhs.geometry.matches(rhs.geometry) && (lhs.guide, lhs.motion, lhs.density, lhs.light) == (rhs.guide, rhs.motion, rhs.density, rhs.light)
             && (lhs.measuresPoints, lhs.followsLayoutDirection) == (rhs.measuresPoints, rhs.followsLayoutDirection)
+            && lhs.paints.elementsEqual(rhs.paints) { left, right in left.place == right.place && left.color == right.color }
     }
 }
 
@@ -207,50 +204,36 @@ extension EffectColor {
 
 extension effect_transition_prisms: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.prisms
-    public static let view = "effect_transition_prisms_view"
-
     static var member: any WritableKeyPath<effect_transition, Self> & Sendable { \.prisms }
 }
 
 extension effect_transition_panels: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.panels
-    public static let view = "effect_transition_panels_view"
-
     static var member: any WritableKeyPath<effect_transition, Self> & Sendable { \.panels }
 }
 
 extension effect_transition_page: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.page
-    public static let view = "effect_transition_page_view"
-
     static var member: any WritableKeyPath<effect_transition, Self> & Sendable { \.page }
 }
 
 extension effect_transition_curtain: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.curtain
-    public static let view = "effect_transition_curtain_view"
-
     static var member: any WritableKeyPath<effect_transition, Self> & Sendable { \.curtain }
 }
 
 extension effect_transition_melt: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.melt
-    public static let view = "effect_transition_melt_view"
-
     static var member: any WritableKeyPath<effect_transition, Self> & Sendable { \.melt }
 }
 
 extension effect_transition_genie: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.genie
-    public static let view = "effect_transition_genie_view"
-
     static var member: any WritableKeyPath<effect_transition, Self> & Sendable { \.genie }
 }
 
 extension effect_transition_container: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.container
-    public static let view = "effect_transition_container_view"
-
     static var member: any WritableKeyPath<effect_transition, Self> & Sendable { \.container }
 }
 

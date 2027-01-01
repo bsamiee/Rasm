@@ -52,6 +52,7 @@ final class Backlog<Key: Hashable & Sendable, Element: Sendable>: Sendable {
 private struct Pending<Key: Hashable & Sendable, Element: Sendable>: Sendable {
     private let capacity: Int
     private var head = 0
+    private var oldestKey = 0
     private var slots: Deque<(missed: Int, record: (key: Key?, element: Element)?)> = []
     private var positions: [Key: Int] = [:]
     private(set) var unkeyed = 0
@@ -59,12 +60,19 @@ private struct Pending<Key: Hashable & Sendable, Element: Sendable>: Sendable {
     init(capacity: Int) { self.capacity = max(1, capacity) }
 
     mutating func append(_ element: Element, for key: Key?) -> (key: Key?, element: Element)? {
-        let isFull = key.map { key in positions[key] == nil && positions.count == capacity } == true
-        let vacated = isFull ? positions.min { first, second in first.value &- head < second.value &- head }?.key : key
-        let displaced = vacated.flatMap { key in positions.removeValue(forKey: key) }.flatMap { position in
-            let index = position &- head
-            slots[index].missed = Int(clamping: UInt(slots[index].missed) + (isFull ? 1 : 0))
-            return slots[index].record.take()
+        let replacing = key.flatMap { positions.removeValue(forKey: $0) }
+        let evict = key != nil && positions.count == capacity
+        let index = evict ? slots[oldestKey...].firstIndex { $0.record?.key != nil } : replacing.map { $0 &- head }
+        let displaced = index.flatMap { index in
+            let record = slots[index].record.take()
+            switch record?.key {
+            case let key? where evict:
+                oldestKey = index + 1
+                positions[key] = nil
+                slots[index].missed = Int(clamping: UInt(slots[index].missed) + 1)
+            default: break
+            }
+            return record
         }
         insert((key, element), missed: 0)
         compact()
@@ -72,12 +80,14 @@ private struct Pending<Key: Hashable & Sendable, Element: Sendable>: Sendable {
     }
 
     mutating func popFirst() -> (missed: Int, key: Key?, element: Element)? {
-        slots.firstIndex { slot in slot.record != nil }.flatMap { index in
-            let missed = slots[...index].reduce(0) { missed, slot in Int(clamping: UInt(missed) + UInt(slot.missed)) }
-            let record = slots[index].record
-            slots.removeFirst(index + 1)
-            head &+= index + 1
-            return record.map { key, element in
+        var missed = 0
+        while let slot = slots.popFirst() {
+            head &+= 1
+            oldestKey = max(0, oldestKey - 1)
+            missed = Int(clamping: UInt(missed) + UInt(slot.missed))
+            switch slot.record {
+            case nil: continue
+            case (let key, let element)?:
                 switch key {
                 case let key?: positions[key] = nil
                 case nil: unkeyed -= 1
@@ -86,6 +96,7 @@ private struct Pending<Key: Hashable & Sendable, Element: Sendable>: Sendable {
                 return (missed, key, element)
             }
         }
+        return nil
     }
 
     private mutating func insert(_ record: (key: Key?, element: Element), missed: Int) {

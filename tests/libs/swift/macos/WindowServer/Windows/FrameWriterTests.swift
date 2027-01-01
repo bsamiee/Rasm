@@ -17,6 +17,9 @@ internal import Testing
 private let start = CGRect(x: 0, y: 0, width: 100, height: 100)
 private let target = CGRect(x: 200, y: 40, width: 300, height: 100)
 private let request = FrameWriteRequest(windowID: 1, pid: .max, targetFrame: target)
+private let positionFirst = FrameWritePolicy(mode: .positionThenSize)
+private let animation = FrameMotion.eased(.linear, over: .milliseconds(40), every: .milliseconds(10))
+private let interruption = FrameMotion.eased(.linear, over: .milliseconds(20), every: .milliseconds(10))
 private let adjusted = target.insetBy(dx: 1, dy: 1)
 private let held = CGRect(origin: target.origin, size: start.size)
 
@@ -67,7 +70,7 @@ private final class Windows: Sendable {
 
 struct FrameWriterTests {
     struct WriteCase: Sendable {
-        var policy = FrameWritePolicy(mode: .positionThenSize)
+        var policy = positionFirst
         var initial: CGRect?
         var enhanced = Result<Bool, WindowServerError>.success(true)
         var assistive = false
@@ -98,9 +101,10 @@ struct FrameWriterTests {
         (delays, refused, .seconds(1), .zero, 1, .failure(.readBack(.rect(refused))))
     ]
 
-    private static let arrivals: [(waits: [Int], widths: [Double], resizes: Int, final: CGRect, elapsed: Int)] = [
-        ([5, 12], [100, 200, 300], 1, target, 17), ([5, 12], [100, 100, 292], 2, CGRect(x: 208, y: 40, width: 292, height: 100), 17),
-        ([5, 12], [100, 100, 100], 2, CGRect(x: 400, y: 40, width: 100, height: 100), 17), ([5, 12, 8], [100, 200, 100, 292], 1, CGRect(x: 208, y: 40, width: 292, height: 100), 25)
+    private static let arrivals: [(waits: [Duration], widths: [CGFloat], resizes: Int, final: CGRect, elapsed: Duration)] = [
+        (delays, [100, 200, 300], 1, target, .milliseconds(17)), (delays, [100, 100, 292], 2, CGRect(x: 208, y: 40, width: 292, height: 100), .milliseconds(17)),
+        (delays, [100, 100, 100], 2, CGRect(x: 400, y: 40, width: 100, height: 100), .milliseconds(17)),
+        (delays + [.milliseconds(8)], [100, 200, 100, 292], 1, CGRect(x: 208, y: 40, width: 292, height: 100), .milliseconds(25))
     ]
 
     private static let dockStart = CGRect(x: 690, y: 24, width: 750, height: 876)
@@ -114,6 +118,7 @@ struct FrameWriterTests {
     private static let overlaps: [(id: CGWindowID, ticks: Int, outcome: FrameWriteOutcome, order: [CGWindowID])] = [(1, 0, .superseded, [1, 1]), (2, 1, .applied(target), [1, 1, 2, 2, 1, 1])]
 
     private let windows = Windows()
+    private let clock = HeldClock()
 
     // --- [REQUESTS]
 
@@ -150,7 +155,7 @@ struct FrameWriterTests {
 
     @Test func batchWritesEachWindowInOrderWithOneEnhancedInterfaceCycle() async {
         let second = FrameWriteRequest(windowID: 2, pid: .max, targetFrame: adjusted)
-        let report = await windows.writer(enhanced: .success(true)).write([request, second], policy: .init(mode: .positionThenSize), displays: [])
+        let report = await windows.writer(enhanced: .success(true)).write([request, second], policy: positionFirst, displays: [])
         let state = windows.state.withLock(\.self)
         expectNoDifference(report.outcomes, [1: .applied(target), 2: .applied(adjusted)])
         expectNoDifference(report.restorationFailures, [:])
@@ -162,8 +167,7 @@ struct FrameWriterTests {
 
     @Test func aWindowWithoutAStartLandsFirstAndTheMovingWindowIsReadBackOnlyAtItsTarget() async {
         let other = FrameWriteRequest(windowID: 2, pid: .max, targetFrame: start)
-        let report = await windows.writer().write(
-            [request, other], from: [1: start], motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), policy: .init(mode: .positionThenSize), displays: [], clock: HeldClock())
+        let report = await windows.writer().write([request, other], from: [1: start], motion: animation, policy: positionFirst, displays: [], clock: clock)
         let state = windows.state.withLock(\.self)
         let positions = state.writes.compactMap { write -> CGFloat? in
             switch write.action {
@@ -180,54 +184,47 @@ struct FrameWriterTests {
 
     // --- [LATE_SIZES]
 
+    private func aligned(at x: CGFloat) -> FrameWriteRequest {
+        let placement = Desktop.WindowPlacement(frame: target, bounds: CGRect(x: 0, y: 0, width: 600, height: 300), alignment: CGPoint(x: x, y: 0))
+        return FrameWriteRequest(windowID: request.windowID, pid: request.pid, targetFrame: target, placement: placement)
+    }
+
     @Test(arguments: [(CGFloat(0), CGFloat(200)), (1, 400)]) func aFixedWidthIsAlignedWithoutWaitingForAnotherSize(alignment: CGFloat, x: CGFloat) async {
-        let clock = HeldClock()
         let began = clock.now
         windows.state.withLock { $0.frames[1] = start }
         let writer = windows.writer(resize: { frame, _ in frame.size }, resizable: false)
-        let placement = Desktop.WindowPlacement(frame: target, bounds: CGRect(x: 0, y: 0, width: 600, height: 300), alignment: CGPoint(x: alignment, y: 0))
-        let aligned = FrameWriteRequest(windowID: 1, pid: .max, targetFrame: target, placement: placement)
-        let report = await writer.write([aligned], from: [1: start], policy: .init(mode: .positionThenSize, settlingDelays: Self.delays), displays: [], clock: clock)
-        let final = CGRect(x: x, y: 40, width: 100, height: 100)
+        let report = await writer.write([aligned(at: alignment)], from: [1: start], policy: .init(mode: .positionThenSize, settlingDelays: Self.delays), displays: [], clock: clock)
+        let final = CGRect(origin: CGPoint(x: x, y: target.minY), size: start.size)
         expectNoDifference(report.outcomes, [1: .applied(final)])
-        expectNoDifference(windows.state.withLock(\.writes).map(\.action), [.position(target.origin), .size(target.size)] + (x == 200 ? [] : [.position(final.origin)]))
+        expectNoDifference(windows.state.withLock(\.writes).map(\.action), [.position(target.origin), .size(target.size)] + (final.origin == target.origin ? [] : [.position(final.origin)]))
         expectNoDifference(began.duration(to: clock.now), .zero)
     }
 
     @Test(arguments: Self.lateSizes) func aSizeIsRetriedOnlyWhileTheWindowStillShowsItsStartingSize(
         delays: [Duration], shown: CGRect, until: Duration, elapsed: Duration, writes: Int, outcome: FrameWriteOutcome
     ) async {
-        let clock = HeldClock()
         let began = clock.now
         let available = began.advanced(by: until)
-        let writer = windows.writer(read: { frame in
-            switch clock.now {
-            case ..<available: CGRect(origin: frame.origin, size: shown.size)
-            default: frame
-            }
-        })
+        let writer = windows.writer(read: { [clock] frame in clock.now < available ? CGRect(origin: frame.origin, size: shown.size) : frame })
         let report = await writer.write([request], from: [1: start], policy: .init(mode: .positionThenSize, settlingDelays: delays), displays: [], clock: clock)
         expectNoDifference(report.outcomes, [1: outcome])
         expectNoDifference(windows.state.withLock(\.writes).count { $0.action == .size(target.size) }, writes)
         expectNoDifference(began.duration(to: clock.now), elapsed)
     }
 
-    @Test(arguments: Self.arrivals) func aWindowAlignedToTheRightIsMovedOnceForTheWidthItSettlesAt(waits: [Int], widths: [Double], resizes: Int, final: CGRect, elapsed: Int) async {
-        let clock = HeldClock()
+    @Test(arguments: Self.arrivals) func aWindowAlignedToTheRightIsMovedOnceForTheWidthItSettlesAt(waits: [Duration], widths: [CGFloat], resizes: Int, final: CGRect, elapsed: Duration) async {
         let began = clock.now
         let shown = Mutex(widths[...])
         let writer = windows.writer(read: { frame in
             let width = shown.withLock { held in held.count > 1 ? held.removeFirst() : held.first ?? 0 }
             return CGRect(origin: frame.origin, size: CGSize(width: width, height: frame.height))
         })
-        let placement = Desktop.WindowPlacement(frame: target, bounds: CGRect(x: 0, y: 0, width: 600, height: 300), alignment: CGPoint(x: 1, y: 0))
-        let aligned = FrameWriteRequest(windowID: 1, pid: .max, targetFrame: target, placement: placement)
-        let report = await writer.write([aligned], from: [1: start], policy: .init(mode: .positionThenSize, settlingDelays: waits.map { wait in .milliseconds(wait) }), displays: [], clock: clock)
+        let report = await writer.write([aligned(at: 1)], from: [1: start], policy: .init(mode: .positionThenSize, settlingDelays: waits), displays: [], clock: clock)
         let actions = windows.state.withLock(\.writes).map(\.action)
         expectNoDifference(report.outcomes, [1: .applied(final)])
         let corrections: [WindowAccess.Action] = final == target ? [] : [.position(final.origin)]
         expectNoDifference(actions, [.position(target.origin)] + Array(repeating: .size(target.size), count: resizes) + corrections)
-        expectNoDifference(began.duration(to: clock.now), .milliseconds(elapsed))
+        expectNoDifference(began.duration(to: clock.now), elapsed)
     }
 
     @Test(arguments: [(CGFloat(4), FrameWriteOutcome.applied(Self.dockTarget)), (0, .failure(.readBack(.rect(Self.dockStart))))]) func aWindowKeptTooWideBesideADockTakesItsWidthFromAPlaceAside(
@@ -236,12 +233,7 @@ struct FrameWriterTests {
         let display = Display(configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900)), usableBounds: CGRect(x: 0, y: 24, width: 1380, height: 876))
         let (start, target) = (Self.dockStart, Self.dockTarget)
         windows.state.withLock { $0.frames[1] = start }
-        let writer = windows.writer(resize: { frame, requested in
-            switch frame.origin {
-            case target.origin: frame.size
-            default: requested
-            }
-        })
+        let writer = windows.writer(resize: { frame, requested in frame.origin == target.origin ? frame.size : requested })
         let report = await writer.write(
             [FrameWriteRequest(windowID: 1, pid: .max, targetFrame: target)], from: [1: start], policy: .init(settlingDelays: [], dockRetryOffset: offset), displays: [display])
         expectNoDifference(report.outcomes, [1: outcome])
@@ -250,11 +242,9 @@ struct FrameWriterTests {
     // --- [ENHANCED_INTERFACE]
 
     @Test func aStalledAnimationGivesTheInterfaceBack() async {
-        let clock = HeldClock()
         let stalled = clock.now.advanced(by: .milliseconds(20))
-        let worker = ProcessRequests(pid: .max, stall: { clock.now >= stalled ? .seconds(2) : nil })
-        let report = await windows.writer(enhanced: .success(true), workers: { _ in worker }).write(
-            [request], from: [1: start], motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), policy: .init(mode: .positionThenSize), displays: [], clock: clock)
+        let worker = ProcessRequests(pid: .max, stall: { [clock] in clock.now >= stalled ? .seconds(2) : nil })
+        let report = await windows.writer(enhanced: .success(true), workers: { _ in worker }).write([request], from: [1: start], motion: animation, policy: positionFirst, displays: [], clock: clock)
         let toggles = windows.state.withLock(\.toggles)
         expectNoDifference(report.outcomes, [1: .failure(.unresponsive(stall: .seconds(2)))])
         expectNoDifference(toggles.map(\.enabled), [false, true])
@@ -267,12 +257,11 @@ struct FrameWriterTests {
         let worker = ProcessRequests(pid: .max)
         let assistance = ApplicationAssistance(worker)
         defer { assistance.relinquish() }
-        let policy = FrameWritePolicy(mode: .positionThenSize)
-        let refused = await windows.writer(enhanced: .success(true), failures: [true: .refused], workers: { _ in worker }).write([request], policy: policy, displays: [])
+        let refused = await windows.writer(enhanced: .success(true), failures: [true: .refused], workers: { _ in worker }).write([request], policy: positionFirst, displays: [])
         expectNoDifference(refused.outcomes, [1: .applied(target)])
         expectNoDifference(refused.restorationFailures, [.max: .refused])
         expectNoDifference([assistance.isSuspended, assistance.restorationPending], [false, true])
-        let later = await windows.writer(enhanced: shown, workers: { _ in worker }).write([request], policy: policy, displays: [])
+        let later = await windows.writer(enhanced: shown, workers: { _ in worker }).write([request], policy: positionFirst, displays: [])
         expectNoDifference(later.outcomes, [1: outcome])
         expectNoDifference(later.restorationFailures, [:])
         expectNoDifference(windows.state.withLock(\.toggles).map(\.enabled), toggles)
@@ -284,7 +273,7 @@ struct FrameWriterTests {
         let session = ApplicationAssistance(shared ? worker : ProcessRequests(pid: .max))
         let clock = HeldClock { _ in try await session.withLock { session.relinquish() } }
         let report = await windows.writer(enhanced: .success(true), workers: { _ in worker }).write(
-            [request], from: [1: start], motion: .eased(.linear, over: .milliseconds(20), every: .milliseconds(10)), policy: .init(mode: .positionThenSize), displays: [], clock: clock)
+            [request], from: [1: start], motion: interruption, policy: positionFirst, displays: [], clock: clock)
         expectNoDifference(report.outcomes, [1: .applied(target)])
         expectNoDifference(windows.state.withLock(\.toggles).map(\.enabled), toggles)
     }
@@ -296,13 +285,11 @@ struct FrameWriterTests {
     ) async throws {
         let writer = windows.writer(enhanced: .success(true))
         let (pauses, pause) = Call<Duration, Void>.held()
-        let policy = FrameWritePolicy(mode: .positionThenSize)
-        async let original = writer.write(
-            [request], from: [1: start], motion: .eased(.linear, over: .milliseconds(20), every: .milliseconds(10)), policy: policy, displays: [], clock: HeldClock(pause: pause))
+        async let original = writer.write([request], from: [1: start], motion: interruption, policy: positionFirst, displays: [], clock: HeldClock(pause: pause))
         await pauses.prefix(ticks).forEach { $0.answer() }
-        let held = try #require(await pauses.first { _ in true })
+        let held = try await pauses.requireFirst()
         let replacement = CGRect(x: 500, y: 500, width: 300, height: 200)
-        let later = await writer.write([FrameWriteRequest(windowID: id, pid: .max, targetFrame: replacement)], policy: policy, displays: [])
+        let later = await writer.write([FrameWriteRequest(windowID: id, pid: .max, targetFrame: replacement)], policy: positionFirst, displays: [])
         let during = windows.state.withLock(\.self)
         held.answer()
         let animated = await original

@@ -1,6 +1,7 @@
 private import AsyncAlgorithms
 internal import Concurrency
 public import CoreHID
+private import DequeModule
 private import Encoding
 public import Foundation
 private import MemberwiseInit
@@ -131,10 +132,10 @@ public final class HIDConnection: Identifiable, Sendable {
         case .observing(let select), .seized(let select):
             let chosen = try select(client.descriptor, client.elements)
             let selection = try chosen.selection.resolved(for: client, isCollection: attachment.key.isCollection)
-            let capture = Capture(selection)
+            let buffer = Deque<Event>(minimumCapacity: selection.capacity)
             try state.withLock { state throws(DeviceError) in
                 try state.stopped?.raise()
-                state.capture = capture
+                (state.capture.selection, state.capture.buffer) = (selection, buffer)
             }
             let seize = seizes ? client.seize : nil
             try await seize?(admit)
@@ -157,7 +158,7 @@ public final class HIDConnection: Identifiable, Sendable {
 
     func stop(_ state: inout State, _ cause: DeviceError?, closing: Bool = false, at now: ContinuousClock.Instant) -> @Sendable () -> Void {
         let (reason, prior) = (cause ?? .closed, state.stopped)
-        let (buffer, signal, opening) = (state.capture.buffer.take(), state.capture.signal.take(), state.opening)
+        let (buffer, signal, opening) = (Swift.exchange(&state.capture.buffer, with: []), state.capture.signal.take(), state.opening)
         let restoration = state.claims.release(nil, error: cause, closing: closing, now: now)
         state.interruption = prior == nil ? cause : state.interruption
         state.stopped = prior ?? reason

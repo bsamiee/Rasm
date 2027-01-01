@@ -1,5 +1,4 @@
 public import AppKit
-internal import CoreGraphics
 internal import Pointer
 public import SwiftUI
 
@@ -87,7 +86,10 @@ public struct WheelSequence<Position: Equatable>: Equatable {
         }
     }
 
-    func declines(_ sample: WheelSample) -> Bool { sample.timing.stage == .impulse && pendingPosition != nil && capture?.isExpired(at: sample.timestamp) != true }
+    func accumulating(_ sample: WheelSample, from position: CGFloat? = nil, sign: CGFloat = 1) -> (sequence: Self, position: CGFloat, consumed: Bool)? where Position == CGFloat {
+        let interrupted = sample.timing.stage == .impulse && pendingPosition != nil && capture?.isExpired(at: sample.timestamp) != true
+        return interrupted ? nil : receiving(sample, position: position ?? pendingPosition ?? 0, advance: { (sample.startsSequence ? 0 : $0) + sample.delta * sign }, finalize: { $0 })
+    }
 }
 
 extension WheelSequence: Sendable where Position: Sendable {}

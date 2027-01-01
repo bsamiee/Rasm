@@ -4,24 +4,36 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum ControlTogglePresentation: Hashable, CaseIterable, Sendable {
-    case `switch`
-    case checkbox
-    case pill
-    case card
-    case icon
-}
-
-public struct ControlToggleStyle: ToggleStyle {
-    private let presentation: ControlTogglePresentation
-
-    public init(_ presentation: ControlTogglePresentation = .checkbox) { self.presentation = presentation }
+public enum ControlToggleStyle: ToggleStyle, Hashable, CaseIterable, Sendable {
+    case `switch`, checkbox, pill, card, icon
 
     public func makeBody(configuration: Configuration) -> some View {
-        switch presentation {
+        switch self {
         case .checkbox: Toggle(configuration).toggleStyle(.checkbox)
         case .switch: Toggle(configuration).toggleStyle(.switch)
-        case .pill, .card, .icon: DrawnToggle(configuration: configuration, presentation: presentation)
+        case .card:
+            ToggleButton(configuration: configuration, tier: .card) { theme, state, shape in
+                let metrics = theme.symbolToggle
+                HStack(spacing: metrics.spacing ?? theme.spacing.sm) {
+                    Image(systemName: metrics.symbol[state]).foregroundStyle(.theme(metrics.ink[state])).accessibilityHidden(true)
+                    configuration.label
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.sm).surface(metrics.surface[state], in: shape)
+            }
+        case .icon:
+            ToggleButton(configuration: configuration, tier: .control) { theme, state, shape in
+                let metrics = theme.symbolToggle
+                configuration.label.labelStyle(.iconOnly).foregroundStyle(.theme(metrics.ink[state])).background { configuration.selection == .unselected ? nil : shape.fill(.theme(metrics.iconFill)) }
+            }
+        case .pill:
+            ToggleButton(configuration: configuration, tier: .pill) { theme, state, shape in
+                let metrics = theme.symbolToggle
+                HStack(spacing: metrics.spacing ?? theme.spacing.xs) {
+                    state.contains(.mixed) ? Image(systemName: metrics.mixedIndicator).accessibilityHidden(true) : nil
+                    configuration.label
+                }.font(theme.typography.callout).foregroundStyle(.theme(configuration.selection == .unselected ? .primary : metrics.ink[state])).padding(.horizontal, theme.spacing.md).padding(
+                    .vertical, theme.spacing.xs
+                ).surface(metrics.surface[state], in: shape)
+            }
         }
     }
 }
@@ -29,7 +41,7 @@ public struct ControlToggleStyle: ToggleStyle {
 struct ToggleButton<Label: View>: View {
     let configuration: ToggleStyleConfiguration
     let tier: CornerRadii.Tier
-    @ContentBuilder let label: Label
+    @ContentBuilder let label: (Theme, ControlState, ConcentricRectangle) -> Label
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -38,48 +50,15 @@ struct ToggleButton<Label: View>: View {
 
     var body: some View {
         let selection = configuration.selection
+        let shape = theme.surfaceShape(tier)
+        let state: ControlState = [InteractionState<Never>(isEnabled: isEnabled, selection: selection).controlState, isFocused ? .focused : []]
         Button {
             configuration.isOn = selection != .selected
         } label: {
-            label
-        }.buttonStyle(ControlToggleButtonStyle(selection: selection, outline: theme.surfaceShape(tier))).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: tier)
-            .opacity(isEnabled ? 1 : theme.controls.disabledOpacity).motionAnimation(.micro, value: selection).accessibilityAddTraits(selection == .selected ? [.isToggle, .isSelected] : .isToggle)
-            .accessibilityValue(Text(.mixed), isEnabled: selection == .mixed)
-    }
-}
-
-private struct DrawnToggle: View {
-    let configuration: ToggleStyleConfiguration
-    let presentation: ControlTogglePresentation
-
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        let selection = configuration.selection
-        let isOn = selection != .unselected
-        let metrics = theme.symbolToggle
-        let surface = isOn ? metrics.selectedSurface : metrics.idleSurface
-        let tier: CornerRadii.Tier = presentation == .pill ? .pill : presentation == .card ? .card : .control
-        ToggleButton(configuration: configuration, tier: tier) {
-            switch presentation {
-            case .card:
-                HStack(spacing: theme.spacing.sm) {
-                    Image(systemName: selection == .mixed ? metrics.mixedSymbol : isOn ? metrics.selectedSymbol : metrics.emptySymbol).foregroundStyle(
-                        isOn ? theme.colors.accent : theme.colors.secondary
-                    ).accessibilityHidden(true)
-                    configuration.label
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.sm).surface(surface, in: theme.surfaceShape(tier))
-            case .icon:
-                configuration.label.labelStyle(.iconOnly).foregroundStyle(isOn ? theme.colors.accent : theme.colors.secondary).background(
-                    isOn ? theme.colors[.selected].swiftUIColor : .clear, in: theme.surfaceShape(tier))
-            case .switch, .checkbox, .pill:
-                HStack(spacing: theme.spacing.xs) {
-                    selection == .mixed ? Image(systemName: "minus").accessibilityHidden(true) : nil
-                    configuration.label
-                }.font(theme.typography.callout).foregroundStyle(isOn ? theme.colors.accent : theme.colors.primary).padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.xs).surface(
-                    surface, in: theme.surfaceShape(tier))
-            }
-        }
+            label(theme, state, shape)
+        }.buttonStyle(ControlToggleButtonStyle(selection: selection, outline: shape)).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: shape).opacity(
+            isEnabled ? 1 : theme.controls.disabledOpacity
+        ).motionAnimation(.micro, value: selection).accessibilityRepresentation { Toggle(configuration).toggleStyle(.checkbox) }
     }
 }
 
@@ -110,8 +89,10 @@ extension SelectionState {
         }
     }
 
-    fileprivate var isAnySelected: Bool { self != .unselected }
-    fileprivate var isAllSelected: Bool { self == .selected }
+    fileprivate subscript(mixed value: Bool) -> Bool {
+        get { self == .mixed ? value : self == .selected }
+        set { self = newValue ? .selected : .unselected }
+    }
 }
 
 extension NSControl.StateValue {
@@ -121,14 +102,7 @@ extension NSControl.StateValue {
     }
 }
 
-extension Binding<SelectionState> {
-    @MainActor public var sources: [Binding<Bool>] {
-        let projections: [any KeyPath<SelectionState, Bool> & Sendable] = [\.isAnySelected, \.isAllSelected]
-        return projections.map { isOn in
-            Binding<Bool>(get: { wrappedValue[keyPath: isOn] }, set: { isSelected, transaction in self.transaction(transaction).commit(isSelected ? .selected : .unselected) })
-        }
-    }
-}
+extension Binding<SelectionState> { @MainActor public var sources: [Binding<Bool>] { [self[mixed: true], self[mixed: false]] } }
 
 extension ToggleStyleConfiguration {
     var selection: SelectionState {
@@ -139,5 +113,3 @@ extension ToggleStyleConfiguration {
         }
     }
 }
-
-extension ToggleStyle where Self == ControlToggleStyle { public static func control(_ presentation: ControlTogglePresentation = .checkbox) -> ControlToggleStyle { ControlToggleStyle(presentation) } }

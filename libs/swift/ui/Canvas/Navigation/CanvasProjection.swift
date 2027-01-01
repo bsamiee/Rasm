@@ -5,59 +5,41 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-final class CanvasProjection: Observable, Sendable {
-    private struct State {
-        var viewport: CanvasViewport?
-        var presented: CanvasViewport?
-        var frames = 0
-    }
+@MainActor @Observable final class CanvasProjection {
+    private nonisolated let current = Mutex<CanvasViewport?>(nil)
+    @ObservationIgnored private var frames = 0
+    @ObservationIgnored private var leaders = 0
+    @ObservationIgnored private var shown = 0
+    private var presented: CanvasViewport?
 
-    private let registrar = ObservationRegistrar()
-    private let state = Mutex(State())
-    @MainActor private var leaders = 0
-    @MainActor private var shown = 0
-
-    var viewport: CanvasViewport? {
-        registrar.access(self, keyPath: \.viewport)
-        return state.withLock(\.viewport)
-    }
-
-    private var presented: CanvasViewport? {
-        registrar.access(self, keyPath: \.presented)
-        return state.withLock(\.presented)
+    nonisolated var viewport: CanvasViewport? {
+        access(keyPath: \.viewport)
+        return current.withLock { $0 }
     }
 
     func displayed(_ live: CanvasViewport) -> CanvasViewport { presented ?? live }
-    func stand(at viewport: CanvasViewport) { registrar.withMutation(of: self, keyPath: \.viewport) { state.withLock { state in state.viewport = viewport } } }
+    func stand(at viewport: CanvasViewport) { withMutation(keyPath: \.viewport) { current.withLock { $0 = viewport } } }
 
     func frame(of viewport: CanvasViewport) -> SurfaceFrame {
-        let order = state.withLock { state in
-            state.frames += 1
-            return state.frames
-        }
-        return SurfaceFrame(owner: self, leads: { [weak self] leads in self?.lead(leads) }, present: { [weak self] in self?.present(viewport, order: order) })
+        frames += 1
+        return SurfaceFrame(owner: self, leads: { [weak self] active in self?.lead(active) }, present: { [weak self, frames] in self?.present(viewport, order: frames) })
     }
 
-    @MainActor private func lead(_ active: Bool) {
+    private func lead(_ active: Bool) {
         leaders = max(0, leaders + (active ? 1 : -1))
         switch leaders {
-        case 0: update(nil)
+        case 0: withTransaction(\.disablesAnimations, true) { presented = nil }
         default: ()
         }
     }
 
-    @MainActor private func present(_ viewport: CanvasViewport, order: Int) {
+    private func present(_ viewport: CanvasViewport, order: Int) {
         switch order {
         case let next where leaders > 0 && next > shown:
             shown = next
-            update(viewport)
+            withTransaction(\.disablesAnimations, true) { presented = viewport }
         default: ()
         }
-    }
-
-    @MainActor private func update(_ viewport: CanvasViewport?) {
-        let changed = state.withLock { $0.presented == viewport ? nil : registrar }
-        withTransaction(\.disablesAnimations, true) { changed?.withMutation(of: self, keyPath: \.presented) { state.withLock { $0.presented = viewport } } }
     }
 }
 

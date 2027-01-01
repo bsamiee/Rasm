@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
@@ -19,15 +20,35 @@ public struct PathOutline: Equatable, Sendable {
     var counts: (regions: Int, sides: Int) { (drawn.regions.count, drawn.sides.count) }
 
     public init(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0) {
-        let bounds = path.cgPath.boundingBox
+        var bounds = CGRect.null
+        func mark(_ point: CGPoint) -> CGRect { CGRect(origin: point, size: .zero) }
+        path.forEach { element in
+            bounds =
+                switch element {
+                case .move(let end), .line(let end): bounds.union(mark(end))
+                case .quadCurve(let end, let control): bounds.union(mark(end)).union(mark(control))
+                case .curve(let end, let first, let second): bounds.union(mark(end)).union(mark(first)).union(mark(second))
+                case .closeSubpath: bounds
+                }
+        }
         let extent = max(bounds.width, bounds.height)
-        let unit = extent.isNormal ? extent.binade : 1
-        let outline = path.applying(CGAffineTransform(scaleX: 1 / unit, y: 1 / unit))
-        let components = extent.isFinite ? outline.cgPath.normalized(using: .winding).componentsSeparated(using: .winding) : []
+        let unit = extent.isFinite && extent > 0 ? extent : 1
+        let outline = CGMutablePath()
+        func scaled(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x / unit, y: point.y / unit) }
+        path.forEach { element in
+            switch element {
+            case .move(let end): outline.move(to: scaled(end))
+            case .line(let end): outline.addLine(to: scaled(end))
+            case .quadCurve(let end, let control): outline.addQuadCurve(to: scaled(end), control: scaled(control))
+            case .curve(let end, let first, let second): outline.addCurve(to: scaled(end), control1: scaled(first), control2: scaled(second))
+            case .closeSubpath: outline.closeSubpath()
+            }
+        }
+        let components = extent.isFinite ? outline.normalized(using: .winding).componentsSeparated(using: .winding) : []
         let isAdmitted = extent.isFinite && components.count <= Int(effect_layer_most_regions)
         let figures = (isAdmitted ? components : []).map { figure in (bounds: figure.boundingBox, contours: VectorSegment.contours(of: figure, closingOpenSubpaths: true)) }
-        let tolerances = sequence(first: Float(extent / unit) / 2048) { held in held * 2 }
-        let fitting = tolerances.prefix(isAdmitted ? 8 : 0).lazy.compactMap { tolerance in try? Self.edge(of: figures, within: tolerance) }.first { _ in true }
+        let tolerances = sequence(first: Float(1) / 2048) { held in held * 2 }
+        let fitting = tolerances.prefix(isAdmitted ? 8 : 0).firstNonNil { tolerance in try? Self.edge(of: figures, within: tolerance) }
         let excess = RenderingError.refused(
             .init(.invalid, at: "path", stating: "An outline takes \(effect_layer_most_regions) finite figures and \(effect_layer_most_sides) sides, and this path asks for more"))
         (self.path, self.size, self.growth, self.unit, drawn) = (path, size, growth, unit, fitting ?? LayerEdge(source: .regions, refusal: excess))
@@ -37,12 +58,11 @@ public struct PathOutline: Equatable, Sendable {
 
     func edge(in frame: EffectFrame) -> LayerEdge {
         let layer = frame.bounds.size
-        let scale = size.map { drawn in min(layer.width / drawn.width, layer.height / drawn.height) } ?? 1
-        let shift = size.map { drawn in CGSize(width: layer.width - scale * drawn.width, height: layer.height - scale * drawn.height).extent / 2 } ?? .zero
+        let canvas = size.map { size in CGSize(width: size.width / unit, height: size.height / unit) }
+        let scale = canvas.map { drawn in min(layer.width / drawn.width, layer.height / drawn.height) } ?? unit
+        let shift = canvas.map { drawn in CGSize(width: layer.width - scale * drawn.width, height: layer.height - scale * drawn.height).extent / 2 } ?? .zero
         let unplaced = LayerEdge(source: .regions, refusal: .refused(.init(.invalid, at: "size", stating: "A path is drawn in a size above 0")))
-        var edge = scale.isFinite && scale > 0 ? drawn.placed(scaledBy: Float(scale * unit), movedBy: shift) : unplaced
-        edge.regions = edge.regions.map { region in region.with { region in region.growth = Float(frame.points(growth)) } }
-        return edge
+        return scale.isFinite && scale > 0 ? drawn.placed(scaledBy: Float(scale), movedBy: shift, growth: Float(frame.points(growth))) : unplaced
     }
 
     private static func edge(of figures: [(bounds: CGRect, contours: [[VectorSegment]])], within tolerance: Float) throws(RenderingError) -> LayerEdge {

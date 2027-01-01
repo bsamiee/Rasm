@@ -13,6 +13,8 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+extension Stage { fileprivate var vectorView: VectorView { VectorView(extent: SIMD2<UInt32>(clamping: size)) } }
+
 private let outlines = (0..<32).map { index in
     let corners = (0..<3).map { corner in
         let angle = 0.4 * Float(index) + 2.094 * Float(corner)
@@ -103,24 +105,24 @@ extension Workload {
 
         let shapes = 1_024
         Self(passes: VectorScene.self, "held-\(shapes)-shapes") { stage in
-            let scene = VectorScene(try VectorDrawing(discs(shapes, in: stage.size)), view: VectorView(extent: SIMD2<UInt32>(clamping: stage.size)))
+            let scene = VectorScene(try VectorDrawing(discs(shapes, in: stage.size)), view: stage.vectorView)
             let passes = [Pass.vector(scene, into: stage.output)]
             return { _ in passes }
         }.shows(moving: [.timed, .instructions], light: 0.2...2, detail: 0.05...1, changed: 0.9...1)
         Self(passes: VectorScene.self, "changed-\(shapes)-shapes") { stage in
-            let view = VectorView(extent: SIMD2<UInt32>(clamping: stage.size))
+            let view = stage.vectorView
             let nodes = [Float(0), 0.25].map { phase in discs(shapes, in: stage.size, moved: phase) }
             return { step throws(RenderingError) in [.vector(VectorScene(try VectorDrawing(nodes[step % nodes.count]), view: view), into: stage.output)] }
         }.shows(moving: [.instructions], light: 0.2...2, detail: 0.05...1, changed: 0.9...1)
         let edits: KeyValuePairs<String, Bool> = ["full": false, "cropped": true]
         edits.map { name, cropped in
             Self(passes: VectorScene.self, "\(name)-edit-of-\(shapes)-shapes") { stage in
-                let view = VectorView(extent: SIMD2<UInt32>(clamping: stage.size))
+                let view = stage.vectorView
                 let original = discs(shapes, in: stage.size)
                 let moved = Array(original.dropLast()) + [disc(shapes - 1, in: stage.size, moved: 0.005)]
                 let before = try VectorDrawing(original)
                 let after = try VectorDrawing(moved, after: before)
-                let backing = try stage.device.texture(.rgba16Float, stage.size.x, stage.size.y, storage: .private)
+                let backing = try stage.target(.rgba16)
                 _ = try await stage.renderer.run([.vector(VectorScene(before, view: view), into: backing)])
                 let copy = Pass.copy(from: backing, to: stage.output)
                 let changes = [(nodes: moved, prior: before), (nodes: original, prior: after)]
@@ -136,8 +138,8 @@ extension Workload {
             }.shows(moving: [.timed, .instructions], light: 0.2...2, detail: 0.05...1, changed: 0.9...1) { stage, picture, step in
                 var nodes = discs(shapes, in: stage.size)
                 nodes[shapes - 1] = disc(shapes - 1, in: stage.size, moved: step.isMultiple(of: 2) ? 0.005 : 0)
-                let full = VectorScene(try VectorDrawing(nodes), view: VectorView(extent: SIMD2<UInt32>(clamping: stage.size)))
-                let expected = try stage.device.output(.rgba16, stage.size.x, stage.size.y)
+                let full = VectorScene(try VectorDrawing(nodes), view: stage.vectorView)
+                let expected = try stage.target(.rgba16, storage: .shared)
                 _ = try await stage.renderer.run([.vector(full, into: expected)])
                 return try picture == expected.raster(.rgba16)
             }
@@ -152,11 +154,12 @@ extension Workload {
             let built = try GlyphAtlas.build(outlines, tile: tile, columns: columns, distanceRange: 6, on: stage.device)
             return { _, graph throws(RenderingError) in try graph.encode([built.pass, .copy(from: built.atlas.texture, to: stage.output)]) }
         }.shows(size: size, light: 0.05...2, detail: 0.01...1, changed: 0.8...1)
-        Self(GlyphField.self, "512-letters") { stage in
-            let placed = (0..<512).map { index in
-                let (column, row) = (Float(index % 16), Float(index / 16))
-                let place = simd_float4x4(columns: (SIMD4(0.1, 0, 0, 0), SIMD4(0, 0.05, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0.106 * column - 0.85, 0.053 * row - 0.85, 0, 1)))
-                return (outline: outlines[index % 16], clipTransform: place)
+        let letters = 512
+        Self(GlyphField.self, "\(letters)-letters") { stage in
+            let placed = (0..<letters).map { index in
+                let (row, column) = index.quotientAndRemainder(dividingBy: 16)
+                let place = simd_float4x4(columns: (SIMD4(0.1, 0, 0, 0), SIMD4(0, 0.05, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0.106 * Float(column) - 0.85, 0.053 * Float(row) - 0.85, 0, 1)))
+                return (outline: outlines[column], clipTransform: place)
             }
             let field = try GlyphField(placed, color: SIMD4(0.92, 0.94, 0.98, 1), on: stage.device)
             return { _, graph throws(RenderingError) in try graph.encode(field.pass(into: stage.output, load: .clear)) }

@@ -22,6 +22,8 @@ public enum PaperMarkupAdornmentEvent: Sendable {
     @Init(.public) let features: FeatureSet?
     @Init(.public) let maximumLinearExposure: CGFloat?
     @Init(.public) let configureInitialScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?
+    @Init(.public, default: VerticalEdge.top) fileprivate let toolbarPlacement: VerticalEdge?
+    @Init(.public) private let label: Text?
     @Init(.public) private let zoomRange: ClosedRange<CGFloat>?
     @Init(.public) let selection: Binding<Set<MarkupOrderedSet.ElementID>>?
     @Init(.public) let visibleFrame: Binding<CGRect>?
@@ -34,12 +36,12 @@ public enum PaperMarkupAdornmentEvent: Sendable {
 
     fileprivate var supportedFeatures: FeatureSet {
         var supported = features ?? .latest
-        let limits = [features?.colorMaximumLinearExposure, maximumLinearExposure].compactMap(\.self).filter(\.isFinite)
+        let limits = [features?.colorMaximumLinearExposure, maximumLinearExposure].lazy.compactMap(\.self).filter(\.isFinite)
         supported.colorMaximumLinearExposure = max(1, limits.min() ?? 1)
         return supported
     }
 
-    public var body: some View { PaperMarkupSurface(configuration: self).accessibilityLabel(Text("Markup", bundle: .module)).observeWindow() }
+    public var body: some View { PaperMarkupSurface(configuration: self).accessibilityLabel(label ?? Text("Markup", bundle: .module)).observeWindow() }
 }
 
 private struct PaperMarkupSurface: NSViewControllerRepresentable {
@@ -66,6 +68,11 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
         var request: Destination?
         var restoring = false
         var staleSelection: Set<MarkupOrderedSet.ElementID>?
+
+        @MainActor var destination: Destination? {
+            lazy var frame = paper.contentVisibleFrame
+            return request ?? (frame.isFiniteNonEmpty ? .restore(frame) : nil)
+        }
     }
 
     private let layout = NSStackView()
@@ -134,8 +141,15 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
             switch session {
             case let held? where held.paper === paper && generation == initial && options.markup.wrappedValue == markup:
                 configure(paper, for: markup, options: options, glides: inputs.glides)
-                toolbar.delegate = isEditable ? paper : nil
-                toolbar.view.isHidden = !isEditable
+                let edge = isEditable ? options.toolbarPlacement : nil
+                toolbar.delegate = edge == nil ? nil : paper
+                switch edge {
+                case let edge? where (edge == .top ? layout.arrangedSubviews.first : layout.arrangedSubviews.last) !== toolbar.view:
+                    toolbar.view.setContentHuggingPriority(.defaultHigh, for: .vertical)
+                    layout.insertArrangedSubview(toolbar.view, at: edge == .top ? 0 : 1)
+                case nil: toolbar.viewIfLoaded?.removeFromSuperview()
+                case .some: ()
+                }
                 updateDisplay()
                 reveal()
             case .some, nil: reconcile()
@@ -150,7 +164,7 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
         let headroom = inputs?.headroom ?? 1
         let exposure = session?.paper.supportedFeatureSet.colorMaximumLinearExposure ?? 1
         let range: CALayer.DynamicRange = headroom.isFinite && headroom > 1 && exposure > 1 ? .high : .standard
-        CATransaction.withoutActions { [layout.layer, session?.paper.view.layer, toolbar?.view.layer].forEach { layer in layer?.assign(range, to: \.preferredDynamicRange) } }
+        CATransaction.withoutActions { [layout.layer, session?.paper.view.layer, toolbar?.viewIfLoaded?.layer].forEach { layer in layer?.assign(range, to: \.preferredDynamicRange) } }
     }
 
     private func reconcile(when stale: Bool = true) {
@@ -180,41 +194,52 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
     private func configure(_ paper: PaperMarkupViewController, for markup: PaperMarkup, options: PaperMarkupCanvas, glides: Bool) {
         let requested = options.selection?.wrappedValue ?? paper.selection
         let selection = markup.selection(in: requested)
-        paper.assign(markup, to: \.markup)
+        let restoration: (scale: CGFloat, destination: Destination?)?
+        switch paper.markup {
+        case let shown? where shown == markup: restoration = nil
+        case let shown? where shown != session?.accepted:
+            restoration = (paper.scrollConfiguration.zoomScale, session?.destination)
+            session?.request = nil
+            paper.markup = nil
+            paper.markup = markup
+        case .some, nil:
+            restoration = nil
+            paper.markup = markup
+        }
         paper.assign(selection, to: \.selection)
         paper.assign(options.validZoomRange ?? session?.defaultZoomRange ?? paper.zoomRange, to: \.zoomRange)
         paper.assign(options.adornments?.wrappedValue ?? [], to: \.adornments)
         paper.assign(isEditable, to: \.isEditable)
+        switch restoration {
+        case let restoration?:
+            paper.scrollConfiguration.zoomScale = restoration.scale[within: paper.zoomRange]
+            session?.request = restoration.destination
+        case nil: ()
+        }
         session?.accepted = markup
         session?.restoring = false
         paper.delegate = self
         let stale = options.selection != nil && requested != selection ? requested : nil
         reconcile(when: stale != nil && stale != session?.staleSelection)
         session?.staleSelection = stale
-        switch (options.visibleFrame?.wrappedValue).flatMap({ $0.isFiniteNonEmpty ? $0 : nil }) {
-        case let frame? where frame != session?.boundFrame:
-            session?.boundFrame = frame
-            session?.request = .reveal(frame, animated: glides)
-        case nil:
-            session?.boundFrame = nil
-            switch session?.request {
-            case .reveal: session?.request = nil
-            case .restore, nil: ()
-            }
-        case .some: ()
+        let frame = (options.visibleFrame?.wrappedValue).flatMap { $0.isFiniteNonEmpty ? $0 : nil }
+        switch (frame, session?.request) {
+        case (let frame?, _) where frame != session?.boundFrame: session?.request = .reveal(frame, animated: glides)
+        case (nil, .reveal): session?.request = nil
+        default: ()
         }
+        session?.boundFrame = frame
     }
 
     private func reveal() {
-        switch session {
-        case let current? where current.request != nil && current.paper.view.bounds.isFiniteNonEmpty:
+        switch (session?.paper, session?.request) {
+        case (let paper?, let request?) where paper.view.bounds.isFiniteNonEmpty:
             session?.request = nil
-            switch current.request {
-            case .reveal(let frame, let animated): current.paper.setContentVisibleFrame(frame, animated: animated)
-            case .restore(let frame): current.paper.contentVisibleFrame = frame
-            case nil: ()
+            switch request {
+            case .reveal(let frame, let animated): paper.setContentVisibleFrame(frame, animated: animated)
+            case .restore(let frame): paper.contentVisibleFrame = frame
             }
-        case .some, nil: ()
+        default: ()
         }
     }
 
@@ -229,8 +254,6 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
             replacement.selectedDrawingTool = (isSupported ? tool : nil) ?? replacement.selectedDrawingTool
             replacement.selectedIndirectPointerTouchMode = replacement.indirectPointerTouchModes.first { $0 == mode } ?? replacement.selectedIndirectPointerTouchMode
             addChild(replacement)
-            replacement.view.setContentHuggingPriority(.defaultHigh, for: .vertical)
-            layout.insertArrangedSubview(replacement.view, at: 0)
             toolbar = replacement
             return replacement
         }
@@ -243,7 +266,7 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
         case let previous:
             (previous == nil ? localUndo : nil)?.removeAllActions()
             let (selection, scale) = (previous?.selection ?? [], previous?.scrollConfiguration.zoomScale)
-            let destination = held?.request ?? (previous?.contentVisibleFrame).flatMap { $0.isFiniteNonEmpty ? Destination.restore($0) : nil }
+            let destination = held?.destination
             retirePaper()
             let paper = PaperMarkupViewController(markup: markup, supportedFeatureSet: toolbar.supportedFeatureSet)
             paper.indirectPointerTouchMode = toolbar.selectedIndirectPointerTouchMode
@@ -267,17 +290,18 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
     }
 
     private func retireToolbar() {
-        let previous = toolbar.take()
-        previous?.delegate = nil
-        previous?.view.removeFromSuperview()
-        previous?.removeFromParent()
+        toolbar?.delegate = nil
+        remove(toolbar.take())
     }
 
     private func retirePaper() {
-        let paper = session.take()?.paper
-        paper?.delegate = nil
-        paper?.view.removeFromSuperview()
-        paper?.removeFromParent()
+        session?.paper.delegate = nil
+        remove(session.take()?.paper)
+    }
+
+    private func remove(_ controller: NSViewController?) {
+        controller?.viewIfLoaded?.removeFromSuperview()
+        controller?.removeFromParent()
     }
 
     // --- [EDITS]

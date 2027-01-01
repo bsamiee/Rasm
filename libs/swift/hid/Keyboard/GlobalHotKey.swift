@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import Concurrency
-internal import Encoding
 internal import MemberwiseInit
 internal import Synchronization
 
@@ -170,14 +169,8 @@ internal import Synchronization
 
     static func events(for triggers: some Sequence<Trigger>, options: Options = Options(), dispatcher: HotKeyDispatcher) throws(KeyboardError) -> some AsyncSequence<Event, Never> & Sendable {
         let queue = EventQueue()
-        do throws(KeyboardError) {
-            try triggers.uniqued().forEach { trigger throws(KeyboardError) in
-                let key = try GlobalHotKey(trigger, options: options, dispatcher: dispatcher) { [weak queue] phase in queue?.append(Event(trigger: trigger, phase: phase)) }
-                queue.keys.append(key)
-            }
-        } catch {
-            queue.cancel()
-            throw error
+        queue.keys = try triggers.uniqued().map { trigger throws(KeyboardError) in
+            try GlobalHotKey(trigger, options: options, dispatcher: dispatcher) { [weak queue] phase in queue?.append(Event(trigger: trigger, phase: phase)) }
         }
         return queue.singleReader()
     }

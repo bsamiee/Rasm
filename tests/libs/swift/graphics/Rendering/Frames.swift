@@ -1,5 +1,7 @@
+internal import Encoding
 internal import Foundation
 internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 @testable internal import Rendering
@@ -16,20 +18,23 @@ final class Time: Sendable {
 
     func advance(by duration: Duration) {
         let end = state.withLock { $0.now + duration }
-        AnyIterator {
+        AnyIterator<@Sendable () -> Void> {
             self.state.withLock { held in
-                held.actions.indices.filter { held.actions[$0].at <= end }.min { first, second in held.actions[first].at < held.actions[second].at }.map { index in
-                    let action = held.actions.remove(at: index)
+                let next = held.actions.enumerated().lazy.filter { $0.element.at <= end }.min { left, right in (left.element.at, left.offset) < (right.element.at, right.offset) }
+                return next.map { index, action in
+                    held.actions.remove(at: index)
                     held.now = max(held.now, action.at)
                     return action.run
                 }
             }
         }.forEach { action in action() }
-        state.withLock { $0.now = end }
+        state.withLock { $0.now = max($0.now, end) }
     }
 }
 
 final class Frames: Sendable {
+    static let timeout = RenderingError.renderTimedOut(GPU.commandLimit)
+
     struct Answer: Equatable {
         let id: GPUCommitMetrics.ID
         let error: RenderingError?
@@ -48,37 +53,24 @@ final class Frames: Sendable {
     private let access: GPUAccess
     private let held = Mutex(Record())
 
-    init(depth: Int = 3, sharing other: Frames? = nil) {
+    init(depth: Int = RingDepth.triple.rawValue, sharing other: Frames? = nil) {
         let time = other?.time ?? Time()
         self.time = time
         access = other?.access ?? GPUAccess(scheduler: time.scheduler)
-        schedule = FrameSchedule(depth: depth, limit: .seconds(3), access: access)
+        schedule = FrameSchedule(depth: depth, limit: GPU.commandLimit, access: access)
     }
 
     var record: Record { held.withLock { $0 } }
 
-    func send(publishing: Bool = false) throws -> GPUCommitMetrics.ID { try begin(on: #require(try schedule.tryAcquire(), "Every slot is taken"), publishing: publishing) }
+    func send(publishing: Bool = false, sourceLocation: SourceLocation = #Testing::sourceLocation) throws -> GPUCommitMetrics.ID {
+        try begin(on: #require(try schedule.tryAcquire(), "Every slot is taken", sourceLocation: sourceLocation), publishing: publishing)
+    }
 
     func begin(on slot: Int, publishing: Bool = false) throws(RenderingError) -> GPUCommitMetrics.ID {
         let sent = Mutex<GPUCommitMetrics.ID?>(nil)
         let id = try schedule.begin(
-            on: slot, publishing: publishing,
-            answer: { [self] id, outcome in
-                let failure: RenderingError? =
-                    switch outcome {
-                    case .success: nil
-                    case .failure(let error): error
-                    }
-                held.withLock { $0.answers.append(Answer(id, failure)) }
-            },
-            signal: { [self] in
-                let id = sent.withLock { $0 }
-                held.withLock { $0.signaled.append(id) }
-            },
-            retire: { [self] in
-                let id = sent.withLock { $0 }
-                held.withLock { $0.retired.append(id) }
-            })
+            on: slot, publishing: publishing, answer: { [weak self] id, outcome in self?.held.withLock { $0.answers.append(Answer(id, outcome.failure)) } },
+            signal: { [weak self] in self?.held.withLock { $0.signaled.append(sent.withLock { $0 }) } }, retire: { [weak self] in self?.held.withLock { $0.retired.append(sent.withLock { $0 }) } })
         sent.withLock { $0 = id }
         return id
     }

@@ -136,11 +136,12 @@ const linkPackages = Effect.fnUntraced(function* (reader: Effect.Success<ReturnT
     });
     const layouts = (target: PackageTarget, plugin: PackageTarget) => {
         const digest = plugin.name === 'InterfaceDigestPlugin';
+        const shared = nativeRoot(plugin);
         const prefix = digest ? 'INTERFACE_DIGEST_' : 'PRESETS_';
         const eligible = (member: PackageTarget) => {
             const local = owner(member);
             const provider = local === owner(plugin) || bindings(local).some(({ name }) => name === 'ParametersLayout');
-            return digest ? contains(real(nativeRoot(plugin)), real(member.path)) : !provider || (member.name !== 'ParametersLayout' && !includeTargets(local).has(member));
+            return digest ? contains(real(shared), real(member.path)) : !provider || (member.name !== 'ParametersLayout' && !includeTargets(local).has(member));
         };
         const select = (client: PackageTarget) => {
             const markers = [...client.conditions].filter((condition) => condition.startsWith(prefix)).map((condition) => condition.slice(prefix.length));
@@ -159,7 +160,7 @@ const linkPackages = Effect.fnUntraced(function* (reader: Effect.Success<ReturnT
         return digest
             ? selected.filter(({ path, headerRoot }) => {
                   const tree = files(path);
-                  return native.inventory(path).cmake && present(moduleMap(headerRoot ?? path).path) && tree.some((file) => extname(file) === '.h') && tree.some((file) => ['.c', '.cc', '.cpp', '.cxx', '.m', '.mm'].includes(extname(file)) && !contains(posix.join(path, 'processor'), file));
+                  return native.inventory(shared)(path).cmake && present(moduleMap(headerRoot ?? path).path) && tree.some((file) => extname(file) === '.h') && tree.some((file) => ['.c', '.cc', '.cpp', '.cxx', '.m', '.mm'].includes(extname(file)) && !contains(posix.join(path, 'processor'), file));
               })
             : presets;
     };
@@ -177,13 +178,15 @@ const linkPackages = Effect.fnUntraced(function* (reader: Effect.Success<ReturnT
         const declared = digest ? [] : layout.headerSearchPaths;
         const listingRoots = digest ? [] : Traversal.from(roots.map(real), (folder) => native.listing(folder).links.map(real));
         const folders = Array.dedupe([...roots, ...declared, ...listingRoots]);
+        const shared = nativeRoot(plugin);
+        const inventory = native.inventory(shared);
         const manifests = roots.flatMap((folder) => {
-            const inventory = native.inventory(folder);
-            return [moduleMap(folder).path, ...inventory.manifests, ...inventory.explicit.filter(Includes.header)];
+            const collection = inventory(folder);
+            return [moduleMap(folder).path, ...collection.manifests, ...collection.explicit.filter(Includes.header)];
         });
         const candidates = folders.flatMap((folder) => (digest ? files(folder) : native.listing(folder).files)).filter((file) => Includes.header(file) || (swift && ['.json', '.jq', '.modulemap'].includes(extname(file))));
         const listing = providers.flatMap(({ path }) => files(posix.join(path, 'listing')).filter((file) => (swift && extname(file) === '.in') || ['.jq', '.sh'].includes(extname(file))));
-        const base = digest ? [nativeRoot(plugin)] : providers.map(nativeRoot);
+        const base = digest ? [shared] : providers.map(nativeRoot);
         const search = Array.dedupe([layout.headerRoot ?? layout.path, ...declared, ...modules.map(headersOf), ...base, ...native.cIncludes(owner(target).folder)]);
         const trace = native.trace([...candidates.filter(Includes.header), ...manifests.filter(Includes.header), ...listing.filter((file) => file.endsWith('.in'))], search);
         const reached = [...trace.files, ...trace.assets, ...trace.spellings];
@@ -500,10 +503,10 @@ const plugin = Plugin({
                             ? []
                             : [
                                   runTarget('swift', 'check', {
-                                      inputs: [...Array.dedupe([...inputsOf(reachableNodes), ...(consumers?.flatMap(Struct.get('inputs')) ?? [])]), ...lintConfigs, { runtime: 'clang-tidy --version' }, { runtime: `xcrun --sdk ${SwiftPackage.sdk} clang --version | head -n 1` }],
-                                      options: { sdk: SwiftPackage.sdk, commands: [], checks: lint(true) },
+                                      inputs: [...Array.dedupe([...inputsOf(reachableNodes), ...(consumers?.flatMap(Struct.get('inputs')) ?? [])]), ...lintConfigs, { runtime: 'clang-tidy --version' }, { runtime: `xcrun --sdk ${Xcconfig.sdk} clang --version | head -n 1` }],
+                                      options: { sdk: Xcconfig.sdk, commands: [], checks: lint(true) },
                                   }),
-                                  runTarget('swift', 'fix', { options: { sdk: SwiftPackage.sdk, commands: lint(false, '--fix', '--warnings-as-errors=-*') } }),
+                                  runTarget('swift', 'fix', { options: { sdk: Xcconfig.sdk, commands: lint(false, '--fix', '--warnings-as-errors=-*') } }),
                               ];
                     const { plist } = target;
                     const delivery = Array.fromNullishOr(target.product).flatMap((product): readonly Plugin['TargetRow'][] => {

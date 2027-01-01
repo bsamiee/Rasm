@@ -44,52 +44,42 @@ struct NotchScene: Equatable, Sendable {
     var openSize: CGSize? { didSet { openSize = openSize.flatMap { $0.isPositiveFinite ? $0 : nil } } }
     var bleed: CGFloat = 0
     var style = SurfaceStyle.Notch()
-    var spacing = SpacingScale.regular.sm
+    var spacing = SpacingScale.regular.sm { didSet { spacing = spacing.nonnegativeFinite ?? 0 } }
     var isRightToLeft = false
 
     var barHeight: CGFloat { max(geometry.notchHeight, geometry.menuBarHeight).rounded(.up) }
     var flare: CGFloat { geometry.hasHardwareNotch ? max(0, -style.concaveTopCornerRadius) : 0 }
-    var isFolded: Bool { arrangement == .folded }
+    var isFolded: Bool { strip.arrangement == .folded }
 
     // --- [STRIP]
 
     private var margin: CGFloat { max(flare, spacing) }
 
-    private var widths: (left: CGFloat, right: CGFloat) {
-        let (leading, trailing) = (width(of: .leading), width(of: .trailing))
-        return isRightToLeft ? (trailing, leading) : (leading, trailing)
-    }
-
-    private var rooms: (left: CGFloat, right: CGFloat) { geometry.hasHardwareNotch ? (max(0, geometry.leftWingWidth - margin), max(0, geometry.rightWingWidth - margin)) : (.infinity, .infinity) }
-
-    private var housing: (start: CGFloat, end: CGFloat) {
-        let center = geometry.notchCenterX + (geometry.hasHardwareNotch ? 0 : (widths.left - widths.right) * 0.5)
-        return (center - geometry.notchWidth * 0.5, center + geometry.notchWidth * 0.5)
-    }
-
-    private var arrangement: NotchArrangement { NotchArrangement(left: widths.left, right: widths.right, leftRoom: rooms.left, rightRoom: rooms.right) }
-
-    private var strip: (minX: CGFloat, maxX: CGFloat)? {
-        let spans = [NotchSlot.leading, .trailing].filter { width(of: $0) > 0 }.map(span)
-        return spans.isEmpty ? nil : (min(housing.start, spans.map(\.minX).min() ?? .infinity) - margin, max(housing.end, spans.map { $0.minX + $0.width }.max() ?? -.infinity) + margin)
-    }
-
-    func span(of slot: NotchSlot) -> (minX: CGFloat, width: CGFloat) {
-        let ((left, right), (start, end)) = (widths, housing)
-        let isLeft = (slot == .leading) != isRightToLeft
-        let (minX, width) =
-            switch (arrangement, isLeft) {
-            case (.split, true), (.folded, true): (start - min(left, rooms.left), min(left, rooms.left))
-            case (.split, false), (.folded, false): (end + spacing, min(right, rooms.right))
-            case (.gathered(.leading), true): (start - right - left, left)
-            case (.gathered(.leading), false): (start - right, right)
-            case (.gathered(.trailing), true): (end + spacing, left)
-            case (.gathered(.trailing), false): (end + spacing + left, right)
+    private var strip: (arrangement: NotchArrangement, left: CGRect, right: CGRect, bounds: CGRect?) {
+        func width(_ slot: NotchSlot) -> CGFloat { sizes[slot]?.width.positiveFinite.map { $0 + spacing } ?? 0 }
+        let (leading, trailing) = (width(.leading), width(.trailing))
+        let (left, right) = isRightToLeft ? (trailing, leading) : (leading, trailing)
+        let (leftRoom, rightRoom, center) =
+            geometry.hasHardwareNotch
+            ? (max(0, geometry.leftWingWidth - margin), max(0, geometry.rightWingWidth - margin), geometry.notchCenterX)
+            : (CGFloat.infinity, CGFloat.infinity, geometry.notchCenterX + (left - right) * 0.5)
+        let housing = CGRect(x: center - geometry.notchWidth * 0.5, y: 0, width: geometry.notchWidth, height: barHeight)
+        let arrangement = NotchArrangement(left: left, right: right, leftRoom: leftRoom, rightRoom: rightRoom)
+        func slot(_ x: CGFloat, _ width: CGFloat, _ edge: CGRectEdge) -> CGRect {
+            CGRect(x: x, y: 0, width: width, height: housing.height).divided(atDistance: min(spacing, width), from: edge).remainder
+        }
+        let (leftFit, rightFit) = (min(left, leftRoom), min(right, rightRoom))
+        let (first, last) =
+            switch arrangement {
+            case .split, .folded: (slot(housing.minX - leftFit, leftFit, .maxXEdge), slot(housing.maxX, rightFit, .minXEdge))
+            case .gathered(.leading): (slot(housing.minX - right - left, left, .maxXEdge), slot(housing.minX - right, right, .maxXEdge))
+            case .gathered(.trailing): (slot(housing.maxX, left, .minXEdge), slot(housing.maxX + left, right, .minXEdge))
             }
-        return (minX, max(0, width - spacing))
+        let bounds = left + right > 0 ? housing.union(first).union(last).insetBy(dx: -margin, dy: 0) : nil
+        return (arrangement, first, last, bounds)
     }
 
-    private func width(of slot: NotchSlot) -> CGFloat { sizes[slot].map { $0.width > 0 ? $0.width + spacing : 0 } ?? 0 }
+    func span(of slot: NotchSlot) -> CGRect { (slot == .leading) != isRightToLeft ? strip.left : strip.right }
 
     // --- [FRAMES]
 
@@ -104,28 +94,34 @@ struct NotchScene: Equatable, Sendable {
     }
 
     func frame(in stage: NotchStage) -> CGRect {
-        lazy var closed = (isFolded ? nil : strip).map { geometry.hanging(from: $0.minX, to: $0.maxX, height: barHeight) } ?? geometry.sized(openSize ?? geometry.expandedSize).collapsedFrame()
+        let strip = self.strip
+        lazy var closed =
+            (strip.arrangement == .folded ? nil : strip.bounds).map { geometry.hanging(from: $0.minX, to: $0.maxX, height: barHeight) }
+            ?? geometry.sized(openSize ?? geometry.expandedSize).collapsedFrame()
         switch stage {
         case .closed: return closed
         case .peeking:
             let half = max(closed.width, (peek?.width ?? 0) + 2 * margin) * 0.5
             return geometry.hanging(from: closed.midX - half, to: closed.midX + half, height: barHeight + (peek?.height ?? 0) + spacing)
         case .open:
-            let natural = sizes[.body].flatMap { $0.isPositiveFinite ? CGSize(width: $0.width + 2 * margin, height: barHeight + $0.height + 2 * spacing) : nil }
-            let open = geometry.sized(openSize ?? natural ?? geometry.expandedSize).expandedFrame(bleed: bleed)
-            return strip.map { geometry.hanging(from: min(open.minX, $0.minX), to: max(open.maxX, $0.maxX), height: open.height) } ?? open
+            let size = openSize ?? naturalSize(of: .body).map { CGSize(width: $0.width + 2 * margin, height: barHeight + $0.height + 2 * spacing) }
+            let open = geometry.sized(size ?? geometry.expandedSize).expandedFrame(bleed: bleed)
+            return strip.bounds.map { geometry.hanging(from: min(open.minX, $0.minX), to: max(open.maxX, $0.maxX), height: open.height) } ?? open
         }
     }
 
+    private func naturalSize(of slot: NotchSlot) -> CGSize? { sizes[slot].flatMap { $0.isPositiveFinite ? $0 : nil } }
+
     func frame(of slot: NotchSlot, in stage: NotchStage, around region: CGRect) -> CGRect? {
-        sizes[slot].flatMap { $0.isPositiveFinite ? $0 : nil }.map { natural in
-            let scale = stage == .open ? 1 : min(1, barHeight / natural.height)
-            let size = slot == .below ? natural : CGSize(width: natural.width * scale, height: natural.height * scale)
-            let y = stage == .open ? region.maxY - size.height : region.maxY - (barHeight + size.height) * 0.5
+        naturalSize(of: slot).map { natural in
+            let scale = min(1, barHeight / natural.height)
+            let fitted = CGSize(width: natural.width * scale, height: natural.height * scale)
+            let (size, depth) = stage == .open ? (natural, natural.height) : (fitted, (barHeight + fitted.height) * 0.5)
+            let y = region.maxY - depth
             return switch (slot, (slot == .before) != isRightToLeft) {
-            case (.below, _): CGRect(x: region.midX - size.width * 0.5, y: region.minY - spacing - size.height, width: size.width, height: size.height)
-            case (_, true): CGRect(x: region.minX - spacing - size.width, y: y, width: size.width, height: size.height)
-            case (_, false): CGRect(x: region.maxX + spacing, y: y, width: size.width, height: size.height)
+            case (.below, _): CGRect(origin: CGPoint(x: region.midX - natural.width * 0.5, y: region.minY - spacing - natural.height), size: natural)
+            case (_, true): CGRect(origin: CGPoint(x: region.minX - spacing - size.width, y: y), size: size)
+            case (_, false): CGRect(origin: CGPoint(x: region.maxX + spacing, y: y), size: size)
             }
         }
     }

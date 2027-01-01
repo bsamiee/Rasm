@@ -53,26 +53,28 @@ extension ComputeEffectSession {
 
 extension Renderer {
     public func image(
-        from picture: CGImage, through effect: some ComputeEffect, showing size: CGSize? = nil, in context: EffectContext = .idle, color: PixelContract = .edr
+        from picture: CGImage, through effect: some ComputeEffect, showing size: CGSize? = nil, in context: EffectContext = .idle, color: PixelContract = .edr, within memory: PixelBudget = .memory,
+        budget: EffectBudget = .export
     ) async throws(RenderingError) -> CGImage {
         let queue = try imageContext(color: color)
         let session = ComputeEffectSession(ring: queue.ring)
-        return try await queue.image(at: .frame(at: context.time), width: picture.width, height: picture.height) { frame async throws(RenderingError) in
+        return try await queue.image(at: .frame(at: context.time), width: picture.width, height: picture.height, within: memory) { frame async throws(RenderingError) in
             let source = try await queue.picture(of: CIImage(cgImage: picture), width: picture.width, height: picture.height)
-            return try await session.draw(effect, over: source, into: frame, showing: size, in: context)
+            return try await session.draw(effect, over: source, into: frame, showing: size, in: context, budget: budget)
         }
     }
 
     public func export(
         _ edit: ClipEdit, through effect: some ComputeEffect, to url: URL, as encoding: ClipEncoding? = nil, over timeline: ImageTimeline? = nil, width: Int? = nil, height: Int? = nil,
-        showing size: CGSize? = nil, in context: EffectContext = .idle, color: PixelContract? = nil, sounds: [ClipSound] = [], progress: (@Sendable (Double) async -> Void)? = nil
+        showing size: CGSize? = nil, in context: EffectContext = .idle, color: PixelContract? = nil, sounds: [ClipSound] = [], within memory: PixelBudget = .memory, budget: EffectBudget = .export,
+        progress: (@Sendable (Double) async -> Void)? = nil
     ) async throws(RenderingError) {
         let headroom = edit.headroom
         let pixels = color ?? PixelContract(drawablePixelFormat: .rgba16Float, colorSpace: context.destination.linear, dynamicRange: headroom > 1 ? .edr(headroom: headroom) : .sdr)
         let queue = try imageContext(color: pixels)
         let session = ComputeEffectSession(ring: queue.ring)
-        try await queue.export(edit, to: url, as: encoding, over: timeline, width: width, height: height, sounds: sounds, progress: progress) { frame async throws(RenderingError) in
-            try await session.draw(effect, over: edit, into: frame, showing: size, in: context)
+        try await queue.export(edit, to: url, as: encoding, over: timeline, width: width, height: height, sounds: sounds, within: memory, progress: progress) { frame async throws(RenderingError) in
+            try await session.draw(effect, over: edit, into: frame, showing: size, in: context, budget: budget)
         }
     }
 }

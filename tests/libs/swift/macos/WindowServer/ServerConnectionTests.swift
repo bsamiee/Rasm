@@ -30,7 +30,7 @@ private final class Server: Sendable {
     }
 
     struct State: Sendable {
-        var opened: [Int32] = []
+        var nextConnection: Int32 = 100
         var released: [Int32] = []
         var submissions: [Submission] = []
         var watches: [[CGWindowID]] = []
@@ -46,8 +46,8 @@ private final class Server: Sendable {
         ServerTransport(
             openConnection: { [self] in
                 state.withLock { held in
-                    held.opened.append(100 + Int32(held.opened.count))
-                    return held.opened[held.opened.count - 1]
+                    defer { held.nextConnection += 1 }
+                    return held.nextConnection
                 }
             }, releaseConnection: { [self] id in state.withLock { $0.released.append(id) } },
             applyTransaction: { [self] operations, connection, isSynchronous in
@@ -126,14 +126,14 @@ private final class Server: Sendable {
 
     @Test func aTaskThatOutlivesItsTransactionCannotWrite() async throws {
         let connection = try ServerConnection(transport: server.transport)
-        let (releases, release) = AsyncStream<Void>.makeStream()
+        let release = Deferred<Void, Never>()
         let late = try connection.withTransaction {
             Task {
-                _ = await releases.first { _ in true }
+                _ = await release.wait()
                 return WindowServerError.failure { () throws(WindowServerError) in try connection.performTransaction([.level(10, 3)]) }
             }
         }
-        release.yield()
+        release.resolve()
         let refusal = await late.value
         expectNoDifference(refusal, .notOpen)
         expectNoDifference(server.state.withLock(\.submissions).count, 0)
@@ -181,29 +181,29 @@ private final class Server: Sendable {
     }
 
     @Test func aRefusedSubscriptionReportsItsCauseThenEachFailedCleanup() throws {
-        let answers = Mutex<[WindowServerError?]>([nil, .refused, .absent])
+        let answers = Mutex<ArraySlice<WindowServerError?>>([nil, .refused, .absent])
         var transport = server.transport
-        transport.requestWindowNotifications = { _, _ throws(WindowServerError) in try answers.withLock { held in held.isEmpty ? nil : held.removeFirst() }?.raise() }
+        transport.requestWindowNotifications = { _, _ throws(WindowServerError) in try answers.withLock { $0.popFirst() ?? nil }?.raise() }
         transport.subscribeNotifications = { _, _, _, _ in { .unanswered } }
         let connection = try ServerConnection(transport: transport)
         let kept = try connection.notifications(for: [.windowMoved], windows: [10])
+        defer { kept.cancel() }
         let refusal = #expect(throws: WindowServerError.self) { try connection.notifications(for: [.windowResized], windows: [20]) }
         expectNoDifference(refusal?.errors, [.refused, .absent, .unanswered])
-        withExtendedLifetime(kept) {}
     }
 
     @Test func aRefusedRegistrationRevokesItsHandlerThenRemovesWhatItInstalled() {
-        let log = Recorded<String>()
+        let removals = Recorded<WindowServerNotification?>()
         let refusal = #expect(throws: WindowServerError.self) {
             try WindowServerNotification.install(
                 [.windowCreated, .windowMoved, .windowResized], register: { kind in kind == .windowCreated ? .illegalArgument : .success },
                 remove: { kind in
-                    log.append("remove \(kind)")
+                    removals.append(kind)
                     return kind == .windowMoved ? .failure : .noneAvailable
-                }, cancel: { log.append("cancel") })
+                }, cancel: { removals.append(nil) })
         }
         expectNoDifference(refusal?.errors, [CGError.illegalArgument, .failure, .noneAvailable].map { code in WindowServerError(code) })
-        expectNoDifference(log.elements, ["cancel", "remove windowMoved", "remove windowResized"])
+        expectNoDifference(removals.elements, [nil, .windowMoved, .windowResized])
     }
 
     // --- [EVENTS]
@@ -227,22 +227,23 @@ private final class Server: Sendable {
         let connection = try ServerConnection(transport: server.transport)
         let changes = try connection.notifications(for: [.missionControlStateChanged], windows: [1])
         var events = changes.makeAsyncIterator()
-        (1...100).forEach { id in server.emit(.window(id, .created)) }
-        try await (1...100).async.forEach { _ in _ = try await events.next() }
+        let windows: ClosedRange<CGWindowID> = 1...100
+        windows.forEach { id in server.emit(.window(id, .created)) }
+        try await windows.async.forEach { _ in _ = try await events.requireNext() }
         expectNoDifference(server.state.withLock(\.missionControlReads), 0)
 
         server.state.withLock { $0.showsMissionControl = true }
         expectNoDifference([connection.isMissionControlActive, connection.isMissionControlActive], [true, true])
         server.state.withLock { $0.showsMissionControl = false }
         server.emit(.window(1, .moved))
-        _ = try await events.next()
+        _ = try await events.requireNext()
         expectNoDifference(connection.isMissionControlActive, true)
         expectNoDifference(server.state.withLock(\.missionControlReads), 1)
         server.emit(.activeSpaceChanged)
-        _ = try await events.next()
+        _ = try await events.requireNext()
         expectNoDifference(connection.isMissionControlActive, false)
         server.emit(.missionControlChanged(active: true))
-        _ = try await events.next()
+        _ = try await events.requireNext()
         expectNoDifference(connection.isMissionControlActive, true)
         expectNoDifference(server.state.withLock(\.missionControlReads), 2)
         changes.cancel()
@@ -252,12 +253,12 @@ private final class Server: Sendable {
     @Test(arguments: [[], [.windowMoved]] as [Set<WindowServerNotification>]) func asksAgainForMissionControlWhenNobodyHearsOfItsChanges(kinds: Set<WindowServerNotification>) throws {
         let connection = try ServerConnection(transport: server.transport)
         let changes = try connection.notifications(for: kinds)
+        defer { changes.cancel() }
         let answers = [true, false].map { isVisible in
             server.state.withLock { $0.showsMissionControl = isVisible }
             return connection.isMissionControlActive
         }
         expectNoDifference(answers, [true, false])
-        withExtendedLifetime(changes) {}
     }
 
     @Test func anAnswerReadWhileAListenerLeavesIsNotKept() throws {
@@ -269,6 +270,7 @@ private final class Server: Sendable {
         }
         let connection = try ServerConnection(transport: transport)
         let kept = try connection.notifications(for: [.missionControlStateChanged])
+        defer { kept.cancel() }
         let left = try connection.notifications(for: [.missionControlStateChanged])
         leaving.withLock { $0 = left }
         server.state.withLock { $0.showsMissionControl = true }
@@ -276,6 +278,5 @@ private final class Server: Sendable {
         server.state.withLock { $0.showsMissionControl = false }
         expectNoDifference([connection.isMissionControlActive, connection.isMissionControlActive], [false, false])
         expectNoDifference(server.state.withLock(\.missionControlReads), 2)
-        withExtendedLifetime(kept) {}
     }
 }

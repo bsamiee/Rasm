@@ -53,19 +53,15 @@ public import Tagged
         return index.flatMap { index in spaces.indices.contains(index) ? spaceID(for: .spaceID(spaces[index].id)) : nil }
     }
 
-    fileprivate func recovering(from description: Self) -> Self {
-        let rows = description.spaces.map { row in spaces[id: row.id] ?? row }
-        return Self(displayUUID: displayUUID, spaces: IdentifiedArray(rows + spaces.elements) { first, _ in first }, activation: activation == .unavailable ? description.activation : activation).typed
-        { id in description.spaces[id: id]?.type }
-    }
-
-    fileprivate func typed(by read: (SpaceRecord.ID) -> SpaceRecord.TypeCode?) -> Self {
-        let rows = spaces.map { row in
-            var space = row
-            space.type = space.type ?? read(space.id)
+    fileprivate func recovering(from description: Self?, read: (SpaceRecord.ID) -> SpaceRecord.TypeCode?) -> Self {
+        let described = description?.spaces ?? []
+        let rows = chain(described, spaces).uniqued(on: \.id).map { row in
+            var space = spaces[id: row.id] ?? row
+            space.type = space.type ?? row.type ?? read(row.id)
             return space
         }
-        return Self(displayUUID: displayUUID, spaces: IdentifiedArray(uniqueElements: rows), activation: activation)
+        let current = activation == .unavailable ? description?.activation ?? activation : activation
+        return Self(displayUUID: displayUUID, spaces: IdentifiedArray(uniqueElements: rows), activation: current)
     }
 }
 
@@ -73,13 +69,13 @@ public enum SpaceLayout: Equatable, Sendable {
     case separate
     case shared(primary: UUID?)
 
-    package func display(for target: NativeSpaceTarget, on displayUUID: UUID?, in displays: [ManagedDisplayRecord]) throws(WindowServerError) -> ManagedDisplayRecord {
+    package func display(for target: NativeSpaceTarget? = nil, on displayUUID: UUID? = nil, in displays: [ManagedDisplayRecord]) throws(WindowServerError) -> ManagedDisplayRecord {
         let candidates: [ManagedDisplayRecord] =
             switch (self, displayUUID, target) {
-            case (.shared(let primary?), _, _) where displays.contains(where: { $0.displayUUID == primary }): displays.filter { $0.displayUUID == primary }
+            case (.shared(let primary), _, _): primary.flatMap { Dictionary(grouping: displays, by: \.displayUUID)[$0] } ?? displays
             case (.separate, let uuid?, _): displays.filter { $0.displayUUID == uuid }
-            case (.separate, nil, .spaceID(let id)): displays.filter { $0.spaces[id: id] != nil }
-            case (.shared, _, _), (.separate, nil, _): displays
+            case (.separate, nil, .spaceID(let id)?): displays.filter { $0.spaces[id: id] != nil }
+            case (.separate, nil, _): displays
             }
         let display = try WindowServerError.require(candidates.first, or: .absent)
         try WindowServerError.require(candidates.count == 1, .refused)
@@ -127,8 +123,22 @@ extension ServerConnection {
     ) async throws(WindowServerError) -> NativeSpaceSwitch {
         try WindowServerError.checkCancellation()
         let layout = await spaceLayout
-        let resolved = try destination(of: target, on: displayUUID, layout: layout)
-        return try await resolved.changed ? perform(resolved, in: layout, settlingWithin: timeout, clock: clock) : resolved
+        let display = try layout.display(for: target, on: displayUUID, in: withQueryConnection(transport.managedDisplays))
+        let current = try WindowServerError.require(display.activation.current, or: display.activation == .unavailable ? .unanswered : .refused)
+        try WindowServerError.require(display.spaceID(for: .spaceID(current)) != nil, .refused)
+        let destination = try WindowServerError.require(display.spaceID(for: target), or: .refused)
+        let id = display.displayUUID
+        switch destination {
+        case current: break
+        default:
+            try requireOpen()
+            try WindowServerError.checkSubmission(transport.setCurrentSpace(sharedConnectionID, layout == .separate ? id : nil, destination), awaitingObservation: true)
+            try await clock.confirm(within: timeout) { [self] in
+                let observed = try? SpaceLayout.separate.display(on: id, in: managedDisplays())
+                return observed?.activation.current == destination && observed?.spaceID(for: .spaceID(destination)) != nil
+            }
+        }
+        return NativeSpaceSwitch(displayUUID: id, fromSpaceID: current, spaceID: destination)
     }
 
     public func submitSpaceVisibility(_ visible: Bool, spaceIDs: [SpaceRecord.ID]) throws(WindowServerError) {
@@ -136,26 +146,6 @@ extension ServerConnection {
             let ids = Array(spaceIDs.uniqued())
             try transport.spacesForChange(Set(ids), on: query)
             try transport.submitVisibility(visible, for: ids, on: sharedConnectionID)
-        }
-    }
-
-    private func perform(_ change: NativeSpaceSwitch, in layout: SpaceLayout, settlingWithin timeout: Duration, clock: some Clock<Duration>) async throws(WindowServerError) -> NativeSpaceSwitch {
-        try requireOpen()
-        let display = layout == .separate ? change.displayUUID : nil
-        try WindowServerError.checkSubmission(transport.setCurrentSpace(sharedConnectionID, display, change.spaceID), awaitingObservation: true)
-        return try await clock.settled(within: timeout) { [self] () throws(WindowServerError) -> NativeSpaceSwitch? in
-            let matches = managedDisplays().filter { $0.displayUUID == change.displayUUID }
-            return matches.count == 1 && matches[0].activation.current == change.spaceID && matches[0].spaceID(for: .spaceID(change.spaceID)) != nil ? change : nil
-        }
-    }
-
-    private func destination(of target: NativeSpaceTarget, on displayUUID: UUID?, layout: SpaceLayout) throws(WindowServerError) -> NativeSpaceSwitch {
-        let display = try layout.display(for: target, on: displayUUID, in: withQueryConnection(transport.managedDisplays))
-        switch (display.activation, display.spaceID(for: target)) {
-        case (.current(let current), let spaceID?) where display.spaceID(for: .spaceID(current)) != nil:
-            return NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
-        case (.current, _), (.transitioning, _): throw .refused
-        case (.unavailable, _): throw .unanswered
         }
     }
 }
@@ -169,16 +159,23 @@ extension ServerTransport {
 
     static func queryManagedDisplays(on connection: Int32) -> [ManagedDisplayRecord] {
         let listed = iteratedDisplays(on: connection)
-        let described = listed.isEmpty || listed.contains(where: \.needsRecovery) ? describedDisplays(on: connection) : []
-        let (sources, descriptions) = (Dictionary(grouping: listed, by: \.displayUUID), Dictionary(grouping: described, by: \.displayUUID))
-        let recovered = listed.map { record in
-            let matches = sources[record.displayUUID]?.count == 1 && record.needsRecovery ? descriptions[record.displayUUID] ?? [] : []
-            return matches.count == 1 ? record.recovering(from: matches[0]) : record
+        return listed.isEmpty || listed.contains(where: \.needsRecovery) ? recover(listed, on: connection) : listed
+    }
+
+    private static func recover(_ listed: [ManagedDisplayRecord], on connection: Int32) -> [ManagedDisplayRecord] {
+        let described = describedDisplays(on: connection)
+        let sources = Dictionary(grouping: listed, by: \.displayUUID).mapValues(\.count)
+        let descriptions = Dictionary(grouping: described, by: \.displayUUID).compactMapValues { $0.count == 1 ? $0.first : nil }
+        var types: [SpaceRecord.ID: SpaceRecord.TypeCode?] = [:]
+        func directType(_ id: SpaceRecord.ID) -> SpaceRecord.TypeCode? {
+            let type = types[id, default: SpaceRecord.directType(of: id, on: connection)]
+            types.updateValue(type, forKey: id)
+            return type
         }
-        let displays = recovered + described.filter { sources[$0.displayUUID] == nil }
-        let missing = Set(displays.flatMap { $0.spaces.compactMap { $0.type == nil ? $0.id : nil } })
-        let types = Dictionary(uniqueKeysWithValues: missing.compactMap { id in SpaceRecord.directType(of: id, on: connection).map { (id, $0) } })
-        return displays.map { display in display.typed { types[$0] } }
+        return chain(listed, described.lazy.filter { sources[$0.displayUUID] == nil }).map { record in
+            let description = sources[record.displayUUID] == 1 ? descriptions[record.displayUUID] : nil
+            return record.needsRecovery ? record.recovering(from: description, read: directType) : record
+        }
     }
 
     private static func iteratedDisplays(on connection: Int32) -> [ManagedDisplayRecord] {

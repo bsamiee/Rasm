@@ -13,7 +13,7 @@ public import Foundation
     case array([Self])
     case object([String: Self])
 
-    private static let maximumDepth = 128
+    @TaskLocal public static var maximumDepth: Int = 128
 
     public init(from decoder: any Decoder) throws(any Error) {
         let value = try decoder.singleValueContainer()
@@ -31,14 +31,7 @@ public import Foundation
         }
     }
 
-    private var fields: [String: Self]? {
-        switch self {
-        case .object(let fields): fields
-        default: nil
-        }
-    }
-
-    public subscript(name: String) -> Self? { fields?[name] }
+    public subscript(name: String) -> Self? { self.object?[name] }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var container = encoder.singleValueContainer()
@@ -125,24 +118,24 @@ extension JSONValue {
     public func applying(_ patch: Self) -> Self {
         switch patch {
         case .object(let edits):
-            let original = fields ?? [:]
+            let original = self.object ?? [:]
             let changes = edits.lazy.filter { $0.value != .null }.map { key, value in (key, (original[key] ?? .null).applying(value)) }
             return .object(original.filter { edits[$0.key] != .null }.merging(changes) { _, replacement in replacement })
         default: return patch
         }
     }
 
-    public func patch(to target: Self) throws(CodingError) -> Self? { try patch(to: target, comparingValuesBy: ==) }
-
-    package func patch(to target: Self, comparingValuesBy equivalent: (Self, Self) -> Bool) throws(CodingError) -> Self? {
+    public func patch(to target: Self, comparingValuesBy equivalent: (Self, Self) -> Bool = { lhs, rhs in lhs == rhs }) throws(CodingError) -> Self? {
         switch target {
         case .object(let edited):
+            let fields = self.object
             let original = fields ?? [:]
             let changes = try edited.compactMapKeyedValues { key, value throws(CodingError) -> Self? in
                 switch (original[key], value) {
                 case (.null, .null): nil
                 case (_, .null): throw .nullInMergePatch
-                case (let previous, _): try (previous ?? .null).patch(to: value, comparingValuesBy: equivalent)
+                case (nil, _): try Self.null.patch(to: value)
+                case (let previous?, _): try previous.patch(to: value, comparingValuesBy: equivalent)
                 }
             }
             let edits = changes.merging(original.keys.lazy.filter { edited[$0] == nil }.map { ($0, Self.null) }) { _, deletion in deletion }

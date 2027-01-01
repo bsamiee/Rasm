@@ -73,15 +73,7 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
 
     // --- [FRAMES]
 
-    enum Subject: String, Codable, CaseIterable { case reaction, particles, fluid }
-
-    @Test(arguments: [24, 60, 120], Subject.allCases) func aPreviewShowsTheFrameAnExportRenders(rate: Int, subject: Subject) async throws {
-        let effect: any ComputeEffect =
-            switch subject {
-            case .reaction: Self.pattern
-            case .particles: Self.sparks
-            case .fluid: Self.plume
-            }
+    @Test(arguments: [24, 60, 120], [pattern, sparks, plume] as [any ComputeEffect]) func aPreviewShowsTheFrameAnExportRenders(rate: Int, effect: any ComputeEffect) async throws {
         let shown = try await Film().play(effect, at: rate, through: 0.5)
         let rendered = try await Film().render(effect, at: 0.5)
         #expect(Set(rendered.values).count > 100)
@@ -131,27 +123,30 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
 
     @Test(arguments: [true, false]) func aSolverReadsTheMomentOfItsOwnStepInEitherOrder(_ leadsFirst: Bool) async throws {
         let film = try Film()
-        let read = Recorded<Double>()
+        let clock = SimulationClock()
+        let duration = 0.5
+        let read = Recorded<SIMD2<Double>>()
         func lead(to time: Double, into graph: inout PassGraph) throws(RenderingError) -> Double {
-            let run = try film.session.evolve(Leader.self, for: .init(0), clock: SimulationClock(), to: time, into: &graph, make: { _ in }, step: { _, _, _ in [] })
+            let run = try film.session.evolve(Leader.self, for: .init(0), clock: clock, to: time, into: &graph, make: { _ in }, step: { _, _, _ in [] })
             return Double(run.last.index) - 1 + run.share
         }
         func follow(to time: Double, into graph: inout PassGraph) throws(RenderingError) {
             _ = try film.session.evolve(
-                Follower.self, for: .init(0), clock: SimulationClock(), to: time, into: &graph, make: { _ in },
+                Follower.self, for: .init(0), clock: clock, to: time, into: &graph, make: { _ in },
                 step: { _, step, graph throws(RenderingError) in
                     let moment = try lead(to: step.time, into: &graph)
-                    read.append(moment - Double(step.index))
+                    read.append(SIMD2(Double(step.index), moment))
                     return []
                 })
         }
-        try await frames(30, to: 0.5).async.forEach { time in
+        try await frames(30, to: duration).async.forEach { time in
             _ = try await film.ring.submit { graph throws(RenderingError) in
                 _ = try leadsFirst ? lead(to: time, into: &graph) : 0
                 try follow(to: time, into: &graph)
                 _ = try lead(to: time, into: &graph)
             }.completion()
         }
-        expectNoDifference(read.elements, Array(repeating: 0, count: 31))
+        let ticks = 0...Int(duration * clock.stepsPerSecond)
+        expectNoDifference(read.elements, ticks.map { SIMD2(repeating: Double($0)) })
     }
 }

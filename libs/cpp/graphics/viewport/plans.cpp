@@ -311,7 +311,7 @@ auto planned(const viewport_measuring& measuring, const scheduling_request& requ
     const auto& measure = measuring.measure;
     return every(flat("measure.camera.camera.lens", measure.camera),
         within("measure.reading", measure.reading, viewport_reading_angle, viewport_reading_light),
-        scheduling::direct_lamps("measure.lamps", measuring.lamps, measure.lamps, shading_most_lamps),
+        scheduling::direct_lamps("measure.lamps", measuring, measure.lamps, shading_most_lamps),
         within_limits(measuring))
         .transform([&] {
             const auto lit = measure.reading == viewport_reading_light ? static_cast<float>(measure.lamps) : 0.0F;

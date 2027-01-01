@@ -15,9 +15,10 @@ public final class BackdropLuminanceView: NSView {
     private var silence: SilenceWatch
     private var watch: Task<Void, Never>?
 
-    public init(interval: Duration = .milliseconds(250), region: CGRect = .zero, restartLimit: Int? = nil, silenceTimeout: Duration? = nil) {
+    public init(interval: Duration = .milliseconds(250), region: CGRect = .zero, restartLimit: Int? = nil, silenceTimeout: Duration? = nil, scale: Double = 0.5, opacity: Float = 0.01) {
         let (values, continuation) = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let filter = OverlaySurface.capabilities.contains(.backdropLuminance) ? makeLayerFilter(ca_filter_color_matrix(), numbers: [:], mask: nil) : nil
+        let available = scale.isFinite && scale > 0 && (0...1).contains(opacity) && OverlaySurface.capabilities.contains(.backdropLuminance)
+        let filter = available ? makeLayerFilter(ca_filter_color_matrix(), numbers: [:], mask: nil) : nil
         self.values = values
         let fallback = max(.milliseconds(500), interval * 4)
         let timeout = max(interval, silenceTimeout ?? fallback)
@@ -27,7 +28,7 @@ public final class BackdropLuminanceView: NSView {
         probe = filter.map { filter in
             let probe = CABackdropLayer()
             (probe.enabled, probe.windowServerAware, probe.allowsFilteredLuma) = (true, true, true)
-            (probe.scale, probe.groupName, probe.opacity) = (0.5, UUID().uuidString, 0.01)
+            (probe.scale, probe.groupName, probe.opacity) = (scale, UUID().uuidString, opacity)
             (probe.lumaUpdateRate, probe.lumaSubrect) = (max(.zero, interval) / .seconds(1), region)
             probe.filters = [filter]
             return probe
@@ -57,26 +58,24 @@ public final class BackdropLuminanceView: NSView {
         watch?.cancel()
         silence = SilenceWatch(limit: silence.limit)
         track(in: nil)
-        watch = unsafe window == nil || probe == nil ? nil : follow()
-    }
-
-    private func follow() -> Task<Void, Never> {
-        track(in: layer)
-        let ticks = AsyncTimerSequence(interval: silenceTimeout, clock: SuspendingClock())
-        return Task { [weak self] in await ticks.forEach { _ in self?.restartIfSilent() } }
+        let target = unsafe window == nil ? nil : probe
+        watch = target.map { _ in
+            track(in: layer)
+            let ticks = AsyncTimerSequence(interval: silenceTimeout, clock: SuspendingClock())
+            return Task { [weak self] in await ticks.prefix { _ in !Task.isCancelled }.forEach { _ in self?.restartIfSilent() } }
+        }
     }
 
     private func restartIfSilent() {
-        let isVisible = unsafe !Task.isCancelled && window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
-        let needsRestart = silence.needsRestart(after: reports.takeReadings(), isVisible: isVisible)
-        let restart = needsRestart ? self : nil
+        let isVisible = unsafe window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
+        let restart = silence.needsRestart(after: reports.takeReadings(), isVisible: isVisible) ? self : nil
         restart?.track(in: nil)
         restart?.track(in: layer)
     }
 
     private func track(in layer: CALayer?) {
         switch probe {
-        case nil: ()
+        case nil: return
         case let probe?:
             CATransaction.withoutActions {
                 switch layer {

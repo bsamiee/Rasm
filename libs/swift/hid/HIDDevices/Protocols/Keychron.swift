@@ -1,3 +1,4 @@
+private import Algorithms
 internal import CoreHID
 private import Encoding
 public import Foundation
@@ -14,9 +15,9 @@ public struct Keychron: HIDConnection.Peripheral {
         case unidentified
     }
 
-    public enum Component: Sendable {
-        case mouse
-        case receiver
+    public enum Component: UInt8, Sendable {
+        case mouse = 0
+        case receiver = 0xAA
     }
 
     public enum Field: HIDConnection.Setting {
@@ -92,16 +93,17 @@ public struct Keychron: HIDConnection.Peripheral {
         public let report: HIDReport
         let selector: Int?
 
-        private var isClassic: Bool { selector != nil }
+        fileprivate var layout: Layout { selector == nil ? .m3HighRate : .classic }
+        fileprivate var table: Data { report.wireBytes.dropFirst(6).prefix(10) }
 
-        public var profile: UInt8? { isClassic ? report[2] : nil }
+        public var profile: UInt8? { layout == .classic ? report[2] : nil }
         public var stage: UInt8 { selector.map { report[$0] & 0x0F } ?? report[4] }
-        public var selections: [UInt8] { isClassic ? Array(report.bytes(3..<6)) : [report[4]] }
-        public var count: UInt8 { isClassic ? report[16] : 5 }
-        public var values: [UInt16] { stride(from: 6, to: 16, by: 2).map { offset in report.word(at: offset, .littleEndian) } }
-        public var flags: UInt8? { isClassic ? report[17] : nil }
-        public var debounce: UInt8? { isClassic ? report[18] : nil }
-        public var enabledFlags: [UInt8]? { isClassic ? nil : Array(report.bytes(31..<37)) }
+        public var selections: [UInt8] { layout == .classic ? Array(report.bytes(3..<6)) : [stage] }
+        public var count: UInt8 { layout == .classic ? report[16] : UInt8(table.count / 2) }
+        public var values: [UInt16] { table.chunks(ofCount: 2).map { $0.bytes.load(fromByteOffset: 0, as: UInt16.self, .littleEndian) } }
+        public var flags: UInt8? { layout == .classic ? report[17] : nil }
+        public var debounce: UInt8? { layout == .classic ? report[18] : nil }
+        public var enabledFlags: [UInt8]? { layout == .classic ? nil : Array(report.bytes(31..<37)) }
 
         public var sensor: Sensor? {
             flags.map { flags in
@@ -110,7 +112,7 @@ public struct Keychron: HIDConnection.Peripheral {
             }
         }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.connection.keychron(layout: isClassic ? .classic : .m3HighRate).presets(turn) }
+        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.connection.keychron(layout: layout).presets(turn) }
     }
 
     public struct Button: HIDConnection.Observation {
@@ -143,7 +145,7 @@ public struct Keychron: HIDConnection.Peripheral {
             }
 
             fileprivate func encoded() throws(DeviceError) -> [UInt8] {
-                let bytes: [UInt8]? =
+                let bytes: [UInt8] =
                     switch self {
                     case .factory: [0]
                     case .mouse(let buttons, let vertical, let horizontal): [1, buttons, UInt8(bitPattern: vertical), UInt8(bitPattern: horizontal)]
@@ -153,9 +155,9 @@ public struct Keychron: HIDConnection.Peripheral {
                     case .lighting(let code): [6, code]
                     case .shortcut(let page, let value) where [7, 12].contains(page) && (1...5).contains(value.count): [8, page] + Array(value)
                     case .disabled: [9]
-                    case .macro, .dpi, .shortcut, .unknown: nil
+                    case .macro, .dpi, .shortcut, .unknown: throw .unsupportedReport
                     }
-                return try DeviceError.require(bytes, or: .unsupportedReport).padded(to: 10)
+                return bytes.padded(to: 10)
             }
         }
 
@@ -199,15 +201,15 @@ public struct Keychron: HIDConnection.Peripheral {
             func holds(_ type: HIDReportType, _ id: UInt8, _ length: Int) -> Bool { descriptor.wireLength(type, id: HIDReportID(rawValue: id)) == length }
             let isHighRate = descriptor.supports(highRate) && holds(.output, 0xB3, 64)
             let choice = requested ?? (layouts.count == 1 ? layouts.first : nil)
-            let isSupported =
-                switch choice {
-                case .classic?: descriptor.supports(classic) && holds(.feature, 0x51, 21) && holds(.feature, 0x52, 65) && isReceiver == (notice != nil)
-                case .m3HighRate?: isHighRate && values ?? 0 >= 37
-                case .m5Battery?, .m6Battery?: isHighRate && values ?? 0 >= 21 && descriptor.usbInterfaceNumber == 4
-                case .unidentified?: descriptor.supports(highRate)
-                case nil: false
+            return layouts.first { layout in
+                switch layout {
+                case _ where layout != choice: false
+                case .classic: descriptor.supports(classic) && holds(.feature, 0x51, 21) && holds(.feature, 0x52, 65) && isReceiver == (notice != nil)
+                case .m3HighRate: isHighRate && values ?? 0 >= 37
+                case .m5Battery, .m6Battery: isHighRate && values ?? 0 >= 21 && descriptor.usbInterfaceNumber == 4
+                case .unidentified: descriptor.supports(highRate)
                 }
-            return isSupported ? choice.flatMap { layouts.contains($0) ? $0 : nil } : nil
+            }
         }
 
         func accepts(_ target: HIDConnection.Target) -> Bool { link?.target == target }
@@ -302,7 +304,7 @@ public struct Keychron: HIDConnection.Peripheral {
         let cached = receiver ? try await turn.query(Self.request(0x51, [0x03])) : nil
         let (vendor, product) = (cached?.word(at: 3, .littleEndian) ?? 0x3434, cached?.word(at: 5, .littleEndian) ?? UInt16(productID))
         let report = try await turn.query(Self.request(0x51, [0x06]))
-        let linked = receiver ? report[10] & 8 != 0 : true
+        let linked = !receiver || report[10] & 8 != 0
         let isKnown = linked && vendor == 0x3434 && Self.mice.contains(UInt32(product))
         let subject: HIDConnection.Target? = receiver ? try turn.session(Session.self) { $0.follow(product, isLinked: isKnown, on: target) } : target
         return (Mouse(vendorID: vendor, productID: product, target: subject, linked: linked, report: cached ?? report), report)
@@ -361,7 +363,7 @@ extension Keychron {
         try DeviceError.require(layout == .classic && (component == .mouse || receiver), .unsupportedRoute)
         return try await turn(until: deadline) { turn async throws(DeviceError) in
             _ = component == .mouse ? try await linkedMouse(turn) : nil
-            let report = try await turn.query(Self.request(0x51, [0x04, component == .mouse ? 0 : 0xAA]))
+            let report = try await turn.query(Self.request(0x51, [0x04, component.rawValue]))
             let (count, text) = (Int(report[2]), report.wireBytes.dropFirst(3))
             return try DeviceError.require(text.count >= count ? String(bytes: text.prefix(count), encoding: .ascii) : nil, or: .malformed(report.wireBytes, offset: 2))
         }
@@ -382,12 +384,14 @@ extension Keychron {
     public func presets(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Presets { try await turn(until: deadline) { turn async throws(DeviceError) in try await presets(turn) } }
 
     public func selectPreset(_ stage: UInt8, expecting expected: Presets, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<Presets, UInt8> {
-        try await connection.edit(stage, of: expected.target, expecting: expected, until: deadline) { live, _ throws(DeviceError) in
-            let isSame = live.selections == expected.selections && live.count == expected.count && live.enabledFlags == expected.enabledFlags && live.values == expected.values
+        try DeviceError.require(expected.layout == layout, .unsupportedRoute)
+        return try await connection.edit(stage, of: expected.target, expecting: expected, until: deadline) { live, _ throws(DeviceError) in
+            let table = live.table
+            let isSame = live.selections == expected.selections && live.count == expected.count && live.enabledFlags == expected.enabledFlags && table == expected.table
             try DeviceError.require(live.profile == expected.profile, .staleTarget)
-            try DeviceError.require((1...5).contains(live.count) && max(stage, live.stage) < live.count, .unsupportedReport)
+            try DeviceError.require(Int(live.count) * 2 <= table.count && max(stage, live.stage) < live.count, .unsupportedReport)
             try DeviceError.require(isSame, .conflict)
-            let payload = [0x40] + Array(repeating: stage, count: 3) + live.values.prefix(Int(live.count)).flatMap(\.bytesLE) + [live.count]
+            let payload = [0x40] + Array(repeating: stage, count: 3) + Array(table.prefix(Int(live.count) * 2)) + [live.count]
             return stage == live.stage ? [] : [.report(Self.request(layout == .classic ? 0x51 : 0xB5, payload), fields: [Field.preset])]
         }
     }

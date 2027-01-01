@@ -41,25 +41,25 @@ internal import VectorLayout
                 }
                 return (size: written, frame: frame)
             }
-            let lengths = try outlines.indices.map { index throws(RenderingError) in try write(index, into: nil, 0).size }
             let alignment = MemoryLayout<field_tree>.alignment
             var total = 0
-            let firsts = try lengths.map { size throws(RenderingError) in
+            let blocks = try outlines.indices.map { index throws(RenderingError) in
+                let size = try write(index, into: nil, 0).size
                 try RenderingError.require(total <= Int.max - alignment, .parameters)
                 let start = RecordArena.aligned(total, alignment: alignment)
                 try RenderingError.require(size > 0 && size <= Int.max - start, .parameters)
                 total = start + size
-                return try UInt32(rows: start)
+                return (start: try UInt32(rows: start), size: size)
             }
             try RenderingError.require(total <= device.maxBufferLength, .capacity(total, limit: device.maxBufferLength))
             let trees = try device.buffer(of: UInt8.self, count: total, options: .storageModeShared, label: "GlyphTrees")
-            let frames = try outlines.indices.map { index throws(RenderingError) in
-                let result = try unsafe write(index, into: trees.contents().advanced(by: Int(firsts[index])), lengths[index])
-                try RenderingError.require(result.size == lengths[index], .unavailable(.plan))
+            let frames = try blocks.enumerated().map { index, block throws(RenderingError) in
+                let result = try unsafe write(index, into: trees.contents().advanced(by: Int(block.start)), block.size)
+                try RenderingError.require(result.size == block.size, .unavailable(.plan))
                 let frame = SIMD4<Double>(result.frame)
                 return CGRect(x: frame.x, y: frame.y, width: frame.z, height: frame.w)
             }
-            let starts = try device.buffer(copying: firsts.span, label: "GlyphTreeOffsets")
+            let starts = try device.buffer(packing: blocks.lazy.map(\.start), label: "GlyphTreeOffsets")
             let pass = Pass(
                 "vector_multichannel_distance", bindings: Pass.bindings([texture], buffers: [.buffer(trees), .buffer(starts), .value(atlas)]), library: .bundle(VectorScene.shaders),
                 grid: .threads(MTLSize(width: bounds.x, height: bounds.y, depth: outlines.count)))

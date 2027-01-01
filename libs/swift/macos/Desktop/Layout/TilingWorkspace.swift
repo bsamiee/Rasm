@@ -102,28 +102,21 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 
     public func settingContainerStyle(_ style: ContainerStyle, containing member: WindowID? = nil) -> Self { with(root: root?.styling(style, containing: member).retaining()) }
 
-    public func resizing(_ divider: TilingNode<WindowID>.Divider, to ratio: Double) -> Self { with(root: root?.resizing(divider, to: TilingNode<WindowID>.splitRatio(ratio))) }
-
-    public func resizing(_ divider: TilingNode<WindowID>.Divider, to point: CGPoint, from origin: CGPoint) -> Self {
-        divider.ratio(movingTo: point, from: origin).map { ratio in with(root: root?.resizing(divider, to: point == origin ? ratio : TilingNode<WindowID>.splitRatio(ratio))) } ?? self
+    public func resizing(_ divider: TilingNode<WindowID>.Divider, to ratio: Double, minimumShare: Double? = nil) -> Self {
+        with(root: root.map { node in node.adjusting(divider, from: node, to: TilingNode<WindowID>.splitRatio(ratio, minimum: minimumShare)) })
     }
 
-    public func restoring(_ divider: TilingNode<WindowID>.Divider, from original: Self) -> Self {
-        with(root: root.flatMap { root in original.root.map { original in root.restoring(divider, from: original) } } ?? root)
+    public func resizing(_ divider: TilingNode<WindowID>.Divider, to point: CGPoint, from origin: CGPoint, minimumShare: Double? = nil) -> Self {
+        divider.ratio(movingTo: point, from: origin).map { ratio in resizing(divider, to: ratio, minimumShare: point == origin ? 0 : minimumShare) } ?? self
     }
+
+    public func restoring(_ divider: TilingNode<WindowID>.Divider, from original: Self) -> Self { original.root.map { saved in with(root: root?.adjusting(divider, from: saved)) } ?? self }
 
     // --- [STACKS]
 
-    public func focusing(_ id: WindowID) -> Self { root?.editing(id) { stack in .stack(stack.focusing(id)) }.map { edited in with(root: edited) } ?? self }
+    public func focusing(_ id: WindowID) -> Self { with(root: root?.editing(id) { stack in .stack(stack.focusing(id)) } ?? root) }
 
-    public func cyclingStack(containing id: WindowID, offset: Int) -> Self {
-        root?.stack(holding: id).flatMap { stack in
-            stack.active.flatMap(stack.members.firstIndex(of:)).map { index in
-                let count = stack.members.count
-                return focusing(stack.members[(index + offset % count + count) % count])
-            }
-        } ?? self
-    }
+    public func cyclingStack(containing id: WindowID, offset: Int) -> Self { with(root: root?.editing(id) { stack in .stack(stack.focusing(stack.member(offsetBy: offset) ?? id)) } ?? root) }
 
     public func unstacking(_ id: WindowID, toward edge: Direction = .right) -> Self {
         root?.stack(holding: id)?.members.first { member in member != id }.map { other in dropping(.split(edge: edge), dragging: id, onto: other) } ?? self
@@ -139,24 +132,22 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 
     public func placing(_ id: WindowID, at zone: DropZone, of target: WindowID) throws(Refusal) -> Self {
         let stack = states[target] == nil ? root?.stack(holding: target) : nil
-        let next: Self =
-            switch (stack, states[id], zone) {
-            case (nil, _, _): throw .unavailableTarget
-            case (_, .hidden, _), (_, .minimized, _), (_, .fullscreen, _): throw .unavailableSource
-            case (_, _, _) where !contains(id): throw .unavailableSource
-            case (_, _, _) where id == target: self
-            case (_, .floating, .centerSwap): throw .unavailableSource
-            case (_, _, .centerSwap): with(root: root?.swapping(id, with: target))
-            case (let stack?, _, .centerStack) where stack.members.contains(id): settingState(nil, for: id)
-            case (let stack?, _, .centerStack) where stack.members.count >= stackLimit: throw .stackCapacity
-            case (_, _, .centerStack): moving(id, beside: target) { stack in .stack(stack.focusing(id)) }
-            case (_, _, .split(let edge)):
-                moving(id, beside: target) { stack in
-                    let (single, held) = (TilingNode.stack(TileStack([id])), TilingNode.stack(stack))
-                    return edge.sign < 0 ? .split(axis: edge.axis, first: single, second: held) : .split(axis: edge.axis, first: held, second: single, activeIndex: 1)
-                }
+        return switch (stack, states[id], zone) {
+        case (nil, _, _): throw .unavailableTarget
+        case (_, .hidden, _), (_, .minimized, _), (_, .fullscreen, _): throw .unavailableSource
+        case (_, _, _) where !contains(id): throw .unavailableSource
+        case (_, _, _) where id == target: self
+        case (_, .floating, .centerSwap): throw .unavailableSource
+        case (_, _, .centerSwap): with(root: root?.swapping(id, with: target)).focusing(id)
+        case (let stack?, _, .centerStack) where stack.members.contains(id): states[id] == nil ? self : settingState(nil, for: id).focusing(id)
+        case (let stack?, _, .centerStack) where stack.members.count >= stackLimit: throw .stackCapacity
+        case (_, _, .centerStack): moving(id, beside: target) { stack in .stack(stack.focusing(id)) }
+        case (_, _, .split(let edge)):
+            moving(id, beside: target) { stack in
+                let (single, held) = (TilingNode.stack(TileStack([id])), TilingNode.stack(stack))
+                return edge.sign < 0 ? .split(axis: edge.axis, first: single, second: held) : .split(axis: edge.axis, first: held, second: single, activeIndex: 1)
             }
-        return next == self ? self : next.focusing(id)
+        }
     }
 
     private func moving(_ id: WindowID, beside target: WindowID, _ edit: (TileStack<WindowID>) -> TilingNode<WindowID>) -> Self {

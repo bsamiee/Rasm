@@ -1,5 +1,5 @@
 public import CoreGraphics
-internal import Desktop
+public import Desktop
 internal import Foundation
 public import Interface
 internal import MemberwiseInit
@@ -13,6 +13,7 @@ internal import MemberwiseInit
     public var minimumZoneSize: CGSize = CGSize(width: 48, height: 48)
     public var addedZone: CGRect = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
     public var splitFraction: Double = 0.5
+    public var resetGrid: GridZoneModel = .uniform(rows: 1, columns: 1)
     public var spacing: NumericScale = NumericScale(in: 0...48, step: 2)
     public var sensitivity: NumericScale = NumericScale(in: 0...60, step: 2)
     public var selectedBorderWidthMultiplier: CGFloat = 2
@@ -95,24 +96,25 @@ struct ZoneEditorModel: Equatable, Sendable {
     }
 
     var layout: ZoneLayout { layout(on: quickHotkey) }
+    var reference: CGRect { CGRect(origin: .zero, size: referenceSize) }
     var minimumSize: CGSize { metrics.minimumZoneSize.isPositiveFinite ? metrics.minimumZoneSize : ZoneEditorMetrics().minimumZoneSize }
     var gridReset: ZoneEdit? { mode.kind == .canvas && conversion == nil ? .resetGrid : nil }
     var merge: [ZoneEdit] { merged == nil ? [] : [.merge(selection)] }
 
     private var mergedGrid: GridZoneModel? {
-        func changed(_ result: GridZoneModel, from grid: GridZoneModel) -> GridZoneModel? { result == grid ? nil : result }
-        return switch mode {
-        case .grid(let grid) where selection.count > 1: changed(grid.mergingZones(selection), from: grid)
-        case .grid, .canvas: nil
+        switch mode {
+        case .grid(let grid) where selection.count > 1:
+            let joined = grid.mergingZones(selection)
+            return grid == joined ? nil : joined
+        case .grid, .canvas: return nil
         }
     }
 
     private var recoveredGrid: GridZoneModel? {
-        let bounds = CGRect(origin: .zero, size: referenceSize)
-        return switch mode {
+        switch mode {
         case .grid: nil
         case .canvas(let canvas) where canvas.zones.isEmpty: nil
-        case .canvas: (!showSpacing ? template?.kind.editorGrid : nil) ?? GridZoneModel(zones: layout.resolved(in: bounds).rects.filter(\.isFiniteNonEmpty), in: bounds)
+        case .canvas: (!showSpacing ? template?.kind.editorGrid : nil) ?? GridZoneModel(zones: layout.resolved(in: reference).rects.filter(\.isFiniteNonEmpty), in: reference)
         }
     }
 
@@ -136,7 +138,6 @@ struct ZoneEditorModel: Equatable, Sendable {
 
     func applying(_ edit: ZoneEdit) -> Self {
         var next = self
-        let bounds = CGRect(origin: .zero, size: referenceSize)
         let offset = metrics.duplicateOffset.isFinite ? metrics.duplicateOffset : ZoneEditorMetrics().duplicateOffset
         let fraction = metrics.splitFraction > 0 && metrics.splitFraction < 1 ? metrics.splitFraction : ZoneEditorMetrics().splitFraction
         next.mode =
@@ -144,19 +145,16 @@ struct ZoneEditorModel: Equatable, Sendable {
             case (.split(let zone, let axis), .grid(let grid)): .grid(grid.splittingCell(zone, along: axis, fraction: fraction))
             case (.merge(let zones), .grid(let grid)): .grid(zones == selection ? merged ?? grid : grid.mergingZones(zones))
             case (.moveDivider(let divider, let axis, let position), .grid(let grid)): .grid(grid.movingDivider(along: axis, dividerIndex: divider, normalizedPosition: position))
-            case (.add(let rect), .canvas(let canvas)): canvas.holding(canvas.zones + [canvas.fitting(rect, minimumSize: minimumSize)])
-            case (.reshape(let zone, let rect), .canvas(let canvas)) where canvas.zones.indices.contains(zone):
-                canvas.holding(canvas.zones.indices.map { index in index == zone ? canvas.fitting(rect, minimumSize: minimumSize) : canvas.zones[index] })
+            case (.add(let rect), .canvas(let canvas)): canvas.editing { $0.append(canvas.fitting(rect, minimumSize: minimumSize)) }
+            case (.reshape(let zone, let rect), .canvas(let canvas)) where canvas.zones.indices.contains(zone): canvas.editing { $0[zone] = canvas.fitting(rect, minimumSize: minimumSize) }
             case (.duplicate(let zone), .canvas(let canvas)) where canvas.zones.indices.contains(zone):
-                canvas.holding(canvas.zones + [canvas.fitting(canvas.zones[zone].offsetBy(dx: offset, dy: offset), minimumSize: minimumSize)])
+                canvas.editing { $0.append(canvas.fitting(canvas.zones[zone].offsetBy(dx: offset, dy: offset), minimumSize: minimumSize)) }
             case (.remove(let zones), .canvas(let canvas)) where !zones.isEmpty && zones.count < canvas.zones.count && zones.allSatisfy(canvas.zones.indices.contains):
-                canvas.holding(canvas.zones.removingSubranges(RangeSet(zones, within: canvas.zones)))
-            case (.convert(to: .canvas), .grid): .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: layout.resolved(in: bounds).rects))
+                canvas.editing { $0.removeSubranges(RangeSet(zones, within: canvas.zones)) }
+            case (.convert(to: .canvas), .grid): .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: layout.resolved(in: reference).rects))
             case (.convert(to: .grid), .canvas): conversion.map(ZoneEditorMode.grid) ?? mode
-            case (.resetGrid, .canvas): .grid(.uniform(rows: 1, columns: 1))
-            case (.split, .canvas), (.merge, .canvas), (.moveDivider, .canvas), (.add, .grid), (.reshape, _), (.duplicate, _), (.remove, _), (.toggle, _), (.convert(to: .grid), .grid),
-                (.convert(to: .canvas), .canvas), (.resetGrid, .grid):
-                mode
+            case (.resetGrid, .canvas): .grid(metrics.resetGrid)
+            default: mode
             }
         let changed = mode != next.mode
         let original: ZoneLayout? =
@@ -179,7 +177,7 @@ struct ZoneEditorModel: Equatable, Sendable {
                 Set(zip(before.cellZones.joined(), after.cellZones.joined()).lazy.filter { prior, _ in prior >= 0 && selection.contains(prior) }.map(\.1))
             case (.remove(let zones), .canvas(let canvas), _) where changed: remapped(afterKeeping: canvas.zones.indices.filter { zone in !zones.contains(zone) })
             case (.convert, .canvas, .grid) where original == nil && !selection.isEmpty:
-                remapped(afterKeeping: layout.resolved(in: bounds).rects.enumerated().compactMap { index, rect in rect.isFiniteNonEmpty ? index : nil })
+                remapped(afterKeeping: layout.resolved(in: reference).rects.enumerated().compactMap { index, rect in rect.isFiniteNonEmpty ? index : nil })
             case (.resetGrid, .canvas, _): []
             default: selection
             }
@@ -214,7 +212,11 @@ struct ZoneEditorModel: Equatable, Sendable {
 extension CanvasZoneModel {
     func fitting(_ rect: CGRect, minimumSize: CGSize) -> CGRect { rect.clamped(to: CGRect(origin: .zero, size: referenceSize), minSize: minimumSize) }
 
-    fileprivate func holding(_ zones: some Sequence<CGRect>) -> ZoneEditorMode { .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: Array(zones))) }
+    fileprivate func editing(_ edit: (inout [CGRect]) -> Void) -> ZoneEditorMode {
+        var zones = zones
+        edit(&zones)
+        return .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: zones))
+    }
 }
 
 extension ZoneLayoutKind {

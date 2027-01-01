@@ -4,7 +4,6 @@ internal import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import IdentifiedCollections
-internal import Interface
 internal import Keyboard
 internal import Tagged
 
@@ -82,8 +81,8 @@ extension WorkspaceProjection {
             }
         }
         let zoned = desktop.zoneTabs.lazy.filter { slot, _ in slot.surface == surface }.compactMap { slot, group -> WorkspaceNavigation.Tabs? in
-            let members = IdentifiedArray(group.windowIDs.compactMap { id in floatingFrames[id] == nil ? nil : desktop.windows[id] }) { first, _ in first }
-            let active = group.activeWindowID.flatMap { id in members[id: id] } ?? members.first
+            let members = IdentifiedArray(group.members.compactMap { id in floatingFrames[id] == nil ? nil : desktop.windows[id] }) { first, _ in first }
+            let active = group.active.flatMap { id in members[id: id] } ?? members.first
             return switch (active, active.flatMap { floatingFrames[$0.id] }) {
             case (let active?, let region?) where members.count > 1: .init(id: .zone(slot), active: active, members: members, region: region)
             default: nil

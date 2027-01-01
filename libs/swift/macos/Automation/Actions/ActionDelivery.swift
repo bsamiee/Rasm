@@ -10,7 +10,6 @@ internal import CoreGraphics
 internal import Darwin
 internal import Encoding
 internal import IdentifiedCollections
-internal import Keyboard
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
@@ -43,7 +42,7 @@ extension ActionStep {
             let (confirmed, route): (StepOutcome, InputRoute?) =
                 switch prepared.plan {
                 case .posting(let entry, let inputs, let readBack): (try await navigated(inputs, along: entry, readBack), nil)
-                case .pressing(let element, let action, let readBack, let expectation): (try await press(element, action: action, readBack: readBack, expectation: expectation), .accessibility)
+                case .pressing(let read, let readBack): (try await press(read, readBack: readBack), .accessibility)
                 case .proven(.accepted, let route): (await acceptedOutcome(amid: changes), route)
                 case .proven(let proof, let route): (.init(proof: proof), route)
                 case .answered(let readBack): (await confirmAccessibility(readBack, seeing: changes), .accessibility)
@@ -76,7 +75,7 @@ extension ActionStep {
 
         // --- [ACCESSIBILITY_ACTIONS]
 
-        private func press(_ element: Element, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation) async throws(AutomationError) -> StepOutcome {
+        private func press(_ read: ElementSnapshot<Element>, readBack: ReadBack?) async throws(AutomationError) -> StepOutcome {
             let process = execution.process
             let front = try ProcessSerial.frontPID
             let windowID = target.window ?? prepared.window ?? execution.records.first { row in row.isDocumentWindow(of: process) }?.id
@@ -93,23 +92,19 @@ extension ActionStep {
                     let changes = session.channels.live.stream()
                     let uncertain: Bool
                     do throws(AutomationError) {
-                        try await session.press(element, action: action)
+                        try await session.press(read.id, action: .press)
                         uncertain = false
                     } catch where error == .unansweredMayHaveRun { uncertain = true }
                     switch readBack {
                     case let readBack?: return await confirmAccessibility(readBack, seeing: changes, uncertain: uncertain)
                     case nil: break
                     }
-                    let changed = await Result { () async throws(AccessibilityError) in try await expectation.changed(by: action, on: element) }
-                    let observed: StepOutcome =
-                        switch (changed, uncertain) {
-                        case (.success(true), _): StepOutcome(proof: .value, tried: uncertain ? [.accessibility(.unansweredMayHaveRun)] : [])
-                        case (_, true): await confirmAccessibility(.change, seeing: changes, uncertain: true)
-                        case (_, false): await acceptedOutcome(amid: changes)
-                        }
-                    return switch changed {
-                    case .failure(let error): observed.with { $0.observationFailure = AutomationError([$0.observationFailure, AutomationError(error)]) }
-                    case .success: observed
+                    let changed = await Result { () async throws(AccessibilityError) in try await read.changedAfterPress() }
+                    switch changed {
+                    case .success(true): return StepOutcome(proof: .value, tried: uncertain ? [.accessibility(.unansweredMayHaveRun)] : [])
+                    default:
+                        let observed = await uncertain ? confirmAccessibility(.change, seeing: changes, uncertain: true) : acceptedOutcome(amid: changes)
+                        return observed.with { $0.observationFailure = AutomationError([$0.observationFailure, changed.failure.map(AutomationError.init)]) }
                     }
                 })
             return try activated.value.mapError { $0.adding([activated.closed]) }.get().with { updated in updated.restored = AutomationError([updated.restored, activated.closed]) }

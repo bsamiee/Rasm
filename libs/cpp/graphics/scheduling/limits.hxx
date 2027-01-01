@@ -69,10 +69,11 @@ inline auto lamp_direction(const shading_light& lamp, std::uint32_t row, Control
     return lamp.shape == shading_light_shape_distant ? within(control, std::hypot(way.x, way.y, way.z), least_normal, greatest_finite, row) : std::expected<void, scheduling_refusal>{};
 }
 
-template <typename Row, typename Projection = std::identity>
-auto direct_lamps(Control_name control, const Row* _Nullable first, std::uint32_t count, std::uint32_t most, Projection project = {}) -> std::expected<void, scheduling_refusal> {
-    return counted(control, count, first != nullptr, most).and_then([&] {
-        return each_row(data::outcomes::borrowed(first, count) | std::views::transform(project), [](const shading_light& lamp, std::uint32_t row) static {
+template <typename Scene, typename Projection = std::identity>
+    requires std::convertible_to<std::invoke_result_t<Projection, decltype(*std::declval<const Scene&>().lamps)>, shading_light>
+auto direct_lamps(Control_name control, const Scene& scene, std::uint32_t count, std::uint32_t most, Projection project = {}) -> std::expected<void, scheduling_refusal> {
+    return counted(control, count, scene.lamps != nullptr, most).and_then([&] {
+        return each_row(data::outcomes::borrowed(scene.lamps, count) | std::views::transform(project), [](const shading_light& lamp, std::uint32_t row) static {
             return every(lamp_direction(lamp, row),
                 within("lamps.emitter", lamp.emitter, 0U, 0U, row),
                 within("lamps.mask_count", lamp.mask_count, lamp.masks != 0U ? 1U : 0U, lamp.masks != 0U ? std::uint32_t{shading_light_most_masks} : 0U, row));
@@ -85,6 +86,8 @@ inline auto finite(Control_name control, std::span<const float> values, std::siz
     const auto row = width != 0U ? static_cast<std::uint32_t>(static_cast<std::size_t>(wrong - values.begin()) / width) + 1U : 0U;
     return wrong == values.end() ? std::expected<void, scheduling_refusal>{} : within(control, *wrong, -greatest_finite, greatest_finite, row);
 }
+
+inline auto finite(Control_name control, float value) -> std::expected<void, scheduling_refusal> { return within(control, value, -greatest_finite, greatest_finite); }
 
 template <typename Record>
 auto finite(Control_name control, const Record& record) -> std::expected<void, scheduling_refusal> {

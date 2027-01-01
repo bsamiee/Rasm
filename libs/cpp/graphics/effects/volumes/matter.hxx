@@ -52,7 +52,7 @@ struct Volume_box {
         };
     }
 
-    auto grid(const field_picture field, const float3 size) const -> Volume_box {
+    auto grid(const constant field_picture& field, const float3 size) const -> Volume_box {
         const float3 extent(field.extent);
         return metal::all(extent == 0.0F) ? *this : of(field.place, metal::select(extent, size, extent == 0.0F));
     }
@@ -231,14 +231,13 @@ struct Grid_reads {
 
 struct Mixed_phase {
     const device Volume_matter* matter;
-    metal::array<uint, volume_most_crossed> rows;
-    metal::array<float, volume_most_crossed> shares;
-    uint count;
+    const thread Volume_spans& spans;
+    const thread metal::array<float, volume_most_crossed>& shares;
 
     template <typename Value>
     auto mean(const Value value) const -> float {
-        return fold(Steps<volume_most_crossed>(count), 0.0F, [&](const uint index, const float held) {
-            return shares[index] > 0.0F ? held + shares[index] * value(shading_medium_phase(matter[rows[index]].phase)) : held;
+        return fold(Steps<volume_most_crossed>(spans.count), 0.0F, [&](const uint index, const float held) {
+            return shares[index] > 0.0F ? held + shares[index] * value(shading_medium_phase(matter[spans.rows[index]].phase)) : held;
         });
     }
 
@@ -423,39 +422,27 @@ struct Volumes {
         return held.flaming() ? flaming() : filled();
     }
 
-    [[gnu::always_inline]] auto mixed(const thread Volume_spans& spans, const Ray sight, const float first, const float width, const float draw) const -> Volume_mixture {
-        struct Summed {
-            graphics::shading::Medium<> medium;
-            metal::array<float, volume_most_crossed> scattered;
-            float strongest;
-            uint densest;
-        };
-
-        const Summed summed = fold(Steps<volume_most_crossed>(spans.count), Summed{}, [&](const uint index, const thread Summed& held) {
+    template <typename Light>
+    [[gnu::always_inline]] auto mixed(const thread Volume_spans& spans, const Ray sight, const float first, const float width, const float draw, const Light& light) const {
+        const Steps<volume_most_crossed> steps(spans.count);
+        metal::array<float, volume_most_crossed> shares;
+        Volume_mixture mixture{{}, {matter, spans, shares}, 0U};
+        float strongest = 0.0F;
+        each(steps, [&](const uint index) __attribute__((always_inline)) {
             const uint row = spans.rows[index];
             const float near = metal::max(first, spans.held[index].first);
             const float inside = metal::min(first + width, spans.held[index].last) - near;
-            const auto added = [&] {
-                const graphics::shading::Medium<> own = between(row, sight, near, inside, metal::fma(inside, draw, near)) * (inside / width);
-                const float scattered = graphics::shading::channel_mean(own.scattering);
-                const bool denser = scattered > held.strongest && !matter[row].flaming();
-                auto shares = held.scattered;
-                shares[index] = scattered;
-                return Summed{held.medium + own, shares, denser ? scattered : held.strongest, denser ? row + 1U : held.densest};
-            };
-            return inside > 0.0F ? added() : held;
+            const auto own = inside > 0.0F ? between(row, sight, near, inside, metal::fma(inside, draw, near)) * (inside / width) : graphics::shading::Medium<>{};
+            const float scattered = graphics::shading::channel_mean(own.scattering);
+            const bool denser = scattered > strongest && !matter[row].flaming();
+            mixture.medium = mixture.medium + own;
+            shares[index] = scattered;
+            mixture.densest = metal::select(mixture.densest, row + 1U, denser);
+            strongest = metal::select(strongest, scattered, denser);
         });
-        const float whole = graphics::shading::channel_mean(summed.medium.scattering);
-        Volume_mixture mixture{summed.medium, {matter, spans.rows, summed.scattered, spans.count}, summed.densest};
-        each(Steps<volume_most_crossed>(spans.count), [&](const uint index) { mixture.phase.shares[index] = safe_div(mixture.phase.shares[index], whole); });
-        return mixture;
-    }
-
-    [[gnu::always_inline]] auto standing(const float3 point) const -> Volume_mixture {
-        constexpr float brief = 1.0e-4F;
-        const Ray here{point, float3(0.0F, 0.0F, 1.0F)};
-        const Volume_spans around = spans(here, INFINITY);
-        return mixed(around, here, 0.0F, brief, 0.5F);
+        const float whole = graphics::shading::channel_mean(mixture.medium.scattering);
+        each(steps, [&](const uint index) { shares[index] = safe_div(shares[index], whole); });
+        return light(mixture);
     }
 
     auto slowest() const -> float {

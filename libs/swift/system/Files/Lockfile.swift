@@ -38,7 +38,7 @@ public struct Lockfile: Sendable {
         _ body: @escaping @Sendable () async throws(Failure) -> Value
     ) async throws(any Error) -> Value {
         let (outcome, released) = try await holding(lockfiles, within: limit, clock: clock, wallClock: wallClock, body)
-        return try outcome.joined(with: released)
+        return try outcome.joined(classifyingWith: released)
     }
 
     private static func holding<Value: Sendable, Failure: Error>(
@@ -69,17 +69,12 @@ public struct Lockfile: Sendable {
         }
     }
 
-    fileprivate static func run<Value: Sendable, C: Clock>(
-        until wake: C.Instant, clock: C, at path: FilePath, _ work: @escaping @Sendable () async throws(FileError) -> Value
-    ) async throws(FileError) -> Value? {
+    fileprivate static func wait<C: Clock>(
+        for events: AsyncStream<FileDescriptor.Changes>, until wake: C.Instant, clock: C, at path: FilePath, revision: Stat.Revision? = nil
+    ) async throws(FileError) -> Bool {
         try await Task.race(
-            { () async throws(FileError) -> Value? in try await work() },
-            against: {
-                do {
-                    try await clock.sleep(until: wake, tolerance: nil)
-                    return .success(nil)
-                } catch is CancellationError where Task.isCancelled { return nil } catch { return .failure(FileError(classifying: error, at: path)) }
-            })
+            { () async throws(FileError) in await events.contains { change in !change.isEmpty || revision == nil || (try? path.status(followingLinks: false)?.revision) != revision } },
+            against: { do throws(FileError) { return try await isDue(at: wake, clock: clock, path: path) ? .success(false) : nil } catch { return .failure(error) } })
     }
 
     // --- [ACQUISITION]
@@ -120,9 +115,7 @@ public struct Lockfile: Sendable {
         case (let held, let events)?:
             defer { await events.end() }
             let wake = min(ends, start.advanced(by: policy.rest(after: wall - held.modified)))
-            _ = try await Self.run(until: wake, clock: clock, at: path) { [path] () async throws(FileError) in
-                await events.changes.first { change in !change.isEmpty || Result { () throws(Errno) in try path.status(followingLinks: false)?.revision } != .success(held) }
-            }
+            _ = try await Self.wait(for: events.changes, until: wake, clock: clock, at: path, revision: held)
         }
     }
 
@@ -141,15 +134,14 @@ public struct Lockfile: Sendable {
     }
 
     private static func isDue<C: Clock>(at due: C.Instant, clock: C, path: FilePath) async throws(FileError) -> Bool {
-        let cancelled: Void? = try await run(until: due, clock: clock, at: path) { () async throws(FileError) in _ = await Result(catching: Task.waitForCancellation) }
-        return cancelled == nil
+        do {
+            try await clock.sleep(until: due, tolerance: nil)
+            return !Task.isCancelled
+        } catch is CancellationError where Task.isCancelled { return false } catch { throw FileError(classifying: error, at: path) }
     }
 
     private static func release(_ locks: [Lock], within interval: Duration, clock: some Clock<Duration>) async -> FileError? {
-        let failures: [FileError?] = await withTaskCancellationShield {
-            await locks.reversed().async.reduce(into: []) { failures, lock in failures.append(await lock.released(within: interval, clock: clock)) }
-        }
-        return FileError(failures)
+        await withTaskCancellationShield { FileError(await Array(locks.reversed().async.map { lock in await lock.released(within: interval, clock: clock) })) }
     }
 }
 
@@ -193,27 +185,20 @@ private struct Lock: Sendable {
     mutating func renew(within interval: Duration, clock: some Clock<Duration>) async throws(FileError) {
         var updated = revision
         defer { revision = updated }
-        try await holding(within: interval, clock: clock) { [descriptor, path] () throws(FileError) in
-            try FileError.catching(at: path) {
-                _ = try fileCall { futimens(descriptor.rawValue, nil) }
-                updated = try descriptor.stat().revision
-                try FileError.require(try path.status(followingLinks: false)?.revision == updated, .lockLost(path))
-            }
+        try await holding(within: interval, clock: clock) { [descriptor, path] in
+            _ = try fileCall { futimens(descriptor.rawValue, nil) }
+            updated = try descriptor.stat().revision
+            try FileError.require(try path.status(followingLinks: false)?.revision == updated, .lockLost(path))
         }
     }
 
     func released(within interval: Duration, clock: some Clock<Duration>) async -> FileError? {
         let owner = OwnedFileDescriptor(descriptor)
-        let removed = await FileError.failure { () async throws(FileError) in
-            try await holding(within: interval, clock: clock) { () throws(FileError) in try FileError.catching(at: path, path.removeDirectory) }
-        }
-        do throws(Errno) {
-            try owner.close()
-            return removed
-        } catch { return FileError([removed, .system(error, at: path)]) }
+        let removed = await FileError.failure { () async throws(FileError) in try await holding(within: interval, clock: clock, path.removeDirectory) }
+        return FileError([removed, owner.close(at: path)])
     }
 
-    private func holding<Value: Sendable>(within interval: Duration, clock: some Clock<Duration>, _ operation: () throws(FileError) -> Value) async throws(FileError) -> Value {
+    private func holding(within interval: Duration, clock: some Clock<Duration>, _ operation: () throws(any Error) -> Void) async throws(FileError) {
         try await withTaskCancellationShield { () async throws(FileError) in
             let deadline = clock.now.advanced(by: interval)
             let watch = try FileError.catching(at: path) { try descriptor.tryLock(.exclusive) ? nil : descriptor.duplicate(minimum: 0).watch(.unlocked) }
@@ -221,16 +206,16 @@ private struct Lock: Sendable {
             var expired = false
             while let watch, try !FileError.catching(at: path, { try descriptor.tryLock(.exclusive) }) {
                 try FileError.require(!expired && clock.now < deadline, .system(.wouldBlock, at: path))
-                let changes = watch.changes
-                let woke = try await Lockfile.run(until: deadline, clock: clock, at: path) { () async throws(FileError) in await changes.first { _ in true } }
-                expired = woke == nil
+                expired = try await !Lockfile.wait(for: watch.changes, until: deadline, clock: clock, at: path)
             }
-            return try FileError.withCleanup(
-                { () throws(FileError) in
-                    let matches = try FileError.catching(at: path) { try descriptor.stat().revision == revision && path.status(followingLinks: false)?.revision == revision }
-                    try FileError.require(matches, .lockLost(path))
-                    return try operation()
-                }, cleanup: { () throws(FileError) in try FileError.catching(at: path, descriptor.unlock) })
+            try FileError.withCleanup { () throws(FileError) in
+                try FileError.catching(at: path) {
+                    try FileError.require(try descriptor.stat().revision == revision && path.status(followingLinks: false)?.revision == revision, .lockLost(path))
+                    try operation()
+                }
+            } cleanup: { () throws(FileError) in
+                try FileError.catching(at: path, descriptor.unlock)
+            }
         }
     }
 }

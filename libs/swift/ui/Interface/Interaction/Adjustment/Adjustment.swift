@@ -45,6 +45,7 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
     public var coarseFactor: Double = 10
     public var fineFactor: Double = 0.1
     public var respondsToScroll: Bool = true
+    public var drag: Drag.Configuration = .init()
     public var coarse: EventModifiers = .shift
     public var fine: EventModifiers = .option
     public var bypass: EventModifiers = .option
@@ -56,24 +57,22 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
         return bar
     }
 
-    private var modifiers: [Int] { [coarse, fine, bypass, reset].map(\.rawValue) }
+    private var modifiers: SIMD4<Int> { SIMD4(coarse.rawValue, fine.rawValue, bypass.rawValue, reset.rawValue) }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(distance)
-        hasher.combine([coarseFactor, fineFactor])
+        hasher.combine(coarseFactor)
+        hasher.combine(fineFactor)
         hasher.combine(respondsToScroll)
+        hasher.combine(drag)
         hasher.combine(modifiers)
     }
 
-    package func factor(for modifiers: EventModifiers) -> Double {
-        switch (matches(coarse, in: modifiers), matches(fine, in: modifiers)) {
-        case (true, false): coarseFactor.positiveFinite ?? 1
-        case (false, true): fineFactor.positiveFinite ?? 1
-        case (true, true), (false, false): 1
-        }
+    package func response(to modifiers: EventModifiers) -> (factor: Double, bypassesAttraction: Bool) {
+        let (isCoarse, isFine) = (matches(coarse, in: modifiers), matches(fine, in: modifiers))
+        let factor = isCoarse == isFine ? 1 : (isCoarse ? coarseFactor : fineFactor).positiveFinite ?? 1
+        return (factor, bypass == fine ? isFine && !isCoarse : matches(bypass, in: modifiers))
     }
-
-    package func bypassesAttraction(for modifiers: EventModifiers) -> Bool { matches(bypass, in: modifiers) && (bypass != fine || !matches(coarse, in: modifiers)) }
 
     func activation(for press: Contact, isRepeat: Bool, canEdit: Bool, canReset: Bool, doubleClickInterval: TimeInterval) -> Activation? {
         switch press.clickCount {
@@ -90,7 +89,7 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
 
 public struct AdjustableAxis: ~Sendable {
     let title: Text
-    private(set) var axis = Axis.horizontal
+    package private(set) var axis = Axis.horizontal
     let scale: NumericScale
     package let admitted: NumericScale
     let describe: (Double, Locale) -> Text
@@ -171,8 +170,9 @@ struct AdjustmentTrack: Equatable {
     // --- [HOLDING]
 
     func thumb(near point: CGPoint, values: SIMD2<Double>) -> Int? {
-        let near = parts.indices.map { part in (part: part, distance: separation(from: point, toThumb: part, values: values)) }.filter { $0.distance <= thumbRadius }
-        return near.min { left, right in left.distance < right.distance }?.part
+        func distance(_ part: Int) -> CGFloat { separation(from: point, toThumb: part, values: values) }
+        let nearest = parts.indices.min { first, next in distance(first) < distance(next) }
+        return nearest.flatMap { part in distance(part) <= thumbRadius ? part : nil }
     }
 
     func hold(at point: CGPoint, values: SIMD2<Double>) -> Hold {
@@ -213,7 +213,7 @@ struct AdjustmentTrack: Equatable {
     // --- [MOVING]
 
     func move(_ hold: Hold, by delta: CGSize, modifiers: EventModifiers, values: SIMD2<Double>) -> (hold: Hold, values: SIMD2<Double>) {
-        let (factor, bypass) = (metrics.factor(for: modifiers), metrics.bypassesAttraction(for: modifiers))
+        let (factor, bypass) = metrics.response(to: modifiers)
         let isUndecided = isRange && hold.parts.isEmpty && hold.isRelative
         let ahead = isUndecided ? travel(of: 0, by: delta, factor: factor) : 0
         let thumb = ahead < 0 ? 0 : 1
@@ -235,10 +235,10 @@ struct AdjustmentTrack: Equatable {
     func scroll(_ hold: Hold, by event: WheelEvent, modifiers: EventModifiers, values: SIMD2<Double>) -> (hold: Hold, values: SIMD2<Double>) {
         let direction: Double = event.isDirectionInvertedFromDevice ? 1 : -1
         let movement = CGSize(width: event.delta.dx * direction, height: event.delta.dy * direction)
-        let factor = area.isReversed ? -metrics.factor(for: modifiers) : metrics.factor(for: modifiers)
         switch event.unit {
         case .points: return move(hold, by: movement, modifiers: modifiers, values: values)
         case .lines:
+            let factor = metrics.response(to: modifiers).factor * (area.isReversed ? -1 : 1)
             let next = stepped(hold.parts, from: values) { part in Double(forward(movement, along: part.axis).rounded(.awayFromZero)) * factor }
             return (Hold(parts: hold.parts, cursor: next), next)
         }

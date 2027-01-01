@@ -66,24 +66,34 @@ extension ChartCells {
         }
     }
 
-    func counted(_ rows: ChartRows, giving crowding: chart_crowding, by pointer: ChartPointer) async throws(RenderingError) -> CountedCells? {
+    func counted(_ rows: ChartRows, giving crowding: chart_crowding, by pointer: ChartPointer) async throws(RenderingError) -> (hit: ChartHit?, givesWay: (@Sendable (SIMD2<Float>) -> Bool)?)? {
         switch try binning(rows, giving: crowding, on: pointer.frame, over: pointer.geometry, in: pointer.context) {
-        case let binning?:
-            let seen = binning.record.lattice.seen
-            let cell = seen.cell(at: pointer.values, in: pointer.frame)
-            switch (colors, cell) {
-            case (.some, let cell?):
-                let bins = try pointer.renderer.device.buffer(of: UInt8.self, count: binning.record.size, options: .storageModeShared, label: "Chart.Bins")
-                let ink = try await pointer.pick { page, graph throws(RenderingError) in try draw(binning, into: bins, on: page, graph: &graph) }
-                var counted = try CountedCells(record: binning.record, bins: bins)
-                let total = counted.total(in: cell)
-                counted.hit = ink != nil && total.rows > 0 ? seen.hit(in: cell, rows: total.rows, value: total.value, on: pointer.frame) : nil
-                return counted
-            default:
-                let bins = try await pointer.filled(binning.record.size, of: UInt8.self) { bins, graph throws(RenderingError) in try graph.encode(binning.plan(writing: [.bins: .buffer(bins)])) }
-                return try CountedCells(record: binning.record, bins: bins)
-            }
         case nil: return nil
+        case let binning?:
+            let (lattice, crowding) = (binning.record.lattice, binning.record.crowding)
+            let (seen, count) = (lattice.seen, binning.size.x * binning.size.y)
+            let bins: any MTLBuffer
+            let hit: ChartHit?
+            switch (colors, seen.cell(at: pointer.values, in: pointer.frame)) {
+            case (.some, let cell?):
+                bins = try pointer.renderer.device.buffer(of: UInt8.self, count: binning.record.size, options: .storageModeShared, label: "Chart.Bins")
+                let ink = try await pointer.pick { page, graph throws(RenderingError) in try draw(binning, into: bins, on: page, graph: &graph) }
+                hit = try ink.flatMap { _ throws(RenderingError) -> ChartHit? in
+                    let total = try unsafe bins.withRows(of: chart_bin.self, count: count) { bins in binning.total(in: cell, from: bins) }
+                    return total.rows > 0 ? seen.hit(in: cell, rows: total.rows, value: total.value, on: pointer.frame) : nil
+                }
+            case _ where crowding.handover.y > 0:
+                bins = try await pointer.filled(binning.record.size, of: UInt8.self) { bins, graph throws(RenderingError) in try graph.encode(binning.plan(writing: [.bins: .buffer(bins)])) }
+                hit = nil
+            default: return nil
+            }
+            @Sendable func givesWay(_ place: SIMD2<Float>) -> Bool {
+                withExtendedLifetime(bins) {
+                    let rows = unsafe lattice.rows(in: bins.contents().assumingMemoryBound(to: chart_bin.self), count: count, across: place.x, up: place.y)
+                    return crowding.share(ofRows: rows) >= 1
+                }
+            }
+            return (hit, crowding.handover.y > 0 ? givesWay : nil)
         }
     }
 
@@ -116,24 +126,8 @@ private struct Binning {
     func plan(writing outputs: [chart_bins_role: Pass.Plan.Resource]) -> Pass.Plan {
         Pass.Plan(unsafe chart_bins_plan, record, size: size, reading: [.knots: table.knots], writing: outputs, library: EffectLibrary.planLibrary, reaching: table.buffers + measured)
     }
-}
 
-struct CountedCells: Sendable {
-    fileprivate let record: chart_binning
-    private let bins: [chart_bin]
-    fileprivate(set) var hit: ChartHit?
-
-    fileprivate init(record: chart_binning, bins: any MTLBuffer) throws(RenderingError) {
-        self.record = record
-        self.bins = try unsafe bins.rows(of: chart_bin.self, count: Int(record.lattice.columns) * Int(record.lattice.rows))
-    }
-
-    func givesWay(to place: SIMD2<Float>) -> Bool {
-        let rows = bins.withUnsafeBufferPointer { buffer in unsafe buffer.baseAddress.map { start in unsafe record.lattice.rows(in: start, count: buffer.count, across: place.x, up: place.y) } ?? 0 }
-        return record.crowding.share(ofRows: rows) >= 1
-    }
-
-    fileprivate func total(in cell: SIMD2<UInt32>) -> (rows: Int, value: Double) {
+    func total(in cell: SIMD2<UInt32>, from bins: Span<chart_bin>) -> (rows: Int, value: Double) {
         let lattice = record.lattice
         func physical(_ cell: UInt32, _ merged: Float, _ count: UInt32) -> Range<UInt32> {
             let width: UInt32 = merged >= 0.5 ? 2 : 1
@@ -141,7 +135,10 @@ struct CountedCells: Sendable {
         }
         let across = physical(cell.x, lattice.merged.x, lattice.columns)
         let up = physical(cell.y, lattice.merged.y, lattice.rows)
-        let held = product(up, across).map { row, column in bins[Int(row * lattice.columns + column)] }.filter { $0.count > 0 }
+        let held = product(up, across).compactMap { row, column -> chart_bin? in
+            let bin = bins[Int(row * lattice.columns + column)]
+            return bin.count > 0 ? bin : nil
+        }
         let (count, sum) = (held.reduce(0) { count, bin in count + Int(bin.count) }, held.reduce(0) { sum, bin in sum + Double(bin.sum) })
         let value =
             switch record.statistic {

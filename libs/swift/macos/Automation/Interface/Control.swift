@@ -428,7 +428,7 @@ extension ElementSnapshot {
         return switch (Control.Kind.roles[role], subrole.flatMap { subrole in Control.Kind.subroles[subrole] }) {
         case (.item, _) where role == .menuItem && label(recognized: recognized) == nil: nil
         case (.item, _): .item
-        case _ where subrole == .secureTextField || subrole == .searchField: .text
+        case (_, .text): .text
         case _ where measured && (role == .textField || role == .button): .measure
         case (_, .some(let kind)), (.some(let kind), .none): kind
         case (.none, .none) where value?.number != nil && (role == .group || role == .unknown): .number
@@ -448,7 +448,10 @@ extension ElementSnapshot {
         let stated = children
         let ordered = (values[.childrenInNavigationOrderAttribute]?.elements).flatMap { list in list.count == stated.count && Set(list) == Set(stated) ? list : nil } ?? stated
         let tabs: [ID] = (role == .tabGroup ? values[.tabs]?.elements : nil) ?? []
-        return tabs + ordered.filter { child in !tabs.contains(child) }
+        return tabs.nonEmpty.map { tabs in
+            let members = Set(tabs)
+            return tabs + ordered.filter { !members.contains($0) }
+        } ?? ordered
     }
 
     var columns: [ID] { (values[.header]?.elements ?? []) + (values[.visibleColumns]?.elements ?? []) }
@@ -521,16 +524,18 @@ extension ElementSnapshot {
     }
 
     func scroll(in held: [ID: Self]) -> Control.Scroll? {
-        let (content, shown): (CGSize?, CGSize?) = (values[.contentSize]?.size, frame?.size)
-        let axes: [(bar: NSAccessibility.Attribute, axis: KeyPath<CGSize, CGFloat>)] = [(.horizontalScrollBar, \.width), (.verticalScrollBar, \.height)]
-        let offsets: [NSAccessibility.Attribute: Double] = Dictionary(
-            uniqueKeysWithValues: axes.compactMap { (bar: NSAccessibility.Attribute, axis: KeyPath<CGSize, CGFloat>) -> (NSAccessibility.Attribute, Double)? in
+        switch role {
+        case .scrollArea:
+            let (content, shown): (CGSize?, CGSize?) = (values[.contentSize]?.size, frame?.size)
+            func offset(_ bar: NSAccessibility.Attribute, along axis: KeyPath<CGSize, CGFloat>) -> Double? {
                 switch (content, shown) {
                 case (let content?, let shown?) where content[keyPath: axis] <= shown[keyPath: axis]: nil
-                case (.some, .some), (nil, _), (_, nil): values[bar]?.element.flatMap { scroller in held[scroller]?.contentValue?.number }.map { offset in (bar, offset) }
+                default: values[bar]?.element.flatMap { held[$0]?.contentValue?.number }
                 }
-            })
-        return role == .scrollArea ? Control.Scroll(contentSize: content, horizontalScrollBar: offsets[.horizontalScrollBar], verticalScrollBar: offsets[.verticalScrollBar]) : nil
+            }
+            return Control.Scroll(contentSize: content, horizontalScrollBar: offset(.horizontalScrollBar, along: \.width), verticalScrollBar: offset(.verticalScrollBar, along: \.height))
+        default: return nil
+        }
     }
 
     // --- [IDENTIFICATION]
@@ -538,9 +543,9 @@ extension ElementSnapshot {
     var directLabel: Control.Label? { labelled(.title) ?? labelled(.description) }
 
     func label(recognized: RecognizedText?) -> Control.Label? {
-        let primary = directLabel
-        let secondary: Control.Label? = labelled(.attributedDescription) ?? labelled(.embeddedImageDescriptionAttribute) ?? labelled(.filename)
-        return primary ?? (canDisclose ? secondary : nil) ?? recognized.map { line in Control.Label(text: line.text, source: .recognized) }
+        let descriptive: [NSAccessibility.Attribute] = [.attributedDescription, .embeddedImageDescriptionAttribute, .filename]
+        let label = directLabel ?? (canDisclose ? descriptive.firstNonNil(labelled) : nil)
+        return label ?? recognized.map { line in Control.Label(text: line.text, source: .recognized) }
     }
 
     func labelled(_ attribute: NSAccessibility.Attribute) -> Control.Label? {
@@ -566,16 +571,15 @@ extension ElementSnapshot {
     func rowLabel(over cells: [Self], in held: [ID: Self]) -> (label: Control.Label, source: ID)? {
         let stated = label(recognized: nil).map { (label: $0, source: id) } ?? caption(in: held) ?? cells.firstNonNil { cell in cell.cellLabel(in: held) }
         let name = canDisclose ? values[.url]?.documentURL?.lastPathComponent : nil
-        return stated ?? name.flatMap { name in name.isEmpty ? nil : (label: Control.Label(text: name, source: nil), source: id) }
+        return stated ?? name?.nonEmpty.map { (label: Control.Label(text: $0, source: nil), source: id) }
     }
 
     func optionText(recognized: RecognizedText? = nil) -> String? { label(recognized: recognized)?.text ?? labelled(.value)?.text }
 
     func identify(by label: Control.Label?, reached attribute: NSAccessibility.Attribute? = nil, withholding names: Locator.PrivateNames) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) {
         let keys: [Locator.Step.Key?] = [
-            attribute.map { attribute in Locator.Step.Key.attribute(name: attribute.rawValue) }, text(.identifier).map(Locator.Step.Key.identifier(value:)),
-            text(.domIdentifier).map(Locator.Step.Key.identifier(value:)), document.map(Locator.Step.Key.document(at:)),
-            label.flatMap { label in Locator.Step.Key.label(folding: label.text, withholding: names) }
+            attribute.map { attribute in Locator.Step.Key.attribute(name: attribute.rawValue) }, (text(.identifier) ?? text(.domIdentifier)).map(Locator.Step.Key.identifier(value:)),
+            document.map(Locator.Step.Key.document(at:)), label.flatMap { label in Locator.Step.Key.label(folding: label.text, withholding: names) }
         ]
         return (role ?? .unknown, keys.compactMap(\.self))
     }
@@ -607,13 +611,13 @@ extension ElementSnapshot<ElementID> {
                     values[attribute]?.list.map { slots in (observations.first { $0.name == attribute }?.offset, slots.map(\.element)) }
                 } ?? (nil, [])
             }
-        let indices: [ID: Int?] =
+        let indices: [ID: Int] =
             switch offset {
             case let offset? where (0...(NSNotFound - slots.count)).contains(offset):
-                Dictionary(slots.enumerated().compactMap { index, slot in slot.map { ($0, Int?.some(offset + index)) } }) { _, _ in nil }
+                Dictionary(omittingRepeatedKeysIn: slots.enumerated().lazy.compactMap { index, slot in slot.map { ($0, offset + index) } })
             default: [:]
             }
-        return members.compactMap { held[$0] }.compactMap { member in (member.position ?? indices[member.id, default: nil]).map { (member.id, $0) } }
+        return members.compactMap { held[$0] }.compactMap { member in (member.position ?? indices[member.id]).map { (member.id, $0) } }
     }
 
     func containerKind(root: Bool, in snapshot: AccessibilitySnapshot) -> Container.Kind? {

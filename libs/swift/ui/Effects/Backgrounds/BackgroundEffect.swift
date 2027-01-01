@@ -7,9 +7,15 @@ public import SwiftUI
 public protocol BackgroundEffect: DrawnEffect {}
 
 extension BackgroundEffect {
-    public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
-        let frame = EffectFrame(covering: output, context: context)
-        try draw(in: frame).encode(EffectTextures(destination: output, session: ComputeEffectSession(device: output.device)), in: frame, into: &graph)
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try textures.source == nil ? draw(in: frame).encode(textures, in: frame, into: &graph) : encode(draws(in: frame), textures, in: frame, into: &graph)
+    }
+
+    public func encode(
+        to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle, budget: EffectBudget = .full, session: ComputeEffectSession? = nil
+    ) throws(RenderingError) {
+        let frame = EffectFrame(covering: output, context: context, budget: budget)
+        try graph.encode(self, EffectTextures(destination: output, session: session ?? ComputeEffectSession(device: output.device)), in: frame)
     }
 
     @MainActor public func view(configuration: MetalSurfaceConfiguration = .init(drawableAccess: .shaderReadWrite)) -> some View {
@@ -24,12 +30,12 @@ private struct BackgroundSurface<Background: BackgroundEffect>: FiniteSurfaceEff
     var drivers: EffectDriver { effect.drivers }
     var authoredColors: [EffectColor] { effect.authoredColors }
 
-    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { (effect as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { effect.windows(in: frame) }
 
     func passes(in _: EffectFrame) -> [EffectPass] {
         [
             .surface(configuration: configuration, cadence: drivers.contains(.clock) ? .display : .demand) { textures, frame, graph throws(RenderingError) in
-                try effect.draw(in: frame).encode(textures, in: frame, into: &graph)
+                try graph.encode(effect, textures, in: frame)
             }
         ]
     }

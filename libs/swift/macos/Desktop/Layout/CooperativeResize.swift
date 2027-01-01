@@ -10,20 +10,24 @@ private struct SharedEdges<Key: Hashable> {
     init(of original: CGRect, along direction: Direction, among frames: [Key: CGRect], tolerance: CGFloat) {
         let (current, tolerance) = (original.facing(direction), max(0, tolerance))
         let others = frames.mapValues { frame in frame.facing(direction) }
-        let touches = { (lhs: CGRect, rhs: CGRect) in min(lhs.maxY, rhs.maxY) - max(lhs.minY, rhs.minY) > min(tolerance, min(lhs.height, rhs.height) / 2) }
+        func touches(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+            let overlap = lhs.verticalOverlap(with: rhs)
+            return overlap.shared > min(tolerance, overlap.shorter / 2)
+        }
         let neighbors = others.filter { _, other in min(abs(current.minY - other.maxY), abs(other.minY - current.maxY)) <= tolerance || touches(current, other) }
         let preceding = neighbors.filter { _, other in abs(current.minX - other.maxX) <= min(tolerance, abs(other.minX - current.maxX)) }
         let following = neighbors.filter { id, other in preceding[id] == nil && abs(other.minX - current.maxX) <= tolerance }
         (self.direction, self.current) = (direction, current)
-        members = others.mapKeyedValues { id, frame -> (frame: CGRect, near: CGRectEdge?, far: CGRectEdge?) in
-            let starts = abs(frame.minX - current.minX) <= tolerance && preceding.values.contains { before in touches(before, frame) }
-            let ends = abs(frame.maxX - current.maxX) <= tolerance && following.values.contains { after in touches(after, frame) }
-            return switch (preceding[id], following[id]) {
-            case (.some, _): (frame, nil, .minXEdge)
-            case (nil, .some): (frame, .maxXEdge, nil)
-            case (nil, nil): (frame, starts ? .minXEdge : nil, ends ? .maxXEdge : nil)
+        members = others.compactMapKeyedValues { id, frame -> (frame: CGRect, near: CGRectEdge?, far: CGRectEdge?)? in
+            switch (preceding[id], following[id]) {
+            case (.some, _): return (frame, nil, .minXEdge)
+            case (nil, .some): return (frame, .maxXEdge, nil)
+            case (nil, nil):
+                let starts = abs(frame.minX - current.minX) <= tolerance && preceding.values.contains { before in touches(before, frame) }
+                let ends = abs(frame.maxX - current.maxX) <= tolerance && following.values.contains { after in touches(after, frame) }
+                return starts || ends ? (frame, starts ? .minXEdge : nil, ends ? .maxXEdge : nil) : nil
             }
-        }.filter { _, member in member.near != nil || member.far != nil }
+        }
     }
 
     func spans(to proposed: CGRect, in bounds: CGRect, coincident: Set<Key>, pinningEnd pinsEnd: Bool?, sizing: (Key) -> (min: CGFloat, max: CGFloat)) -> [Key: (lower: CGFloat, upper: CGFloat)] {

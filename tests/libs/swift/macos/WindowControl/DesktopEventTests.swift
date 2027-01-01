@@ -36,7 +36,7 @@ extension [DesktopEvent] {
 
 @Suite(.timeLimit(.minutes(1))) struct DesktopEventTests {
     private static let drags = [Duration.zero, .seconds(1)].flatMap { start in
-        let grip = DragGrip(window: DesktopFixtures.makeWindow(id: 1).record(), origin: CGPoint(x: 960, y: 560), beganAt: start)
+        let grip = DragGrip(window: WindowSnapshot(1).record(), origin: bottomRight.origin, beganAt: start)
         return [GesturePhase.began, .changed, .changed, .ended].enumerated().map { step, phase in
             DesktopEvent.input(.dragHover(DragHoverEvent(grip: grip, cursor: CGPoint(x: 200 + step, y: 200), phase: phase)))
         }
@@ -61,7 +61,7 @@ extension [DesktopEvent] {
 
     @Test func aBusyReaderKeepsTheReversalBeforeLift() async throws {
         let path: [(TouchRecognizer.Transition, CGFloat, Int)] = [(.began, 0.75, 0), (.changed, 0.55, 50), (.changed, 0.65, 100), (.ended(.lifted), 0.65, 110)]
-        let events = path.map { transition, x, time in DesktopFixtures.swipe(transition, at: x, time: .milliseconds(time)) }
+        let events = path.map { transition, x, time in DesktopEvent.swipe(transition, at: x, time: .milliseconds(time)) }
         let received = await events.deliveredToBusyReader(limit: events.count)
         expectNoDifference(received, events)
         let gestures = received.compactMap { event in event[case: \.input]?[case: \.trackpadGesture] }
@@ -78,7 +78,7 @@ extension [DesktopEvent] {
 
     @Test func aReaderWhoReturnsIsToldOfTheStateItMissed() async {
         var publication = DesktopPublication()
-        let states = [1, 2].map { id in DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: id)]) }
+        let states = [1, 2].map { id in DesktopState([WindowSnapshot(id)]) }
         var first: AsyncStream<DesktopSnapshot>? = publication.stream(of: states[0])
         let opening = await first?.first { _ in true }
         first = nil

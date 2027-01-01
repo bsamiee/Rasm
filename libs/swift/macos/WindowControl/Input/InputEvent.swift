@@ -3,7 +3,7 @@ internal import Clocks
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
-internal import Keyboard
+public import Keyboard
 internal import MemberwiseInit
 internal import OrderedCollections
 internal import Pointer
@@ -130,16 +130,12 @@ struct GestureSender: Hashable, Sendable {
 
         init?(_ event: TouchRecognizer.Event) {
             let fingers = event.fingerCount
-            let kind: Self? =
-                switch (event.gesture, event.axis) {
-                case (.swipe, .horizontal): .swipe(direction: event.translation.dx >= 0 ? .right : .left, fingerCount: fingers)
-                case (.swipe, .vertical): .swipe(direction: event.translation.dy >= 0 ? .up : .down, fingerCount: fingers)
-                case (.pinch, _): .pinch(scale: event.scale, fingerCount: fingers)
-                case (.rotation, _): event.rotation.map { radians in .rotation(radians: radians, fingerCount: fingers) }
-                }
-            switch kind {
-            case let kind?: self = kind
-            case nil: return nil
+            switch (event.gesture, event.axis, event.rotation) {
+            case (.swipe, .horizontal, _): self = .swipe(direction: event.translation.dx >= 0 ? .right : .left, fingerCount: fingers)
+            case (.swipe, .vertical, _): self = .swipe(direction: event.translation.dy >= 0 ? .up : .down, fingerCount: fingers)
+            case (.pinch, _, _): self = .pinch(scale: event.scale, fingerCount: fingers)
+            case (.rotation, _, let radians?): self = .rotation(radians: radians, fingerCount: fingers)
+            case (.rotation, _, nil): return nil
             }
         }
 
@@ -196,7 +192,7 @@ struct GestureSender: Hashable, Sendable {
 
         func window(at location: CGPoint) -> WindowSnapshot? {
             windows.values.lazy.filter { window in window.frame.contains(location) }.min { lhs, rhs in (lhs.stackingOrder, lhs.id) < (rhs.stackingOrder, rhs.id) }.flatMap { first in
-                first.hasIdentity && first.isVisible && first.nativeMembershipConfirmed && !first.isFullscreen ? first : nil
+                first.isPointerTarget ? first : nil
             }
         }
 
@@ -338,39 +334,35 @@ struct DragHoverEvent: Hashable, Sendable {
     }
 }
 
-struct DragConfirmation: Sendable {
-    private enum Stage: Sendable {
-        case idle
-        case waiting(began: DragHoverEvent, askedAt: AnyClock<Duration>.Instant?)
-        case confirmed(DragGrip)
-    }
+enum DragConfirmation: Sendable {
+    case idle
+    case waiting(began: DragHoverEvent, askedAt: AnyClock<Duration>.Instant?)
+    case confirmed(DragGrip)
 
-    private var stage = Stage.idle
+    init() { self = .idle }
 
     mutating func admit(_ hover: DragHoverEvent, at now: AnyClock<Duration>.Instant, askingEvery interval: Duration, for window: () -> WindowRecord?) -> [DragHoverEvent] {
-        let (next, events): (Stage, [DragHoverEvent]) =
-            switch (hover.phase, stage) {
-            case _ where hover.grip.isModifierDrag: (stage, [hover])
+        func confirm(_ began: DragHoverEvent) -> (Self, [DragHoverEvent]) {
+            let settled = hover.settled(by: window())
+            let followed = settled.phase == hover.phase
+            let next: Self = followed ? .confirmed(hover.grip) : .waiting(began: began, askedAt: now)
+            return (hover.phase.isTerminal ? .idle : next, followed ? [began, settled] : [])
+        }
+        let (next, events): (Self, [DragHoverEvent]) =
+            switch (hover.phase, self) {
+            case _ where hover.grip.isModifierDrag: (self, [hover])
             case (.began, _): hover.grip.kind == .move ? (.waiting(began: hover, askedAt: nil), []) : (.confirmed(hover.grip), [hover])
-            case (_, .waiting(let began, _)) where began.grip != hover.grip: (stage, [])
-            case (_, .confirmed(let grip)) where grip != hover.grip: (stage, [])
-            case (.changed, .waiting(_, let askedAt?)) where askedAt.advanced(by: interval) > now: (stage, [])
-            case (.changed, .waiting(let began, _)), (.ended, .waiting(let began, _)): Self.confirm(hover.settled(by: window()), of: hover, since: began, at: now)
+            case (_, .waiting(let began, _)) where began.grip != hover.grip: (self, [])
+            case (_, .confirmed(let grip)) where grip != hover.grip: (self, [])
+            case (.changed, .waiting(_, let askedAt?)) where askedAt.advanced(by: interval) > now: (self, [])
+            case (.changed, .waiting(let began, _)), (.ended, .waiting(let began, _)): confirm(began)
+            case (.changed, .confirmed): (self, [hover])
             case (.ended, .confirmed): (.idle, [hover.settled(by: window())])
             case (.cancelled, .confirmed): (.idle, [hover])
-            case (.changed, .confirmed): (stage, [hover])
             case (.cancelled, .waiting), (_, .idle): (.idle, [])
             }
-        stage = next
+        self = next
         return events
-    }
-
-    private static func confirm(_ settled: DragHoverEvent, of hover: DragHoverEvent, since began: DragHoverEvent, at now: AnyClock<Duration>.Instant) -> (Stage, [DragHoverEvent]) {
-        switch (hover.phase, settled.phase == hover.phase) {
-        case (.changed, true): (.confirmed(hover.grip), [began, settled])
-        case (.changed, false): (.waiting(began: began, askedAt: now), [])
-        case (_, let isFollowed): (.idle, isFollowed ? [began, settled] : [])
-        }
     }
 }
 
@@ -378,22 +370,19 @@ struct DragConfirmation: Sendable {
 
 extension GesturePhase { var isTerminal: Bool { self == .ended || self == .cancelled } }
 
-extension SystemWindowCommand {
-    var switcherShortcut: (key: Character, modifiers: Set<Modifier>)? {
-        switch self {
-        case .close: ("w", [.command])
-        case .minimize: ("m", [.command])
-        case .unminimize: nil
-        case .minimizeOthers: ("m", [.command, .option])
-        case .fullscreen: ("f", [.command])
-        case .hide: ("h", [.command])
-        case .quit: ("q", [.command])
-        }
-    }
+extension WindowSnapshot { var isPointerTarget: Bool { hasIdentity && isVisible && nativeMembershipConfirmed && !isFullscreen } }
 
-    static func switcherShortcuts(on layouts: [KeyboardLayout]) -> OrderedDictionary<SystemShortcut, Self> {
-        OrderedDictionary(
-            allCases.compactMap { command in command.switcherShortcut.flatMap { binding in (try? KeyChord(Key(binding.key), binding.modifiers).shortcut(on: layouts)).map { ($0, command) } } },
-            uniquingKeysWith: { first, _ in first })
+extension SwitcherConfiguration {
+    private static let standardShortcuts: [SystemWindowCommand: KeyChord] = [
+        .close: KeyChord(Key("w"), [.command]), .minimize: KeyChord(Key("m"), [.command]), .minimizeOthers: KeyChord(Key("m"), [.command, .option]), .fullscreen: KeyChord(Key("f"), [.command]),
+        .hide: KeyChord(Key("h"), [.command]), .quit: KeyChord(Key("q"), [.command])
+    ]
+
+    public var commandShortcuts: [SystemWindowCommand: KeyChord] { shortcuts ?? Self.standardShortcuts }
+
+    func switcherShortcuts(on layouts: [KeyboardLayout]) -> OrderedDictionary<SystemShortcut, SystemWindowCommand> {
+        let bindings = commandShortcuts
+        return OrderedDictionary(
+            SystemWindowCommand.allCases.compactMap { command in (try? bindings[command]?.shortcut(on: layouts)).map { shortcut in (shortcut, command) } }, uniquingKeysWith: { first, _ in first })
     }
 }

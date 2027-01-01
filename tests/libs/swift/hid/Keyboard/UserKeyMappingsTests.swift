@@ -2,6 +2,7 @@ internal import CoreHID
 internal import CustomDump
 internal import Foundation
 internal import IOKit.hid
+internal import TestSupport
 internal import Testing
 
 @testable internal import HIDDevices
@@ -107,23 +108,25 @@ struct UserKeyMappingsTests {
 
     @Test(.timeLimit(.minutes(1))) func arrivalsReportEachMatchThenTheFailureWithoutOpening() async throws {
         let discovery = HIDDiscovery(registry: HIDDiscovery.Registry())
+        let opened = Recorded<HIDConnection.ID>()
         var arrivals = UserKeyMappings.arrivals(from: discovery).makeAsyncIterator()
-        let match = {
-            discovery.watch.match(.reportCollection(.init(vendorID: 1, productID: 2)), deviceID: 77) { _ throws(DeviceError) in
-                Issue.record("An arrival opened its keyboard")
+        func match() {
+            discovery.watch.match(.reportCollection(.init(vendorID: 1, productID: 2)), deviceID: 77) { connection throws(DeviceError) in
+                opened.append(connection.id)
                 throw .openFailed
             }
         }
-        _ = match()
+        match()
         let first = try await arrivals.next() != nil
         expectNoDifference(discovery.revision, 1)
         discovery.watch.remove(deviceID: 77)
-        _ = match()
+        match()
         expectNoDifference(discovery.revision, 3)
         discovery.watch.finish(DeviceError.inputLost)
         expectNoDifference(discovery.revision, nil)
         let next = try await arrivals.next() != nil
         expectNoDifference([first, next], [true, true])
         await #expect(throws: DeviceError.inputLost) { try await arrivals.next() }
+        expectNoDifference(opened.elements, [])
     }
 }

@@ -1,4 +1,3 @@
-internal import Algorithms
 public import CoreHID
 internal import OrderedCollections
 

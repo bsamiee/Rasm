@@ -226,11 +226,15 @@ struct LayerEdge: Sendable {
         return EffectFrame(size: side > 0 ? .square(side) : frame.bounds.size, context: frame.context, budget: frame.budget)
     }
 
-    func placed(scaledBy scale: Float = 1, movedBy shift: SIMD2<Float>) -> Self {
-        var placed = self
-        placed.regions = regions.map { region in region.with { region in region.rectangle = scale * region.rectangle + SIMD4(lowHalf: shift, highHalf: .zero) } }
-        placed.sides = sides.map { side in effect_layer_side(corner: scale * side.corner + shift, bulge: side.bulge, opens: side.opens) }
-        return placed
+    consuming func placed(scaledBy scale: Float = 1, movedBy shift: SIMD2<Float>, growth: Float? = nil) -> Self {
+        regions = regions.map { region in
+            region.with { region in
+                region.rectangle = scale * region.rectangle + SIMD4(lowHalf: shift, highHalf: .zero)
+                region.growth = growth ?? region.growth
+            }
+        }
+        sides = sides.map { side in effect_layer_side(corner: scale * side.corner + shift, bulge: side.bulge, opens: side.opens) }
+        return self
     }
 }
 

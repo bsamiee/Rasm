@@ -12,7 +12,9 @@ final class ReflectedRecords: Sendable {
         var accepted: (host: RecordLayout, count: Int)?
     }
 
-    private let entries = Mutex(BoundedCache<ObjectIdentifier, Entry>(capacity: 256))
+    private let entries: Mutex<BoundedCache<ObjectIdentifier, Entry>>
+
+    init(limit: Int = PipelineLibrary.CacheLimits().reflection) { entries = Mutex(BoundedCache(capacity: limit)) }
 
     func layout(of binding: any MTLBufferBinding, holding host: RecordLayout?, bytes: Int) throws(RenderingError) -> RecordLayout {
         let key = ObjectIdentifier(binding)
@@ -87,6 +89,6 @@ extension RecordLayout {
             repeated.map { array in Self(array.elementType, structure: array.elementStructType(), array: array.element(), stride: stride) } ?? Self(type, structure: structure, stride: stride)
         let isUnstated = pointer?.elementIsArgumentBuffer == true && type != .struct && type != .array && element.references(in: nil).isEmpty
         let stated = isUnstated ? Self(.unreflected, width: 0) : element
-        self.init(size: stride, stride: stride, alignment: binding.bufferAlignment, isRecord: stated.isRecord, fields: stated.fields, leaves: stated.leaves)
+        self.init(size: stride, stride: stride, alignment: binding.bufferAlignment, isRecord: stated.isRecord, fields: stated.fields)
     }
 }

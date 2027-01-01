@@ -1,6 +1,7 @@
 public import Color
 public import CoreFoundation
 internal import MemberwiseInit
+public import OrderedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,11 +14,11 @@ public import SwiftUI
     public var symbolSizeAboveTitle: CGFloat = 17
     public var spacing: CGFloat? = nil
     public var offOpacity: Double = 0.5
-    public var selectedSymbol: String = "checkmark.square.fill"
-    public var mixedSymbol: String = "minus.square.fill"
-    public var emptySymbol: String = "square"
-    public var selectedSurface: SurfaceStyle.Tier? = .wash(.selected)
-    public var idleSurface: SurfaceStyle.Tier? = .control()
+    public var symbol: StateValue<String> = StateValue("square", [.mixed: "minus.square.fill", .selected: "checkmark.square.fill"])
+    public var mixedIndicator: String = "minus"
+    public var ink: StateValue<SolvedColorScheme.Role> = StateValue(.secondary, [.mixed: .accent, .selected: .accent])
+    public var iconFill: SolvedColorScheme.Role = .selected
+    public var surface: StateValue<SurfaceStyle.Tier?> = StateValue(.control(), [.mixed: .wash(.selected), .selected: .wash(.selected)])
 }
 
 @MemberwiseInit(.public) public struct SymbolToggleStyle: ToggleStyle {
@@ -34,7 +35,7 @@ public import SwiftUI
     @Init(.ignore) @Environment(\.configuredTheme.symbolToggle.corners) private var corners
 
     public func makeBody(configuration: Configuration) -> some View {
-        ToggleButton(configuration: configuration, tier: title == .hidden ? corners : .control) {
+        ToggleButton(configuration: configuration, tier: title == .hidden ? corners : .control) { _, _, _ in
             configuration.label.labelStyle(.symbol(configuration.selection, title: title, tint: tint, fillsCircle: fillsCircle))
         }
     }
@@ -69,7 +70,7 @@ public struct SymbolLabelStyle: LabelStyle {
     private func symbol(_ configuration: Configuration, diameter: CGFloat, size: CGFloat) -> some View {
         let shape = theme.surfaceShape(theme.symbolToggle.corners)
         let isOn = selection != .unselected
-        let fill = tint ?? theme.colors.accent
+        let fill = tint ?? theme.colors[theme.symbolToggle.ink[InteractionState<Never>(selection: selection).controlState]]
         let isFaded = !fillsCircle && !isOn
         let ink =
             switch (isOn, fillsCircle) {

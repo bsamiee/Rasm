@@ -53,13 +53,20 @@ actor BluetoothLinks {
             }
         }
 
-        @objc func linkChanged(_ token: IOBluetoothUserNotification, device _: IOBluetoothDevice) { report(ObjectIdentifier(token)) }
+        @objc func linkChanged(_ token: IOBluetoothUserNotification, device _: IOBluetoothDevice) { invalidate(from: ObjectIdentifier(token)) }
 
-        func report(_ token: ObjectIdentifier) { coverage.withLock { held in held.registrations[token].map { address in held.invalidate(address) } }.map { changes.yield(()) } }
-
-        func invalidate(_ address: String? = nil) {
-            coverage.withLock { $0.invalidate(address) }
-            changes.yield(())
+        func invalidate(_ address: String? = nil, from token: ObjectIdentifier? = nil) {
+            coverage.withLock { held in
+                let affected: String?? =
+                    switch token {
+                    case let token?: held.registrations[token]
+                    case nil: .some(address)
+                    }
+                return affected.map { address in
+                    held.invalidate(address)
+                    return changes
+                }
+            }?.yield(())
         }
 
         func pending() -> Set<String>? { coverage.withLock { exchange(&$0.invalidated, with: []) } }
@@ -103,7 +110,7 @@ actor BluetoothLinks {
             IOBluetoothDevice.register(forConnectNotifications: observer, selector: #selector(Observer.linkChanged(_:device:))).map { token -> Subscription in
                 let id = ObjectIdentifier(token)
                 let power = [Notification.Name.IOBluetoothHostControllerPoweredOff, .IOBluetoothHostControllerPoweredOn].map { name in
-                    NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in observer.report(id) }
+                    NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in observer.invalidate(from: id) }
                 }
                 return observer.observe(token) { power.forEach { token in NotificationCenter.default.removeObserver(token) } }
             }

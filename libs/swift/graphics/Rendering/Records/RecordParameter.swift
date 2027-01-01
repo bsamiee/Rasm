@@ -94,8 +94,12 @@ extension RecordParameter: Decodable {
         }
         let low = try endpoint(.least, default: -.infinity)
         let high = try endpoint(.most, default: .infinity)
-        let scalar: String = try row.decode(forKey: .scalar, default: "")
-        let whole = scalar.hasPrefix("int") || scalar.hasPrefix("uint")
+        let scalar = try row.decodeIfPresent(String.self, forKey: .scalar).flatMap { RecordLayout.Field.listed[$0]?.scalar }
+        let whole =
+            switch scalar {
+            case .integer(let bounds)?: bounds != 0...1
+            default: false
+            }
         let cases = try row.decode(forKey: .cases, default: [Case]())
         let mask = try row.decode(forKey: .flags, default: false) ? cases.mask : nil
         func bounds() throws(any Error) -> ClosedRange<Int128>? {
@@ -124,11 +128,7 @@ extension RecordParameter: Decodable {
             }
         let usual = try range(endpoint(.usualLeast, default: hard.lowerBound).value, endpoint(.usualMost, default: hard.upperBound).value, at: .usualMost)
         let code = try row.decode(forKey: .unit, default: parameter_unit.one.rawValue)
-        let unit: parameter_unit =
-            switch parameter_unit(rawValue: code) {
-            case let unit?: unit
-            case nil: throw DecodingError.dataCorruptedError(forKey: .unit, in: row, debugDescription: "Unknown parameter unit \(code)")
-            }
+        let unit = try DecodingError.require(parameter_unit(rawValue: code), or: .dataCorruptedError(forKey: .unit, in: row, debugDescription: "Unknown parameter unit \(code)"))
         try self.init(
             name: row.decode(forKey: .path), title: row.decode(forKey: .title), meaning: row.decode(forKey: .meaning, default: ""), subject: row.decodeIfPresent(String.self, forKey: .subject),
             kind: row.decode(forKey: .kind), unit: unit, code: row.decode(forKey: .code, default: "1"), isWhole: whole, isSeed: row.contains(.seed), limits: hard, usual: usual, cases: cases,

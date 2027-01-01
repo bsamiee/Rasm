@@ -18,10 +18,10 @@ internal import WindowServer
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct OverlayTests {
-    private static let bordered = DesktopFixtures.makeWindow(id: 9, frame: CGRect(x: 100, y: 100, width: 400, height: 200), displayID: DesktopFixtures.primaryDisplay.id)
+    private static let bordered = WindowSnapshot(9, frame: CGRect(x: 100, y: 100, width: 400, height: 200))
 
     private static let move = WindowMove(
-        window: DesktopFixtures.makeWindow(id: 42, pid: 70, frame: CGRect(x: -150, y: 250, width: 300, height: 150), opacity: 0.75), to: CGRect(x: -100, y: 900, width: 150, height: 75))
+        window: WindowSnapshot(42, pid: 70, frame: CGRect(x: -150, y: 250, width: 300, height: 150), opacity: 0.75), to: CGRect(x: -100, y: 900, width: 150, height: 75))
 
     // --- [GEOMETRY]
 
@@ -79,11 +79,10 @@ struct OverlayTests {
     }
 
     @Test func previewClipsThePaddedEntranceAndTargetAtEachDisplayBoundary() {
-        let displays = [DesktopFixtures.primaryDisplay, DesktopFixtures.secondaryDisplay]
         let target = CGRect(x: 1_820, y: 200, width: 500, height: 800)
-        let preview = ZonePreviewSnapshot(displayID: 2, canvasBounds: target, zoneRects: [target], activeIndices: [0], displays: displays)
+        let preview = ZonePreviewSnapshot(displayID: 2, canvasBounds: target, zoneRects: [target], activeIndices: [0], displays: connectedDisplays)
         let surfaces = preview.surfaces(from: CGRect(x: 1_700, y: 120, width: 10, height: 10), padding: 12)
-        expectNoDifference(surfaces.map(\.display), displays)
+        expectNoDifference(surfaces.map(\.display), connectedDisplays)
         expectNoDifference(surfaces.map(\.frame), [CGRect(x: 1_688, y: 108, width: 232, height: 904), CGRect(x: 1_920, y: 108, width: 412, height: 792)])
     }
 
@@ -130,9 +129,8 @@ struct OverlayTests {
     @Test(
         arguments: [
             (Self.move.window.record(), .success(true), nil), (Self.move.window.record(), .failure(.unanswered), .unanswered), (Self.move.window.record(), .success(false), .noSuchProcess),
-            (DesktopFixtures.makeWindow(id: 42, pid: 71).record(), .success(true), .noSuchProcess),
-            (DesktopFixtures.makeWindow(id: 42, pid: 70, ownerConnection: 9).record(), .success(true), .noSuchProcess),
-            (DesktopFixtures.makeWindow(id: 42, pid: 70, ownerConnection: nil).record(), .success(true), .unanswered), (nil, .success(true), .noSuchProcess)
+            (WindowSnapshot(42, pid: 71).record(), .success(true), .noSuchProcess), (WindowSnapshot(42, pid: 70, ownerConnection: 9).record(), .success(true), .noSuchProcess),
+            (WindowSnapshot(42, pid: 70, ownerConnection: nil).record(), .success(true), .unanswered), (nil, .success(true), .noSuchProcess)
         ] as [(WindowRecord?, Result<Bool, WindowServerError>, WindowServerError?)]) func aHiddenWindowIsRestoredToItsConfirmedOwnerAlone(
             found: WindowRecord?, living: Result<Bool, WindowServerError>, conflict: WindowServerError?
         )
@@ -158,8 +156,8 @@ struct OverlayTests {
     // --- [EDITORS]
 
     @Test func desktopCaptureNormalizesOnlyIncludedWindowsInsideTheUsableDisplay() {
-        let display = DesktopFixtures.secondaryDisplay
-        let window = DesktopFixtures.makeWindow(id: 10, frame: CGRect(x: 2640, y: 40, width: 720, height: 860), displayID: display.id)
+        let display = secondaryDisplay
+        let window = WindowSnapshot(10, frame: CGRect(x: 2640, y: 40, width: 720, height: 860), displayID: display.id)
         let included = DesktopCaptureCandidate(id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, display: display)
         let excluded = DesktopCaptureCandidate<WindowSnapshot.ID>(id: 11, bundleID: window.bundleID, title: window.title, frame: display.bounds, display: display, isIncluded: false)
         let layout = ZoneLayout(name: "Dual", kind: .columns(count: 2))

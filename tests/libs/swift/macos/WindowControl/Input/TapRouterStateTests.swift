@@ -16,7 +16,7 @@ internal import WindowServer
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TapRouterStateTests {
-    private static let sender = GestureSender(id: 42, registrationID: DesktopFixtures.secondaryUUID, inventory: 1)
+    private static let sender = GestureSender(id: 42, registrationID: secondaryDisplay.uuid, inventory: 1)
     private static let binding = (GestureBinding.swipe(direction: .left, fingerCount: 3), GestureBinding.Action.execute(.tile(.balance)))
 
     private static func state(_ edit: (inout EventTapPolicy) -> Void = { _ in }) -> TapRouterState {
@@ -94,7 +94,7 @@ struct TapRouterStateTests {
     private static func gesture(_ transition: TouchRecognizer.Transition, threshold: Int, receivedAt: Int) -> TrackpadGestureEvent {
         let origin = TrackpadGestureEvent.Origin(location: .zero, modifiers: [], target: nil, display: nil, surface: nil, region: .anywhere)
         let session = TrackpadGestureEvent.Session(
-            id: DesktopFixtures.primaryUUID, registrationID: sender.registrationID, sender: sender, onset: .milliseconds(90), threshold: .milliseconds(threshold),
+            id: primaryDisplay.uuid, registrationID: sender.registrationID, sender: sender, onset: .milliseconds(90), threshold: .milliseconds(threshold),
             decision: .binding(binding.0, binding.1, origin))
         return TrackpadGestureEvent(deviceID: 1, kind: .swipe(direction: .left, fingerCount: 3), transition: transition, session: session, receivedAt: .milliseconds(receivedAt))
     }
@@ -102,7 +102,7 @@ struct TapRouterStateTests {
     private static func dock(_ phase: GesturePhase, at stamp: Int, decided: Int, from sender: UInt64 = sender.id, in state: inout TapRouterState) -> TapRouting {
         let sample = TapEventSample(
             kind: DockSwipe.eventType ?? .null, timestamp: .milliseconds(stamp), data: Data([UInt8(stamp)]), dockSwipe: DockSwipe(senderID: sender, motion: .horizontal, phase: phase))
-        return state.step(sample, at: .milliseconds(decided), claim: { _ in GestureClaim(tracking: DesktopFixtures.primaryUUID, terminal: nil) }).routing
+        return state.step(sample, at: .milliseconds(decided), claim: { _ in GestureClaim(tracking: primaryDisplay.uuid, terminal: nil) }).routing
     }
 
     // --- [RAISES]
@@ -148,7 +148,7 @@ struct TapRouterStateTests {
         expectNoDifference(Self.replayed(by: &state), copies)
     }
 
-    private static let targets = ([1, 2, 3] as [CGWindowID]).map { id in DesktopFixtures.makeWindow(id: .init(rawValue: id), frame: CGRect(x: 100 * Int(id), y: 0, width: 100, height: 100)) }
+    private static let targets = ([1, 2, 3] as [CGWindowID]).map { id in WindowSnapshot(.init(rawValue: id), frame: CGRect(x: 100 * Int(id), y: 0, width: 100, height: 100)) }
 
     private static func raising(_ edit: (inout EventTapPolicy) -> Void) -> TapRouterState {
         var state = state(edit)

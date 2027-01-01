@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <expected>
 #include <iterator>
 #include <limits>
@@ -18,6 +17,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
@@ -323,19 +323,20 @@ auto planned(const effect_lightning& lightning, const scheduling_request& reques
 
 // --- [INTERFACE]
 
-extern "C" auto effect_lightning_write(const effect_lightning* lightning, void* block __attribute__((noescape)), std::size_t size) noexcept -> std::size_t try {
-    const auto bytes = drawable(*lightning) ? block_of(*lightning).bytes : std::vector<std::byte>{};
-    const auto room = data::outcomes::borrowed(static_cast<std::byte*>(block), size);
-    std::ranges::copy(std::span{bytes}.first(bytes.size() <= room.size() ? bytes.size() : 0UZ), room.begin());
-    return bytes.size();
-} catch (const std::exception&) {
-    return 0UZ;
+extern "C" auto effect_lightning_write(const effect_lightning* lightning, void* block __attribute__((noescape)), std::size_t size) noexcept -> std::size_t {
+    return scheduling::contain([&] -> std::expected<std::size_t, scheduling::Failure> {
+        const auto bytes = drawable(*lightning) ? block_of(*lightning).bytes : std::vector<std::byte>{};
+        const auto room = data::outcomes::borrowed(static_cast<std::byte*>(block), size);
+        std::ranges::copy(std::span{bytes}.first(bytes.size() <= room.size() ? bytes.size() : 0UZ), room.begin());
+        return bytes.size();
+    }).value_or(0UZ);
 }
 
-extern "C" auto effect_lightning_lamps_read(const effect_lightning* lightning, shading_light* lamps __attribute__((noescape)), std::size_t capacity) noexcept -> std::size_t try {
-    return lamps != nullptr && capacity != 0UZ && drawable(*lightning) ? lamps_of(*lightning, data::outcomes::borrowed(lamps, capacity)) : 0UZ;
-} catch (const std::exception&) {
-    return 0UZ;
+extern "C" auto effect_lightning_lamps_read(const effect_lightning* lightning, shading_light* lamps __attribute__((noescape)), std::size_t capacity) noexcept -> std::size_t {
+    return scheduling::contain([&] -> std::expected<std::size_t, scheduling::Failure> {
+        const auto room = data::outcomes::borrowed(lamps, capacity);
+        return !room.empty() && drawable(*lightning) ? lamps_of(*lightning, room) : 0UZ;
+    }).value_or(0UZ);
 }
 
 SCHEDULING_PLAN(effect_lightning, effect_lightning, lightning)

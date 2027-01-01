@@ -93,6 +93,6 @@ extension [EffectDraw] {
 extension [WarpMap] {
     fileprivate func driven(by number: EffectNumber) -> Self {
         let isMoved = isEmpty || contains { map in map.record == number.record }
-        return map { map in isMoved ? map.driven(by: number) : map.refused(by: number.absent) }
+        return map { map in isMoved ? map.driven(by: CollectionOfOne(number)) : map.refused(by: number.absent) }
     }
 }

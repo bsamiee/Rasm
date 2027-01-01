@@ -10,15 +10,14 @@ internal import AppKit
         let claim: (phase: GlobalHotKey.Phase, shortcut: SystemShortcut)?
     }
 
-    var isTracking = false { didSet { settle() } }
+    private(set) var isListening = false
 
     private let operations: HotKeyDispatcher.Operations
     private let accepts: @MainActor (SystemShortcut) -> Bool
     private let send: @MainActor (GlobalHotKey.Phase, SystemShortcut) -> Void
     private var keys = PhysicalKeys()
     private var pending: Observation?
-    private var claims: [CGKeyCode: SystemShortcut] = [:] { didSet { settle() } }
-    private var isWatching = false
+    private var claims: [CGKeyCode: SystemShortcut] = [:] { didSet { track(isListening) } }
     private var stop: (@MainActor () -> Void)?
 
     init(operations: HotKeyDispatcher.Operations, accepts: @escaping @MainActor (SystemShortcut) -> Bool, send: @escaping @MainActor (GlobalHotKey.Phase, SystemShortcut) -> Void) {
@@ -27,36 +26,34 @@ internal import AppKit
 
     isolated deinit { stop?() }
 
-    var isListening: Bool { isTracking && stop != nil }
-
     // --- [MONITORS]
 
-    private func settle() {
-        let isNeeded = isTracking || !claims.isEmpty
-        switch (exchange(&isWatching, with: isNeeded), isNeeded) {
-        case (false, true):
+    func track(_ active: Bool) {
+        switch (stop, active || !claims.isEmpty) {
+        case (nil, true):
             keys = PhysicalKeys(modifiers: operations.heldModifiers())
             stop = installed()
-        case (true, false):
+        case (.some, false):
             pending = nil
             keys = PhysicalKeys()
             stop.take()?()
         default: break
         }
+        isListening = active && stop != nil
     }
 
     private func installed() -> (@MainActor () -> Void)? {
-        let local = operations.local { [weak self] event in self?.takes(event) == true }
-        let tracking = local.flatMap { _ in operations.tracking { [weak self] in self?.drain() } }
-        switch (local, tracking) {
-        case (let local?, let tracking?):
-            return {
+        operations.local { [weak self] event in self?.takes(event) == true }.flatMap { local in
+            switch operations.tracking({ [weak self] in self?.drain() }) {
+            case let tracking?:
+                return { @MainActor in
+                    local()
+                    tracking()
+                }
+            case nil:
                 local()
-                tracking()
+                return nil
             }
-        case (let local, _):
-            local?()
-            return nil
         }
     }
 
@@ -98,7 +95,7 @@ internal import AppKit
         case .keyDown where event.isARepeat: claim = next.hardwareKey(for: key).flatMap { claims[$0] }.map { (.repeated, $0) }
         case .keyDown:
             _ = prior == nil ? nil : next.release(key)
-            let pressed = next.press(key) && isTracking ? SystemShortcut(event: event, functionHeld: next.modifiers.contains(.function)) : nil
+            let pressed = next.press(key) && isListening ? SystemShortcut(event: event, functionHeld: next.modifiers.contains(.function)) : nil
             claim = pressed.flatMap { pressed in [pressed, pressed.ignoringCapsLock].first(where: accepts) }.map { (.pressed, $0) }
         case .keyUp: claim = next.release(key).flatMap { claims[$0] }.map { (.released, $0) }
         default: claim = nil

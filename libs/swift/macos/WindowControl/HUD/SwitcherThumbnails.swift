@@ -7,7 +7,6 @@ internal import Encoding
 internal import Foundation
 internal import Observation
 internal import Privacy
-internal import Processes
 internal import Tagged
 internal import WindowServer
 
@@ -17,13 +16,6 @@ struct SwitcherThumbnail: Hashable, Sendable {
     enum Quality: CaseIterable, Sendable {
         case preview
         case tile
-
-        func largestPixelDimension(in configuration: SwitcherConfiguration) -> CGFloat {
-            switch self {
-            case .preview: configuration.previewMaxPixelDimension
-            case .tile: configuration.tileMaxPixelDimension
-            }
-        }
     }
 
     struct Source: Hashable, Sendable {
@@ -56,7 +48,8 @@ struct SwitcherThumbnail: Hashable, Sendable {
         let fits = box.isPositiveFinite && size.isPositiveFinite && displayScale.isFinite && displayScale > 0 && source.isCurrent
         let fit = fits ? min(box.width / size.width, box.height / size.height) : 0
         let dimension = max(source.bounds.width, source.bounds.height) * fit * displayScale
-        let limit = min(quality.largestPixelDimension(in: configuration), dimension.rounded(.up)).rounded(.down)
+        let maximum = quality == .preview ? configuration.previewMaxPixelDimension : configuration.tileMaxPixelDimension
+        let limit = min(maximum, dimension.rounded(.up)).rounded(.down)
         switch Int(exactly: limit) {
         case let side? where dimension.isFinite && side > 0:
             longestSide = side
@@ -108,11 +101,10 @@ struct SwitcherThumbnailDemand: Equatable {
     @ObservationIgnored private var held = BoundedCache<SwitcherThumbnail.Slot, (request: SwitcherThumbnail, bytes: Int)>()
     @ObservationIgnored private var failed: Set<SwitcherThumbnail> = []
     @ObservationIgnored private var demand: (value: SwitcherThumbnailDemand, list: @Sendable () async -> @Sendable (SwitcherThumbnail) async throws(PrivacyError) -> Outcome)?
-    @ObservationIgnored private var running: [SwitcherThumbnail.Quality: (id: UUID, request: SwitcherThumbnail, task: Task<Void, any Error>)] = [:]
+    @ObservationIgnored private var running: [SwitcherThumbnail.Quality: (request: SwitcherThumbnail, task: Task<Void, any Error>)] = [:]
     @ObservationIgnored private var listing: (sources: Set<SwitcherThumbnail.Source>, capture: Task<@Sendable (SwitcherThumbnail) async throws(PrivacyError) -> Outcome, Never>)?
     @ObservationIgnored private var asked: UInt64?
-    @ObservationIgnored private var reading: UUID?
-    @ObservationIgnored private var awaitingAccess = false
+    @ObservationIgnored private var reading: (id: UUID, pending: Bool)?
 
     init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
 
@@ -121,7 +113,7 @@ struct SwitcherThumbnailDemand: Equatable {
     func picture(of target: SwitcherCandidate.Target, _ quality: SwitcherThumbnail.Quality) -> Picture {
         let slot = SwitcherThumbnail.Slot(target: target, quality: quality)
         switch pictures[slot] {
-        case let picture?: return picture
+        case let known?: return known
         case nil:
             let picture = Picture()
             pictures[slot] = picture
@@ -141,16 +133,15 @@ struct SwitcherThumbnailDemand: Equatable {
         case nil: update(next, missing: nil, listing: list)
         case .some:
             let revision = UUID()
-            reading = revision
+            reading = (revision, true)
             prepare(next, listing: list)
-            awaitingAccess = true
             await observe { missing in
-                let current = { @MainActor in !Task.isCancelled && next.destination?.isRetired != true ? self.reading : nil }
+                let current = { @MainActor in !Task.isCancelled && next.destination?.isRetired != true ? self.reading?.id : nil }
                 let asks = isRequesting && missing?.is(\.notDetermined) == true && asked != next.session && current() == revision
                 asked = asks ? next.session : asked
                 let decision = asks ? await request() : missing
                 switch current() {
-                case revision?: receive(decision, for: next.requests)
+                case revision?: receive(decision)
                 default: ()
                 }
             }
@@ -171,7 +162,7 @@ struct SwitcherThumbnailDemand: Equatable {
     func update(_ next: SwitcherThumbnailDemand, missing: PrivacyError?, listing list: @escaping @Sendable () async -> @Sendable (SwitcherThumbnail) async throws(PrivacyError) -> Outcome) {
         reading = nil
         prepare(next, listing: list)
-        receive(missing, for: next.requests)
+        receive(missing)
     }
 
     private func prepare(_ next: SwitcherThumbnailDemand, listing list: @escaping @Sendable () async -> @Sendable (SwitcherThumbnail) async throws(PrivacyError) -> Outcome) {
@@ -199,22 +190,21 @@ struct SwitcherThumbnailDemand: Equatable {
         next.requests.forEach { request in _ = held[request.slot] }
     }
 
-    private func receive(_ missing: PrivacyError?, for requests: [SwitcherThumbnail]) {
-        awaitingAccess = false
+    private func receive(_ missing: PrivacyError?) {
+        reading?.pending = false
+        let requests = demand?.value.requests ?? []
         let previous = exchange(&self.missing, with: missing)
         let decided = missing == nil || missing?.isRefusal == true
         asked = !requests.isEmpty && decided ? nil : asked
         switch missing {
         case .some:
             forget()
-            demand?.value.requests = []
             requests.forEach { request in picture(of: request.source.target, request.quality).outcome = isDenied ? .noPermission : .noFrame }
         case nil:
             switch previous {
             case .some: clear(pictures.keys)
             case nil: ()
             }
-            demand?.value.requests = requests
             SwitcherThumbnail.Quality.allCases.forEach(advance)
         }
     }
@@ -243,23 +233,19 @@ struct SwitcherThumbnailDemand: Equatable {
     // --- [CAPTURE]
 
     private func advance(_ quality: SwitcherThumbnail.Quality) {
-        let isIdle = running[quality] == nil && missing == nil && !awaitingAccess
-        let next = isIdle ? demand?.value.requests.first { request in request.quality == quality && held.peek(request.slot)?.request != request && !failed.contains(request) } : nil
-        running[quality] =
-            next.map { request in
-                let id = UUID()
-                return (
-                    id, request,
-                    Task(priority: quality == .preview ? .userInitiated : .utility) { [weak self] in
-                        let outcome = await self?.outcome(of: request)
-                        try Task.checkCancellation()
-                        switch self?.running[quality] {
-                        case let current? where current.id == id && current.request == request: self?.finish(request, with: outcome)
-                        case .some, nil: ()
-                        }
-                    }
-                )
-            } ?? running[quality]
+        switch demand?.value.requests {
+        case let requests? where running[quality] == nil && missing == nil && reading?.pending != true:
+            let next = requests.first { request in request.quality == quality && held.peek(request.slot)?.request != request && !failed.contains(request) }
+            running[quality] = next.map { request in
+                let task = Task(priority: quality == .preview ? .userInitiated : .utility) { [weak self] in
+                    let outcome = await self?.outcome(of: request)
+                    try Task.checkCancellation()
+                    self?.finish(request, with: outcome)
+                }
+                return (request, task)
+            }
+        case .some, nil: ()
+        }
     }
 
     private func outcome(of request: SwitcherThumbnail) async -> Result<Outcome, PrivacyError>? {
@@ -268,25 +254,17 @@ struct SwitcherThumbnailDemand: Equatable {
             case (.preview, let delay?): try await clock.sleep(for: delay)
             case (_, _): ()
             }
-            let capture = await capture(covering: request.source)
             try Task.checkCancellation()
-            switch capture {
-            case let capture?: return await Result { () async throws(PrivacyError) in try await capture(request) }
-            case nil: return nil
-            }
         } catch { return nil }
-    }
-
-    private func capture(covering source: SwitcherThumbnail.Source) async -> (@Sendable (SwitcherThumbnail) async throws(PrivacyError) -> Outcome)? {
-        switch (listing, demand) {
-        case _ where Task.isCancelled: return nil
-        case (let known?, _) where known.sources.contains(source): return await known.capture.value
-        case (_, let demand?):
+        switch demand {
+        case let demand?:
             let list = demand.list
-            let capture = Task { await list() }
-            listing = (demand.value.sources, capture)
-            return await capture.value
-        case (_, nil): return nil
+            let known = listing.flatMap { $0.sources.contains(request.source) ? $0 : nil }
+            let catalog = known ?? (sources: demand.value.sources, capture: Task { await list() })
+            listing = catalog
+            let capture = await catalog.capture.value
+            return Task.isCancelled ? nil : await Result { () async throws(PrivacyError) in try await capture(request) }
+        case nil: return nil
         }
     }
 
@@ -299,20 +277,16 @@ struct SwitcherThumbnailDemand: Equatable {
             forget()
             demand?.value.requests = []
         case _ where !request.source.isCurrent || result?.success?.is(\.stale) == true:
-            let stale = demand?.value.requests.filter { candidate in candidate.source == request.source } ?? []
-            failed.formUnion(stale)
+            failed.formUnion(demand?.value.requests.filter { $0.source == request.source } ?? [])
+            let interrupted = running.filter { $0.value.request.source == request.source }.keys
+            interrupted.forEach(cancel)
             SwitcherThumbnail.Quality.allCases.forEach { quality in
                 let slot = SwitcherThumbnail.Slot(target: request.source.target, quality: quality)
-                switch running[quality]?.request.source {
-                case request.source:
-                    cancel(quality)
-                    advance(quality)
-                default: ()
-                }
                 held.removeValue(forKey: slot)
                 pictures[slot]?.outcome = nil
             }
-        case (.failure(let refusal)?, _): receive(refusal, for: demand?.value.requests ?? [])
+            interrupted.forEach(advance)
+        case (.failure(let refusal)?, _): receive(refusal)
         case (.success(let outcome)?, let bytes?):
             let absent = held.insert((request, bytes), forKey: request.slot).absent
             let removed = Set(absent.lazy.map(\.key))

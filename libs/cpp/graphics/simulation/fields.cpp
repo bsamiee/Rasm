@@ -60,7 +60,8 @@ auto Held_lists::followed(const simulation_fields& stated, std::span<const field
         const auto layout = shading::field_layout(node.type, added);
         const auto own = borrowed(node.controls, node.control_count);
         const auto save = [&] {
-            const auto record = capture(node, layout->size);
+            const auto record = copied(node.record, layout->size);
+            capture(node, record);
             const auto members = node.type == field_kind_stroke ? field_members<field_stroke>() : borrowed(layout->members, layout->member_count);
             return data::outcomes::each(members, [&](const field_member& member) -> std::expected<void, Failure> {
                 switch (member.kind) {
@@ -93,7 +94,7 @@ auto Held_lists::followed(const simulation_fields& stated, std::span<const field
                 }
             });
         };
-        const bool given = layout != nullptr && node.record != nullptr && own.size() == node.control_count && std::ranges::all_of(own, supplied(static_cast<std::size_t>(index)));
+        const bool given = layout && node.record != nullptr && own.size() == node.control_count && std::ranges::all_of(own, supplied(static_cast<std::size_t>(index)));
         return valid({{.holds = given, .reason = "supply each field record and its controls", .control = "follows.fields"}}).and_then(save);
     };
     return valid({{.holds = stated_fields.size() == stated.field_count, .reason = "supply the fields of the scene", .control = "follows.fields"},
@@ -156,8 +157,9 @@ auto Rows::add(const field_graph& graph, std::span<const std::byte> record, std:
             bytes.resize(first + stride);
             const auto added = std::span{bytes}.subspan(first);
             const auto held = added.subspan(sizeof(simulation_row), record.size());
+            auto* const fields = asked.bytes != 0U ? added.subspan(chain).data() : nullptr;
             std::ranges::copy(record, held.begin());
-            return lower({.record = held.data(), .bytes = added.subspan(chain).data(), .capacity = asked.bytes, .pictures = slots.data(), .picture_capacity = slots.size()})
+            return lower({.record = held.data(), .bytes = fields, .capacity = asked.bytes, .pictures = slots.data(), .picture_capacity = slots.size()})
                 .and_then([&](const field_lowered& made) {
                     return require(made.bytes == asked.bytes && made.pictures == asked.pictures, full).transform([&] {
                         const simulation_row row{.stride = static_cast<std::uint32_t>(stride), .type = type, .chain = made.bytes != 0U ? static_cast<std::uint32_t>(chain) : 0U};
@@ -167,7 +169,7 @@ auto Rows::add(const field_graph& graph, std::span<const std::byte> record, std:
                             return Picture{.offset = first + behind + static_cast<std::size_t>(index) * sizeof(std::uint64_t), .slot = slot};
                         }));
                         ++count;
-                        follows = follows || made.bytes != 0U;
+                        kinds |= scheduling::fields_of(fields).kinds().value;
                         moving = moving || made.moving != 0U;
                         return first;
                     });

@@ -84,10 +84,11 @@ public struct Disk: Equatable, Identifiable, Sendable {
             let key = key as String
             let raw = values[key]
             let value = raw.flatMap(convert)
-            let changed = observed.contains(key)
             hasReading = hasReading || value != nil
-            invalidChange = invalidChange || (changed && raw != nil && value == nil)
-            paths?[key] = changed ? path() : nil
+            observed.remove(key).map { field in
+                invalidChange = invalidChange || (raw != nil && value == nil)
+                paths?[field] = path()
+            }
             return value
         }
     }
@@ -123,19 +124,16 @@ public struct Disk: Equatable, Identifiable, Sendable {
             }
         }
         try DiskError.require(id == current.id, .absent(id))
-        let common = try [agrees(\.media.uuid), agrees(\.volume.uuid), agrees(\.appearanceDate), agrees(\.media.major), agrees(\.media.minor)]
+        let common = try [agrees(\.media.uuid), agrees(\.volume.uuid), agrees(\.appearanceDate), agrees(\.media.major), agrees(\.media.minor)].allSatisfy(\.self)
         let numbers = media.major != nil && media.minor != nil
-        let strong = media.uuid != nil || volume.uuid != nil
-        let sufficient: Bool
-        switch id {
-        case .device:
-            let details = try [agrees(\.device.guid), agrees(\.media.path), agrees(\.media.deviceNode), agrees(\.media.isWhole)]
-            sufficient = details.allSatisfy(\.self) && (strong || (media.path != nil && (device.guid != nil || numbers)))
-        case .volume:
-            let details = try [agrees(\.volume.kind), agrees(\.volume.isNetwork)]
-            sufficient = details.allSatisfy(\.self) && volume.kind != nil && volume.isNetwork != nil && numbers
-        }
-        try DiskError.require(sufficient && common.allSatisfy(\.self), .unreadable(id))
+        let sufficient =
+            switch id {
+            case .device:
+                try [agrees(\.device.guid), agrees(\.media.path), agrees(\.media.deviceNode), agrees(\.media.isWhole)].allSatisfy(\.self)
+                    && (media.uuid != nil || volume.uuid != nil || (media.path != nil && (device.guid != nil || numbers)))
+            case .volume: try [agrees(\.volume.kind), agrees(\.volume.isNetwork)].allSatisfy(\.self) && volume.kind != nil && volume.isNetwork != nil && numbers
+            }
+        try DiskError.require(common && sufficient, .unreadable(id))
     }
 }
 
@@ -194,9 +192,10 @@ extension Disk.Device {
 
 extension Disk.ID: CustomStringConvertible {
     init?(node: String?, mountedAt path: URL?) {
-        switch node.flatMap({ name in name.isEmpty ? nil : Self.device(name) }) ?? path?.mountPoint.flatMap({ path in URL(filePath: path, directoryHint: .isDirectory) }).map(Self.volume) {
-        case nil: return nil
+        let device = node.flatMap { $0.isEmpty ? nil : Self.device($0) }
+        switch device ?? path?.mountPoint.flatMap({ URL(filePath: $0, directoryHint: .isDirectory) }).map(Self.volume) {
         case let id?: self = id
+        case nil: return nil
         }
     }
 

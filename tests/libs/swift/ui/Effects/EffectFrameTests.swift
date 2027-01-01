@@ -87,15 +87,16 @@ struct EffectFrameTests {
         }
         let storage = try RecordStorage<Ring>(fields: [.init("radius", \.radius), .init("color", \.color)])
         let ring = Ring(radius: 7.5, color: SIMD4(0.125, 0.5, 0.75, 1))
-        let members = Varying(7.5, follows: following).members(at: \Ring.radius, storage: storage)
+        let members = Varying(Double(ring.radius), follows: following).members(at: \Ring.radius, storage: storage)
         let tail = Data([0xE1, 0x36])
         let draw = EffectDraw(ring, storage: storage, members: members, payload: RecordRows(bytes: tail))
         try [false, true].forEach { texture in
             let placed = try draw.placed(in: Self.tall, passes: 1, on: texture)
-            try #require(placed.record.count == 32 + tail.count)
+            let stride = MemoryLayout<SIMD8<Float>>.stride
+            try #require(placed.record.count == stride + tail.count)
             let prefix = placed.record.bytes.load(fromByteOffset: 0, as: SIMD8<Float>.self)
             #expect(prefix == SIMD8(radius, 0, 0, 0, 0.125, 0.5, 0.75, 1))
-            #expect(placed.record.dropFirst(32) == tail)
+            #expect(placed.record.dropFirst(stride) == tail)
             #expect(placed.chain.isEmpty == fixed)
         }
     }

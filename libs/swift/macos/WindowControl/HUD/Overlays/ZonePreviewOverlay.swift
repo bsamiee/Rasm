@@ -120,14 +120,14 @@ public enum ZonePreviewCurve: Codable, Equatable, Sendable {
             let isActive = state != .resting
             let (fill, edge): (EffectColor, EffectColor) = isActive ? (.theme(.selected), .theme(.accent)) : (.theme(.panel), .theme(.border))
             let (light, gain): (OverlayLighting, Float) = (lighting ?? OverlayLighting(), isActive ? 1 + hdrBoost : 1)
-            let shadow = LayerStyle.shadow(radius: 3 * CGFloat(shadowFeather), offset: .zero, opacity: 1).cutOut
-            let glow: LayerStyle? = isActive && glowRadius > 0 ? .glow(radius: 3 * CGFloat(glowRadius), opacity: gain) : nil
+            let shadow = LayerStyle.shadow(radius: CGFloat(effect_layer_style_deviations) * CGFloat(shadowFeather), offset: .zero, opacity: 1).cutOut
+            let glow: LayerStyle? = isActive && glowRadius > 0 ? .glow(radius: CGFloat(effect_layer_style_deviations) * CGFloat(glowRadius), opacity: gain) : nil
             let wash: LayerStyle? = isActive || appearance == .custom ? .stroke(.wash(toward: light.angle), color: .theme(.accent), opacity: gain) : nil
             let styles: [LayerStyle?] = [shadow, glow, .fill(fill, opacity: gain), wash]
             let paint = LayerBody(surface: nil, styles: styles.compactMap(\.self))
             let isGlass = appearance == .glass
             let line = isGlass ? RegionLine.lit(from: light.angle, shade: light.shade(or: 0.35), thickness: width, side: -1) : RegionLine(thickness: width, side: -1)
-            return [paint, LayerBody(surface: isGlass ? light.glass(thickness: (glassThickness ?? 6).clamped(fallback: 0), strength: glassRimIntensity) : nil, styles: [.stroke(line, color: edge)])]
+            return [paint, LayerBody(surface: isGlass ? light.glass(thickness: glassThickness, strength: glassRimIntensity) : nil, styles: [.stroke(line, color: edge)])]
         case .drop(_, let isChosen):
             let styles: [LayerStyle?] = [isChosen ? .fill(.theme(.border), opacity: dropOpacity) : nil, .stroke(RegionLine(thickness: width), color: .theme(.accent))]
             return [LayerBody(surface: nil, styles: styles.compactMap(\.self))]
@@ -135,8 +135,8 @@ public enum ZonePreviewCurve: Codable, Equatable, Sendable {
     }
 
     mutating func clamp() {
-        originHalfExtent = originHalfExtent.flatMap { $0.isFinite ? max(0, $0) : nil }
-        glassThickness = glassThickness.flatMap { $0.isFinite ? max(0, $0) : nil }
+        originHalfExtent = originHalfExtent.finiteLength
+        glassThickness = glassThickness.finiteLength
         dropOpacity = dropOpacity.clamped(to: 0...1, fallback: Self().dropOpacity)
         curve =
             switch curve {
@@ -161,7 +161,7 @@ public struct ZonePreviewSnapshot: Editable, Equatable, Sendable {
     var windowCornerRadii: BezelRadii?
     var displays: [Desktop.Display] = []
     var isSnapping = false
-    var cursor: CGPoint?
+    public var cursor: CGPoint?
 
     var display: Desktop.Display? { displays[id: displayID] }
 
@@ -174,11 +174,11 @@ public struct ZonePreviewSnapshot: Editable, Equatable, Sendable {
         return union.isNull ? canvasBounds : union
     }
 
-    func surfaces(from entrance: CGRect, padding: CGFloat, spread: CGFloat? = nil) -> [(display: Desktop.Display, frame: CGRect)] {
+    func surfaces(from entrance: CGRect, padding: CGFloat, spread: CGFloat? = nil, appearance: OverlayAppearance = .standard) -> [(display: Desktop.Display, frame: CGRect)] {
         let covered = chain(zoneRects, [target, guide?.bounds ?? .null, entrance])
         let footprint = covered.lazy.filter(\.isFiniteNonEmpty).reduce(CGRect.null) { bounds, zone in bounds.union(zone) }
         return displays.compactMap { display in
-            let margin = max(padding, spread.map { $0 + 2 / display.drawingScale } ?? 0)
+            let margin = max(padding, spread.map { $0 + appearance.overscan(pixelLength: 1 / display.drawingScale) } ?? 0)
             let frame = footprint.insetBy(dx: -margin, dy: -margin).intersection(display.bounds)
             return !display.isRetired && frame.isFiniteNonEmpty ? (display, frame) : nil
         }
@@ -243,7 +243,7 @@ struct ZonePreviewEntrance {
     }
     private let appearance: OverlayAppearance
     private let panels: OverlayPanels<ZonePreviewOverlayView>
-    private var preview: (snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor?)?
+    private var preview: (snapshot: ZonePreviewSnapshot, accent: AdaptiveColor?)?
     private var entrance: ZonePreviewEntrance?
 
     public init(configuration: ZonePreviewConfiguration = ZonePreviewConfiguration(), appearance: OverlayAppearance = .standard, host: PanelHost = .live) {
@@ -266,18 +266,18 @@ struct ZonePreviewEntrance {
         case let zone? where zone.isFiniteNonEmpty:
             present(
                 ZonePreviewSnapshot(
-                    displayID: snap.displayID, canvasBounds: zone, zoneRects: [zone], activeIndices: [0], windowFrame: source, windowCornerRadii: corners, displays: displays, isSnapping: true),
-                cursor: cursor)
+                    displayID: snap.displayID, canvasBounds: zone, zoneRects: [zone], activeIndices: [0], windowFrame: source, windowCornerRadii: corners, displays: displays, isSnapping: true,
+                    cursor: cursor))
         case .some, nil: dismiss()
         }
     }
 
-    public func present(_ snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor? = nil) {
-        let next = snapshot.with { next in next.cursor = nil }
-        let prior = exchange(&preview, with: (next, cursor, accent))
-        switch prior {
-        case let current? where current.snapshot == next && current.accent == accent && panels.isPresented && next.displays.allSatisfy(\.configuration.isCurrentAttachment): ()
-        case .some, nil: refresh()
+    public func present(_ snapshot: ZonePreviewSnapshot?, accent: AdaptiveColor? = nil) {
+        let prior = exchange(&preview, with: snapshot.map { ($0, accent) })
+        switch (prior, snapshot) {
+        case (let current?, let next?)
+        where current.accent == accent && current.snapshot.with({ $0.cursor = next.cursor }) == next && panels.isPresented && next.displays.allSatisfy(\.configuration.isCurrentAttachment): ()
+        default: refresh()
         }
     }
 
@@ -294,17 +294,17 @@ struct ZonePreviewEntrance {
             return visible && candidate.snapshot.display?.isRetired == false && candidate.snapshot.display?.quartzToAppKit != nil && candidate.snapshot.target.isFiniteNonEmpty ? candidate : nil
         }
         switch admitted {
-        case .some(let (snapshot, cursor, accent)):
+        case .some(let (snapshot, accent)):
             let current: ZonePreviewEntrance =
                 switch entrance {
                 case let previous? where previous.display == snapshot.display && previous.display?.configuration.isCurrentAttachment == true: previous
                 case .some: ZonePreviewEntrance(display: snapshot.display, frame: snapshot.target)
                 case nil:
                     ZonePreviewEntrance(
-                        display: snapshot.display, frame: style.origin.frame(for: snapshot.target, cursor: cursor, windowFrame: snapshot.windowFrame, halfExtent: style.originHalfExtent))
+                        display: snapshot.display, frame: style.origin.frame(for: snapshot.target, cursor: snapshot.cursor, windowFrame: snapshot.windowFrame, halfExtent: style.originHalfExtent))
                 }
             entrance = current
-            panels.show(snapshot.surfaces(from: current.frame, padding: style.padding, spread: snapshot.spread(style, appearance: appearance))) { bounds in
+            panels.show(snapshot.surfaces(from: current.frame, padding: style.padding, spread: snapshot.spread(style, appearance: appearance), appearance: appearance)) { bounds in
                 ZonePreviewOverlayView(snapshot: snapshot, canvas: bounds, configuration: style, appearance: appearance, entrance: current, accent: accent)
             }
         case nil:

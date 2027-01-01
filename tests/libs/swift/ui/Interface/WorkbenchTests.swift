@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Concurrency
 internal import CustomDump
 internal import Foundation
 internal import SwiftUI
@@ -8,16 +9,21 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct WorkbenchTests {
-    @MainActor @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aBatchSkipsAnOpeningThatHasBeenReplacedBeforeItsFirstTurn(reopens: Bool) async {
+@MainActor struct WorkbenchTests {
+    private static let tree = SplitTree(pane: "alpha").inserting("beta", relativeTo: "alpha", placement: .trailing, ratio: 0.75)
+    private let controller = WorkbenchSplitViewController(tree: Self.tree) { pane in Text(pane) }
+
+    init() { controller.loadViewIfNeeded() }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) static func aBatchSkipsAnOpeningThatHasBeenReplacedBeforeItsFirstTurn(reopens: Bool) async throws {
         let window = WorkbenchWindow<Int, String>()
-        let (commits, commit) = AsyncStream<Int>.makeStream()
+        let commit = Deferred<Int, Never>()
         window.adopt([1: "Plan", 2: "Notes"], panels: [:])
         let first = window.occurrence(of: 1)
-        window.requestClose([1, 2], .init(overlays: nil) { id in commit.yield(id) })
+        window.requestClose([1, 2], .init(overlays: nil) { id in commit.resolve(id) })
         window.adopt(reopens ? [2: "Notes"] : [1: "Draft", 2: "Notes"], panels: [:])
         window.adopt([1: reopens ? "Plan" : "Draft", 2: "Notes"], panels: [:])
-        let closed = await commits.first { @Sendable _ in true }
+        let closed = try await commit.value()
         #expect(closed == 2)
         #expect(window.occurrence(of: 2) == nil)
         #expect(window.occurrence(of: 1)?.id == 1)
@@ -25,15 +31,7 @@ struct WorkbenchTests {
         #expect(!window.isClosing(1))
     }
 
-    private static let tree = SplitTree(pane: "alpha").inserting("beta", relativeTo: "alpha", placement: .trailing, ratio: 0.75)
-
-    @MainActor private static func shown() -> WorkbenchSplitViewController<String, Text> {
-        let controller = WorkbenchSplitViewController(tree: tree) { pane in Text(pane) }
-        controller.loadViewIfNeeded()
-        return controller
-    }
-
-    @Test func aDropGoesToTheNearestEdgeAndToNoneInTheMiddle() {
+    @Test nonisolated static func aDropGoesToTheNearestEdgeAndToNoneInTheMiddle() {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 400)
         #expect(Edge.nearest(to: CGPoint(x: 20, y: 200), in: bounds) == .leading)
         #expect(Edge.nearest(to: CGPoint(x: 380, y: 200), in: bounds) == .trailing)
@@ -42,8 +40,7 @@ struct WorkbenchTests {
         #expect(Edge.nearest(to: CGPoint(x: 200, y: 200), in: bounds) == nil)
     }
 
-    @MainActor @Test func aPaneKeepsItsViewThroughEveryEditThatKeepsThePane() {
-        let controller = Self.shown()
+    @Test func aPaneKeepsItsViewThroughEveryEditThatKeepsThePane() {
         let view = controller.hostController(for: "alpha")
         let edits = [Self.tree.settingZoom("beta"), Self.tree.swapping("alpha", with: "beta"), Self.tree.inserting("gamma", relativeTo: "alpha", placement: .top), Self.tree.removing("beta")]
         let views = edits.map { edit in
@@ -54,22 +51,19 @@ struct WorkbenchTests {
         #expect(replaced.isEmpty)
     }
 
-    @MainActor @Test func aRemovedPaneGivesUpItsViewAndItsPlace() {
-        let controller = Self.shown()
+    @Test func aRemovedPaneGivesUpItsViewAndItsPlace() {
         controller.applyTree(Self.tree.removing("beta"))
         expectNoDifference(Array(controller.liveHosts.keys), ["alpha"])
         #expect(controller.children == [controller.hostController(for: "alpha")])
     }
 
-    @MainActor @Test func newRatiosKeepTheSplitsThatAreShown() {
-        let controller = Self.shown()
+    @Test func newRatiosKeepTheSplitsThatAreShown() {
         let splits = controller.children
         controller.applyTree(Self.tree.equalized())
         #expect(controller.children == splits)
     }
 
-    @MainActor @Test func eveningTheSplitsTellsTheOwnerOnce() {
-        let controller = Self.shown()
+    @Test func eveningTheSplitsTellsTheOwnerOnce() {
         var told: [SplitTree<String>] = []
         controller.onTreeChanged = { tree in told.append(tree) }
         controller.equalizeSplitSizes(animated: false)
@@ -77,16 +71,19 @@ struct WorkbenchTests {
         expectNoDifference(told, [Self.tree.equalized()])
     }
 
-    @MainActor @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aTabMovedWhileItSavesClosesWhereItStandsAndOneOpenedAgainStays(isReopened: Bool) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) static func aTabMovedWhileItSavesClosesWhereItStandsAndOneOpenedAgainStays(isReopened: Bool) async throws {
         let (plan, notes, log) = (WorkbenchTab("Plan"), WorkbenchTab("Notes"), WorkbenchTab("Log"))
         var layout = WorkbenchTabLayout(pane: 1, tabs: [plan, notes, log]).moving(log.id, to: .split(2, beside: 1, placement: .trailing))
-        let (started, start) = AsyncStream<Void>.makeStream()
-        let (written, finish) = AsyncStream<Void>.makeStream()
-        let save: @MainActor @Sendable () async throws(any Error) -> Void = {
-            start.yield()
-            _ = await written.first { @Sendable _ in true }
-        }
-        let panels = [notes.id: WorkbenchPaneDescriptor(title: "Notes", isDirty: true, save: save)]
+        let started = Deferred<Void, Never>()
+        let written = Deferred<Void, Never>()
+        let panels = [
+            notes.id: WorkbenchPaneDescriptor(
+                title: "Notes", isDirty: true,
+                save: {
+                    started.resolve()
+                    _ = await written.outcome()
+                })
+        ]
         let window = WorkbenchWindow<WorkbenchTab<String>.ID, String>()
         func adopt(_ tabs: [WorkbenchTab<String>]) { window.adopt(Dictionary(uniqueKeysWithValues: tabs.map { tab in (tab.id, tab.document) }), panels: panels) }
         adopt(layout.orderedTabs)
@@ -94,12 +91,12 @@ struct WorkbenchTests {
         let closing = WorkbenchWindow<WorkbenchTab<String>.ID, String>.Closing(overlays: overlays) { id in layout = layout.owner(of: id).map { owner in layout.closing(id, in: owner.pane) } ?? layout }
         let close = try #require(window.requestClose(notes.id, closing))
         #expect(window.isClosing(notes.id))
-        _ = await started.first { @Sendable _ in true }
+        try await started.value()
         layout = layout.moving(notes.id, to: .group(2))
         adopt(isReopened ? [plan, log] : layout.orderedTabs)
         adopt(layout.orderedTabs)
         #expect(window.isClosing(notes.id) != isReopened)
-        finish.yield()
+        written.resolve()
         let isClosed = await close.value
         #expect(!window.isClosing(notes.id))
         #expect(isClosed == !isReopened)

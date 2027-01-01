@@ -110,11 +110,10 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         }
     }
 
-    public func visibleNodeIDs(in region: CanvasRegion, margin: CGFloat = GraphStyle.standard.visibilityMargin, including held: Set<NodeID> = []) -> [NodeID] {
+    public func visibleNodeIDs(in region: CanvasRegion, margin: CGFloat = GraphStyle().visibilityMargin, including held: Set<NodeID> = []) -> [NodeID] {
         let retained = pinnedNodes.union(selection).union(focusedNodeID.map { [$0] } ?? []).union(held).filter { nodeIndex.bounds(for: $0) != nil }
-        return retained.union(region.entries(in: nodeIndex, margin: margin).map(\.id)).subtracting(concealedNodeIDs).compactMap { id in nodeStorage.index(forKey: id) }.sorted().map { index in
-            nodeStorage.keys[index]
-        }
+        let candidates = retained.union(region.entries(in: nodeIndex, margin: margin).lazy.map(\.id))
+        return candidates.compactMap { id in collapsedGroup(of: id) == nil ? nodeStorage.index(forKey: id) : nil }.sorted().map { nodeStorage.keys[$0] }
     }
 
     func visibleNode(_ id: NodeID) -> GraphNodeSpec<NodeID, PortID, PortKind>? { collapsedGroup(of: id) == nil ? nodeStorage[id] : nil }
@@ -148,7 +147,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     // --- [CONNECTIONS]
 
     public func validateConnection(
-        from firstPortID: PortID, to secondPortID: PortID, policy: GraphConnectionPolicy<PortKind> = .standard
+        from firstPortID: PortID, to secondPortID: PortID, policy: GraphConnectionPolicy<PortKind> = .init()
     ) -> Result<(sourceNode: NodeID, sourcePort: PortID, targetNode: NodeID, targetPort: PortID), GraphConnectionRejection> {
         connection(from: firstPortID, to: secondPortID, policy: policy) { source, target in
             Self.reachable(from: target) { neighbors(of: $0, from: \.sourceNodeID, to: \.targetNodeID) }.contains(source)
@@ -197,7 +196,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     }
 
     @discardableResult public mutating func connect(
-        id: EdgeID, from firstPortID: PortID, to secondPortID: PortID, style: GraphEdgeStyle = .obstacleAware(), relays: [CGPoint] = [], policy: GraphConnectionPolicy<PortKind> = .standard
+        id: EdgeID, from firstPortID: PortID, to secondPortID: PortID, style: GraphEdgeStyle = .obstacleAware(), relays: [CGPoint] = [], policy: GraphConnectionPolicy<PortKind> = .init()
     ) -> Result<GraphEdgeSpec<EdgeID, NodeID, PortID>, GraphConnectionRejection> {
         let connection = edgeStorage[id] == nil ? validateConnection(from: firstPortID, to: secondPortID, policy: policy) : .failure(.duplicateEdgeID)
         return connection.map { endpoints in
@@ -211,14 +210,12 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     }
 
     @discardableResult public mutating func reroute(_ edgeID: EdgeID, style: GraphEdgeStyle? = nil, relays: [CGPoint]? = nil) -> Bool {
-        let rerouted = edgeStorage[edgeID].map { edge in
-            GraphEdgeSpec(
-                id: edge.id, sourceNodeID: edge.sourceNodeID, sourcePortID: edge.sourcePortID, targetNodeID: edge.targetNodeID, targetPortID: edge.targetPortID, relays: relays ?? edge.relays,
-                style: style ?? edge.style)
-        }
-        switch rerouted {
-        case let updated? where updated != edgeStorage[edgeID]:
-            edgeStorage[edgeID] = updated
+        let points = relays?.filter(\.isFinite)
+        switch edgeStorage[edgeID] {
+        case var edge? where (style ?? edge.style) != edge.style || (points ?? edge.relays) != edge.relays:
+            edge.style = style ?? edge.style
+            edge.relays = points ?? edge.relays
+            edgeStorage[edgeID] = edge
             revision = GraphRevision()
             return true
         default: return false
@@ -237,8 +234,8 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     }
 
     public func snapPort(
-        near viewportPoint: CGPoint, from sourcePortID: PortID, in viewport: CanvasViewport, retaining lockedPortID: PortID? = nil, policy: GraphConnectionPolicy<PortKind> = .standard,
-        style: GraphStyle.Port = .standard, where isShown: @escaping (PortID) -> Bool = { _ in true }
+        near viewportPoint: CGPoint, from sourcePortID: PortID, in viewport: CanvasViewport, retaining lockedPortID: PortID? = nil, policy: GraphConnectionPolicy<PortKind> = .init(),
+        style: GraphStyle.Port = .init(), where isShown: @escaping (PortID) -> Bool = { _ in true }
     ) -> (portID: PortID, geometry: GraphPortGeometry)? {
         visibleOwner(of: sourcePortID).flatMap { owner in
             let snapping = CanvasPointSnapping(targets: portIndex, excluding: sourcePortID, viewportRadii: style.snapViewportRadii, switchingDistance: max(0, style.snapSwitchingDistance))
@@ -252,16 +249,13 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         }
     }
 
-    public func rejection(from firstPortID: PortID, to secondPortID: PortID, policy: GraphConnectionPolicy<PortKind> = .standard) -> GraphConnectionRejection? {
-        switch validateConnection(from: firstPortID, to: secondPortID, policy: policy) {
-        case .success: nil
-        case .failure(let reason): reason
-        }
+    public func rejection(from firstPortID: PortID, to secondPortID: PortID, policy: GraphConnectionPolicy<PortKind> = .init()) -> GraphConnectionRejection? {
+        validateConnection(from: firstPortID, to: secondPortID, policy: policy).failure
     }
 
     public func rejection(
-        near viewportPoint: CGPoint, from sourcePortID: PortID, in viewport: CanvasViewport, policy: GraphConnectionPolicy<PortKind> = .standard,
-        radius: CGFloat = GraphStyle.Port.standard.snapViewportRadii.lowerBound, where isShown: (PortID) -> Bool = { _ in true }
+        near viewportPoint: CGPoint, from sourcePortID: PortID, in viewport: CanvasViewport, policy: GraphConnectionPolicy<PortKind> = .init(),
+        radius: CGFloat = GraphStyle.Port().snapViewportRadii.lowerBound, where isShown: (PortID) -> Bool = { _ in true }
     ) -> GraphConnectionRejection? {
         let nearest = portIndex.nearest(to: viewportPoint.applying(viewport.viewportToWorld), within: radius / viewport.scale) { entry in
             entry.id != sourcePortID && visibleOwner(of: entry.id) != nil && isShown(entry.id)
@@ -272,11 +266,12 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     // --- [ARRANGEMENT]
 
     @discardableResult public mutating func moveNodes(to origins: [NodeID: CGPoint]) -> Bool {
-        let moved = origins.compactMap { id, origin in
-            nodeStorage[id].flatMap { spec -> GraphNodeSpec<NodeID, PortID, PortKind>? in
-                var placed = spec
-                placed.frame.origin = origin
-                return origin.isFinite && placed != spec ? placed : nil
+        let moved = origins.compactMap { id, origin -> GraphNodeSpec<NodeID, PortID, PortKind>? in
+            switch nodeStorage[id] {
+            case var node? where origin.isFinite && node.frame.origin != origin:
+                node.frame.origin = origin
+                return node
+            default: return nil
             }
         }
         moved.forEach { spec in nodeStorage[spec.id] = spec }
@@ -319,8 +314,8 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         var next = Self(
             nodes: Array(nodes), edges: edges, groups: vacated, selection: selection, selectedEdges: selectedEdges, focusedNodeID: focusedNodeID, focusedPortID: focusedPortID,
             layoutDirection: layoutDirection)
-        let unchanged = next.nodes.filter { node in nodeStorage[node.id]?.hasSamePortLayout(as: node) == true }
-        next.portMeasurements = Dictionary(uniqueKeysWithValues: unchanged.flatMap { node in node.ports.compactMap { port in portMeasurements[port.id].map { (port.id, $0) } } })
+        let unchanged = next.nodeStorage.values.filter { node in nodeStorage[node.id]?.hasSamePortLayout(as: node) == true }
+        next.portMeasurements = measurements(of: unchanged)
         next.place(next.portGeometry(of: unchanged))
         return next
     }
@@ -339,15 +334,19 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         self = measuring(offsets.filter { $0.value.center.isFinite }, replacing: [])
     }
 
+    private func measurements(of nodes: some Sequence<GraphNodeSpec<NodeID, PortID, PortKind>>) -> [PortID: GraphPortGeometry] {
+        Dictionary(uniqueKeysWithValues: nodes.lazy.flatMap { node in node.ports.lazy.compactMap { port in portMeasurements[port.id].map { (port.id, $0) } } })
+    }
+
     func measured(_ offsets: [PortID: GraphPortGeometry], of node: GraphNodeSpec<NodeID, PortID, PortKind>, within tolerance: CGFloat) -> Self? {
-        let held = Dictionary(uniqueKeysWithValues: node.ports.compactMap { port in portMeasurements[port.id].map { (port.id, $0) } })
+        let held = measurements(of: CollectionOfOne(node))
         let next = offsets.filter { id, offset in offset.center.isFinite && ownerNodeID(for: id) == node.id }.mapKeyedValues { id, offset in
             held[id].flatMap { $0.matches(offset, within: tolerance) ? $0 : nil } ?? offset
         }
         return nodeStorage[node.id]?.hasSamePortLayout(as: node) == true && next != held ? measuring(next, replacing: held.keys) : nil
     }
 
-    private func measuring(_ offsets: [PortID: GraphPortGeometry], replacing held: some Sequence<PortID>) -> Self {
+    private func measuring(_ offsets: [PortID: GraphPortGeometry], replacing held: some Collection<PortID>) -> Self {
         var measured = self
         held.forEach { measured.portMeasurements[$0] = nil }
         measured.portMeasurements.merge(offsets) { _, latest in latest }
@@ -360,8 +359,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     private func portGeometry(of nodes: some Sequence<GraphNodeSpec<NodeID, PortID, PortKind>>) -> [PortID: GraphPortGeometry] {
         let placements = nodes.lazy.flatMap { spec in
             let origin = CGVector(dx: spec.frame.minX, dy: spec.frame.minY)
-            let measured = Dictionary(uniqueKeysWithValues: spec.ports.compactMap { port in portMeasurements[port.id].map { (port.id, $0.offset(by: origin)) } })
-            return GraphPortGeometry.resolve(ports: spec.ports, in: spec.frame, layoutDirection: layoutDirection, overrides: measured)
+            return GraphPortGeometry.resolve(ports: spec.ports, in: spec.frame, layoutDirection: layoutDirection) { portMeasurements[$0]?.offset(by: origin) }
         }
         return Dictionary(uniqueKeysWithValues: placements.map { id, geometry in (id, geometry) })
     }
@@ -391,15 +389,13 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     }
 
     public func alignmentSnap(
-        moving nodeID: NodeID, with members: Set<NodeID> = [], proposedOrigin: CGPoint, in viewport: CanvasViewport, tolerance: CGFloat = GraphStyle.Node.standard.alignmentTolerance,
-        searchMargin: CGFloat = GraphStyle.Node.standard.alignmentSearchMargin
+        moving nodeID: NodeID, with members: Set<NodeID> = [], proposedOrigin: CGPoint, in viewport: CanvasViewport, tolerance: CGFloat = GraphStyle.Node().alignmentTolerance,
+        searchMargin: CGFloat = GraphStyle.Node().alignmentSearchMargin
     ) -> CanvasAlignmentSnapResult {
-        switch nodeStorage[nodeID] {
-        case let spec?:
+        nodeStorage[nodeID].map { spec in
             let snapping = CanvasAlignmentSnapping(index: nodeIndex, viewportTolerance: tolerance)
             return snapping.snap(moving: CGRect(origin: proposedOrigin, size: spec.frame.size), excluding: concealedNodeIDs.union(members).union([nodeID]), in: viewport, searchMargin: searchMargin)
-        case nil: return CanvasAlignmentSnapResult(origin: proposedOrigin)
-        }
+        } ?? CanvasAlignmentSnapResult(origin: proposedOrigin)
     }
 
     public mutating func setPinned(_ id: NodeID, _ pinned: Bool) {
@@ -529,7 +525,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     }
 }
 
-public enum GraphConnectionRejection: Error, Equatable, Hashable, Sendable {
+public enum GraphConnectionRejection: Error, Hashable, Sendable {
     case missingEndpoint
     case incompatibleDirection
     case incompatibleKind
@@ -558,8 +554,6 @@ public enum GraphConnectionRejection: Error, Equatable, Hashable, Sendable {
     public var allowsCycles: Bool = false
     public var allowsParallelEdges: Bool = false
     public var areKindsCompatible: @Sendable (PortKind, PortKind) -> Bool = { lhs, rhs in lhs == rhs }
-
-    public static var standard: Self { Self() }
 }
 
 public struct GraphNodeSpec<NodeID: Hashable & Sendable, PortID: Hashable & Sendable, PortKind: Hashable & Sendable>: Equatable, Identifiable, Sendable {

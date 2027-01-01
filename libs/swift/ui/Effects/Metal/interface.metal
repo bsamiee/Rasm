@@ -1,7 +1,3 @@
-#include <metal_stdlib>
-
-#include <SwiftUI/SwiftUI_Metal.h>
-
 #include "graphics/effects/layers/indicators.h"
 
 #include "view.h"

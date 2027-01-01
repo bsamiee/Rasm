@@ -90,11 +90,13 @@ public import SwiftUI
     public var previous: Camera
     public var interval: Double = 1 / 24
     public var shutter: imaging_shutter = .cine
+    public var light: ClosedRange<Float> = 0...1
     public var moved: Moved? = nil
     public var reach: EffectLength = .share(0.06)
     public var taps: UInt32 = 24
     public var discontinuity: Float = 0.01
     public var behind: FieldPicture? = nil
+    public var seed: UInt32 = 0
     public var draw: UInt32 = 0
 
     private var inputs: [FieldPicture] { [depth, behind, moved?.identifiers].compactMap(\.self) }
@@ -104,23 +106,22 @@ public import SwiftUI
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { record(over: frame.bounds.size, in: frame).refusals }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
-        let (view, poses) = try traveled(over: frame.pixels)
+        let (blur, _, poses) = try traveled(in: frame)
         let reading: [imaging_motion_blur_role: Pass.Plan.Resource?] = [.scene: .expected, .motion: .expected, .depth: .expected, .behind: behind.map { _ in .expected }]
-        return try record(behind: view.current.depth, over: frame.bounds.size, in: frame).held.plan(size: frame.pixels, turning: poses, reading: reading).reach
+        return try blur.plan(size: frame.pixels, turning: poses, reading: reading).reach
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let identifiers = try graph.texture(laying: moved?.identifiers.holding(.data), sampling: .nearest, over: textures, in: frame)
         let seen: [imaging_motion_blur_role: any MTLTexture] = try graph.textures(of: [.depth: depth.holding(.data), .behind: behind], over: textures, in: frame)
-        let (part, size) = (frame.part, SIMD2(source.width, source.height))
-        let (view, poses) = try traveled(over: part == nil ? size : frame.pixels)
-        let shown = part.map { part in view.part(from: part.origin, size: size) } ?? view
+        let part = frame.part
+        let (blur, view, poses) = try traveled(in: frame, over: source)
+        let shown = part.map { part in view.part(from: part.origin, size: source.extent) } ?? view
         let motion = try graph.effectTexture(like: source, format: .rgba16Float, label: "Camera.Motion")
-        let record = record(behind: view.current.depth, over: frame.size(of: source), in: frame).held
         try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in
             let read = seen.merging([.motion: motion, .scene: input]) { _, own in own }
-            let exposure = record.plan(turning: poses, reading: .pictures(read), from: part?.origin ?? .init(), in: part?.whole ?? .init(), writing: [.picture: .texture(output)])
+            let exposure = blur.plan(turning: poses, reading: .pictures(read), from: part?.origin ?? .init(), in: part?.whole ?? .init(), writing: [.picture: .texture(output)])
             return [
                 .plan(try reconstruction_frame_history.live.plan(seeing: shown, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])),
                 .plan(exposure)
@@ -130,13 +131,16 @@ public import SwiftUI
 
     private func record(behind lens: shading_camera_depth = .init(), over size: CGSize, in frame: EffectFrame) -> imaging_motion_blur {
         imaging_motion_blur(
-            through: shutter, following: shading_motion_field_displacement(-Float(interval)), depth: lens, discontinuity: discontinuity,
-            reach: Float(frame.points(reach) / Double(min(size.width, size.height))), taps: taps, seed: shading_random_seed(seed: 0, draw: draw, stream: "camera-motion-blur"))
+            through: shutter, following: shading_motion_field_displacement(-Float(interval)), depth: lens, light: SIMD2(light.lowerBound, light.upperBound), discontinuity: discontinuity,
+            reach: Float(frame.points(reach) / Double(min(size.width, size.height))), taps: taps, seed: shading_random_seed(seed: seed, draw: draw, stream: "camera-motion-blur"))
     }
 
-    private func traveled(over size: SIMD2<Int>) throws(RenderingError) -> (traveled: reconstruction_frame_motion, poses: [packed_float4x4]) {
+    private func traveled(in frame: EffectFrame, over source: (any MTLTexture)? = nil) throws(RenderingError) -> (imaging_motion_blur, reconstruction_frame_motion, [packed_float4x4]) {
         try RenderingError.require(Float(interval).isNormal && interval > 0, .parameters)
-        return try reconstruction_frame_motion(camera, after: previous, over: size).parted(over: shutter.held, after: Float(interval))
+        let view = try reconstruction_frame_motion(camera, after: previous, over: frame.pixels(of: source))
+        let blur = record(behind: view.current.depth, over: source.map { frame.size(of: $0) } ?? frame.bounds.size, in: frame).held
+        let (traveled, poses) = view.parted(over: blur.shutter, after: Float(interval), light: blur.light)
+        return (blur, traveled, poses)
     }
 }
 

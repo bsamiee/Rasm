@@ -184,9 +184,7 @@ extension ProcessInstance {
         }
     }
 
-    static func groupHasExited(_ group: pid_t) -> Bool {
-        do throws(Errno) { return try unsafe !entries(KERN_PROC_PGRP, group).contains { entry in unsafe Record(entry).living() != nil } } catch { return false }
-    }
+    static func living(inGroup group: pid_t) throws(Errno) -> [Self] { try unsafe entries(KERN_PROC_PGRP, group).compactMap { entry in unsafe Record(entry).living() } }
 
     private static func present<Element>(_ elements: some Sequence<Element>, _ read: (Element) throws(Errno) -> Self?) throws(Errno) -> [Self] {
         try elements.map { element throws(Errno) in do throws(Errno) { return try read(element) } catch .noSuchProcess { return nil } }.compactMap(\.self)

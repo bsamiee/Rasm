@@ -35,7 +35,7 @@ public enum MemoryPressure: CaseIterable, Comparable, Sendable {
             return Registration { source.cancel() }
         }, { try? current })
 
-    public static func levels() -> some AsyncSequence<Self, Never> & Sendable { live }
+    public static func levels(from least: Self = .normal) -> some AsyncSequence<Self, Never> & Sendable { live.filter { level in level >= least } }
 
     private struct Reader: Sendable {
         let wake: AsyncStream<Void>.Continuation
@@ -109,11 +109,9 @@ public enum MemoryPressure: CaseIterable, Comparable, Sendable {
                     }
                 }
                 let flags = allCases.filter { level in event.contains(level.event) }
-                let batch = flags + (recipients.isEmpty || flags.count < 2 ? [] : [read()].compactMap(\.self))
-                recipients.forEach { reader in
-                    let levels = event.isEmpty ? [read()].compactMap(\.self) : batch
-                    state.withLock { $0.readers[reader]?.accept(levels, opening: event.isEmpty) }?.yield()
-                }
+                let needsReading = !recipients.isEmpty && (event.isEmpty || flags.count > 1)
+                let levels = needsReading ? flags + [read()].compactMap(\.self) : flags
+                state.withLock { held in recipients.compactMap { reader in held.readers[reader]?.accept(levels, opening: event.isEmpty) } }.forEach { $0.yield() }
             }
             switch (first, ready) {
             case (true, _):

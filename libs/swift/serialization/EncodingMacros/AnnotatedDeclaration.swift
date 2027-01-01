@@ -12,7 +12,7 @@ struct AnnotatedDeclaration<Target: DeclGroupSyntax> {
     let availability: AttributeListSyntax
     let target: Target
     let members: [DeclSyntax]
-    let stated: Set<String>
+    let stated: Set<Witness>
     let context: any MacroExpansionContext
 
     init(_ declaration: some DeclGroupSyntax, named type: some TypeSyntaxProtocol, annotatedBy attribute: AttributeSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) {
@@ -28,9 +28,9 @@ struct AnnotatedDeclaration<Target: DeclGroupSyntax> {
                 throw DiagnosticsError(.nestedPrivate, at: context.location(of: modifier) == nil ? attribute.atSign : modifier, "\(macro) on a nested type needs at least fileprivate access")
             case (let target?, nil): target
             }
-        let scope: (any DeclGroupSyntax)? = declaration.modifiers.visibility == nil ? owners.first?.as(ExtensionDeclSyntax.self) : declaration
+        let visibility = declaration.modifiers.visibility ?? owners.first?.as(ExtensionDeclSyntax.self)?.modifiers.visibility
         access =
-            switch scope?.modifiers.visibility?.tokenKind {
+            switch visibility?.tokenKind {
             case .keyword(.public)?: "public "
             case .keyword(.package)?: "package "
             default: ""
@@ -87,22 +87,25 @@ extension MacroExpansionContext {
 
     private func selected<List: SyntaxCollection>(_: List.Type, of directive: IfConfigDeclSyntax, in configuration: some BuildConfiguration) throws(DiagnosticsError) -> List {
         let (clause, diagnostics) = directive.activeClause(in: configuration)
-        try report(
-            diagnostics.map { diagnostic in
-                switch location(of: diagnostic.node) {
-                case .some: return diagnostic
-                case nil:
-                    let highlights = diagnostic.highlights.filter { location(of: $0) != nil }
-                    return Diagnostic(
-                        node: directive.keyword, message: diagnostic.diagMessage, highlights: highlights.isEmpty ? nil : highlights, notes: diagnostic.notes.filter { location(of: $0.node) != nil },
-                        fixIts: diagnostic.fixIts)
-                }
-            })
+        try report(diagnostics.map { location(of: $0.node) == nil ? directive.anchoring($0) : $0 })
         return clause?.elements.flatMap { List($0) } ?? []
     }
 }
 
-extension IfConfigDeclSyntax { fileprivate var keyword: Syntax { clauses.first.map { Syntax($0.poundKeyword) } ?? Syntax(self) } }
+extension IfConfigDeclSyntax {
+    fileprivate var keyword: Syntax { clauses.first.map { Syntax($0.poundKeyword) } ?? Syntax(self) }
+
+    fileprivate func anchoring(_ diagnostic: Diagnostic) -> Diagnostic {
+        func original(_ node: Syntax) -> Syntax? {
+            let range = node.trimmedRange
+            return token(at: range.lowerBound)?.ancestorOrSelf { $0.trimmedRange == range ? $0 : nil }
+        }
+        let highlights = diagnostic.highlights.compactMap(original)
+        let notes = diagnostic.notes.compactMap { note in original(note.node).map { Note(node: $0, position: note.position, message: note.noteMessage) } }
+        let fixes = diagnostic.fixIts.map { fix in FixIt(message: fix.message, changes: fix.edits.map { .replaceText(range: $0.range, with: $0.replacement, in: Syntax(self)) }) }
+        return Diagnostic(node: keyword, message: diagnostic.diagMessage, highlights: highlights.isEmpty ? nil : highlights, notes: notes, fixIts: fixes)
+    }
+}
 
 // --- [NAMES]
 
@@ -121,7 +124,10 @@ extension Syntax {
 extension SyntaxProtocol {
     var source: String { tokens(viewMode: .sourceAccurate).map(\.unescaped).joined() }
 
-    func names(_ name: String, in module: String) -> Bool { [name, "\(module).\(name)", "\(module)::\(name)"].contains(String(source.prefix { $0 != "<" })) }
+    func names(_ name: String, in module: String) -> Bool {
+        let base = source.prefix { $0 != "<" }
+        return base == name || base == "\(module).\(name)" || base == "\(module)::\(name)"
+    }
 }
 
 // --- [MODIFIERS]

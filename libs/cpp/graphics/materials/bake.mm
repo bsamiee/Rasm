@@ -8,7 +8,6 @@
 #include <functional>
 #include <limits>
 #include <ranges>
-#include <set>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -108,14 +107,9 @@ auto substituted(std::optional<const material_instance&> instance) {
     return data::outcomes::borrowed(stated.textures, stated.texture_count) | std::views::transform([](const auto& image) static { return id<MTLTexture>{image}; });
 }
 
-auto displaced(const Program& original, const Program& effective, std::optional<const material_instance&> instance) -> std::set<id<MTLTexture>> {
-    const auto unread = [&] {
-        const auto tail = substituted(instance) | std::views::drop(effective.images.size()) | std::views::transform(scheduling::filled<id<MTLTexture>>);
-        auto replaced = std::views::concat(original.images, tail | std::views::join) | std::ranges::to<std::set>();
-        std::ranges::for_each(effective.images, [&](id<MTLTexture> image) { replaced.erase(image); });
-        return replaced;
-    };
-    return original.images == effective.images ? std::set<id<MTLTexture>>{} : unread();
+auto displaced(const Program& original, const Program& effective, std::optional<const material_instance&> instance) -> std::vector<id<MTLTexture>> {
+    const auto tail = substituted(instance) | std::views::drop(effective.images.size()) | std::views::transform(scheduling::filled<id<MTLTexture>>);
+    return original.images == effective.images ? std::vector<id<MTLTexture>>{} : std::views::concat(original.images, tail | std::views::join) | std::ranges::to<std::vector>();
 }
 
 }
@@ -296,7 +290,7 @@ Bake::Bake(Recorder& into, std::shared_ptr<const Program> stated, Domain over, E
     plan_overview(false);
 }
 
-auto Bake::make(std::shared_ptr<const Program> stated, Domain over, Environment around, float memory, scheduling_pace pace, std::set<id<MTLTexture>> replaced)
+auto Bake::make(std::shared_ptr<const Program> stated, Domain over, Environment around, float memory, scheduling_pace pace, std::vector<id<MTLTexture>> replaced)
     -> std::expected<std::unique_ptr<material_bake>, Failure> {
     const auto share = static_cast<double>(memory > 0.0F ? std::min(memory, 1.0F) : usual_memory);
     const auto bytes = share * static_cast<double>(stated->library->room());
@@ -720,7 +714,7 @@ auto Bake::adopt(std::shared_ptr<const Program> stated, Host_object owner, const
     plan_overview(around.has_value());
 }
 
-auto Bake::take(std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around, std::set<id<MTLTexture>> replaced) -> std::expected<void, Failure> {
+auto Bake::take(std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around, std::vector<id<MTLTexture>> replaced) -> std::expected<void, Failure> {
     recorder.storing().outcome = {};
     const auto outcome = contain([&] {
         abandon(domain.owner != owner || stages.program->library != stated->library);

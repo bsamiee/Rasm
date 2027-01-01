@@ -2,7 +2,6 @@ internal import AppKit
 internal import CasePaths
 public import CoreGraphics
 public import Effects
-internal import Foundation
 public import Interface
 internal import QuartzCore
 public import SwiftUI
@@ -22,6 +21,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @State private var displaced: Set<CanvasGesture.Source> = []
 
     @Environment(\.canvasStyle) private var canvasStyle
+    @Environment(\.canvasTitle) private var title
+    @Environment(\.canvasZoomShortcuts) private var shortcuts
     @Environment(\.canvasNavigation) private var allowed
     @Environment(\.theme.motion.snappy) private var spring
     @Environment(\.isEnabled) private var isEnabled
@@ -33,7 +34,6 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     private var host: CanvasHost?
     private let extent: CanvasExtent
     private let navigation: CanvasNavigation
-    private let shortcuts: CanvasZoomShortcuts
     private let snapping: CanvasSnapping
     private let subject: ((CGPoint) -> CGRect?)?
     private let onSelection: ((CGPoint) -> Void)?
@@ -43,15 +43,14 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     private let background: (CanvasViewport) -> Background
 
     public init(
-        viewport: Binding<CanvasViewport>, within extent: CanvasExtent = CanvasExtent(), navigation: CanvasNavigation = .standard, shortcuts: CanvasZoomShortcuts = .init(),
-        snapping: CanvasSnapping = .free, subject: ((_ world: CGPoint) -> CGRect?)? = nil, onNavigation: (() -> Void)? = nil, onSelection: ((_ world: CGPoint) -> Void)? = nil,
+        viewport: Binding<CanvasViewport>, within extent: CanvasExtent = CanvasExtent(), navigation: CanvasNavigation = .standard, snapping: CanvasSnapping = .free,
+        subject: ((_ world: CGPoint) -> CGRect?)? = nil, onNavigation: (() -> Void)? = nil, onSelection: ((_ world: CGPoint) -> Void)? = nil,
         onResize: ((_ size: CGSize, _ backingScale: CGFloat) -> Void)? = nil, @ContentBuilder content: @escaping (CanvasRegion) -> Content,
         @ContentBuilder background: @escaping (CanvasViewport) -> Background = { CanvasGrid(viewport: $0) }
     ) {
         _viewport = viewport
         self.extent = extent
         self.navigation = navigation
-        self.shortcuts = shortcuts
         self.snapping = snapping
         self.subject = subject
         self.onSelection = onSelection
@@ -82,7 +81,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         let available = CanvasZoomAction.allCases.filter { action in current.target(for: action) != nil }
         let surface = CanvasContentLayer(live: live, projection: projection, layoutDirection: layoutDirection, content: content).environment(\.canvasExtent, extent).background {
             exposed(live, offering: available)
-        }.simultaneousGesture(transformGesture, isEnabled: !enabledNavigation.isDisjoint(with: [.magnify, .rotate])).background {
+        }.simultaneousGesture(transformGesture, isEnabled: !canvasStyle.transformInputKinds.isEmpty && !enabledNavigation.isDisjoint(with: [.magnify, .rotate])).background {
             TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: motion?.flying == nil || !animates)) { frame in
                 Color.clear.onChange(of: frame.date) { take(navigator.advancing) }
             }.allowsHitTesting(false).accessibilityHidden(true)
@@ -90,11 +89,11 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         let interactive = surface.coordinateSpace(.canvasViewport).environment(\.layoutDirection, .leftToRight).contentShape(Rectangle()).clipped().onRoutedWheel(scroll).onSmartMagnify(smartZoom)
             .accessibilityZoomAction { gesture in take(navigator.zooming(gesture.direction == .zoomIn ? .zoomIn : .zoomOut, at: gesture.point), reporting: onNavigation) }.accessibilityScrollAction {
                 edge in take(navigator.panning(toward: edge, by: viewport.viewportSize), reporting: onNavigation)
-            }.commands(LocalizedStringResource("Canvas", bundle: .module)) {
+            }.commands(title) {
                 (ownsKeyboard ? CanvasZoomAction.allCases : []).compactMap { action in
                     shortcuts.window[action].map { shortcut in
                         let controls = action.controls
-                        return Command(controls.id, controls.title, systemImage: controls.symbol, shortcuts: [.keyboard(shortcut)], isEnabled: available.contains(action)) {
+                        return Command(controls.id, controls.title, icon: .system(controls.symbol), shortcuts: [.keyboard(shortcut)], isEnabled: available.contains(action)) {
                             take(navigator.zooming(action), reporting: onNavigation)
                         }
                     }
@@ -125,14 +124,15 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         let focused = Color.clear.focusable(keyTarget != nil, interactions: .edit).focused(focus, equals: .canvas).onKeyPress { press in handleKey(press) }
         let drawn = spoken(focused, at: live.scale, offering: available).overlay { background(live).environment(\.surfaceFrame, projection.frame(of: live)) }
         let pans = enabledNavigation.contains(.pan)
-        let configuration = Drag.Configuration(minimumDistance: canvasStyle.panDragMinimumDistance)
-        let dragged = drawn.contentShape(.interaction, Rectangle()).pointerDrag(configuration, coordinateSpace: .canvasViewport, isEnabled: pans, shouldBegin: admits, onTransition: receive)
-        return dragged.gesture(touchPanGesture, isEnabled: pans).simultaneousGesture(selectionGesture, isEnabled: isEnabled && (keyTarget != nil || onSelection != nil))
+        let drag = canvasStyle.resolvedPanDrag
+        let dragged = drawn.contentShape(.interaction, Rectangle()).pointerDrag(drag, coordinateSpace: .canvasViewport, isEnabled: pans, shouldBegin: admits, onTransition: receive)
+        let selects = isEnabled && !canvasStyle.selectionInputKinds.isEmpty && (keyTarget != nil || onSelection != nil)
+        return dragged.gesture(touchPanGesture(minimumDistance: drag.minimumDistance), isEnabled: pans).simultaneousGesture(selectionGesture, isEnabled: selects)
     }
 
     private func spoken(_ canvas: some View, at scale: CGFloat, offering available: [CanvasZoomAction]) -> some View {
-        let level = Text(Double(scale), format: .percent.precision(.fractionLength(0)))
-        let labeled = canvas.accessibilityElement(children: .ignore).accessibilityLabel(Text("Canvas", bundle: .module)).accessibilityValue(level)
+        let level = Text(Double(scale), format: canvasStyle.zoomFormat)
+        let labeled = canvas.accessibilityElement(children: .ignore).accessibilityLabel(Text(title)).accessibilityValue(level)
         return labeled.accessibilityAdjustableAction { direction in
             let action: CanvasZoomAction? =
                 switch direction {
@@ -160,28 +160,23 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     // --- [GESTURES]
 
-    private var touchPanGesture: some Gesture {
-        gesture(DragGesture(minimumDistance: canvasStyle.panDragMinimumDistance, coordinateSpace: .canvasViewport, inputKinds: .directTouch), ownership: $touchOwner, source: .touch) { value in
+    private func touchPanGesture(minimumDistance: CGFloat) -> some Gesture {
+        gesture(DragGesture(minimumDistance: minimumDistance, coordinateSpace: .canvasViewport, inputKinds: .directTouch), ownership: $touchOwner, source: .touch) { value in
             .pan(.touch, value.translation, CGVector(dx: value.velocity.width, dy: value.velocity.height), CACurrentMediaTime())
         }
     }
 
     private var transformGesture: some Gesture {
-        let input: AnyGesture<CanvasGesture> =
-            switch (enabledNavigation.contains(.magnify), enabledNavigation.contains(.rotate)) {
-            case (true, false): AnyGesture(MagnifyGesture().map { .transform($0.magnification, nil, $0.startLocation) })
-            case (false, _): AnyGesture(RotateGesture().map { .transform(nil, $0.rotation, $0.startLocation) })
-            case (true, true):
-                AnyGesture(
-                    MagnifyGesture().simultaneously(with: RotateGesture()).map { value in
-                        .transform(value.first?.magnification, value.second?.rotation, value.first?.startLocation ?? value.second?.startLocation)
-                    })
-            }
-        return gesture(input, ownership: $transformOwner, source: .transform) { $0 }
+        let inputs = canvasStyle.transformInputKinds
+        let magnify = enabledNavigation.contains(.magnify) ? MagnifyGesture(minimumScaleDelta: canvasStyle.minimumScaleDelta, inputKinds: inputs) : nil
+        let rotate = enabledNavigation.contains(.rotate) ? RotateGesture(minimumAngleDelta: canvasStyle.minimumAngleDelta, inputKinds: inputs) : nil
+        return gesture(magnify.simultaneously(with: rotate), ownership: $transformOwner, source: .transform) { value in
+            .transform(value.first?.magnification, value.second?.rotation, value.first?.startLocation ?? value.second?.startLocation)
+        }
     }
 
     private var selectionGesture: some Gesture {
-        SpatialTapGesture(coordinateSpace: .canvasViewport, inputKinds: [.pointer, .directTouch]).onEnded { value in
+        SpatialTapGesture(coordinateSpace: .canvasViewport, inputKinds: canvasStyle.selectionInputKinds).onEnded { value in
             focus.wrappedValue = keyTarget
             onSelection?(value.location.applying(projection.displayed(navigator.live).viewportToWorld))
         }
@@ -272,6 +267,8 @@ private struct CanvasRegionContent<Content: View>: View {
 }
 
 private struct CanvasContentLayer<Content: View>: View {
+    @Environment(\.canvasStyle.overscan) private var overscan
+
     let live: CanvasViewport
     let projection: CanvasProjection
     let layoutDirection: LayoutDirection
@@ -279,9 +276,10 @@ private struct CanvasContentLayer<Content: View>: View {
 
     var body: some View {
         let viewport = projection.displayed(live)
-        CanvasPlacementLayout(viewport: viewport) { CanvasRegionContent(region: viewport.region, content: content).environment(\.layoutDirection, layoutDirection) }.environment(
-            \.canvasScale, viewport.scale
-        ).environment(\.canvasRotation, viewport.rotation).environment(\.canvasProjection, projection).onChange(of: viewport, initial: true) { _, viewport in projection.stand(at: viewport) }
+        CanvasPlacementLayout(viewport: viewport) { CanvasRegionContent(region: CanvasRegion(viewport, overscan: overscan), content: content).environment(\.layoutDirection, layoutDirection) }
+            .environment(\.canvasScale, viewport.scale).environment(\.canvasRotation, viewport.rotation).environment(\.canvasProjection, projection).onChange(of: viewport, initial: true) {
+                _, viewport in projection.stand(at: viewport)
+            }
     }
 }
 

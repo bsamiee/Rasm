@@ -17,20 +17,19 @@ struct ReflectedArguments: Sendable {
         let index: Int
         let length: Int
         let alignment: Int
-        var offset: Int?
-
-        var interval: Range<Int>? { offset.map { start in start..<(start + length) } }
+        let offset: Int?
     }
 
     private let layout: ArgumentTablePool.Layout
     let usages: [PassResourceUsage]
+    let threadgroupMemory: [Memory]
     private(set) var bindings: [Binding]
 
     init(
         _ reflection: [any MTLBinding], arguments: [Pass.Binding: Pass.Argument], stages: MTLStages, device: any MTLDevice, shared: [Pass.Binding: Pass.Argument] = [:],
         records: ReflectedRecords = ReflectedRecords(), planned: Pass.Planned? = nil
     ) throws(RenderingError) {
-        try arguments.validate(in: reflection, allowsSpare: planned != nil, takesInputs: stages == .vertex)
+        let known = try arguments.validate(in: reflection, allowsSpare: planned != nil, takesInputs: stages == .vertex)
         let active = reflection.lazy.filter { binding in
             switch binding.type {
             case .imageblockData, .imageblock, .objectPayload: false
@@ -42,7 +41,6 @@ struct ReflectedArguments: Sendable {
             let argument = arguments[binding] ?? shared[binding] ?? Self.implied(by: binding)
             return try Self.bind(try RenderingError.require(argument, or: .unmet(.binding(name: binding.name, index: binding.index))), to: binding, stages: stages, device: device, records: records)
         }
-        let known = Set(reflection.compactMap(Pass.Binding.init))
         let inputs = try (stages == .vertex ? shared.merging(arguments) { _, own in own } : [:]).map { slot, argument throws(RenderingError) -> Binding? in
             switch (slot, argument.attributeStride) {
             case (.buffer(let index), let stride?) where !known.contains(slot):
@@ -52,6 +50,12 @@ struct ReflectedArguments: Sendable {
             }
         }
         bindings = reflected + inputs.compactMap(\.self)
+        threadgroupMemory = bindings.compactMap { binding in
+            switch binding.value {
+            case .threadgroupMemory(let length, let offset): Memory(index: binding.index, length: length, alignment: binding.alignment, offset: offset)
+            default: nil
+            }
+        }
         let direct = bindings.flatMap(\.usages)
         let reaching = planned?.reaching ?? []
         let read: Set<ObjectIdentifier> = reaching.isEmpty ? [] : Set(direct.lazy.filter { usage in usage.access.writes.isEmpty }.map { usage in ObjectIdentifier(usage.resource) })
@@ -102,15 +106,6 @@ struct ReflectedArguments: Sendable {
     }
 
     // --- [MEMORY]
-
-    var threadgroupMemory: [Memory] {
-        bindings.compactMap { binding in
-            switch binding.value {
-            case .threadgroupMemory(let length, let offset): Memory(index: binding.index, length: length, alignment: binding.alignment, offset: offset)
-            default: nil
-            }
-        }
-    }
 
     func requireMemory(on device: any MTLDevice, beside held: Int = 0) throws(RenderingError) {
         let (total, limit) = (threadgroupMemory.reduce(held) { total, memory in total + memory.length }, device.maxThreadgroupMemoryLength)
@@ -270,14 +265,13 @@ extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
         }
     }
 
-    func validate(in reflected: @autoclosure () -> [any MTLBinding], allowsSpare: Bool, takesInputs: Bool = false) throws(RenderingError) {
+    @discardableResult func validate(in reflection: [any MTLBinding], allowsSpare: Bool, takesInputs: Bool = false) throws(RenderingError) -> Set<Pass.Binding> {
         let arguments = allowsSpare ? [:] : self
-        let reflection = arguments.isEmpty ? [] : reflected()
-        let slots = Set(reflection.compactMap(Pass.Binding.init))
+        let slots = arguments.isEmpty && !takesInputs ? [] : Set(reflection.compactMap(Pass.Binding.init))
         let invalid = arguments.keys.first { key in
             switch key {
             case .named(let name):
-                let matches = reflection.filter { $0.name == name }
+                let matches = reflection.lazy.filter { $0.name == name }
                 return matches.isEmpty || matches.compactMap(Pass.Binding.init).contains { self[$0] != nil }
             case .texture(let index) where !slots.contains(key) && self[key]?.textureElements.count == 1:
                 return !reflection.lazy.compactMap { $0 as? any MTLTextureBinding }.contains { array in
@@ -288,5 +282,6 @@ extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
             }
         }
         try invalid.map { key in RenderingError.unmet(.argument(key)) }?.raise()
+        return slots
     }
 }

@@ -1,6 +1,5 @@
 internal import Applications
 internal import Encoding
-internal import Files
 internal import Foundation
 internal import Processes
 internal import Security

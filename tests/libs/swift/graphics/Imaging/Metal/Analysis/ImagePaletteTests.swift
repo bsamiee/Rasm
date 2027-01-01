@@ -17,24 +17,22 @@ private func picture(_ areas: [(SIMD4<UInt8>, Int)]) throws -> CIImage {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct ImagePaletteTests {
-    private static let clear = SIMD4<UInt8>.zero
-    private static let gray = SIMD4<UInt8>(128, 128, 128, 255)
     private static let red = SIMD4<UInt8>(255, 0, 0, 255)
-    private static let nearlyRed = SIMD4<UInt8>(253, 0, 0, 255)
     private static let blue = SIMD4<UInt8>(0, 0, 255, 255)
 
     @Test func aColorWeighsTheShareOfWhatIsNotClear() async throws {
-        let palette = try #require(try await ImagePalette.extract(from: picture([(Self.blue, 4), (Self.clear, 16), (Self.red, 12)])))
+        let palette = try #require(try await ImagePalette.extract(from: picture([(Self.blue, 4), (.zero, 16), (Self.red, 12)])))
         expectNoDifference(palette.swatches.map(\.weight), [0.75, 0.25])
         let colors = [SIMD3<Float>(1, 0, 0), SIMD3(0, 0, 1)]
         expectNoDifference(zip(palette.swatches, colors).map { swatch, color in swatch.linearRGB.snapped(to: color, within: 0.01) }, colors)
     }
 
     @Test func accentsAreVividAndTellApart() async throws {
-        let areas = [(Self.clear, 4), (Self.gray, 16), (Self.red, 8), (Self.nearlyRed, 6), (Self.blue, 2)]
-        let palette = try #require(try await ImagePalette.extract(from: picture(areas)))
+        let areas: [(SIMD4<UInt8>, Int)] = [(SIMD4(128, 128, 128, 255), 16), (Self.red, 8), (SIMD4(253, 0, 0, 255), 6), (Self.blue, 2)]
+        let palette = try #require(try await ImagePalette.extract(from: picture([(.zero, 4)] + areas)))
         let chosen: [ImagePalette.Swatch?] = [palette.dominant, palette.accent, palette.secondaryAccent]
-        expectNoDifference(chosen.map { swatch in swatch.map { swatch in (swatch.weight * 32).rounded() } }, [16, 8, 2])
+        let total = Float(areas.lazy.map(\.1).reduce(0, +))
+        expectNoDifference(chosen.compactMap { $0?.weight }.map { ($0 * total).rounded() }, [16, 8, 2])
     }
 
     @Test func aTranslucentColorIsNotDarkenedByItsAlpha() async throws {
@@ -50,7 +48,7 @@ private func picture(_ areas: [(SIMD4<UInt8>, Int)]) throws -> CIImage {
     }
 
     @Test func aPictureThatShowsNothingHasNoPalette() async throws {
-        let clear = try await ImagePalette.extract(from: picture([(Self.clear, 4)]))
+        let clear = try await ImagePalette.extract(from: picture([(.zero, 4)]))
         expectNoDifference(clear, nil)
         let empty = try await ImagePalette.extract(from: CIImage.empty())
         expectNoDifference(empty, nil)

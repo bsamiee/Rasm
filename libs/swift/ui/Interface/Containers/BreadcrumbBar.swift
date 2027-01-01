@@ -8,35 +8,31 @@ public import SwiftUI
 @MemberwiseInit(.public) public struct BreadcrumbItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: LocalizedStringResource
-    public var systemImage: String? = nil
+    public var icon: SymbolSource? = nil
     public var siblings: [BreadcrumbItem<ID>] = []
 }
 
-public struct BreadcrumbMetrics: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct BreadcrumbMetrics: Hashable, Sendable {
     public static let standard = Self()
 
-    public var maximumCrumbs: Int
-    public var separatorSymbol = "chevron.forward"
-    public var overflowSymbol = "ellipsis"
+    public var maximumCrumbs: Int = 12
+    public var separatorSymbol: String = "chevron.forward"
+    public var overflowSymbol: String = "ellipsis"
     public var currentRole: Typography.Role = .headline
     public var ancestorRole: Typography.Role = .callout
 
-    public init(maximumCrumbs: Int = 12) { self.maximumCrumbs = max(2, maximumCrumbs) }
+    public var truncation: Text.TruncationMode = .middle
+    public var lineLimit: Int? = 1
 
     func hiddenCounts(for count: Int) -> ClosedRange<Int> { max(0, count - max(2, maximumCrumbs))...max(0, count - 2) }
 }
 
-public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
-    private let items: [BreadcrumbItem<ID>]
-    private let onSelect: @MainActor (ID) -> Void
+@MemberwiseInit(.public) public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
+    @Init(.public, label: "_") private let items: [BreadcrumbItem<ID>]
+    @Init(.public) private let onSelect: @MainActor (ID) -> Void
 
-    @Environment(\.theme) private var theme
-    @Environment(\.breadcrumbMetrics) private var metrics
-
-    public init(_ items: [BreadcrumbItem<ID>], onSelect: @escaping @MainActor (ID) -> Void) {
-        self.items = items
-        self.onSelect = onSelect
-    }
+    @Init(.ignore) @Environment(\.theme) private var theme
+    @Init(.ignore) @Environment(\.breadcrumbMetrics) private var metrics
 
     public var body: some View {
         ViewThatFits(in: .horizontal) { ForEach(metrics.hiddenCounts(for: items.count), id: \.self) { hidden in row(hiding: hidden) } }.accessibilityElement(children: .contain)
@@ -56,13 +52,7 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
     private func overflow(_ hidden: ArraySlice<BreadcrumbItem<ID>>) -> some View {
         HStack(spacing: theme.spacing.xs) {
             Menu {
-                ForEach(hidden) { item in
-                    Button {
-                        onSelect(item.id)
-                    } label: {
-                        crumbLabel(item)
-                    }
-                }
+                ForEach(hidden) { item in button(item) }
             } label: {
                 SystemSymbol(metrics.overflowSymbol).resolved.image.accessibilityHidden(true)
             }.menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().accessibilityLabel(Text("\(hidden.count) more", bundle: .module))
@@ -78,38 +68,27 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
             case 2...:
                 Menu {
                     Picker(selection: Binding(get: { item.id }, set: onSelect)) {
-                        ForEach(siblings) { option in
-                            Group {
-                                switch option.systemImage {
-                                case let symbol?: Label(option.title, systemImage: symbol)
-                                case nil: Text(option.title)
-                                }
-                            }.tag(option.id)
-                        }
+                        ForEach(siblings) { option in Text(option.title).labeled(with: option.icon).tag(option.id) }
                     } label: {
                         Text(item.title)
                     }
                 } label: {
-                    crumbLabel(item)
+                    Text(item.title).labeled(with: item.icon)
                 }.menuStyle(.button).buttonStyle(.borderless)
-            default:
-                Button {
-                    onSelect(item.id)
-                } label: {
-                    crumbLabel(item)
-                }.buttonStyle(.plain)
+            default: button(item).buttonStyle(.plain)
             }
 
             isCurrent ? nil : separator
-        }.textRole(isCurrent ? metrics.currentRole : metrics.ancestorRole).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).accessibilityAddTraits(
-            isCurrent ? .isSelected : []
-        ).help(Text(item.title))
+        }.lineLimit(metrics.lineLimit).truncationMode(metrics.truncation).textRole(isCurrent ? metrics.currentRole : metrics.ancestorRole).foregroundStyle(
+            isCurrent ? theme.colors.primary : theme.colors.secondary
+        ).accessibilityAddTraits(isCurrent ? .isSelected : []).help(Text(item.title))
     }
 
-    private func crumbLabel(_ item: BreadcrumbItem<ID>) -> some View {
-        HStack(spacing: theme.spacing.xxs) {
-            item.systemImage.map { SystemSymbol($0).resolved.image.accessibilityHidden(true) }
-            Text(item.title).lineLimit(1).truncationMode(.middle)
+    private func button(_ item: BreadcrumbItem<ID>) -> some View {
+        Button {
+            onSelect(item.id)
+        } label: {
+            Text(item.title).labeled(with: item.icon)
         }
     }
 }

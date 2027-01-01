@@ -20,7 +20,7 @@ private func emphasized(_ text: String, _ ranges: [Range<String.Index>]?) -> [St
 private func shows(_ query: String, in candidate: SearchableCandidate, matching: SearchMatcher.Matching, folding: String.CompareOptions) -> Bool {
     func folded(_ text: String) -> String { text.folding(options: folding, locale: locale).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
     func words(_ text: String) -> [Substring] { text.split { !$0.isLetter && !$0.isNumber } }
-    let (phrase, title, others) = (folded(query), folded(candidate.title), (candidate.keywords + [candidate.subtitle ?? ""]).map(folded))
+    let (phrase, title, others) = (folded(query), folded(candidate.title), (candidate.keywords + [candidate.subtitle].compactMap(\.self)).map(folded))
     let wanted = words(phrase)
     let inPhrase = phrase.isEmpty || title.contains(phrase) || ((matching == .phrase || wanted.isEmpty) && others.contains { $0.contains(phrase) })
     func usesDistinctWords() -> Bool {
@@ -153,12 +153,14 @@ struct SearchTests {
 
     @Test func boundsSelectionInASinglePass() {
         let rows = (1...5).map { (id: $0, title: "Open A") } + [(id: 6, title: "Open")]
+        let candidates = AnySequence(rows)
         let open = SearchMatcher("open", locale: locale)
-        expectNoDifference(open.ranked(AnySequence { rows.makeIterator() }, limit: 2) { SearchableCandidate(title: $0.title) }.map(\.id), [6, 1])
-        expectNoDifference(open.ranked(AnySequence { rows.makeIterator() }, limit: 2) { $0.id == 6 ? nil : SearchableCandidate(title: $0.title) }.map(\.id), [1, 2])
-        let selected = SearchMatcher.select(1...6, limit: 2) { [3.0, 5.0, 4.0, 6.0, 1.0, 2.0][$0 - 1] }
-        expectNoDifference(selected.entries, [5, 6])
-        #expect(selected.count == 6)
+        expectNoDifference(open.ranked(candidates, limit: 2) { SearchableCandidate(title: $0.title) }.map(\.id), [6, 1])
+        expectNoDifference(open.ranked(candidates, limit: 2) { $0.id == 6 ? nil : SearchableCandidate(title: $0.title) }.map(\.id), [1, 2])
+        let scores = [3.0, 5.0, 4.0, 6.0, 1.0, 2.0]
+        let selected = SearchMatcher.select(scores.indices, limit: 2) { scores[$0] }
+        expectNoDifference(selected.entries, [4, 5])
+        #expect(selected.count == scores.count)
         var reads = 0
         let counted = AnySequence {
             var iterator = rows.makeIterator()
@@ -167,8 +169,7 @@ struct SearchTests {
                 return iterator.next()
             }
         }
-        expectNoDifference(open.ranked(counted, limit: 0) { SearchableCandidate(title: $0.title) }.map(\.id), [])
-        expectNoDifference(open.ranked(counted, limit: .min) { SearchableCandidate(title: $0.title) }.map(\.id), [])
+        [0, Int.min].forEach { limit in expectNoDifference(open.ranked(counted, limit: limit) { SearchableCandidate(title: $0.title) }.map(\.id), []) }
         expectNoDifference(reads, 0)
         expectNoDifference(SearchMatcher(" ", locale: locale).ranked(counted, limit: 2) { SearchableCandidate(title: $0.title) }.map(\.id), [1, 2])
         expectNoDifference(reads, 2)

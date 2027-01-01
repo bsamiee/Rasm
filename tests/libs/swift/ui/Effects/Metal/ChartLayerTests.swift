@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import ChartsLayout
 internal import CoreGraphics
 internal import Fixtures
@@ -28,12 +29,17 @@ internal import VectorLayout
     }
 
     private func drawn(_ layer: some ChartLayer, on frame: ChartFrame = unit) async throws -> Raster<SIMD4<Float>> {
-        try await device.drawn(.rgba32, side, side) { output, graph throws(RenderingError) in
+        try await renderer.offscreen.drawn(.rgba32, side, side) { output, graph throws(RenderingError) in
             try frame.encode([layer], into: output, size: CGSize(width: output.width, height: output.height), in: .idle, session: ComputeEffectSession(device: device), graph: &graph)
         }
     }
 
     private func cells(_ colors: ColorScale) -> MarkLayer { MarkLayer(ChartRows(across: .number(0.5), up: .number(0.5), count: 4), shapes: [], cells: ChartCells(colors: colors)) }
+
+    private func numbers(in column: ChartColumn) async throws -> [Double?] {
+        let count = try #require(column.count)
+        return try await Array((0..<count).async.map { row in try await column.number(at: row, on: renderer) })
+    }
 
     @Test(arguments: [-.infinity...0, 0...(.infinity), -.greatestFiniteMagnitude...(.greatestFiniteMagnitude)] as [ClosedRange<Float>]) func aSpanWithoutMeaningIsRefused(
         _ span: ClosedRange<Float>
@@ -54,8 +60,8 @@ internal import VectorLayout
         let signal = try ChartSignal<Int32>(keeping: 2, on: device)
         let columns = try [[Int32(1), 2], [3, 4], [5, 6]].map { batch in try signal.append(batch) }
         #expect(columns.map(\.firstRow) == [0, 2, 4])
-        let reads = try await [columns[0].number(at: 0, on: renderer), columns[0].number(at: 1, on: renderer), columns[2].number(at: 0, on: renderer), columns[2].number(at: 1, on: renderer)]
-        #expect(reads == [1, 2, 5, 6])
+        #expect(try await numbers(in: columns[0]) == [1, 2])
+        #expect(try await numbers(in: columns[2]) == [5, 6])
     }
 
     @Test func anEscapedReaderKeepsItsSamplesWhenALongerBatchReplacesTheWindow() async throws {
@@ -96,17 +102,18 @@ internal import VectorLayout
     }
 
     @Test(arguments: [6, (1 << 32) + 6], [false, true]) func aPictureWrapsAtTheStorageWidthForBothDrawingAndPicking(start: Int, falls: Bool) async throws {
-        let values: [Float] = [1, 2, 3, 4, 5, 6, 7, 8]
-        let compact = try device.texture(.r32, 4, 2) { x, y in values[y * 4 + x] }
-        let wide = try device.texture(.r32, 8, 2) { x, y in
-            let column = (x + 2) % 8
-            return column < 4 ? values[y * 4 + column] : 100
+        let values = Raster<Float>(width: 4, height: 2, values: [1, 2, 3, 4, 5, 6, 7, 8])
+        let compact = try device.texture(.r32, values)
+        let width = 2 * values.width
+        let wide = try device.texture(.r32, width, values.height) { x, y in
+            let column = (x + 2) % width
+            return column < values.width ? values[column, y] : 100
         }
         func layer(_ texture: any MTLTexture, columns: Range<Int>? = nil) -> PictureLayer {
             let picture = ChartPicture(texture, across: 0...1, up: 0...1, rows: falls ? .falling : .rising, columns: columns)
             return PictureLayer(picture, colors: ColorScale(0...8, colors: [SIMD4(0, 0, 0, 1), .one]))
         }
-        let wrapped = layer(wide, columns: start..<(start + 4))
+        let wrapped = layer(wide, columns: start..<(start + values.width))
         let shown = try await drawn(wrapped)
         try await shown.expect(matches: drawn(layer(compact)), within: 1e-5)
         let hit = try await self.hit(wrapped, at: CGPoint(x: 40, y: 16))
@@ -193,13 +200,17 @@ internal import VectorLayout
     }
 
     @Test(arguments: [false, true]) func aBorrowedColumnSkipsTheRowsItsBitsLeaveOut(isPrivate: Bool) async throws {
-        let bytes: [UInt8] = ([1, 2, 3] as [Float]).flatMap { value in withUnsafeBytes(of: value) { bytes in [0] + (unsafe Array(bytes)) } }
+        let values: [Float] = [1, 2, 3]
+        let bytes: [UInt8] = values.flatMap { value in
+            let raw = RawSpan(bytesOf: value)
+            return [0] + raw.byteOffsets.map { raw[$0] }
+        }
+        let mask: [UInt8] = [0, 0, 0b101]
         let options: MTLResourceOptions = isPrivate ? .storageModePrivate : .storageModeShared
-        let numbers = try device.buffer(of: UInt8.self, count: bytes.count, options: options)
-        let bits = try device.buffer(of: UInt8.self, count: 3, options: options)
-        _ = try await renderer.run([.copy(from: device.buffer(bytes), to: numbers, size: bytes.count), .copy(from: device.buffer([0, 0, 0b101] as [UInt8]), to: bits, size: 3)])
-        let column = try ChartColumn(numbers, of: Float.self, count: 3, offset: 1, stride: 5, present: (buffer: bits, offset: 2))
-        let read: [Double?] = [try await column.number(at: 0, on: renderer), try await column.number(at: 1, on: renderer), try await column.number(at: 2, on: renderer)]
-        #expect(read == [1, nil, 3])
+        let samples = try device.buffer(of: UInt8.self, count: bytes.count, options: options)
+        let bits = try device.buffer(of: UInt8.self, count: mask.count, options: options)
+        _ = try await renderer.run([.copy(from: device.buffer(bytes), to: samples, size: bytes.count), .copy(from: device.buffer(mask), to: bits, size: mask.count)])
+        let column = try ChartColumn(samples, of: Float.self, count: values.count, offset: 1, stride: MemoryLayout<Float>.stride + 1, present: (buffer: bits, offset: mask.count - 1))
+        #expect(try await numbers(in: column) == [1, nil, 3])
     }
 }

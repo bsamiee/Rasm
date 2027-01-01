@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Concurrency
 public import Dispatch
 private import Encoding
@@ -47,7 +48,7 @@ public struct GPUSubmission: Sendable {
     public func completion() async throws(RenderingError) -> GPUCommitMetrics {
         let last = try await result.value()
         return earlier.map { earlier in
-            let commands = earlier + [last]
+            let commands = chain(earlier, CollectionOfOne(last))
             let measured = commands.filter { command in command.gpuStartTime > 0 && command.gpuEndTime > command.gpuStartTime }.sorted { first, second in first.gpuStartTime < second.gpuStartTime }
             let start = measured.first?.gpuStartTime ?? 0
             let (end, idle) = measured.reduce((start, CFTimeInterval.zero)) { span, command -> (CFTimeInterval, CFTimeInterval) in
@@ -122,12 +123,13 @@ public final class FrameRing: Sendable {
         var slots: [3 of FrameSlot?]
     }
 
-    public let device: any MTLDevice
+    public var device: any MTLDevice { commandQueue.device }
     public let commandQueue: any MTL4CommandQueue
     public let residency: QueueResidency
     public let depth: RingDepth
     let history: FrameHistory
     let transients: TransientLease.Pools
+    private let uploads: FieldUploads?
     private let passLimit: Int
     private let logState: (any MTLLogState)?
     private let fence: any MTLFence
@@ -143,7 +145,7 @@ public final class FrameRing: Sendable {
 
     public convenience init(device: any MTLDevice, configuration: Configuration) throws(RenderingError) { try self.init(device: device, configuration: configuration, access: .process) }
 
-    init(device: any MTLDevice, configuration: Configuration, access: GPUAccess) throws(RenderingError) {
+    init(device: any MTLDevice, configuration: Configuration, access: GPUAccess, uploads: FieldUploads? = nil, planIntervals: Int = Renderer.Limits().planIntervals) throws(RenderingError) {
         try RenderingError.require(device.supportsFamily(.metal4), .metal4Unsupported)
         let descriptor = MTL4CommandQueueDescriptor()
         feedbackQueue = configuration.feedbackQueue
@@ -151,14 +153,15 @@ public final class FrameRing: Sendable {
         descriptor.label = configuration.label
         commandQueue = try RenderingError.bridging(as: { error in .creationFailed(.commandQueue, error) }, { try device.makeMTL4CommandQueue(descriptor: descriptor) })
         fence = try RenderingError.require(device.makeFence(), or: .unavailable(.fence))
-        residency = try QueueResidency(device: device, queue: commandQueue, configuration: configuration.residency)
+        residency = try QueueResidency(queue: commandQueue, configuration: configuration.residency)
+        let pools = TransientLease.Pools(device: device, idleFrames: configuration.scratch.idleFrameRetention, planIntervals: planIntervals)
         let slots = try InlineArray<3, FrameSlot?> { index throws(RenderingError) in
-            index < configuration.depth.rawValue ? try FrameSlot(device: device, index: index, label: configuration.label, scratch: configuration.scratch) : nil
+            index < configuration.depth.rawValue ? try FrameSlot(index: index, configuration: configuration, pools: pools) : nil
         }
         recorder = Mutex(Recorder(slots: slots))
-        self.device = device
+        self.uploads = uploads
         history = FrameHistory(device: device)
-        transients = TransientLease.Pools(device: device, idleFrames: configuration.scratch.idleFrameRetention)
+        transients = pools
         depth = configuration.depth
         passLimit = configuration.passLimit
         logState = configuration.logState
@@ -367,7 +370,8 @@ public final class FrameRing: Sendable {
         residency.releaseIdleMemory()
         transients.removeAll()
         history.prepared.removeAll()
-        Renderer.releaseUploads(on: device)
+        let active = Renderer.active.flatMap { renderer in renderer.device === device ? renderer.fieldUploads : nil }
+        (active ?? uploads ?? Renderer.sharedUploads(on: device))?.removeAll()
         recorder.withLock { held in free.forEach { index in held.slots[index]?.removeAll() } }
     }
 

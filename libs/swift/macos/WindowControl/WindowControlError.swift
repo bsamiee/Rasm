@@ -62,6 +62,15 @@ public import WindowServer
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
 
+    static func persisting<Value>(_ path: FilePath, _ operation: (URL) throws(any Error) -> Value) throws(Self) -> Value {
+        try catching(operation(path.url)) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }
+    }
+
+    static func replacing(_ path: FilePath, with document: some Encodable) throws(Self) -> Self? {
+        let bytes = try persisting(path) { _ in try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(document) }
+        return try replacing(path) { () throws(FileError) in try path.url.writeAtomically(bytes) }
+    }
+
     static func replacing(_ path: FilePath, _ operation: () throws(FileError) -> Void) throws(Self) -> Self? {
         do throws(FileError) {
             try operation()

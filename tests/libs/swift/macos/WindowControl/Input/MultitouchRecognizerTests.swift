@@ -63,14 +63,14 @@ private final class TrackpadDouble: Sendable {
                     }
                 }
             }, uptime: { .zero }, pointer: { (location, []) })
-        let window = DesktopFixtures.makeWindow(id: 1)
+        let window = WindowSnapshot(1)
         let bindings: [GestureBinding] = [
             .swipe(direction: .right, fingerCount: 2), .swipe(direction: .right, fingerCount: 3), .swipe(direction: .down, fingerCount: 2), .pinchOut(fingerCount: 2),
             .rotateCounterclockwise(fingerCount: 2)
         ]
         let projection = TrackpadGestureEvent.Projection(
             bindings: Dictionary(uniqueKeysWithValues: bindings.map { binding in (binding, .execute(.place(.half(.right)))) }), focused: window, windows: [window.id: window],
-            displays: [DesktopFixtures.primaryDisplay], surfaces: [1: ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)])
+            displays: [primaryDisplay], surfaces: [1: primarySurface])
         return MultitouchRecognizer(client: client, policy: policy, broadcast: events, projection: projection, sendersChanged: senders.append)
     }
 

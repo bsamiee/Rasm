@@ -64,7 +64,7 @@ internal import WindowServer
 }
 
 struct WorkspacePlacementPlan: Equatable, Sendable {
-    struct Launch: Hashable, Sendable {
+    fileprivate struct Launch: Hashable, Sendable {
         let target: WorkspaceLaunchTarget
         let bundleID: String
     }
@@ -91,21 +91,14 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
         let destination: Display
     }
 
-    enum Phase: Equatable, Sendable {
+    fileprivate enum Phase: Equatable, Sendable {
         case resolving
-        case launching
+        case launching(Launch)
         case waiting(ProcessInstance)
         case writing
         case placed
         case failed
         case expired
-
-        var awaitsWindow: Bool {
-            switch self {
-            case .resolving, .waiting: true
-            case .launching, .writing, .placed, .failed, .expired: false
-            }
-        }
 
         var pending: Bool {
             switch self {
@@ -118,14 +111,15 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
     let revision: UInt64
     var layout: WorkspaceLayoutSnapshot
     let firstArrivalRank: Int
-    var phases: [Phase]
+    fileprivate var phases: [Phase]
     var usedWindows: [WindowSnapshot.ID: Int] = [:]
     var writes: [CGWindowID: Write] = [:]
 
     var hasPending: Bool { phases.contains(where: \.pending) }
     var progress: WorkspacePlacementProgress { summarize(supersededBy: nil) }
     var expired: Self {
-        var plan = settling { _, _, phase in phase.pending ? .expired : phase }
+        var plan = self
+        plan.phases = phases.map { $0.pending ? .expired : $0 }
         plan.writes.removeAll()
         return plan
     }
@@ -143,12 +137,7 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
         )
     }
 
-    func launch(for index: Int) -> Launch {
-        let app = layout.apps[index]
-        return Launch(target: app.launchTarget ?? .appBundle(bundleID: app.bundleID), bundleID: app.bundleID)
-    }
-
-    fileprivate func candidates(in windows: [WindowSnapshot]) -> [Match] {
+    private func candidates(in windows: [WindowSnapshot]) -> [Match] {
         let inventory = windows.compactMap { window in usedWindows[window.id] == window.creationRank ? nil : (window: window, document: window.documentURL?.standardized) }
         let byBundle = inventory.grouped(by: \.window.bundleID)
         let byOwner = inventory.grouped(by: \.window.process)
@@ -175,31 +164,36 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
         }
     }
 
-    fileprivate func resolvedMatches(in candidates: [Match]) -> [Match] {
-        let rounds = sequence(state: candidates) { remaining -> [Match]? in
-            let bySlot = Dictionary(grouping: remaining, by: \.index)
-            let byWindow = Dictionary(grouping: remaining, by: \.windowID).compactMapValues(Self.strongest)
-            let unique = bySlot.values.compactMap(Self.strongest).filter { match in byWindow[match.windowID]?.index == match.index }
+    fileprivate func resolve(in windows: [WindowSnapshot], launchingMissing: Bool) -> (matches: [Match], launches: [(Int, Launch)]) {
+        let candidates = candidates(in: windows)
+        let rounds = sequence(state: candidates) { remaining -> Dictionary<Int, Match>.Values? in
+            let byWindow = remaining.grouped(by: \.windowID).compactMapValues(Self.strongest)
+            let unique = remaining.grouped(by: \.index).compactMapValues(Self.strongest).filter { index, match in byWindow[match.windowID]?.index == index }
             return unique.first.map { _ in
-                let occupied = Set(unique.map(\.windowID))
-                let assigned = Set(unique.map(\.index))
-                remaining.removeAll { match in occupied.contains(match.windowID) || assigned.contains(match.index) }
-                return unique
+                let occupied = Set(unique.values.lazy.map(\.windowID))
+                remaining.removeAll { match in occupied.contains(match.windowID) || unique[match.index] != nil }
+                return unique.values
             }
         }
         let matches = rounds.joined().keyed(by: \.index)
-        return phases.indices.compactMap { matches[$0] }
+        let ordered = phases.indices.compactMap { matches[$0] }
+        switch ordered.count {
+        case let count where launchingMissing && count < phases.count:
+            let assigned = Set(ordered.lazy.map(\.windowID))
+            let available = Set(candidates.lazy.filter { !assigned.contains($0.windowID) }.map(\.index))
+            let launches = phases.indices.compactMap { index -> (Int, Launch)? in
+                let app = layout.apps[index]
+                return phases[index] == .resolving && matches[index] == nil && !available.contains(index)
+                    ? (index, Launch(target: app.launchTarget ?? .appBundle(bundleID: app.bundleID), bundleID: app.bundleID)) : nil
+            }
+            return (ordered, launches)
+        default: return (ordered, [])
+        }
     }
 
     private static func strongest(_ candidates: [Match]) -> Match? {
         let best = candidates.max { lhs, rhs in lhs.evidence < rhs.evidence }
         return best.flatMap { match in candidates.lazy.filter { $0.evidence == match.evidence }.dropFirst().first == nil ? match : nil }
-    }
-
-    fileprivate func settling(_ next: (Self, Int, Phase) -> Phase) -> Self {
-        var plan = self
-        plan.phases = phases.indexed().map { index, phase in next(self, index, phase) }
-        return plan
     }
 
     fileprivate func summarize(supersededBy revision: UInt64?) -> WorkspacePlacementProgress {
@@ -238,16 +232,13 @@ extension DesktopState {
         return (isOpen ? layout : nil).map { layout in saveWorkspaceLayout(layout, captured: true) } ?? []
     }
 
-    mutating func captureWorkspaceLayout(named name: String, id: WorkspaceLayoutSnapshot.ID) -> [DesktopEffect] { saveWorkspaceLayout(captureModel(named: name, id: id).snapshot, captured: true) }
-
     mutating func beginWorkspaceCapture(named name: String, id: WorkspaceLayoutSnapshot.ID) -> [DesktopEffect] {
         let teardown = exitInteractionMode()
-        let capture = captureModel(named: name, id: id)
-        interactionMode = .capturingWorkspace(capture)
+        interactionMode = .capturingWorkspace(captureModel(named: name, id: id))
         return teardown
     }
 
-    private func captureModel(named name: String, id: WorkspaceLayoutSnapshot.ID) -> DesktopCaptureEditorModel<WindowSnapshot.ID> {
+    func captureModel(named name: String, id: WorkspaceLayoutSnapshot.ID) -> DesktopCaptureEditorModel<WindowSnapshot.ID> {
         let located = projectedWindows().compactMap { window in
             display(for: window).map { display in (window: window, display: display, surface: ZoneSurfaceKey(displayUUID: display.uuid, spaceID: window.spaceID)) }
         }
@@ -288,34 +279,26 @@ extension DesktopState {
     mutating func refuseWorkspaceLaunch(_ target: WorkspaceLaunchTarget, bundleID: String) { settleWorkspaceLaunch(.init(target: target, bundleID: bundleID), as: .failed) }
 
     private mutating func settleWorkspaceLaunch(_ launch: WorkspacePlacementPlan.Launch, as phase: WorkspacePlacementPlan.Phase) {
-        pendingWorkspacePlacement = pendingWorkspacePlacement?.settling { plan, index, held in held == .launching && plan.launch(for: index) == launch ? phase : held }
+        let waiting = pendingWorkspacePlacement?.phases.indices(of: .launching(launch))
+        waiting?.ranges.joined().forEach { index in pendingWorkspacePlacement?.phases[index] = phase }
     }
 
     mutating func reconcileWorkspacePlacement(launchingMissing: Bool = false) -> [DesktopEffect] {
-        switch pendingWorkspacePlacement {
-        case let plan? where plan.phases.contains(where: \.awaitsWindow):
-            let expected = plan.expected
+        switch (pendingWorkspacePlacement, pendingWorkspacePlacement?.expected) {
+        case (let plan?, let expected?) where !expected.bundleIDs.isEmpty || !expected.pids.isEmpty:
             let inventory = projectedWindows { window in !window.isFullscreen && stash[id: window.id] == nil && (expected.pids.contains(window.pid) || expected.bundleIDs.contains(window.bundleID)) }
-            let candidates = plan.candidates(in: inventory)
-            let matches = plan.resolvedMatches(in: candidates)
+            let (matches, launches) = plan.resolve(in: inventory, launchingMissing: launchingMissing)
             let writes = written(matches.map { match in windows[match.windowID].flatMap { window in placeWorkspaceWindow(window, at: match.index) } })
-            let missing: [Int] =
-                (launchingMissing ? pendingWorkspacePlacement : nil).map { current in
-                    let assigned = Set(matches.map(\.windowID))
-                    let available = Set(candidates.lazy.filter { !assigned.contains($0.windowID) }.map(\.index))
-                    return current.phases.indices.filter { index in current.phases[index] == .resolving && !available.contains(index) }
-                } ?? []
-            missing.forEach { index in pendingWorkspacePlacement?.phases[index] = .launching }
-            let launches = OrderedSet(missing.map(plan.launch(for:)))
-            return writes + launches.map { launch in DesktopEffect.launchTarget(target: launch.target, bundleID: launch.bundleID) }
-        case .some, nil: return []
+            launches.forEach { index, launch in pendingWorkspacePlacement?.phases[index] = .launching(launch) }
+            return writes + OrderedSet(launches.map(\.1)).map { launch in DesktopEffect.launchTarget(target: launch.target, bundleID: launch.bundleID) }
+        default: return []
         }
     }
 
     private mutating func placeWorkspaceWindow(_ window: WindowSnapshot, at index: Int) -> FrameWriteRequest? {
         (pendingWorkspacePlacement?.layout.apps[index]).flatMap { app in
             pendingWorkspacePlacement?.usedWindows[window.id] = window.creationRank
-            let registered = app.displayUUID.flatMap { id in displays.first { display in display.configuration.registeredUUID == id && display.isUsable && !display.isRetired } }
+            let registered = app.displayUUID.flatMap { id in displays.first { display in display.configuration.registeredUUID == id && display.canPresent } }
             let destination = registered ?? activeDisplay.flatMap { $0.isRetired ? nil : $0 }
             let frame = destination.map { display in workspaceFrame(for: app, on: display, usingZones: registered != nil) }
             let request = frame.flatMap { frame in move(window.id, to: frame, on: destination) }

@@ -26,7 +26,6 @@ struct NotchHover: Equatable, Sendable {
 
     var isOpen: Bool { intent.isEngaged || isOpened || !holds.isEmpty }
     var pending: HoverIntentState.Pending? { intent.pending }
-    var pendingTarget: Bool? { intent.pendingTarget }
 
     func acceptsPress(at time: TimeInterval, after delay: Duration) -> Bool { pointerOpenedAt.map { opened in time >= opened + delay / .seconds(1) } ?? true }
 

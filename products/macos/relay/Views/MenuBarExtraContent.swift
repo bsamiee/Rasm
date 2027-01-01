@@ -131,27 +131,28 @@ private struct StatusRow: View {
 struct AccountCards: View {
     @Environment(\.theme) private var theme
     @Environment(OverlayController.self) private var overlays: OverlayController?
-    @State private var removing: (model: AccountModel, store: LoginStore)?
+    @State private var removing: AccountModel?
 
     let accounts: IdentifiedArrayOf<AccountModel>
     let menuBar: MenuBar
     let now: Date
 
     var body: some View {
-        let selection = removing.flatMap { item in item.model.loginStore == item.store && menuBar.store.accepts(.remove, for: item.model) ? item : nil }
-        VStack(spacing: theme.spacing.xl) {
-            ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = (model, model.loginStore) }).reorderItem(model.id) }.reorderable()
-        }.task(id: selection?.model.id) {
-            defer { removing = Task.isCancelled ? removing : nil }
-            switch selection {
-            case (let model, let store)?:
-                let name = model.account.identifyingName
-                let message: LocalizedStringResource = store == .active ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
-                let confirmed = await overlays?.confirm("Remove Account", message: message, action: "Remove Account", role: .destructive)
-                (confirmed == true && !Task.isCancelled ? menuBar.store : nil)?.remove(model, from: store)
-            case nil: break
-            }
-        }.onDisappear { removing = nil }
+        let store = removing.flatMap { model in menuBar.store.accepts(.remove, for: model) ? model.loginStore : nil }
+        VStack(spacing: theme.spacing.xl) { ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = model }).reorderItem(model.id) }.reorderable() }
+            .task(id: store) { [model = removing] in
+                switch (model, store) {
+                case (let model?, let store?):
+                    let name = model.account.identifyingName
+                    let message: LocalizedStringResource =
+                        store == .active ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
+                    let confirmed = await overlays?.confirm("Remove Account", message: message, action: "Remove Account", role: .destructive)
+                    let current = !Task.isCancelled && removing === model && model.loginStore == store
+                    removing = current ? nil : removing
+                    (current && confirmed == true ? menuBar.store : nil)?.remove(model, from: store)
+                default: removing = removing === model && !Task.isCancelled ? nil : removing
+                }
+            }.onDisappear { removing = nil }
     }
 }
 
@@ -177,11 +178,9 @@ struct AccountCard: View {
             HStack(alignment: .firstTextMidline, spacing: theme.spacing.md) {
                 providerGlyph(signIn.cause, label: label)
                 VStack(alignment: .leading, spacing: theme.spacing.item) {
-                    switch model.usage {
-                    case let usage? where !usage.windows.isEmpty:
-                        let current = model.currentUsage(at: now)
-                        ForEach(usage.displayedWindows(at: current == nil ? usage.observedAt : now)) { window in gauge(window, isFresh: current?.isCurrent(window) == true) }
-                    case let usage: usage?.balance.map { balance in balanceRow(balance, role: role) }
+                    switch model.meters(at: now) {
+                    case let meters where !meters.isEmpty: ForEach(meters, id: \.window.id) { meter in gauge(meter.window, isFresh: meter.isFresh) }
+                    default: model.usage?.balance.map { balance in balanceRow(balance, role: role) }
                     }
                     let notes = notes(for: signIn.cause)
                     (notes.isEmpty ? nil : JoinedText(notes.map { Text(verbatim: $0) }))?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(

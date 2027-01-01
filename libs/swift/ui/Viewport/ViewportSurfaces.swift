@@ -9,7 +9,6 @@ public import ReconstructionLayout
 public import Rendering
 internal import ShadingLayout
 public import ViewportLayout
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -92,15 +91,15 @@ extension ViewportSurfaces {
         }
     }
 
-    func reading() -> [Pass.Plan.Role: Pass.Plan.Resource?] { reading([viewport_surface_role: (any MTLTexture)?]()) }
-
-    func reading<Role: RawRepresentable<UInt32> & Hashable>(_ own: [Role: (any MTLTexture)?]) -> [Pass.Plan.Role: Pass.Plan.Resource?] {
+    var surfaceInputs: [Pass.Plan.Role: Pass.Plan.Resource?] {
         var surface = points.bound(viewport_surface_role.positions, .depths)
         surface[.normals] = normals
         surface[.identities] = identities
-        return Dictionary(
-            uniqueKeysWithValues: surface.map { role, texture in (Pass.Plan.Role(role), texture) } + own.compactMapValues(\.self).map { role, texture in (Pass.Plan.Role(role), texture) }
-        ).mapValues { texture in .texture(texture) }
+        return writing(surface)
+    }
+
+    func reading<Role: RawRepresentable<UInt32> & Hashable>(_ own: [Role: (any MTLTexture)?]) -> [Pass.Plan.Role: Pass.Plan.Resource?] {
+        surfaceInputs.merging(writing(own.compactMapValues(\.self))) { surface, _ in surface }
     }
 
     func writing<Role: RawRepresentable<UInt32> & Hashable>(_ results: [Role: any MTLTexture]) -> [Pass.Plan.Role: Pass.Plan.Resource] {
@@ -113,7 +112,7 @@ extension ViewportSurfaces {
 extension ViewportSurfaces {
     public func fittedNormals(_ fit: viewport_normal_fit = .scan, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         let record = try fit.held.with { record throws(RenderingError) in record.camera = try view }
-        return Pass.Plan(unsafe viewport_normal_plan, record, reading: reading(), writing: writing([viewport_normal_role.picture: picture]), library: EffectLibrary.planLibrary)
+        return Pass.Plan(unsafe viewport_normal_plan, record, reading: surfaceInputs, writing: writing([viewport_normal_role.picture: picture]), library: EffectLibrary.planLibrary)
     }
 
     public func measured(_ reading: Reading, into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
@@ -135,14 +134,14 @@ extension ViewportSurfaces {
 
     func measured(_ stated: Reading, hiding scenes: [viewport_measure_role: any MTLTexture], into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         let measure = stated.measure
-        try RenderingError.require(none: viewport_measure.refusals(of: measure.reading == .light ? Double(stated.lamps.count) : 0, at: \.lamps))
+        let lights = measure.reading == .light ? stated.lamps : []
+        try RenderingError.require(none: viewport_measure.refusals(of: Double(lights.count), at: \.lamps))
         let shift = stated.lampOrigin.map { origin in origin - camera.origin } ?? .zero
-        let lamps = try (measure.reading == .light ? stated.lamps : []).map { lamp throws(RenderingError) in try lamp.moved(by: shift).binding(on: values.device) }
+        let lamps = try lights.map { lamp throws(RenderingError) in try lamp.moved(by: shift).binding(on: values.device) }
         let start = stated.datum.map(camera.camera.scene) ?? SIMD3<Float>(measure.origin)
         try RenderingError.require(start.isFinite, .parameters)
         let record = try measure.with { record throws(RenderingError) in
-            let isAimed = [.angle, .heading, .reflection, .height].contains(measure.reading) || SIMD3<Float>(measure.axis) != .zero
-            record.axis = try isAimed ? measure.axis.unit() : measure.axis
+            record.axis = try measure.axis.unit(allowingZero: ![.angle, .heading, .reflection, .height].contains(measure.reading))
             let axis = SIMD3<Double>(SIMD3<Float>(measure.axis))
             let north = SIMD3<Double>(SIMD3<Float>(measure.north))
             record.north =
@@ -152,9 +151,8 @@ extension ViewportSurfaces {
             (record.camera, record.lamps) = (try view, UInt32(lamps.count))
         }
         return unsafe Pass.Plan(
-            viewport_measure_plan, reading: reading(scenes), writing: writing([viewport_measure_role.picture: values]), library: EffectLibrary.planLibrary,
-            reaching: lamps.flatMap { lamp in lamp.reaching }
-        ) { arena in unsafe viewport_measuring(measure: record, lamps: arena.buffer(lamps.map { lamp in lamp.record })) }
+            viewport_measure_plan, reading: reading(scenes), writing: writing([viewport_measure_role.picture: values]), library: EffectLibrary.planLibrary, reaching: lamps.flatMap(\.reaching)
+        ) { [rows = lamps.map(\.record)] arena in unsafe viewport_measuring(measure: record, lamps: arena.buffer(rows)) }
     }
 }
 
@@ -168,7 +166,7 @@ extension ViewportSurfaces {
         try RenderingError.require(colors.allSatisfy(\.isFinite), .parameters)
         let record = try tones.with { record throws(RenderingError) in
             (record.camera, record.colors) = (try view, UInt32(colors.count))
-            record.light = try SIMD3<Float>(tones.light) == .zero ? tones.light : tones.light.unit()
+            record.light = try tones.light.unit(allowingZero: true)
         }
         let inputs: [viewport_tone_role: (any MTLTexture)?] = [.table: table, .color: color, .measure: values, .tint: tint]
         return unsafe Pass.Plan(viewport_tone_plan, reading: reading(inputs), writing: writing([viewport_tone_role.picture: picture]), library: EffectLibrary.planLibrary) { arena in
@@ -179,7 +177,7 @@ extension ViewportSurfaces {
     public func lit(by light: any MTLTexture, from earlier: Self, as lighting: viewport_lighting, over scene: (any MTLTexture)? = nil, into picture: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.requireMatchingExtent([earlier.points.texture, earlier.identities].compactMap(\.self), light)
         try earlier.identities?.requireFormat(.rg32Uint)
-        let seen = try earlier.camera.measured(from: camera.origin).views(over: light.extent).local
+        let seen = try earlier.camera.views(over: light.extent, from: camera.origin).local
         let record = try lighting.with { record throws(RenderingError) in (record.camera, record.light) = (try view, seen) }
         return try earlier.withDepths { _, depths in
             let inputs: [viewport_lit_role: (any MTLTexture)?] = [.light: light, .light_depths: depths, .light_identities: earlier.identities, .tint: tint, .scene: scene]
@@ -211,7 +209,7 @@ extension ViewportSurfaces {
     public func shadowed(_ shadow: viewport_shadow = .contact, over scene: (any MTLTexture)? = nil, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         let record = try shadow.held.with { record throws(RenderingError) in
             (record.camera, record.sun) = (try view, try shadow.sun.unit())
-            record.up = try SIMD3<Float>(shadow.up) == .zero ? shadow.up : shadow.up.unit()
+            record.up = try shadow.up.unit(allowingZero: true)
         }
         return Pass.Plan(
             unsafe viewport_shadow_plan, record, reading: reading([viewport_shadow_role.scene: scene]), writing: writing([viewport_shadow_role.picture: picture]), library: EffectLibrary.planLibrary)

@@ -20,27 +20,26 @@ public struct DividedStack<Content: View>: View {
         axis: Axis = .vertical, alignment: Alignment = .leading, spacing: CGFloat? = nil, insets: EdgeInsets = EdgeInsets(), dividerInsets: EdgeInsets? = nil,
         dividerColor: SolvedColorScheme.Role = .borderSubtle, @ContentBuilder content: () -> Content
     ) {
-        self.axis = axis
-        self.alignment = alignment
-        self.spacing = spacing
-        self.insets = insets
-        self.dividerInsets = dividerInsets
-        self.dividerColor = dividerColor
-        self.content = content()
+        (self.axis, self.alignment, self.spacing) = (axis, alignment, spacing)
+        (self.insets, self.dividerInsets, self.dividerColor, self.content) = (insets, dividerInsets, dividerColor, content())
     }
 
     public var body: some View {
         let gap = spacing ?? itemSpacing
-        let first: Edge = axis == .horizontal ? .leading : .top
+        let padded = { (before: CGFloat?, after: CGFloat?) in
+            let (leading, top) = axis.oriented(before, CGFloat?.none)
+            let (trailing, bottom) = axis.oriented(after, CGFloat?.none)
+            return EdgeInsets(top: top ?? insets.top, leading: leading ?? insets.leading, bottom: bottom ?? insets.bottom, trailing: trailing ?? insets.trailing)
+        }
         let (width, height) = axis.oriented(hairline, CGFloat?.none)
-        let divider = Rectangle().fill(dividerColor).frame(width: width, height: height).padding(dividerInsets ?? insets.replacing([first: 0, first.opposite: 0])).accessibilityHidden(true)
+        let divider = Rectangle().fill(dividerColor).frame(width: width, height: height).padding(dividerInsets ?? padded(0, 0)).accessibilityHidden(true)
 
         Group(subviews: content) { subviews in
             AnyLayout(along: axis, alignment: alignment, spacing: 0) {
                 ForEach(subviews) { subview in
                     let isLast = subview.id == subviews.last?.id
-                    let toLines: [Edge: CGFloat] = [first: subview.id == subviews.first?.id ? nil : gap, first.opposite: isLast ? nil : gap].compactMapValues(\.self)
-                    subview.padding(insets.replacing(toLines).replacing(subview.containerValues.rowInsets))
+                    let padding = padded(subview.id == subviews.first?.id ? nil : gap, isLast ? nil : gap)
+                    subview.padding(padding.replacing(subview.containerValues.rowInsets))
                     isLast ? nil : divider.zIndex(-1)
                 }
             }
@@ -59,9 +58,9 @@ extension AnyLayout {
 extension ContainerValues {
     @Entry var rowInsets: [Edge: CGFloat] = [:]
 
-    fileprivate subscript(rowInset edges: Edge.Set.RawValue) -> CGFloat? {
-        get { Edge.allCases.first { Edge.Set(rawValue: edges).contains(Edge.Set($0)) }.flatMap { rowInsets[$0] } }
-        set { Edge.allCases.filter { Edge.Set(rawValue: edges).contains(Edge.Set($0)) }.forEach { rowInsets[$0] = newValue } }
+    fileprivate subscript(rowInset edges: [Edge]) -> CGFloat? {
+        get { edges.first.flatMap { rowInsets[$0] } }
+        set { edges.forEach { rowInsets[$0] = newValue } }
     }
 }
 
@@ -71,4 +70,9 @@ extension EdgeInsets {
     }
 }
 
-extension View { public func rowInsets(_ edges: Edge.Set = .all, _ length: CGFloat?) -> some View { containerValue(\.[rowInset: edges.rawValue], length) } }
+extension View {
+    public func rowInsets(_ edges: Edge.Set = .all, _ length: CGFloat?) -> some View {
+        let chosen = Edge.allCases.filter { edges.contains(Edge.Set($0)) }
+        return containerValue(\.[rowInset: chosen], length)
+    }
+}

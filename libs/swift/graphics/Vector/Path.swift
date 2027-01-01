@@ -26,7 +26,7 @@ public struct VectorPath: Hashable, Sendable {
         }
     }
 
-    public init(_ segments: [VectorSegment]) { self.init(contours: segments.chunked { previous, next in previous.endpoints.end == next.endpoints.start }) }
+    public init(_ segments: [VectorSegment]) { self.init(contours: segments.lazy.chunked { previous, next in previous.endpoints.end == next.endpoints.start }) }
 
     init(contours: some Sequence<some BidirectionalCollection<VectorSegment>>) {
         contours.lazy.filter { contour in !contour.isEmpty }.forEach { contour in
@@ -54,11 +54,11 @@ public struct VectorPath: Hashable, Sendable {
         weights.append(weight)
     }
 
-    public mutating func closeSubpath() { append(.close, []) }
+    public mutating func closeSubpath() { verbs.append(.close) }
 
-    private mutating func append(_ verb: vector_verb, _ added: [SIMD2<Float>]) {
+    private mutating func append<let count: Int>(_ verb: vector_verb, _ added: InlineArray<count, SIMD2<Float>>) {
         verbs.append(verb)
-        points += added
+        added.indices.forEach { index in points.append(added[index]) }
     }
 
     // --- [MARKS]
@@ -80,7 +80,10 @@ public struct VectorPath: Hashable, Sendable {
 
     // --- [ROWS]
 
-    static func paths(_ rows: Span<vector_path>, verbs: Span<vector_verb>, points: Span<SIMD2<Float>>, weights: Span<Float>) throws(RenderingError) -> [Self] {
+    static func paths<Output>(
+        _ rows: Span<vector_path>, verbs: Span<vector_verb>, points: Span<SIMD2<Float>>, weights: Span<Float>,
+        transform: (Self, Int) throws(RenderingError) -> Output = { (path: VectorPath, _: Int) -> VectorPath in path }
+    ) throws(RenderingError) -> [Output] {
         var (verb, point, weight) = (0, 0, 0)
         let paths = try rows.indices.map { index throws(RenderingError) in
             let row = rows[index]
@@ -90,7 +93,7 @@ public struct VectorPath: Hashable, Sendable {
             path.points = try points.take(path.verbs.reduce(0) { total, verb in total + verb.pointCount }, at: &point)
             path.weights = try weights.take(path.verbs.count { verb in verb == .conic }, at: &weight)
             try RenderingError.require(path.weights.allSatisfy { weight in weight.isFinite && weight > 0 }, .unavailable(.plan))
-            return path
+            return try transform(path, Int(row.sample_count))
         }
         try RenderingError.require(verb == verbs.count && point == points.count && weight == weights.count, .unavailable(.plan))
         return paths
@@ -298,45 +301,42 @@ extension VectorSegment {
     // --- [PATHS]
 
     public static func contours(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [[Self]] {
-        struct Pen {
-            let closesOpenSubpaths: Bool
-            var contours: [[VectorSegment]] = []
-            var drawn: [VectorSegment] = []
-            var start = SIMD2<Float>.zero
-
-            mutating func add(_ verb: vector_verb, _ point: (Int) -> SIMD2<Float>) {
-                let place = drawn.last?.endpoints.end ?? start
-                switch verb {
-                case .move:
-                    lift(closing: closesOpenSubpaths)
-                    start = point(0)
-                case .line: drawn.append(.line(place, point(0)))
-                case .quadratic, .conic: drawn.append(.quadratic(place, point(0), point(1)))
-                case .cubic: drawn.append(.cubic(place, point(0), point(1), point(2)))
-                case .close: lift(closing: true)
-                }
+        var contours: [[Self]] = []
+        var drawn: [Self] = []
+        var start = SIMD2<Float>.zero
+        func lift(closing: Bool) {
+            switch drawn.last?.endpoints.end {
+            case nil: return
+            case let end? where closing && end != start: drawn.append(.line(end, start))
+            default: break
             }
-
-            mutating func lift(closing: Bool) {
-                let end = drawn.last?.endpoints.end ?? start
-                let seam: [VectorSegment] = closing && end != start ? [.line(end, start)] : []
-                contours += drawn.isEmpty ? [] : [drawn + seam]
-                drawn = []
+            contours.append(exchange(&drawn, with: []))
+        }
+        path.traverse(placedBy: transform) { verb, point in
+            let place = drawn.last?.endpoints.end ?? start
+            switch verb {
+            case .move:
+                lift(closing: closingOpenSubpaths)
+                start = point(0)
+            case .line: drawn.append(.line(place, point(0)))
+            case .quadratic, .conic: drawn.append(.quadratic(place, point(0), point(1)))
+            case .cubic: drawn.append(.cubic(place, point(0), point(1), point(2)))
+            case .close: lift(closing: true)
             }
         }
-
-        var pen = Pen(closesOpenSubpaths: closingOpenSubpaths)
-        path.traverse(placedBy: transform) { verb, points in pen.add(verb, points) }
-        pen.lift(closing: closingOpenSubpaths)
-        return pen.contours
+        lift(closing: closingOpenSubpaths)
+        return contours
     }
 
     package static func places(along path: CGPath, every spacing: Float, tolerance: CGFloat = 0.25, maximumSteps: Int = 1 << 16) -> [SIMD2<Float>] {
         let valid = spacing.isFinite && tolerance.isFinite && tolerance > 0
         return valid
             ? contours(of: path.flattened(threshold: tolerance)).flatMap { contour -> [SIMD2<Float>] in
-                let ends = contour.map(\.endpoints)
-                let lengths = ends.lazy.map { ends in simd_distance(SIMD2<Double>(ends.start), SIMD2<Double>(ends.end)) }.offsets
+                let ends = contour.lazy.map(\.endpoints)
+                let lengths = contour.reductions(0.0) { total, segment in
+                    let (start, end) = segment.endpoints
+                    return total + simd_distance(SIMD2<Double>(start), SIMD2<Double>(end))
+                }
                 let whole = lengths.last ?? 0
                 let stated = whole.isFinite && spacing > 0 ? (whole / Double(spacing)).rounded() : 1
                 let steps = min(max(1, Int(exactly: stated) ?? maximumSteps), max(1, maximumSteps))
@@ -397,8 +397,6 @@ extension RecordArena {
         return unsafe UnsafeBufferPointer(start: start, count: count)
     }
 }
-
-extension Sequence where Element: AdditiveArithmetic { var offsets: [Element] { reductions(.zero) { sum, next in sum + next } } }
 
 extension CGPath {
     fileprivate func traverse(placedBy transform: CGAffineTransform, _ visit: (vector_verb, (Int) -> SIMD2<Float>) -> Void) {

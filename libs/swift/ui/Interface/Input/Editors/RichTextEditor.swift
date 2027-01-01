@@ -2,6 +2,7 @@ internal import Algorithms
 internal import AppKit
 internal import Color
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,7 +16,7 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
     case clearFormatting
 
     fileprivate enum Mark {
-        case intent(InlinePresentationIntent)
+        case intent(MarkdownFormat)
         case line(WritableKeyPath<AttributeContainer, Text.LineStyle?>, native: WritableKeyPath<AttributeContainer, NSUnderlineStyle?>)
         case clear
     }
@@ -23,47 +24,40 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
     public var symbolName: String { traits.symbolName }
     public var label: LocalizedStringResource { traits.label }
 
-    var shortcut: KeyboardShortcut? { traits.shortcut }
+    public static let markdown = allCases.filter { command in command.markdown != nil }
 
-    fileprivate var traits: (symbolName: String, label: LocalizedStringResource, shortcut: KeyboardShortcut?, mark: Mark) {
+    var markdown: MarkdownFormat? {
+        switch traits.mark {
+        case .intent(let format): format
+        case .line where self == .strikethrough: MarkdownFormat(mark: "~~", intent: .strikethrough)
+        case .line, .clear: nil
+        }
+    }
+
+    fileprivate var traits: (symbolName: String, label: LocalizedStringResource, mark: Mark) {
         switch self {
-        case .bold: ("bold", .bold, KeyboardShortcut("b"), .intent(.stronglyEmphasized))
-        case .italic: ("italic", .italic, KeyboardShortcut("i"), .intent(.emphasized))
-        case .underline: ("underline", .underline, KeyboardShortcut("u"), .line(\.underlineStyle, native: \.appKit.underlineStyle))
-        case .strikethrough: ("strikethrough", .strikethrough, nil, .line(\.strikethroughStyle, native: \.appKit.strikethroughStyle))
-        case .inlineCode: ("chevron.left.forwardslash.chevron.right", .inlineCode, nil, .intent(.code))
-        case .clearFormatting: ("eraser", .clearFormatting, nil, .clear)
+        case .bold: ("bold", .bold, .intent(.init(mark: "**", intent: .stronglyEmphasized)))
+        case .italic: ("italic", .italic, .intent(.init(mark: "*", intent: .emphasized)))
+        case .underline: ("underline", .underline, .line(\.underlineStyle, native: \.appKit.underlineStyle))
+        case .strikethrough: ("strikethrough", .strikethrough, .line(\.strikethroughStyle, native: \.appKit.strikethroughStyle))
+        case .inlineCode: ("chevron.left.forwardslash.chevron.right", .inlineCode, .intent(.init(mark: "`", intent: .code)))
+        case .clearFormatting: ("eraser", .clearFormatting, .clear)
         }
     }
 }
 
-public struct RichTextEditor: View {
-    private let title: LocalizedStringResource
-    private let text: Binding<AttributedString>
-    private let selection: Binding<AttributedTextSelection>?
-    private let formattingBar: Visibility
-    private let commands: [RichTextCommand]
-    private let prompt: Text?
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct RichTextEditor: View {
+    @Init(.public, label: "_") private let title: LocalizedStringResource
+    @Init(.public) private let text: Binding<AttributedString>
+    @Init(.public) private let selection: Binding<AttributedTextSelection>?
+    @Init(.public) private let prompt: Text?
+    @Init(.public, default: Visibility.automatic) private let formattingBar: Visibility
+    @Init(.public, default: RichTextCommand.allCases) private let commands: [RichTextCommand]
 
-    @Environment(\.theme) private var theme
-    @Environment(\.editorMetrics) private var metrics
-    @Environment(\.editorBehavior.height) private var height
-
-    @FocusState private var isEditorFocused: Bool
-
-    @State private var localSelection = AttributedTextSelection()
-
-    public init(
-        _ title: LocalizedStringResource, text: Binding<AttributedString>, selection: Binding<AttributedTextSelection>? = nil, prompt: Text? = nil, formattingBar: Visibility = .automatic,
-        commands: [RichTextCommand] = RichTextCommand.allCases
-    ) {
-        self.title = title
-        self.text = text
-        self.selection = selection
-        self.prompt = prompt
-        self.formattingBar = formattingBar
-        self.commands = Array(commands.uniqued())
-    }
+    @Init(.ignore) @Environment(\.theme) private var theme
+    @Init(.ignore) @Environment(\.editorMetrics) private var metrics
+    @Init(.ignore) @Environment(\.editorBehavior.height) private var height
+    @Init(.ignore) @State private var localSelection = AttributedTextSelection()
 
     private var limits: (least: CGFloat, most: CGFloat?) {
         switch height {
@@ -73,22 +67,16 @@ public struct RichTextEditor: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            RichTextCommandBar(commands: commands, visibility: formattingBar, isEditorFocused: isEditorFocused, active: active, apply: apply)
-
-            TextEditor(text: text, selection: selection ?? $localSelection).attributedTextFormattingDefinition(RichTextFormatting(commands: commands)).scrollContentBackground(.hidden).font(
-                theme.typography.body
-            ).focused($isEditorFocused).onFieldKey(formattingBar == .hidden ? Set(commands.compactMap(\.shortcut?.key)) : [], phases: .down) { press in
-                isEditorFocused && press.heldModifiers == .command && commands.first { command in command.shortcut?.key == press.key }.map(apply) != nil
-            }.frame(minHeight: limits.least, maxHeight: limits.most).overlay(alignment: .topLeading) {
-                (text.wrappedValue.characters.isEmpty ? prompt : nil).map { prompt in
-                    prompt.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }.fieldFrame().accessibilityLabel(Text(title)).accessibilityHint((text.wrappedValue.characters.isEmpty ? prompt : nil) ?? Text(verbatim: ""))
-        }.windowFocusScope()
+        let placeholder = text.wrappedValue.characters.isEmpty ? prompt : nil
+        TextEditor(text: text, selection: selection ?? $localSelection).attributedTextFormattingDefinition(RichTextFormatting(commands: commands)).scrollContentBackground(.hidden).font(
+            theme.typography.body
+        ).frame(minHeight: limits.least, maxHeight: limits.most).overlay(alignment: .topLeading) {
+            placeholder?.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true)
+        }.fieldFrame().accessibilityLabel(Text(title)).accessibilityHint(placeholder ?? Text(verbatim: "")).modifier(
+            RichTextCommandBar(commands: commands, visibility: formattingBar, active: active, apply: apply))
     }
 
-    private func active() -> Set<RichTextCommand> { (selection?.wrappedValue ?? localSelection).activeCommands(in: text.wrappedValue) }
+    private func active(_ commands: [RichTextCommand]) -> Set<RichTextCommand> { (selection?.wrappedValue ?? localSelection).activeCommands(in: text.wrappedValue, among: commands) }
 
     private func apply(_ command: RichTextCommand) {
         let (selection, original) = (selection ?? $localSelection, text.wrappedValue)
@@ -104,27 +92,44 @@ public struct RichTextEditor: View {
     }
 }
 
-struct RichTextCommandBar: View {
+struct RichTextCommandBar: ViewModifier {
     let commands: [RichTextCommand]
     let visibility: Visibility
-    let isEditorFocused: Bool
-    let active: () -> Set<RichTextCommand>
+    var source: (document: EditorDocument, isEditable: Bool)?
+    let active: ([RichTextCommand]) -> Set<RichTextCommand>
     let apply: (RichTextCommand) -> Void
 
     @Environment(\.theme) private var theme
     @Environment(\.editorMetrics) private var metrics
     @Environment(\.editorBehavior.commandBarSurface) private var surface
+    @Environment(\.editorBehavior.formattingShortcuts) private var shortcuts
+    @Environment(\.isEnabled) private var isEnabled
 
+    @FocusState private var isEditorFocused: Bool
     @FocusState private var focused: RichTextCommand?
 
-    var body: some View {
-        let shown = visibility == .visible || visibility == .automatic && (isEditorFocused || focused != nil)
-        return shown && !commands.isEmpty ? bar : nil
+    private var hasFocus: Bool { isEditorFocused || focused != nil }
+
+    func body(content: Content) -> some View {
+        let shown = visibility == .visible || visibility == .automatic && hasFocus
+        let editable = isEnabled && source?.isEditable != false && source?.document.hasActiveInput != true
+        let hidden = visibility == .hidden && editable
+        VStack(alignment: .leading, spacing: 0) {
+            (shown && !commands.isEmpty ? bar : nil).disabled(!editable)
+            content.focused($isEditorFocused).environment(\.editorBehavior.onCommandKey, hidden && source != nil ? receive : nil).onFieldKey(
+                hidden && source == nil ? Set(commands.compactMap { command in shortcuts[command]?.key }) : [], phases: .down
+            ) { press in isEditorFocused && receive(KeyboardShortcut(press.key, modifiers: press.heldModifiers)) }
+        }.windowFocusScope()
+    }
+
+    private func receive(_ shortcut: KeyboardShortcut) -> Bool {
+        commands.first { command in shortcuts[command].map { binding in binding.key == shortcut.key && binding.modifiers == shortcut.modifiers } == true }.map(apply) != nil
     }
 
     private var bar: some View {
         let shape = theme.surfaceShape(.control)
-        let active = active()
+        let commands = Array(commands.uniqued())
+        let active = active(commands)
         return HStack(spacing: theme.spacing.xxs) {
             ForEach(commands, id: \.self) { command in
                 let isActive = active.contains(command)
@@ -135,7 +140,7 @@ struct RichTextCommandBar: View {
                         minWidth: metrics.commandButtonWidth, minHeight: metrics.commandButtonHeight
                     ).contentShape(.rect).surface(isActive ? .wash(.selected) : nil, in: shape).accessibilityHidden(true)
                 }.buttonStyle(.plain).focused($focused, equals: command).focusEffectDisabled().focusVisibleRing(isFocused: focused == command).accessibilityLabel(Text(command.label))
-                    .accessibilityAddTraits(isActive ? .isSelected : []).keyboardShortcut(isEditorFocused || focused != nil ? command.shortcut : nil)
+                    .accessibilityAddTraits(isActive ? .isSelected : []).keyboardShortcut(hasFocus ? shortcuts[command] : nil)
             }
             Spacer(minLength: 0)
         }.padding(theme.spacing.xxs).surface(surface, in: shape).padding(.bottom, theme.spacing.xs)
@@ -156,7 +161,7 @@ public struct RichTextFormatting: AttributedTextFormattingDefinition, Sendable {
     private var emphasis: InlinePresentationIntent {
         commands.reduce([]) { allowed, command in
             switch command.traits.mark {
-            case .intent(let intent): allowed.union(intent)
+            case .intent(let format): allowed.union(format.intent)
             case .line, .clear: allowed
             }
         }
@@ -177,13 +182,13 @@ private enum NativeFont<Value: Hashable & Sendable>: AttributedStringKey { stati
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AttributedTextSelection {
-    public func activeCommands(in text: AttributedString) -> Set<RichTextCommand> {
+    public func activeCommands(in text: AttributedString, among commands: [RichTextCommand] = RichTextCommand.allCases) -> Set<RichTextCommand> {
         let selected = Array(attributes(in: text))
         let runs = selected.isEmpty ? [typingAttributes(in: text)] : selected
         return Set(
-            RichTextCommand.allCases.filter { command in
+            commands.filter { command in
                 switch command.traits.mark {
-                case .intent(let intent): runs.allSatisfy { run in run.inlinePresentationIntent?.contains(intent) ?? false }
+                case .intent(let format): runs.allSatisfy { run in run.inlinePresentationIntent?.contains(format.intent) ?? false }
                 case .line(let line, let native): runs.allSatisfy { run in run[keyPath: line] != nil || run[keyPath: native]?.isEmpty == false }
                 case .clear: false
                 }
@@ -203,12 +208,12 @@ extension AttributedTextSelection {
 
 extension AttributedString {
     public mutating func apply(_ command: RichTextCommand, in selection: inout AttributedTextSelection) {
-        let isOn = !selection.activeCommands(in: self).contains(command)
+        let isOn = selection.activeCommands(in: self, among: [command]).isEmpty
         transformAttributes(in: &selection) { attributes in
             switch command.traits.mark {
-            case .intent(let intent):
+            case .intent(let format):
                 let current = attributes.inlinePresentationIntent ?? []
-                attributes.inlinePresentationIntent = isOn ? current.union(intent) : current.subtracting(intent)
+                attributes.inlinePresentationIntent = isOn ? current.union(format.intent) : current.subtracting(format.intent)
                 attributes.swiftUI.font = nil
                 attributes[NativeFont<String>.self] = nil
             case .line(let line, let native):

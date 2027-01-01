@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AppKit
+internal import Foundation
 internal import IdentifiedCollections
 internal import MemberwiseInit
 internal import OrderedCollections
@@ -39,34 +40,20 @@ struct GridArrangement: Equatable {
         return CGRect(origin: CGPoint(x: direction == .leftToRight ? leading : width - leading - cell.width, y: CGFloat(row) * (cell.height + spacing)), size: cell)
     }
 
-    fileprivate func index(at point: CGPoint, in items: Range<Int>) -> Int? {
-        let leading = direction == .leftToRight ? point.x : (width - point.x).nextDown
-        let row = Int(exactly: (point.y / (cell.height + spacing)).rounded(.down))
-        let column = Int(exactly: (leading / (cell.width + spacing)).rounded(.down))
-        switch (row, column) {
-        case (let row?, let column?) where (0..<columns).contains(column) && row >= 0 && row <= (items.upperBound - 1 - column) / columns:
-            let index = row * columns + column
-            return items.contains(index) && frame(at: index).contains(point) ? index : nil
-        default: return nil
-        }
-    }
-
     func indices(meeting bounds: CGRect, in items: Range<Int>) -> [Int] {
-        switch bounds.size {
-        case .zero: return index(at: bounds.origin, in: items).map { [$0] } ?? []
-        default: break
-        }
         func indices(_ first: CGFloat, _ last: CGFloat, stride: CGFloat, limit: Int) -> Range<Int> {
             func offset(_ value: CGFloat) -> Int { min(limit, Int(exactly: (max(0, value) / stride).rounded(.down)) ?? limit) }
             let lower = offset(first)
             return lower..<max(lower, min(limit - 1, offset(last)) + 1)
         }
         let rows = indices(bounds.minY, bounds.maxY, stride: cell.height + spacing, limit: 1 + (items.upperBound - 1) / columns)
-        let (first, last) = direction == .leftToRight ? (bounds.minX, bounds.maxX) : (width - bounds.maxX, width - bounds.minX)
+        let right = width - bounds.maxX
+        let (first, last) = direction == .leftToRight ? (bounds.minX, bounds.maxX) : (bounds.size == .zero ? right.nextDown : right, width - bounds.minX)
         let across = indices(first, last, stride: cell.width + spacing, limit: min(items.upperBound, columns))
         return product(rows, across).compactMap { row, column in
             let index = row * columns + column
-            return items.contains(index) && frame(at: index).intersects(bounds) ? index : nil
+            let tile = frame(at: index)
+            return items.contains(index) && (bounds.size == .zero ? tile.contains(bounds.origin) : tile.intersects(bounds)) ? index : nil
         }
     }
 }
@@ -107,13 +94,18 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
         _selection = selection
     }
 
-    public init(_ items: some RandomAccessCollection<Item>, selection: Binding<Item.ID?>, open: ((Set<Item.ID>) -> Void)? = nil, @ContentBuilder cell: @escaping (Item, _ isSelected: Bool) -> Cell) {
-        self.init(
-            items, selection: Binding(get: { Set(selection.wrappedValue.map { [$0] } ?? []) }, set: { ids, transaction in selection.transaction(transaction).wrappedValue = ids.first }), count: 0...1,
-            open: open, cell: cell)
+    public init(
+        _ items: some RandomAccessCollection<Item>, selection: Binding<Item.ID?>, allowsEmptySelection: Bool = true, open: ((Set<Item.ID>) -> Void)? = nil,
+        @ContentBuilder cell: @escaping (Item, _ isSelected: Bool) -> Cell
+    ) {
+        let single = Binding<Set<Item.ID>>(
+            get: { selection.wrappedValue.map { [$0] } ?? [] },
+            set: { ids, transaction in selection.transaction(transaction).commit(ids.first ?? (allowsEmptySelection ? nil : selection.wrappedValue)) })
+        self.init(items, selection: single, count: 0...1, open: open, cell: cell)
     }
 
     private var model: Binding<SelectionModel<Item.ID>> { $selection.model(in: items.ids, anchor: $anchor, focus: $highlighted, count: count) }
+    private var canChoose: Bool { isEnabled && count.upperBound > 0 }
 
     public var body: some View {
         let arrangement = GridArrangement(width: width, metrics: theme.grid, layoutDirection: layoutDirection)
@@ -123,38 +115,38 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
                 ForEach(items) { item in tile(item, among: chosen, aspectRatio: arrangement.aspectRatio) }
             }.scrollTargetLayout().onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }.contentShape(.rect).modifier(
                 MarqueeSelection(
-                    selection: Binding(get: { model.wrappedValue.ids }, set: { marked in model.wrappedValue.replace(with: ids.filter(marked.contains)) }),
+                    selection: Binding(get: { model.wrappedValue.ids }, set: { marked in model.wrappedValue.replace(with: ids.lazy.filter(marked.contains)) }),
                     source: .intersections { bounds in Set(arrangement.indices(meeting: bounds, in: ids.indices).map { ids[$0] }) }, coordinateSpace: .local,
-                    minimumDistance: theme.grid.marqueeDistance, isEnabled: count.upperBound > 1, shouldBegin: { contact in arrangement.index(at: contact.start, in: ids.indices) == nil },
-                    layout: Layout(arrangement: arrangement, ids: ids)))
+                    minimumDistance: theme.grid.marqueeDistance, isEnabled: count.upperBound > 1,
+                    shouldBegin: { contact in arrangement.indices(meeting: CGRect(origin: contact.start, size: .zero), in: ids.indices).isEmpty }, layout: Layout(arrangement: arrangement, ids: ids)))
         }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).scrollPosition($position).onScrollTargetVisibilityChange(idType: Item.ID.self) { visible in
             visibleRows = max(1, Set(visible.compactMap { id in ids.firstIndex(of: id).map { $0 / arrangement.columns } }).count)
-        }.focusable(isEnabled && !ids.isEmpty).focused($isFocused).focusEffectDisabled().onFieldKey(RovingDelta.keys) { press in navigate(press, columns: arrangement.columns) }.onFieldKey(
+        }.focusable(canChoose && !ids.isEmpty).focused($isFocused).focusEffectDisabled().onFieldKey(RovingDelta.keys) { press in navigate(press, columns: arrangement.columns) }.onFieldKey(
             [.return], phases: .down
-        ) { press in press.heldModifiers.isEmpty && open(model.wrappedValue.ids) }.onCommand(
+        ) { press in press.heldModifiers.isEmpty && open() }.onCommand(
             #selector(NSResponder.selectAll(_:)), perform: isEnabled && count.upperBound > 1 ? { model.wrappedValue.selectAll(in: ids) } : nil
-        ).onChange(of: [selection, chosen.ids], initial: true) { $selection.commit(chosen.ids) }.onAppear {
-            position = ids.first(where: chosen.ids.contains).map { id in ScrollPosition(id: id, anchor: .center) } ?? position
-        }.offersReload().accessibilityElement(children: .contain)
+        ).onChange(of: [selection, chosen.ids], initial: true) { $selection.commit(chosen.ids) }.onAppear { position = chosen.anchor.map { id in ScrollPosition(id: id, anchor: .center) } ?? position }
+            .offersReload().accessibilityElement(children: .contain)
     }
 
     private func tile(_ item: Item, among chosen: SelectionModel<Item.ID>, aspectRatio: CGFloat) -> some View {
         let isSelected = chosen.ids.contains(item.id)
-        return cell(item, isSelected).frame(maxWidth: .infinity, maxHeight: .infinity).aspectRatio(aspectRatio, contentMode: .fit).contentShape(.rect).selectionCue(
-            isSelected, in: theme.surfaceShape(.control)
-        ).focusVisibleRing(isFocused: isFocused && chosen.focus == item.id).onPrimaryClick(of: item.id) { modifiers, clicks in
-            switch clicks {
-            case 1: choose(item.id, modifiers: modifiers)
-            case 2: open(model.wrappedValue.ids)
-            default: ()
-            }
-        }.allowsWindowActivationEvents().accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction {
-            choose(item.id, modifiers: count.upperBound > 1 ? .command : [])
-        }.id(item.id)
+        let select = canChoose ? choose : nil
+        return cell(item, isSelected).frame(maxWidth: .infinity, maxHeight: .infinity).aspectRatio(aspectRatio, contentMode: .fit).contentShape(.rect).accessibilityElement(children: .combine)
+            .selectionCue(isSelected, in: theme.surfaceShape(.control)).focusVisibleRing(isFocused: isFocused && chosen.focus == item.id).onPrimaryClick(of: item.id) { modifiers, clicks in
+                switch clicks {
+                case 1: select?(item.id, modifiers)
+                case 2: open(including: item.id)
+                default: ()
+                }
+            }.allowsWindowActivationEvents().accessibilityAddTraits(canChoose ? .isButton : []).accessibilityAction { select?(item.id, count.upperBound > 1 ? .command : []) }.accessibilityActions {
+                isSelected && onOpen != nil ? Button(LocalizedStringResource.open) { open(including: item.id) } : nil
+            }.id(item.id)
     }
 
-    @discardableResult private func open(_ chosen: Set<Item.ID>) -> Bool {
-        let opening = isEnabled && !chosen.isEmpty ? onOpen : nil
+    @discardableResult private func open(including id: Item.ID? = nil) -> Bool {
+        let chosen = model.wrappedValue.ids.intersection(selection)
+        let opening = isEnabled && !chosen.isEmpty && id.map(chosen.contains) != false ? onOpen : nil
         opening?(chosen)
         return opening != nil
     }
@@ -166,12 +158,13 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
 
     private func navigate(_ press: KeyPress, columns: Int) -> Bool {
         let (ids, held, chosen) = (items.ids, press.heldModifiers, model.wrappedValue)
-        let delta = isEnabled && held.isSubset(of: .shift) ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection, pageSize: visibleRows) : nil
-        let current = (chosen.focus ?? ids.first(where: chosen.ids.contains)).flatMap(ids.firstIndex(of:))
+        let delta = canChoose && held.isSubset(of: .shift) ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection, pageSize: visibleRows) : nil
+        let current = (chosen.focus ?? chosen.anchor).flatMap(ids.firstIndex(of:))
         return delta.flatMap { delta in RovingFocus.step2D(in: ids.indices, columns: columns, current: current, delta: delta) }.map { index in
-            position.scrollTo(id: ids[index])
             choose(ids[index], modifiers: held)
-            return true
+            let accepted = highlighted == ids[index]
+            (accepted ? highlighted : nil).map { position.scrollTo(id: $0) }
+            return accepted
         } ?? false
     }
 }

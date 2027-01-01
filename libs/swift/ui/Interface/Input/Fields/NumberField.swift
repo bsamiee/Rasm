@@ -10,6 +10,7 @@ public struct NumberField: View {
         let revision: UUID?
         let value: UInt64?
         let scale: NumericScale
+        let format: AnyHashable
         let locale: Locale
     }
 
@@ -64,7 +65,7 @@ public struct NumberField: View {
         (self.allowsEmpty, self.prompt, self.request, self.onDismiss) = (allowsEmpty, prompt, request, onDismiss)
     }
 
-    private var target: Target { Target(revision: $value.revision, value: value?.bitPattern, scale: scale, locale: locale) }
+    private var target: Target { Target(revision: $value.revision, value: value?.bitPattern, scale: scale, format: AnyHashable(format), locale: locale) }
     private var entry: Entry? { held.flatMap { $0.target == target ? $0 : nil } }
     private var baseline: Double { scale.neutral ?? scale.clamp(0) }
     private var isAvailable: Bool { isEnabled && !scale.isEmpty }
@@ -74,18 +75,24 @@ public struct NumberField: View {
         let original = target
         let label = { (number: Double) in format.text(number, on: scale, locale: locale) }
         let shown = value.map(label) ?? ""
-        let text = entry?.text ?? shown
+        let draft = entry
+        let text = draft?.text ?? shown
         let lower = scale.hasMinimum ? label(scale.range.lowerBound) : nil
         let upper = scale.hasMaximum ? label(scale.range.upperBound) : nil
         let measured = (font ?? theme.typography.body).monospacedDigit().resolve(in: fontContext).ctFont as NSFont
         let width = [lower, upper].compactMap { $0?.size(withAttributes: [.font: measured]).width }.max()
         let validation: FieldValidation =
-            switch entry?.status {
+            switch draft?.status {
             case .invalid?: .invalid(Text("Enter a number.", bundle: .module))
             case .warning?: .warning(caption(from: lower, to: upper))
             case .valid?, nil: .valid
             }
-        let editing = Binding<String>(get: { @MainActor in entry?.text ?? shown }, set: { @MainActor input in held = isEditable && original == target ? Entry(target: original, text: input) : nil })
+        let editing = Binding<String>(
+            get: { @MainActor in entry?.text ?? shown },
+            set: { @MainActor input in
+                let changed = input != shown || value.map(scale.range.contains) == false
+                held = isEditable && original == target ? (changed ? Entry(target: original, text: input) : nil) : held
+            })
         let field = TextField(text: editing, selection: $selection, prompt: prompt) { title }.textFieldStyle(.plain).multilineTextAlignment(.trailing).autocorrectionDisabled().writingToolsBehavior(
             .disabled
         ).focused($isFocused).onSubmit(submit).onFieldKey([.upArrow, .downArrow, .escape], perform: receive).accessibilityAdjustableAction { direction in
@@ -97,10 +104,9 @@ public struct NumberField: View {
         }.fieldFrame().fieldValidation(validation).preference(key: FieldDraftKey.self, value: validation).disabled(!isAvailable).onChange(of: request, initial: true) { _, request in
             let isEntering = request != nil && isEditable
             (isFocused, selection) = isEntering ? (true, TextSelection(range: text.startIndex..<text.endIndex)) : (isFocused, selection)
-        }.onChange(of: original) { _, latest in
-            let isReplaced = held != nil && held?.target != latest
-            (isReplaced ? cancel : nil)?()
-        }.onChange(of: isAvailable) { _, isAllowed in (isAllowed ? nil : cancel)?() }.onChange(of: isFocused) { _, isFocused in (isFocused ? nil : submit)?() }
+        }.onChange(of: original) { (held != nil && entry == nil ? cancel : nil)?() }.onChange(of: isAvailable) { _, isAllowed in (isAllowed ? nil : cancel)?() }.onChange(of: isFocused) {
+            _, isFocused in (isFocused ? nil : submit)?()
+        }
     }
 
     @ContentBuilder private var handle: some View {
@@ -124,7 +130,7 @@ public struct NumberField: View {
     }
 
     private func receive(_ press: KeyPress) -> Bool {
-        let steps = theme.adjustment.factor(for: press.modifiers)
+        let steps = theme.adjustment.response(to: press.modifiers).factor
         switch press.key {
         case _ where !press.modifiers.isDisjoint(with: [.command, .control]): return false
         case .upArrow: return commit(adding: steps)

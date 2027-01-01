@@ -20,8 +20,8 @@ public import Tagged
     case staleDocument(UUID)
     case saveInProgress(UUID)
     case staleFile(URL)
-    case oversizedDocument(UUID, bytes: Int)
-    case oversizedFile(URL, bytes: Int64)
+    case oversizedDocument(UUID, bytes: Int, limit: Int)
+    case oversizedFile(URL, bytes: Int64, limit: Int)
     case notRegularFile(URL)
     case decoding(URL, any Error)
     case encoding(UUID, any Error)
@@ -50,8 +50,8 @@ public import Tagged
         case .mismatchedReplacement: String(localized: "Update the theme using a document with a matching identifier.", bundle: .module)
         case .staleDocument, .staleFile: String(localized: "Reload the theme store before applying changes.", bundle: .module)
         case .saveInProgress: String(localized: "Wait for this theme to finish saving before saving it again.", bundle: .module)
-        case .oversizedDocument, .oversizedFile:
-            String(localized: "Reduce the theme document size to \(ThemeDocument.maximumDocumentBytes.formatted(.byteCount(style: .binary))) or less.", bundle: .module)
+        case .oversizedDocument(_, _, let limit), .oversizedFile(_, _, let limit):
+            String(localized: "Reduce the theme document size to \(limit.formatted(.byteCount(style: .binary))) or less.", bundle: .module)
         case .notRegularFile: String(localized: "Choose a local theme file.", bundle: .module)
         case .decoding: String(localized: "Verify the theme file contains valid JSON matching the theme schema.", bundle: .module)
         case .encoding: String(localized: "Ensure all theme properties can be encoded as finite JSON values.", bundle: .module)

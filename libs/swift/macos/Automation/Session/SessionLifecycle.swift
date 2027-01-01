@@ -25,12 +25,25 @@ extension ApplicationSession {
         case discarding
         case forcing
 
-        var saveOptions: (quitting: OSType, closing: OSType?)? {
+        fileprivate func options(among commands: [ScriptingDictionary.Command]) throws(AutomationError) -> (quitting: OSType?, closing: OSType?) {
+            let option: OSType
             switch self {
-            case .asking: (OSType(kAEAsk), nil)
-            case .saving: (OSType(kAEYes), OSType(kAEYes))
-            case .discarding: (OSType(kAENo), OSType(kAENo))
-            case .forcing: nil
+            case .forcing: return (nil, nil)
+            case .asking: option = OSType(kAEAsk)
+            case .saving: option = OSType(kAEYes)
+            case .discarding: option = OSType(kAENo)
+            }
+            let accepts = { (eventClass: AEEventClass, eventID: AEEventID, supplied: Set<AEKeyword>) in
+                commands.contains { command in
+                    command.eventClass == eventClass && command.eventID == eventID && supplied.isSubset(of: command.parameters.map(\.code))
+                        && command.parameters.allSatisfy { $0.isOptional || supplied.contains($0.code) }
+                }
+            }
+            return switch self {
+            case _ where accepts(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication), [AEKeyword(keyAESaveOptions)]): (option, nil)
+            case .asking: (nil, nil)
+            case _ where accepts(AEEventClass(kAECoreSuite), AEEventID(kAEClose), [AEKeyword(keyAESaveOptions), AEKeyword(keyDirectObject)]): (nil, option)
+            default: throw .event(.undeclared)
             }
         }
 
@@ -93,8 +106,7 @@ extension ApplicationSession {
     private func quit<C: Clock<Duration>>(
         _ mode: QuitMode, until settlement: C.Instant, expiry: ContinuousClock.Instant, clock: C, requiring requireTime: @escaping @Sendable () throws(AutomationError) -> Void
     ) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
-        let options = mode.saveOptions
-        let (quitting, closing) = try await quitOptions(options, for: mode, among: declaredCommands(for: mode, by: expiry))
+        let (quitting, closing) = try await mode.options(among: declaredCommands(for: mode, by: expiry))
         let hold = try await foregroundGrant.holding(excluding: instance.matches, requiring: requireTime) { () async throws(AutomationError) -> InstanceState in
             try requireOpen()
             try requireTime()
@@ -137,23 +149,6 @@ extension ApplicationSession {
                 { return [] }
             case .some, nil: return []
             }
-        }
-    }
-
-    private func quitOptions(
-        _ options: (quitting: OSType, closing: OSType?)?, for mode: QuitMode, among commands: [ScriptingDictionary.Command]
-    ) throws(AutomationError) -> (quitting: OSType?, closing: OSType?) {
-        let accepts = { (eventClass: AEEventClass, eventID: AEEventID, supplied: Set<AEKeyword>) in
-            commands.contains { command in
-                command.eventClass == eventClass && command.eventID == eventID && supplied.isSubset(of: command.parameters.map(\.code))
-                    && command.parameters.allSatisfy { $0.isOptional || supplied.contains($0.code) }
-            }
-        }
-        return switch options {
-        case let options? where accepts(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication), [AEKeyword(keyAESaveOptions)]): (options.quitting, nil)
-        case let options? where options.closing != nil && accepts(AEEventClass(kAECoreSuite), AEEventID(kAEClose), [AEKeyword(keyAESaveOptions), AEKeyword(keyDirectObject)]): (nil, options.closing)
-        case .some where mode != .asking: throw .event(.undeclared)
-        case .some, nil: (nil, nil)
         }
     }
 
@@ -227,18 +222,15 @@ extension ApplicationSession {
     private func stopObserving() {
         closed = true
         sampling?.task.cancel()
-        let announcements = channels.finish()
-        let held = [observation.subscriptions.take()?.success].compactMap(\.self)
-        held.forEach { $0.observer.invalidate() }
-        observation.retired += held
-        announcements.forEach(emit)
+        observation.subscriptions?.success?.observer.invalidate()
+        channels.finish().forEach(emit)
     }
 
     private func close() async {
         _ = await channels.stepped.stream(initial: [()]).first { @Sendable _ in await self.steps == 0 }
         channels.stepped.finish()
         arrangement = ArrangementState()
-        await Subscriptions.retire(exchange(&observation.retired, with: [])).forEach { failure in send(.failure(failure)) }
+        await observation.subscriptions.take()?.success?.retirement().forEach { failure in send(.failure(failure)) }
         await sampling?.task.value
         defer { channels.live.finish() }
         switch state.exited {
@@ -267,8 +259,7 @@ extension ApplicationSession {
             try await registering.withLock { () async throws(AutomationError) in
                 try requireOpen()
                 let launched = !observation.registrationReady && instance.isFinishedLaunching
-                await readCapabilities(launchAttributes: launched ? restartCapabilities() : [])
-                try requireOpen()
+                try await readCapabilities(launched: launched)
                 let asked = accessibility.currentInstant()
                 let previous = observation.subscriptions?.success
                 let held = previous.flatMap { $0.observer.ending == nil ? $0 : nil }
@@ -279,7 +270,8 @@ extension ApplicationSession {
                     }
                 let displaced = held == nil ? (closed ? session : previous) : nil
                 observation.subscriptions = closed ? observation.subscriptions : .success(session)
-                await Subscriptions.retire([displaced].compactMap(\.self)).forEach { failure in send(.failure(failure)) }
+                displaced?.observer.invalidate()
+                await displaced?.retirement().forEach { failure in send(.failure(failure)) }
                 try requireOpen()
                 let wanted =
                     switch tracking {
@@ -294,12 +286,11 @@ extension ApplicationSession {
                 observation.registrationReady = observation.registrationReady || (isCurrent && launched && session.observer.ending == nil)
                 (isCurrent ? failures : []).forEach { failure in report(AutomationError(failure)) }
             }
-        } catch {
-            let failure = closed || Task.isCancelled || error == .system(.noSuchProcess) ? nil : error
-            let previous = failure.flatMap { _ in observation.subscriptions?.success }
-            observation.subscriptions = failure.map(Result.failure) ?? observation.subscriptions
-            report(failure)
-            await Subscriptions.retire([previous].compactMap(\.self)).forEach { failure in send(.failure(failure)) }
+        } catch where closed || Task.isCancelled || error == .system(.noSuchProcess) { return } catch {
+            let previous = exchange(&observation.subscriptions, with: .failure(error))?.success
+            previous?.observer.invalidate()
+            report(error)
+            await previous?.retirement().forEach { failure in send(.failure(failure)) }
         }
     }
 
@@ -311,26 +302,31 @@ extension ApplicationSession {
         }
     }
 
-    private func restartCapabilities() -> [NSAccessibility.Attribute] {
-        accessibility.resetCircuit(for: instance.process)
-        observation.receiptSupport = nil
-        AccessibilitySwitch.Kind.allCases.forEach { switches[$0]?.launched() }
-        return [.preferredLanguage]
-    }
-
-    private func readCapabilities(launchAttributes: [NSAccessibility.Attribute]) async {
-        let wantsReceipts = tracking == .active && observation.receiptSupport?.success == nil
-        let requested = launchAttributes + (wantsReceipts ? [.supportsEventProcessedNotification] : [])
+    private func readCapabilities(launched: Bool) async throws(AutomationError) {
+        let requested: [NSAccessibility.Attribute]
+        switch tracking {
+        case _ where launched:
+            accessibility.resetCircuit(for: instance.process)
+            observation.receiptSupport = nil
+            AccessibilitySwitch.Kind.allCases.forEach { switches[$0]?.launched() }
+            requested = tracking == .active ? [.preferredLanguage, .supportsEventProcessedNotification] : [.preferredLanguage]
+        case .active where observation.receiptSupport?.success == nil: requested = [.supportsEventProcessedNotification]
+        case .active, .passive: return
+        }
         let asked = accessibility.currentInstant()
-        let answer: Result<AXUIElement.Attributes, AccessibilityError>? =
-            requested.isEmpty
-            ? nil
-            : await Result { () async throws(AccessibilityError) in try await applicationRoot.access(startingAt: asked) { raw throws(AccessibilityError) in try raw.attributes(requested).answered() } }
-        let accepted = AutomationError.failure { () throws(AutomationError) in try requireOpen(since: asked) } == nil ? answer : nil
-        language = accepted?.success?.values.text(.preferredLanguage).map { Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: $0)) } ?? language
-        let support = accepted?.flatMap { read in Result { () throws(AccessibilityError) in try EventReceipt.supported(read[.supportsEventProcessedNotification]?.observation ?? .missing) } }
-        observation.receiptSupport = wantsReceipts && tracking == .active ? support ?? observation.receiptSupport : observation.receiptSupport
-        report(accepted?.failure.flatMap { failure in failure.isAbsent ? nil : AutomationError(failure) })
+        let answer = await Result { () async throws(AccessibilityError) in
+            try await applicationRoot.access(startingAt: asked) { raw throws(AccessibilityError) in try raw.attributes(requested).answered() }
+        }
+        do throws(AutomationError) { try requireOpen(since: asked) } catch .unanswered { return }
+        language = answer.success?.values.text(.preferredLanguage).map { Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: $0)) } ?? language
+        switch tracking {
+        case .active where requested.contains(.supportsEventProcessedNotification):
+            observation.receiptSupport = answer.flatMap { read in
+                Result { () throws(AccessibilityError) in try EventReceipt.supported(read[.supportsEventProcessedNotification]?.observation ?? .missing) }
+            }
+        default: break
+        }
+        report(answer.failure.flatMap { failure in failure.isAbsent ? nil : AutomationError(failure) })
     }
 
     private func note(_ event: WindowServerEvent) async {
@@ -343,13 +339,10 @@ extension ApplicationSession {
             case nil: channels.wake([.windows])
             case .some: ()
             }
-        case .application(_, isResponsive: true):
-            accessibility.resetCircuit(for: instance.process)
+        case .application(_, let responsive):
+            (responsive ? accessibility : nil)?.resetCircuit(for: instance.process)
             channels.wake([.update])
-            _ = await update(reconciling: false)
-        case .application:
-            channels.wake([.update])
-            _ = await update(reconciling: false)
+            _ = await updateActivity(reconciling: false)
         case .window(let number, let change): windowChanged(number, change)
         default: channels.wake([.windows])
         }
@@ -546,44 +539,40 @@ extension RunningApplication {
     fileprivate func deliverQuit(
         _ mode: ApplicationSession.QuitMode, quitting: OSType?, closing: OSType?, by expiry: ContinuousClock.Instant, requiring requireTime: @escaping @Sendable () throws(AutomationError) -> Void
     ) async -> AutomationError? {
-        let deliver = { (eventClass: AEEventClass, eventID: AEEventID, parameters: sending [(AEKeyword, NSAppleEventDescriptor)]) async -> Result<Void, AutomationError> in
-            do throws(AutomationError) { try requireTime() } catch { return .failure(error) }
+        func deliver(closing option: OSType? = nil) async throws(AutomationError) {
+            try requireTime()
             do throws(ApplicationError) {
                 try await NSAppleEventDescriptor.send(
-                    making: { pid in .event(class: eventClass, id: eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters) }, to: self, by: expiry, reading: { _ in })
-                return .success(())
-            } catch { return .failure(AutomationError(error)) }
+                    making: { pid throws(ApplicationError) in
+                        let target = NSAppleEventDescriptor(processIdentifier: pid)
+                        let saving = (option ?? quitting).map { [(AEKeyword(keyAESaveOptions), NSAppleEventDescriptor(enumCode: $0))] } ?? []
+                        switch option {
+                        case .some:
+                            let every = try ApplicationError.require(AppleEventValue.Ordinal.every.specifier(DescType(cDocument)), or: .encodingFailed)
+                            return .event(class: AEEventClass(kAECoreSuite), id: AEEventID(kAEClose), target: target, parameters: [(AEKeyword(keyDirectObject), every)] + saving)
+                        case nil: return .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEQuitApplication), target: target, parameters: saving)
+                        }
+                    }, to: self, by: expiry, reading: { _ in })
+            } catch { throw AutomationError(error) }
         }
-        let saving = { (option: OSType) in (AEKeyword(keyAESaveOptions), NSAppleEventDescriptor(enumCode: option)) }
-        let closed: Result<Void, AutomationError> =
-            switch (closing, AppleEventValue.Ordinal.every.specifier(DescType(cDocument))) {
-            case (let option?, let every?): await deliver(AEEventClass(kAECoreSuite), AEEventID(kAEClose), [(AEKeyword(keyDirectObject), every), saving(option)])
-            case (.some, nil): .failure(.event(.encodingFailed))
-            case (nil, _): .success(())
+        let refusal = await AutomationError.failure { () async throws(AutomationError) in
+            switch (mode, closing) {
+            case (.forcing, _):
+                try requireTime()
+                return try AutomationError.catching { try process.signal(SIGKILL) }
+            case (_, let option?): do throws(AutomationError) { try await deliver(closing: option) } catch where error[case: \.event]?[case: \.replied]?.0.code == OSStatus(errAENoSuchObject) {}
+            case (_, nil): break
             }
-        let asked: Result<Void, AutomationError>? =
-            switch (mode, closed) {
-            case (.forcing, _): nil
-            case (_, .failure(let error)) where error[case: \.event]?[case: \.replied]?.0.code != OSStatus(errAENoSuchObject): .failure(error)
-            case (_, .success), (_, .failure): await deliver(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication), quitting.map { [saving($0)] } ?? [])
-            }
-        let refusal: AutomationError? =
-            switch asked {
-            case nil:
-                AutomationError.failure { () throws(AutomationError) in
-                    try requireTime()
-                    try AutomationError.catching { try process.signal(SIGKILL) }
-                }
-            case .success?: nil
-            case .failure(let error)? where mode == .asking && error.permitsTermination:
-                await MainActor.run {
+            do throws(AutomationError) { try await deliver() } catch where mode == .asking && error.permitsTermination {
+                let failure = await MainActor.run {
                     AutomationError.failure { () throws(AutomationError) in
                         try requireTime()
                         try AutomationError.require(isAlive && application.terminate(), error)
                     }
                 }
-            case .failure(let error)?: error
+                try failure?.raise()
             }
+        }
         return process.hasExited ? nil : refusal
     }
 }

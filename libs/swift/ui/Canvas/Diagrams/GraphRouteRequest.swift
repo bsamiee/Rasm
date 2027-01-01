@@ -8,14 +8,14 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum GraphEdgeStyle: Equatable, Hashable, Sendable {
+public enum GraphEdgeStyle: Hashable, Sendable {
     case bezier(curvature: CGFloat? = nil)
     case orthogonal(cornerRadius: CGFloat? = nil)
     case straight
     case obstacleAware(cornerRadius: CGFloat? = nil, clearance: CGFloat? = nil, smooth: Bool = false)
 }
 
-public enum GraphRouteFailure: Error, Equatable, Hashable, Sendable {
+public enum GraphRouteFailure: Error, Hashable, Sendable {
     case invalidEndpoints
     case endpointObstructed(isSource: Bool)
     case noFeasiblePath
@@ -57,7 +57,7 @@ public struct GraphEdgeRoute: Equatable, Sendable {
     public var end: CGPoint { target.center }
 }
 
-public struct GraphRouteRequest: Equatable, Hashable, Sendable {
+public struct GraphRouteRequest: Hashable, Sendable {
     private static let splineScale: CGFloat = 1 / 6
 
     public let source: GraphPortGeometry
@@ -252,6 +252,8 @@ extension GraphRouteRequest {
     // --- [ROUTING]
 
     public func route(previous: GraphEdgeRoute? = nil) -> Result<GraphEdgeRoute, GraphRouteFailure> { route(previous: previous) { false } ?? .failure(.noFeasiblePath) }
+
+    @concurrent func resolving(previous: GraphEdgeRoute?) async -> Result<GraphEdgeRoute, GraphRouteFailure>? { route(previous: previous) { Task.isCancelled } }
 
     func route(previous: GraphEdgeRoute?, isCancelled: @escaping () -> Bool) -> Result<GraphEdgeRoute, GraphRouteFailure>? {
         switch style {

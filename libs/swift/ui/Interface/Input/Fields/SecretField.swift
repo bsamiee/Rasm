@@ -55,7 +55,7 @@ public struct SecretField: View {
             let toggle: (title: LocalizedStringResource, symbol: String) = isRevealed ? (LocalizedStringResource.hideValue, "eye.slash") : (LocalizedStringResource.showValue, "eye")
             reveal == .never
                 ? nil
-                : IconButton(toggle.title, systemImage: toggle.symbol) {
+                : IconButton(Text(toggle.title), icon: .system(toggle.symbol)) {
                     let end = NSRange(location: text.utf16.count, length: 0)
                     let range: NSRange? =
                         switch (focus, selection?.indices) {

@@ -133,6 +133,8 @@ struct AudioHardware: Sendable {
         }
     }
 
+    func elements(of objectID: AudioObjectID, _ direction: AudioHardwareDirection) throws(HostError) -> [UInt32] { try [kAudioObjectPropertyElementMain] + channels(objectID, direction) }
+
     var describe: @Sendable (AudioObjectID, Result<[AudioDevice.Control], HostError>) throws(HostError) -> AudioDevice = { objectID, controls throws(HostError) in
         try HostQuery.audioDevices.readAudio { try AudioDevice(objectID, controls: controls) }
     }
@@ -210,10 +212,7 @@ struct AudioHardware: Sendable {
                     case .failure(let error): publish(listeners.generation, .failure(error))
                     }
                     claim.wake.yield()
-                    switch listeners.claims[claim.id] {
-                    case nil: claim.wake.finish()
-                    case .some: break
-                    }
+                    (listeners.claims[claim.id] == nil ? claim.wake : nil)?.finish()
                 }
             }
             owner.project([claim.id])
@@ -233,18 +232,19 @@ struct AudioHardware: Sendable {
 
     private func project(_ ids: [UUID], discover: Bool = true) {
         func shared<Key: Hashable & Sendable, Value: Sendable, Failure: Error>(_ read: @escaping @Sendable (Key) throws(Failure) -> Value) -> @Sendable (Key) throws(Failure) -> Value {
-            let values = Mutex<[Key: Value]>([:])
+            let values = Mutex<[Key: Result<Value, Failure>]>([:])
             return { key throws(Failure) in
                 switch values.withLock({ $0[key] }) {
-                case let value?: return value
+                case let cached?: return try cached.get()
                 case nil:
-                    let value = try read(key)
-                    values.withLock { $0[key] = value }
-                    return value
+                    let result = Result { () throws(Failure) in try read(key) }
+                    values.withLock { $0[key] = result }
+                    return try result.get()
                 }
             }
         }
         var source = hardware
+        source.contains = shared(hardware.contains)
         source.read = shared(hardware.read)
         source.identify = shared(hardware.identify)
         source.process = shared(hardware.process)
@@ -259,40 +259,45 @@ struct AudioHardware: Sendable {
     }
 
     private func properties(of id: AudioObjectID, for reading: Reading) throws(HostError) -> [AudioHardware.Address] {
-        let common = [kAudioObjectPropertyName, kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceHasChanged, kAudioObjectPropertyControlList].map { AudioHardware.Address($0, of: id) }
+        let common = [
+            kAudioObjectPropertyName, kAudioObjectPropertyControlList, kAudioDevicePropertyDeviceUID, kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceHasChanged,
+            kAudioDevicePropertyTransportType
+        ].map { AudioHardware.Address($0, of: id) }
         switch reading {
         case .process: return [kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput].map { AudioHardware.Address($0, of: id) }.filter(hardware.contains)
         case .listening:
             return
-                (common + [AudioHardware.Address(kAudioDevicePropertyStreamConfiguration, of: id, .output), AudioDevice.ListeningMode.address(on: id), AudioDevice.ListeningMode.capabilities(on: id)])
-                .filter(hardware.contains)
+                (common + [
+                    .devices, AudioHardware.Address(kAudioDevicePropertyStreamConfiguration, of: id, .output), AudioDevice.ListeningMode.address(on: id), AudioDevice.ListeningMode.capabilities(on: id)
+                ]).filter(hardware.contains)
         case .output, .device:
             let directions: [AudioHardwareDirection] = reading == .output ? [.output] : [.output, .input]
+            let identity = [kAudioDevicePropertyIsHidden, kAudioDevicePropertyModelUID].map { AudioHardware.Address($0, of: id) }
             let selectors = [
                 kAudioDevicePropertyStreams, kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioDevicePropertyPreferredChannelLayout,
                 kAudioDevicePropertyPreferredChannelsForStereo
             ]
             let channels = try directions.map { direction throws(HostError) in
-                let elements = try [kAudioObjectPropertyElementMain] + hardware.channels(id, direction)
+                let elements = try hardware.elements(of: id, direction)
                 return selectors.map { AudioHardware.Address($0, of: id, direction) }
                     + elements.flatMap { element in
                         [kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute, kAudioDevicePropertyVolumeRangeDecibels].map { AudioHardware.Address($0, of: id, direction, element: element) }
                     }
             }.flatMap(\.self)
             let main = [kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice].map { AudioHardware.Address($0, of: id, .output) }
-            return try (common + channels + main).filter(hardware.contains) + hardware.dependencies(id, directions)
+            return try (common + identity + channels + main).filter(hardware.contains) + hardware.dependencies(id, directions)
         }
     }
 
     @discardableResult func follow(_ claim: Claim, _ root: AudioHardware.Address, members: [AudioHardware.Address]? = nil) throws(HostError) -> Bool {
         try HostError.checkCancellation()
         let current = claims[claim.id]?.addresses ?? []
-        switch members {
-        case nil where current.contains(root): return false
-        default: break
-        }
         let requested = try [AudioHardware.Address.restarts, root] + (members?.map(hardware.resolveProperty) ?? [])
         let required = members == nil ? current.union(requested) : Set(requested)
+        switch required {
+        case current: return false
+        default: break
+        }
         let additions = required.subtracting(current)
         let retries = (claims.isEmpty ? Set(installed.keys) : additions).filter { installed[$0].map { $0.id == nil } == true }
         let failures = retries.compactMap { address in remove(address).flatMap { required.contains(address) ? $0 : nil } }
@@ -343,20 +348,20 @@ struct AudioHardware: Sendable {
         let changed = Set(
             signals.compactMap { id, report -> AudioHardware.Address? in
                 switch installed[report.address]?.id {
-                case .some(id):
+                case id?:
                     installed[report.address]?.revision &+= report.count
                     return report.address
                 default: return nil
                 }
             })
         let affected = claims.filter { !$0.value.addresses.isDisjoint(with: changed) }
-        switch changed {
-        case _ where changed.contains(.restarts):
+        switch installed[.restarts]?.id.flatMap({ signals[$0] }) {
+        case .some:
             generation = UUID()
             claims.removeAll()
             let retired = exchange(&installed, with: [:])
             retired.values.forEach { _ = try? $0.remove() }
-        default: break
+        case nil: break
         }
         let observations = affected.compactMap { id, claim -> UUID? in
             switch readers[id] {
@@ -366,10 +371,9 @@ struct AudioHardware: Sendable {
             case .some: return id
             }
         }
-        switch observations {
-        case []: break
-        default:
-            let discover = changed.contains { address in
+        let discover =
+            !observations.isEmpty
+            && changed.contains { address in
                 switch address.property.mSelector {
                 case kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute, kAudioLevelControlPropertyScalarValue,
                     kAudioBooleanControlPropertyValue, kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput:
@@ -377,7 +381,9 @@ struct AudioHardware: Sendable {
                 default: true
                 }
             }
-            project(observations, discover: discover)
+        switch observations {
+        case []: break
+        default: project(observations, discover: discover)
         }
     }
 }

@@ -35,6 +35,7 @@ internal import WindowServer
     var write = HotkeyRegistrarTests.Write.accepted
     var beforeSubmission: () -> Void = {}
     var afterSubmission: () -> Void = {}
+    private let bootID = UUID()
     var submissions = 0
     var active: [SystemShortcut: (id: UUID, handler: @MainActor @Sendable (GlobalHotKey.Phase) -> Void)] = [:]
     var registrations = 0
@@ -76,8 +77,8 @@ internal import WindowServer
             })
     }
 
-    func registrar(journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil, boot: UUID = DesktopFixtures.primaryUUID, clock: HeldClock = .stopped) -> HotkeyRegistrar {
-        HotkeyRegistrar(broadcast: events, client: client, journal: journal, recovery: recovery, boot: boot, clock: clock)
+    func registrar(journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil, boot: UUID? = nil, clock: HeldClock = .stopped) -> HotkeyRegistrar {
+        HotkeyRegistrar(broadcast: events, client: client, journal: journal, recovery: recovery, boot: boot ?? bootID, clock: clock)
     }
 
     func trigger(_ shortcut: SystemShortcut, _ phase: GlobalHotKey.Phase = .pressed) { active[shortcut]?.handler(phase) }
@@ -336,7 +337,7 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
     @Test func aShortcutThePersonTurnedOffAfterARestartStaysOff() throws {
         let crashed = double.registrar(journal: journal)
         try crashed.take(79)
-        let restarted = double.registrar(journal: journal, boot: DesktopFixtures.secondaryUUID)
+        let restarted = double.registrar(journal: journal, boot: UUID())
         expectNoDifference(restarted.restoreSymbolicHotKeys().restored, [])
         expectNoDifference(double.enabled, [])
         extendLifetime(crashed)

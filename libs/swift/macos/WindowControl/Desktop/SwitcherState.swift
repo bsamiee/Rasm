@@ -143,10 +143,7 @@ struct SwitcherState: Equatable, Sendable {
         let focused = desktop.focusedWindow
         let app = desktop.frontmostPID ?? (desktop.focusFailure == nil ? focused?.pid : nil)
         let bundle = (focused?.pid == app ? focused?.bundleID : nil) ?? desktop.applications.first { $0.pid == app }?.bundleID
-        let owners = Set(desktop.windows.values.map(\.process))
-        let unresolved = Set(desktop.windows.values.filter { window in window.process == nil }.map(\.pid))
-        let windowless = (filter.includeWindowlessApps ? desktop.applications : []).filter { app in !unresolved.contains(app.pid) && (app.process == nil || !owners.contains(app.process)) }.map(
-            SwitcherCandidate.application)
+        let windowless = filter.includeWindowlessApps ? desktop.windowlessApplications : []
         let admitted = chain(desktop.windows.values.lazy.map(SwitcherCandidate.window), windowless).filter { item in
             let owner = item.owner
             return !filter.excludedBundleIDs.contains(owner.bundleID)
@@ -175,40 +172,40 @@ struct SwitcherState: Equatable, Sendable {
         }
         let key = { (item: SwitcherCandidate) -> GroupKey in
             let owner = item.owner
-            return switch (filter.grouping, owner.bundleID, item.window?.tabGroupID) {
-            case (.app, "", _): .process(owner.pid, owner.process)
-            case (.app, let bundleID, _): .app(bundleID: bundleID)
-            case (.tab, let bundleID, let tab?): .tab(pid: owner.pid, process: owner.process, bundleID: bundleID, id: tab)
-            case (.tab, _, nil), (.window, _, _): .individual(item.target)
+            return switch filter.grouping {
+            case .app: owner.bundleID.isEmpty ? .process(owner.pid, owner.process) : .app(bundleID: owner.bundleID)
+            case .tab: item.window?.nativeTabGroup.map { .tab($0, bundleID: owner.bundleID) } ?? .individual(item.target)
+            case .window: .individual(item.target)
             }
         }
-        let sizes = [GroupKey: Int](admitted.lazy.map { (key($0), 1) }, uniquingKeysWith: +)
+        let sizes = ranked.count == admitted.count ? [:] : [GroupKey: Int](admitted.lazy.map { (key($0), 1) }, uniquingKeysWith: +)
         let pinned: SwitcherCandidate.Target? =
             switch previous {
             case let old? where old.hasNavigated || old.query == query: old.selectedCandidate?.target
             default: nil
             }
-        let groups = OrderedDictionary(grouping: ranked, by: key).compactMap { group, members in
+        let grouped = OrderedDictionary(grouping: ranked, by: key)
+        let groups = grouped.compactMap { group, members in
             let selected = pinned.flatMap { target in members.first { $0.target == target } } ?? members.first
             return selected.map { item in Group(key: group, representative: item, members: Set(members.lazy.map(\.target)), count: sizes[group, default: members.count]) }
         }
-        let byTarget = Dictionary(groups.indexed().flatMap { index, group in group.members.map { member in (member, index) } }) { first, _ in first }
-        let byKey = Dictionary(groups.indexed().map { index, group in (group.key, index) }) { first, _ in first }
-        let successor = { (group: Group) -> Int? in
-            let overlaps = [Int: Int](group.members.compactMap { member in byTarget[member] }.map { index in (index, 1) }, uniquingKeysWith: +)
-            return byTarget[group.representative.target] ?? byKey[group.key] ?? overlaps.max { lhs, rhs in (lhs.value, rhs.key) < (rhs.value, lhs.key) }?.key
-        }
-        let selected: Int? =
-            switch previous {
-            case _ where groups.isEmpty: nil
-            case let old?:
-                old.groups.indices.firstNonNil { distance in
-                    let index = old.selectedIndex
-                    let neighbors = distance == 0 ? [index] : [index + distance, index - distance]
-                    return neighbors.firstNonNil { offset in old.groups.indices.contains(offset) ? successor(old.groups[offset]) : nil }
-                }
-            case nil: (focused.map(SwitcherCandidate.window) ?? windowless.first { $0.owner.pid == app }).flatMap { item in groups.firstIndex { group in group.members.contains(item.target) } }
+        let selected: Int?
+        switch previous {
+        case _ where groups.isEmpty: selected = nil
+        case let old?:
+            let byTarget = Dictionary(groups.indexed().lazy.flatMap { index, group in group.members.lazy.map { ($0, index) } }) { first, _ in first }
+            func successor(_ group: Group) -> Int? {
+                byTarget[group.representative.target] ?? grouped.index(forKey: group.key)
+                    ?? [Int: Int](group.members.lazy.compactMap { byTarget[$0] }.map { ($0, 1) }, uniquingKeysWith: +).max { lhs, rhs in (lhs.value, rhs.key) < (rhs.value, lhs.key) }?.key
             }
+            selected = old.groups.indices.firstNonNil { distance in
+                let (next, prior) = (old.selectedIndex + distance, old.selectedIndex - distance)
+                return (next < old.groups.count ? successor(old.groups[next]) : nil) ?? (distance > 0 && prior >= 0 ? successor(old.groups[prior]) : nil)
+            }
+        case nil:
+            let target = focused.map(SwitcherCandidate.window)?.target ?? windowless.first { $0.owner.pid == app }?.target
+            selected = target.flatMap { target in groups.firstIndex { group in group.members.contains(target) } }
+        }
         let first = direction == .previous ? max(0, groups.count - 1) : 0
         (self.input, self.displayID, self.profile, self.query, queryOrdinal, self.groups, matches) = (input, displayID, profile, query, max(ordinal, previous?.queryOrdinal ?? 0), groups, ranked)
         let columns = previous?.columns ?? desktop.policy.switcherColumns
@@ -235,9 +232,7 @@ struct SwitcherState: Equatable, Sendable {
 
     func desktop(of candidate: SwitcherCandidate) -> Desktop? { candidate.window.flatMap { window in window.isFullscreen ? .fullscreen : desktops[window.spaceID].map(Desktop.ordinal) } }
     func candidate(_ target: SwitcherCandidate.Target) -> SwitcherCandidate? { matches.first { candidate in candidate.target == target } }
-}
 
-extension SwitcherState {
     fileprivate func showing(_ profile: SwitcherProfile, in desktop: DesktopState) -> Self {
         profile == self.profile ? self : Self(profile, query: query, input: input, displayID: displayID, in: desktop, previous: self)
     }
@@ -245,7 +240,7 @@ extension SwitcherState {
 
 private enum GroupKey: Hashable, Sendable {
     case individual(SwitcherCandidate.Target)
-    case tab(pid: pid_t, process: ProcessInstance?, bundleID: String, id: String)
+    case tab(NativeTabGroup, bundleID: String)
     case app(bundleID: String)
     case process(pid_t, ProcessInstance?)
 }
@@ -253,6 +248,12 @@ private enum GroupKey: Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopState {
+
+    fileprivate var windowlessApplications: [SwitcherCandidate] {
+        let owners = Set(windows.values.lazy.compactMap(\.process))
+        let unresolved = Set(windows.values.lazy.filter { $0.process == nil }.map(\.pid))
+        return applications.compactMap { app in !unresolved.contains(app.pid) && app.process.map(owners.contains) != true ? .application(app) : nil }
+    }
 
     // --- [SESSION]
 
@@ -266,7 +267,7 @@ extension DesktopState {
             let input = SwitcherState.Input(session: previous?.id ?? switcherGeneration, hold: starting?.hold)
             let panel = SwitcherState(
                 profile, query: previous?.query ?? "", input: input, displayID: previous?.displayID ?? activeDisplayID, in: self, previous: previous, starting: starting?.direction)
-            return teardown + show(panel)
+            return teardown + show(.switcher(panel))
         } ?? []
     }
 
@@ -278,19 +279,9 @@ extension DesktopState {
         } ?? interactionMode
     }
 
-    mutating func stepSwitcher(_ direction: SwitcherNavigation) -> [DesktopEffect] { interactionMode[case: \.switcher].map { current in show(current.navigating(direction)) } ?? openSwitcher(slot: 1) }
-
-    mutating func cancelSwitcher() -> [DesktopEffect] {
-        interactionMode = interactionMode.is(\.switcher) ? .idle : interactionMode
-        return []
-    }
+    mutating func stepSwitcher(_ direction: SwitcherNavigation) -> [DesktopEffect] { interactionMode[case: \.switcher].map { show(.switcher($0.navigating(direction))) } ?? openSwitcher(slot: 1) }
 
     private func switcherProfile(_ slot: Int) -> SwitcherProfile? { policy.switcherProfiles.first { profile in profile.slot == slot } ?? policy.switcherProfiles.first }
-
-    private mutating func show(_ next: SwitcherState) -> [DesktopEffect] {
-        interactionMode = .switcher(next)
-        return []
-    }
 
     // --- [INPUT]
 
@@ -308,18 +299,19 @@ extension DesktopState {
         case .columns(let columns):
             var next = state
             next.columns = max(1, columns)
-            return show(next)
+            return show(.switcher(next))
         case .query(_, let ordinal) where ordinal <= state.queryOrdinal: return []
         case .query(let text, let ordinal):
-            return show(SwitcherState(state.profile, query: text, ordinal: ordinal, input: state.input, displayID: state.displayID, in: self, previous: state).searching())
-        case .profile(let slot): return show(state.showing(switcherProfile(slot) ?? state.profile, in: self))
-        case .cycle(let slot, let direction): return show(state.showing(switcherProfile(slot) ?? state.profile, in: self).navigating(direction))
-        case .search: return show(state.searching())
-        case .navigate(let direction): return show(state.navigating(direction))
+            let next = SwitcherState(state.profile, query: text, ordinal: ordinal, input: state.input, displayID: state.displayID, in: self, previous: state)
+            return show(.switcher(next.searching()))
+        case .profile(let slot): return show(.switcher(state.showing(switcherProfile(slot) ?? state.profile, in: self)))
+        case .cycle(let slot, let direction): return show(.switcher(state.showing(switcherProfile(slot) ?? state.profile, in: self).navigating(direction)))
+        case .search: return show(.switcher(state.searching()))
+        case .navigate(let direction): return show(.switcher(state.navigating(direction)))
         case .commit: return activateSwitcher(state.selectedCandidate)
         case .activate(let target): return state.candidate(target).map { candidate in activateSwitcher(candidate) } ?? []
         case .perform(let command, let target): return performSwitcherAction(command, on: target.map(state.candidate) ?? state.selectedCandidate)
-        case .cancel: return cancelSwitcher()
+        case .cancel: return exitInteractionMode()
         }
     }
 
@@ -374,8 +366,8 @@ extension DesktopState {
         let isSeparate = isScratchpad(window.id) || stash[id: window.id] != nil
         let dedicated = key.flatMap { key in !isSeparate && isWorkspaceVisible(workspaceKey(on: key.surface)) ? key : nil }
         return dedicated.map { key in
-            let tabs = zoneTabs.filter { slot, group in slot.surface == key.surface && group.windowIDs.contains(window.id) }
-            tabs.forEach { slot, group in zoneTabs[slot] = group.adding(window.id) }
+            let tabs = zoneTabs.filter { slot, group in slot.surface == key.surface && group.members.contains(window.id) }
+            tabs.forEach { slot, group in zoneTabs[slot] = group.focusing(window.id) }
             return activateWorkspace(key, selecting: window.id)
         } ?? (revealStash([(window.id, .revealed)]) + (isParked(window.id) ? [.unparkWindow(window: window, targetSpaceID: key?.surface.spaceID ?? activeSpaceID)] : []) + focus(window.id))
     }

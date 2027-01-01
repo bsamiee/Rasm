@@ -10,7 +10,6 @@
 #include <cstdlib>
 #include <exception>
 #include <expected>
-#include <filesystem>
 #include <format>
 #include <functional>
 #include <map>
@@ -217,7 +216,7 @@ Measurement::Measurement(benchmark::State& state)
 
 Measurement::~Measurement() = default;
 
-auto Measurement::capture_directory() noexcept -> const std::optional<std::filesystem::path>& { return Running::host->capture_directory; }
+auto Measurement::pipelines() noexcept -> const Pipeline_settings& { return Running::host->pipelines; }
 
 auto Measurement::resume() -> void {
     meter_->each([](auto& meter) static { meter.resume(); });

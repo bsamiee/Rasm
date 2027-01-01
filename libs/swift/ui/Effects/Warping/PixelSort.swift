@@ -17,37 +17,19 @@ internal import simd
         case line(_ angle: Angle)
         case motion(_ vectors: Warp.Motion.Vectors, field: shading_motion_field)
 
-        fileprivate var angle: Angle {
+        fileprivate var direction: (angle: Angle, plane: WarpMap.Plane?, step: Int) {
             switch self {
-            case .line(let angle): angle
-            case .motion: .zero
+            case .line(let angle): (angle, nil, 1)
+            case .motion(let vectors, _): (.zero, vectors.plane, Int(imaging_sort_heading_cell))
             }
         }
 
-        fileprivate var plane: WarpMap.Plane? {
+        fileprivate func headings(in frame: EffectFrame) throws(RenderingError) -> FieldPicture.Samples? {
             switch self {
-            case .line: nil
-            case .motion(let vectors, _): vectors.plane
-            }
-        }
-
-        fileprivate var step: Int {
-            switch self {
-            case .line: 1
-            case .motion: Int(imaging_sort_heading_cell)
-            }
-        }
-
-        fileprivate func headings(in frame: EffectFrame) throws(RenderingError) -> (rows: [SIMD4<Float>], columns: Int) {
-            switch self {
-            case .line: return ([], 0)
+            case .line: return nil
             case .motion(let vectors, let field):
-                switch try vectors.rows(in: frame) {
-                case nil: throw .textureInputs
-                case let held?:
-                    let laid = field.laid(held.texels, columns: held.columns, over: frame.bounds.size.extent) { way, trust in simd_length_squared(way) > 0 ? trust * simd_normalize(way) : .zero }
-                    return (laid, held.columns)
-                }
+                let held = try RenderingError.require(vectors.rows(in: frame), or: .textureInputs)
+                return field.laid(held, over: frame.bounds.size.extent) { way, trust in simd_length_squared(way) > 0 ? trust * simd_normalize(way) : .zero }
             }
         }
     }
@@ -67,10 +49,10 @@ internal import simd
     public var seed: UInt32 = 0
 
     public var appliesLimit: Bool { true }
-    public var drivers: EffectDriver { (path.plane?.drivers ?? []).union(share.drivers).union(hold > 0 ? .clock : []) }
-    public var authoredColors: [EffectColor] { (path.plane?.authoredColors ?? []) + share.authoredColors }
+    public var drivers: EffectDriver { (path.direction.plane?.drivers ?? []).union(share.drivers).union(hold > 0 ? .clock : []) }
+    public var authoredColors: [EffectColor] { (path.direction.plane?.authoredColors ?? []) + share.authoredColors }
 
-    private var window: PictureWindows.Reach { margin > 0 || hold > 0 ? .whole : PictureWindows.Reach(margin: .zero, step: path.step) }
+    private var window: PictureWindows.Reach { margin > 0 || hold > 0 ? .whole : PictureWindows.Reach(margin: .zero, step: path.direction.step) }
 
     private func longest(in frame: EffectFrame) throws(RenderingError) -> UInt32 {
         try length.map { length throws(RenderingError) in
@@ -84,7 +66,7 @@ internal import simd
     private func record(in frame: EffectFrame, share: Double = 1, space: PixelColorSpace) throws(RenderingError) -> imaging_spans {
         imaging_spans(
             measure: measure, encoding: space.displayEncoding, light: imaging_light_weights(space.gamut.luminanceWeights), stops: isInStops ? 1 : 0, low: low, high: high, margin: margin,
-            descending: isDescending ? 1 : 0, jitter: jitter, length: try longest(in: frame), raggedness: raggedness, angle: Float(path.angle.radians), share: Float(share),
+            descending: isDescending ? 1 : 0, jitter: jitter, length: try longest(in: frame), raggedness: raggedness, angle: Float(path.direction.angle.radians), share: Float(share),
             seed: shading_random_seed(seed: seed, stream: "pixel-sort"))
     }
 
@@ -102,20 +84,20 @@ internal import simd
     // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let headings: (rows: [SIMD4<Float>], columns: Int, refusal: RenderingError?) =
+        let (headings, refusal): (FieldPicture.Samples?, RenderingError?) =
             switch Result(catching: { () throws(RenderingError) in try path.headings(in: frame) }) {
-            case .success(let held): (held.rows, held.columns, nil)
-            case .failure(let refusal): ([], 0, refusal)
+            case .success(let held): (held, nil)
+            case .failure(let error): (nil, error)
             }
         switch Result(catching: { () throws(RenderingError) in try record(in: frame, share: share.value, space: frame.context.destination) }) {
         case .failure(let refusal): return EffectDraw.unchanged.refused(by: refusal)
         case .success(let record):
             let (pixels, run) = farthest(record.held, in: frame)
-            let plane = effect_plane(width: UInt32(headings.columns), height: UInt32(headings.rows.count / max(1, headings.columns)), source: .rows, level: 0)
+            let plane = effect_plane(width: UInt32(headings?.width ?? 0), height: UInt32(headings?.height ?? 0), source: .rows, level: 0)
             return EffectDraw(
-                effect_sort(spans: record, headings: plane), members: share.members(at: \.spans.share), payload: RecordRows(headings.rows),
+                effect_sort(spans: record, headings: plane), members: share.members(at: \.spans.share), payload: RecordRows(headings?.texels ?? []),
                 reach: CGSize(simd_min(pixels * frame.pixelSize.extent, frame.bounds.size.extent)),
-                refusal: margin > 0 || hold > 0 ? .textureInputs : headings.refusal ?? (run > Float(imaging_spans.view_run) ? .samplingExtent : nil),
+                refusal: margin > 0 || hold > 0 ? .textureInputs : refusal ?? (run > Float(imaging_spans.view_run) ? .samplingExtent : nil),
                 refusals: unsafe imaging_sort.refusals(of: hold, at: \.hold))
         }
     }
@@ -164,7 +146,7 @@ internal import simd
     ) throws(RenderingError) -> Pass.Plan {
         let origin = frame.part?.origin ?? .init()
         let runs = try textures.session.resources(
-            of: Self.self, for: .init(path.step, scene.width, scene.height, origin.x, origin.y, record.encoding.primaries.rawValue, record.encoding.transfer.rawValue), in: graph
+            of: Self.self, for: .init(path.direction.step, scene.width, scene.height, origin.x, origin.y, record.encoding.primaries.rawValue, record.encoding.transfer.rawValue), in: graph
         ) { _ in TimedStream() }.proposed(at: frame.context.time, in: &graph)
         let motion = try motion(over: textures, in: frame, into: &graph)
         return record.plan(

@@ -10,7 +10,7 @@ enum PluginError: Error, CustomStringConvertible {
 
     var description: String {
         switch self {
-        case .selection(let client, let name, let paths): "\(client) needs one eligible direct \(name) among \(paths.map(\.filePath).joined(separator: ", "))"
+        case .selection(let client, let name, let paths): "\(client) needs one eligible module named '\(name)'. Candidate paths \(paths.map(\.filePath))"
         case .declaration(let file, let name): "Cannot resolve \(name) in \(file.filePath)"
         case .tool(let name, let paths): "Cannot find executable \(name) in \(paths.map(\.filePath).joined(separator: ":"))"
         }
@@ -57,7 +57,7 @@ extension Target {
 }
 
 extension SwiftSourceModuleTarget {
-    func selections(_ prefix: String) -> [String] { compilationConditions.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }.distinct(by: \.self) }
+    func selections(_ prefix: String) -> [String] { compilationConditions.lazy.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }.distinct(by: \.self) }
 }
 
 extension URL {
@@ -83,8 +83,8 @@ extension [URL] {
     var ordered: Self { distinct { Data($0.filePath.utf8) }.sorted { left, right in left.filePath.utf8.lexicographicallyPrecedes(right.filePath.utf8) } }
 
     var inputs: Self {
-        let groups = Dictionary(grouping: ordered) { $0.resolvingSymlinksInPath() }
-        return Array(groups.keys).ordered.flatMap { destination in [destination] + groups[destination, default: []].filter { !$0.filePath.utf8.elementsEqual(destination.filePath.utf8) } }
+        let paths = distinct { Data($0.filePath.utf8) }
+        return (paths + paths.map { $0.resolvingSymlinksInPath() }).ordered
     }
 
     func executable(_ name: String) throws(any Error) -> URL {
@@ -141,7 +141,8 @@ final class NativeModules {
         let resolved = directory.resolvingSymlinksInPath()
         let files = try listings[resolved] ?? FileManager.default.contentsOfDirectory(at: resolved, includingPropertiesForKeys: [.fileResourceTypeKey], options: [])
         listings[resolved] = files
-        return resolved == directory ? files : files.map { directory.appending(component: $0.lastPathComponent, directoryHint: $0.hasDirectoryPath ? .isDirectory : .notDirectory) }
+        return files.first?.deletingLastPathComponent().filePath == directory.filePath
+            ? files : files.map { directory.appending(component: $0.lastPathComponent, directoryHint: $0.hasDirectoryPath ? .isDirectory : .notDirectory) }
     }
 
     func files(in directory: URL, forListing: Bool = false, skippingHidden: Bool = false) throws(any Error) -> [URL] {
@@ -254,25 +255,34 @@ final class NativeModules {
 
     func maps(for modules: [NativeModule]) -> [URL] { modules.flatMap(\.maps).flatMap { aliases[$0.resolvingSymlinksInPath(), default: []] } }
 
-    func reachable(from owners: [NativeModule]) throws(any Error) -> [NativeModule] {
+    func reachable(from owner: NativeModule) throws(any Error) -> [NativeModule] {
         var visited = Set<String>()
         var roots = Set<URL>()
         func visit(_ module: NativeModule) throws(any Error) -> [NativeModule] {
             let fresh = module.target.map { visited.insert($0.id).inserted } ?? roots.insert(module.directory).inserted
             return try fresh ? [module] + ((module.target?.native ?? []).map(self.module) + used(by: module)).flatMap(visit) : []
         }
-        return try owners.flatMap(visit)
+        return try visit(owner)
     }
 }
 
 extension NativeModules {
-    var compilerEnvironment: [String: String] {
-        environment.filter { key, _ in ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "MACOSX_DEPLOYMENT_TARGET", "DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS"].contains(key) }
+    private static let systemPaths = ["C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH"]
+
+    func compilerEnvironment(including settings: [String]) -> [String: String] {
+        let names = Set(Self.systemPaths + ["CPATH", "MACOSX_DEPLOYMENT_TARGET", "DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS"] + settings)
+        return environment.filter { names.contains($0.key) }
     }
 
-    func includes(from sources: [URL], in directories: [URL], generated: [URL] = []) throws(any Error) -> [URL] {
-        let ambient = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH"].compactMap { environment[$0] }.flatMap { $0.split(separator: ":") }
-        let roots = (directories + ambient.map { URL(filePath: String($0), directoryHint: .isDirectory) }).distinct(by: \.filePath)
+    func includes(from sources: [URL], in directories: [URL], options: [(flag: String, file: URL)] = [], generated: [URL] = []) throws(any Error) -> [URL] {
+        func paths(_ name: String) -> [URL] { environment[name]?.split(separator: ":", omittingEmptySubsequences: false).map { URL(filePath: String($0), directoryHint: .isDirectory) } ?? [] }
+        let system = options.filter { $0.flag == "-isystem" }.map(\.file) + Self.systemPaths.flatMap(paths)
+        let overrides = Set(system.map(\.filePath))
+        let flags = options.filter { $0.flag == "-I" || $0.flag == "-F" }
+        let search = directories.map { (flag: "-I", file: $0) } + flags + paths("CPATH").map { (flag: "-I", file: $0) }
+        let user = search.filter { $0.flag == "-F" || !overrides.contains($0.file.filePath) }
+        let roots = user + system.map { (flag: "-isystem", file: $0) }
+        let frameworks = flags.filter { $0.flag == "-F" && !$0.file.isSystem }.map(\.file)
         let outputs = Set(generated.map(\.filePath))
         let parents = Set(generated.map { $0.deletingLastPathComponent() })
         var reached = Set<URL>()
@@ -285,29 +295,37 @@ extension NativeModules {
             return exists
         }
 
-        func read(_ file: URL, physical: URL) throws(any Error) -> [URL] {
-            defer { active.remove(physical) }
-            try Task.checkCancellation()
-            let names =
-                try directives[physical]
-                ?? String(decoding: Data(contentsOf: file), as: UTF8.self).matches(of: #/(?m)(?:^[ \t]*#[ \t]*(?:include|import)|__has_include\s*\()\s*(["<])([^">\n]+)[">]/#).map { match in
-                    (quoted: match.1 == "\"", name: String(match.2))
+        func visit(_ files: [URL]) throws(any Error) {
+            let unseen = files.lazy.filter { !outputs.contains($0.filePath) && reached.insert($0).inserted }
+            let sources = unseen.map { ($0, $0.resolvingSymlinksInPath()) }.filter { file, physical in (!physical.isSystem || frameworks.contains(where: file.lies)) && !active.contains(physical) }
+            try sources.forEach { file, physical in
+                active.insert(physical)
+                defer { active.remove(physical) }
+                try Task.checkCancellation()
+                let names =
+                    try directives[physical]
+                    ?? String(decoding: Data(contentsOf: file), as: UTF8.self).matches(of: #/(?m)(?:^[ \t]*#[ \t]*(?:include|import)|__has_include\s*\()\s*(["<])([^">\n]+)[">]/#).map { match in
+                        (quoted: match.1 == "\"", name: String(match.2))
+                    }
+                directives[physical] = names
+                let includes = try names.compactMap { quoted, name -> URL? in
+                    let slash = name.firstIndex(of: "/")
+                    let paths = quoted ? [(flag: "-I", file: file.deletingLastPathComponent())] + roots : roots
+                    let candidates = paths.lazy.flatMap { flag, root -> [URL] in
+                        switch (flag, slash) {
+                        case ("-F", let index?): ["Headers", "PrivateHeaders"].map { root.appending(path: "\(name[..<index]).framework/\($0)\(name[index...])", directoryHint: .notDirectory) }
+                        case ("-F", nil): []
+                        default: [root.appending(path: name, directoryHint: .notDirectory)]
+                        }
+                    }
+                    return try slash == name.startIndex ? CollectionOfOne(URL(filePath: name, directoryHint: .notDirectory)).first(where: opened) : candidates.first(where: opened)
                 }
-            directives[physical] = names
-            let files = try names.compactMap { quoted, name in
-                let paths = quoted ? [file.deletingLastPathComponent()] + roots : roots
-                return try paths.lazy.map { path in name.hasPrefix("/") ? URL(filePath: name, directoryHint: .notDirectory) : path.appending(path: name, directoryHint: .notDirectory) }.first(
-                    where: opened)
+                try visit(includes)
             }
-            return try files + files.flatMap(visit)
         }
 
-        func visit(_ file: URL) throws(any Error) -> [URL] {
-            let physical = outputs.contains(file.filePath) ? file : file.resolvingSymlinksInPath()
-            return try !outputs.contains(file.filePath) && !physical.isSystem && reached.insert(file).inserted && active.insert(physical).inserted ? read(file, physical: physical) : []
-        }
-
-        return try sources.flatMap(visit).filter { !outputs.contains($0.filePath) }.distinct(by: \.filePath)
+        try visit(sources)
+        return lookup.filter { $0.value && !outputs.contains($0.key.filePath) }.map(\.key).ordered
     }
 }
 

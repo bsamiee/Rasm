@@ -8,27 +8,18 @@ internal import SwiftSyntaxMacros
 struct DefaultedCodableMacro: ConformanceMacro {
     static func conformances(of declaration: AnnotatedDeclaration<StructDeclSyntax>) throws(DiagnosticsError) -> [Conformance] {
         let context = declaration.context
-        let isCoded = [CodingDirection.decode, .encode].contains { !declaration.stated.contains($0.witness) }
+        let isCoded = CodingDirection.allCases.contains { !declaration.stated.contains(.coding($0)) }
         let variables = try (isCoded ? declaration.members : []).compactMap { $0.as(VariableDeclSyntax.self) }.map { variable throws(DiagnosticsError) in try variable.fields(in: context) }
         let stated = declaration.members.first { $0.asProtocol((any NamedDeclSyntax).self)?.name.unescaped == "CodingKeys" }
-        let keys = try stated?.as(EnumDeclSyntax.self).map { keys throws(DiagnosticsError) -> [String: String] in
-            let cases = try context.active(keys.memberBlock.members).map(\.decl).cases
-            return Dictionary(cases.map { entry in (entry.name.unescaped, ".\(entry.name.text)") }) { first, _ in first }
-        }
-        func key(of name: TokenSyntax) -> String? {
-            switch keys {
-            case let keys?: keys[name.unescaped]
-            case nil: ".\(name.text)"
-            }
-        }
-        let fields = variables.flatMap(\.self).compactMap { field in key(of: field.name).map { (field: field, key: $0) } }
-        let types = fields.compactMap { field, _ -> (type: TypeSyntax, requirement: String?)? in field.type.map { ($0, field.isSeconds ? "Encoding::SecondsCodable" : nil) } }
-        let cases = fields.map { field, _ in "\ncase \(field.name.text)" }.joined()
+        let keys = try stated?.as(EnumDeclSyntax.self).map { keys throws(DiagnosticsError) in try Set(context.active(keys.memberBlock.members).map(\.decl).cases.map(\.name.unescaped)) }
+        let fields = variables.joined().filter { keys?.contains($0.name.unescaped) != false }
+        let types = fields.compactMap { field -> (type: TypeSyntax, requirement: String?)? in field.type.map { field.isSeconds ? ($0.wrappedType, "Encoding::SecondsCodable") : ($0, nil) } }
+        let cases = fields.map { "\ncase \($0.name.text)" }.joined()
         let reader = declaration.coding(.decode, types, keyedBy: "CodingKeys") { _, container in
-            let reads = fields.map { field, key in (text: field.assignment(from: container, forKey: key), key: key, isOverride: field.isInitialized) }
-            return reads.filter { !$0.isOverride }.map(\.text) + reads.filter(\.isOverride).map { "if \(container).contains(\($0.key)) { \($0.text) }" }
+            let required = fields.filter { !$0.isInitialized }.map { $0.assignment(from: container) }
+            return required + fields.filter(\.isInitialized).map { "if \(container).contains(.\($0.name.text)) { \($0.assignment(from: container)) }" }
         }
-        let writer = declaration.coding(.encode, types, keyedBy: "CodingKeys") { _, container in fields.map { field, key in "try \(container).encode(self.\(field.storage), forKey: \(key))" } }
+        let writer = declaration.coding(.encode, types, keyedBy: "CodingKeys") { _, container in fields.map { "try \(container).encode(self.\($0.storage), forKey: .\($0.name.text))" } }
         return [Conformance(type: nil, members: stated == nil && isCoded ? ["private enum CodingKeys: Swift::CodingKey {\(raw: cases)\n}"] : []), reader, writer]
     }
 }
@@ -41,9 +32,9 @@ private struct Field {
 
     var storage: String { isSeconds ? "_\(name.unescaped)" : name.text }
 
-    func assignment(from container: TokenSyntax, forKey key: String) -> String {
+    func assignment(from container: TokenSyntax) -> String {
         let wrapper: String? = isSeconds ? type.map { "Encoding::Seconds<\($0.trimmed)>.self, " } : nil
-        return "self.\(storage) = try \(container).decode(\(wrapper ?? "")forKey: \(key))"
+        return "self.\(storage) = try \(container).decode(\(wrapper ?? "")forKey: .\(name.text))"
     }
 }
 
@@ -59,8 +50,7 @@ extension VariableDeclSyntax {
         let wrappers = try context.active(attributes).compactMap { $0.as(AttributeSyntax.self) }
         let isWrapped = wrappers.contains { wrapper in wrapper.arguments?.as(LabeledExprListSyntax.self)?.contains { $0.label?.unescaped == "wrappedValue" } == true }
         let seconds = wrappers.first { $0.attributeName.names("Seconds", in: "Encoding") }?.attributeName
-        let clauses = seconds?.children(viewMode: .sourceAccurate).compactMap { $0.as(GenericArgumentClauseSyntax.self) } ?? []
-        let specialization = clauses.first?.arguments.first?.argument.as(TypeSyntax.self)
+        let specialization = seconds?.specialization
         return stored.compactMap { index in
             let binding = bindings[index]
             let next = bindings[index...].first { $0.typeAnnotation != nil || $0.initializer != nil }
@@ -81,3 +71,5 @@ extension PatternBindingSyntax {
         }
     }
 }
+
+extension TypeSyntax { fileprivate var wrappedType: TypeSyntax { self.as(OptionalTypeSyntax.self)?.wrappedType ?? (names("Optional", in: "Swift") ? specialization : nil) ?? self } }

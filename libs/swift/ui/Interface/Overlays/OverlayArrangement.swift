@@ -42,18 +42,18 @@ extension Overlay {
 
         func layout(at placement: UnitPoint, isFolded: Bool) -> AnyLayout {
             switch (isFolded, deck) {
-            case (true, let deck?): AnyLayout(DeckLayout(deck: deck, placement: placement))
+            case (true, let deck?): AnyLayout(DeckLayout(deck: deck, placement: placement, axis: axis ?? .vertical))
             case (true, nil), (false, _): make(placement)
             }
         }
 
-        func placesNewestFirst(at placement: UnitPoint) -> Bool {
-            switch axis {
-            case .vertical?: newestAtEdge && placement.y < 0.5
-            case .horizontal?: newestAtEdge && placement.x < 0.5
-            case nil: false
-            }
+        func foldAnchor(at placement: UnitPoint) -> UnitPoint {
+            let axis = axis ?? .vertical
+            let (start, _) = axis.oriented(Edge.leading, .top)
+            return (placement.projected(along: axis).beforeCenter ? start.opposite : start).unitPoint
         }
+
+        func placesNewestFirst(at placement: UnitPoint) -> Bool { newestAtEdge && axis.map { placement.projected(along: $0).beforeCenter } == true }
     }
 
     @MemberwiseInit(.public) public struct Deck: Hashable, Sendable {
@@ -67,38 +67,64 @@ extension Overlay {
         func shows(_ depth: Int) -> Bool { depth < max(1, visible) }
         func scale(at depth: Int) -> CGFloat { max(0, 1 - scale * step(at: depth)) }
 
-        func arranged(_ sizes: [CGSize], at placement: UnitPoint) -> (size: CGSize, frames: [CGRect]) {
-            let front = sizes.first?.height ?? 0
-            let reaches = sizes.enumerated().map { depth, size in max(size.height, front + peek * step(at: depth)) }
-            let whole = CGSize(width: sizes.lazy.map(\.width).max() ?? 0, height: reaches.max() ?? 0)
-            let frames = zip(sizes, reaches).map { size, reach in
-                CGRect(x: (whole.width - size.width) * placement.x, y: placement.y < 0.5 ? reach - size.height : whole.height - reach, width: size.width, height: size.height)
+        func arranged(_ sizes: [CGSize], at placement: UnitPoint, along axis: Axis = .vertical) -> (size: CGSize, frames: [CGRect]) {
+            let (beforeCenter, alignment) = placement.projected(along: axis)
+            func dimensions(_ size: CGSize) -> (length: CGFloat, breadth: CGFloat) { axis.oriented(size.width, size.height) }
+            let front = dimensions(sizes.first ?? .zero).length
+            let gap = peek.nonnegativeFinite ?? 0
+            func reach(_ depth: Int) -> CGFloat { front + gap * step(at: depth) }
+            let largest = sizes.reduce(CGSize.zero) { held, next in CGSize(width: max(held.width, next.width), height: max(held.height, next.height)) }
+            let (longest, cross) = dimensions(largest)
+            let span = max(longest, reach(max(0, sizes.count - 1)))
+            let (width, height) = axis.oriented(span, cross)
+            let frames = sizes.enumerated().map { depth, size in
+                let (length, breadth) = dimensions(size)
+                let end = max(length, reach(depth))
+                let start = beforeCenter ? end - length : span - end
+                let (x, y) = axis.oriented(start, (cross - breadth) * alignment)
+                return CGRect(origin: CGPoint(x: x, y: y), size: size)
             }
-            return (whole, frames)
+            return (CGSize(width: width, height: height), frames)
         }
     }
 }
 
-struct OverlayDepth: LayoutValueKey { static let defaultValue = 0 }
-
-private struct DeckLayout: Layout {
-    let deck: Overlay.Deck
-    let placement: UnitPoint
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize { arranged(subviews, in: proposal).size }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        let (_, cards, frames) = arranged(subviews, in: proposal)
-        zip(cards, frames).forEach { card, frame in card.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size)) }
+private struct DeckLayout: Layout, Equatable {
+    struct Measurement {
+        let layout: DeckLayout
+        let proposal: ProposedViewSize
+        let frames: [CGRect]
     }
 
-    private func arranged(_ subviews: Subviews, in proposal: ProposedViewSize) -> (size: CGSize, cards: [LayoutSubview], frames: [CGRect]) {
-        let cards = subviews.sorted { first, second in first[OverlayDepth.self] < second[OverlayDepth.self] }
-        let (size, frames) = deck.arranged(cards.map { card in card.sizeThatFits(proposal) }, at: placement)
-        return (size, cards, frames)
+    let deck: Overlay.Deck
+    let placement: UnitPoint
+    let axis: Axis
+
+    func makeCache(subviews _: Subviews) -> Measurement? { nil }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) -> CGSize {
+        let arranged = deck.arranged(subviews.map { $0.sizeThatFits(proposal) }, at: placement, along: axis)
+        cache = Measurement(layout: self, proposal: proposal, frames: arranged.frames)
+        return arranged.size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) {
+        let held = cache.flatMap { $0.layout == self && $0.proposal == proposal && $0.frames.count == subviews.count ? $0.frames : nil }
+        let frames = held ?? deck.arranged(subviews.map { $0.sizeThatFits(proposal) }, at: placement, along: axis).frames
+        zip(subviews, frames).forEach { card, frame in card.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size)) }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension UnitPoint { var alignment: Alignment { Alignment(horizontal: x < 0.5 ? .leading : x > 0.5 ? .trailing : .center, vertical: y < 0.5 ? .top : y > 0.5 ? .bottom : .center) } }
+extension UnitPoint {
+    fileprivate func projected(along axis: Axis) -> (beforeCenter: Bool, across: CGFloat) {
+        let (along, across) = axis.oriented(x, y)
+        return (along < Self.center.x, across)
+    }
+
+    var alignment: Alignment {
+        func guide<Value>(_ offset: CGFloat, _ start: Value, _ center: Value, _ end: Value) -> Value { offset < 0 ? start : offset > 0 ? end : center }
+        return Alignment(horizontal: guide(x - Self.center.x, .leading, .center, .trailing), vertical: guide(y - Self.center.y, .top, .center, .bottom))
+    }
+}

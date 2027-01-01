@@ -70,14 +70,7 @@ struct Telemetry: Sendable {
                     OTelAttribute.os.buildId: { try? process.operatingSystemBuild }, OTelAttribute.os.version: { try? process.operatingSystemProductVersion }
                 ])
             configuration.diagnosticLogger = .custom(diagnostics)
-            configuration.diagnosticLogLevel =
-                switch logging.diagnosticLogLevel {
-                case .trace: .trace
-                case .debug: .debug
-                case .info: .info
-                case .notice, .warning: .warning
-                case .error, .critical: .error
-                }
+            configuration.diagnosticLogLevel = logging.diagnosticLogLevel.severity.diagnostic
             let signals = effective.exported.filter(settings.exported.contains)
             let started = makeOTelBackends(
                 configuration: configuration, exporting: signals, diagnostics: diagnostics, logs: OTel.makeLoggingBackend, metrics: OTel.makeMetricsBackend, traces: OTel.makeTracingBackend)
@@ -136,13 +129,9 @@ struct Telemetry: Sendable {
         metrics: (OTel.Configuration) throws(any Error) -> Metrics, traces: (OTel.Configuration) throws(any Error) -> Traces
     ) -> (logs: Logs?, metrics: Metrics?, traces: Traces?) {
         func start<Backend>(_ signal: ExportSignal, _ build: (OTel.Configuration) throws(any Error) -> Backend) -> Backend? {
-            let started: Result<Backend, any Error>? = signals.contains(signal) ? Result { try build(configuration) } : nil
-            switch started {
-            case .success(let backend)?: return backend
-            case .failure(let error)?:
+            do { return signals.contains(signal) ? try build(configuration) : nil } catch {
                 diagnostics.warning("OpenTelemetry \(signal.rawValue) export could not start", error: error)
                 return nil
-            case nil: return nil
             }
         }
         return (start(.logs, logs), start(.metrics, metrics), start(.traces, traces))
@@ -210,10 +199,7 @@ struct Telemetry: Sendable {
         every interval: Duration, detail: ProcessMetricsDetail = .basic, reporting logger: Logging.Logger,
         ticks: @escaping @Sendable (Duration) -> Ticks = { AsyncTimerSequence(interval: $0, clock: .suspending) },
         read: @escaping @Sendable (ResourceUsage?) throws(any Error) -> ResourceUsage.Interval = { previous in
-            switch previous {
-            case let previous?: try ResourceUsage.Interval(since: previous)
-            case nil: try ResourceUsage(of: ProcessInstance.current()).lifetime
-            }
+            try previous.map { try ResourceUsage.Interval(since: $0) } ?? ResourceUsage(of: ProcessInstance.current()).lifetime
         }, processors: Int = ProcessInfo.processInfo.activeProcessorCount
     ) -> ClosureService where Ticks.Element: Sendable {
         ClosureService {
@@ -224,26 +210,22 @@ struct Telemetry: Sendable {
                 )
             }
             let counts: [(counter: Counter, total: (ResourceUsage.Interval) -> Int64)] =
-                switch detail {
-                case .basic: []
-                case .detailed:
-                    [
-                        (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "read"), ("unit", "By")]), { spent in spent.count(\.usage.ri_diskio_bytesread) }),
-                        (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "write"), ("unit", "By")]), { spent in spent.count(\.usage.ri_diskio_byteswritten) }),
-                        (Counter(label: "process.paging.faults", dimensions: [("unit", "{fault}")]), { spent in spent.count(\.task.pti_faults) }),
-                        (Counter(label: "process.context_switches", dimensions: [("unit", "{context_switch}")]), { spent in spent.count(\.task.pti_csw) })
-                    ]
-                }
+                detail == .basic
+                ? []
+                : [
+                    (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "read"), ("unit", "By")]), { $0.count(\.usage.ri_diskio_bytesread) }),
+                    (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "write"), ("unit", "By")]), { $0.count(\.usage.ri_diskio_byteswritten) }),
+                    (Counter(label: "process.paging.faults", dimensions: [("unit", "{fault}")]), { $0.count(\.task.pti_faults) }),
+                    (Counter(label: "process.context_switches", dimensions: [("unit", "{context_switch}")]), { $0.count(\.task.pti_csw) })
+                ]
             let memory = Gauge(label: "process.memory.usage", dimensions: [("unit", "By")])
-            let extras: (virtual: Gauge, threads: Gauge, descriptors: Gauge, uptime: Gauge)? =
-                switch detail {
-                case .basic: nil
-                case .detailed:
-                    (
-                        Gauge(label: "process.memory.virtual", dimensions: [("unit", "By")]), Gauge(label: "process.thread.count", dimensions: [("unit", "{thread}")]),
-                        Gauge(label: "process.unix.file_descriptor.count", dimensions: [("unit", "{file_descriptor}")]), Gauge(label: "process.uptime", dimensions: [("unit", "s")])
-                    )
-                }
+            let extras =
+                detail == .basic
+                ? nil
+                : (
+                    virtual: Gauge(label: "process.memory.virtual", dimensions: [("unit", "By")]), threads: Gauge(label: "process.thread.count", dimensions: [("unit", "{thread}")]),
+                    descriptors: Gauge(label: "process.unix.file_descriptor.count", dimensions: [("unit", "{file_descriptor}")]), uptime: Gauge(label: "process.uptime", dimensions: [("unit", "s")])
+                )
             func record(_ spent: ResourceUsage.Interval, from previous: (times: [Duration], counts: [Int64])) -> (times: [Duration], counts: [Int64]) {
                 let lifetime = spent.end.lifetime
                 let nextTimes = zip(modes, previous.times).map { mode, prior in

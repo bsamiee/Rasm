@@ -50,6 +50,7 @@ struct Swirl: Codable, FieldDesign {
     public var followsPointer: Bool = true
     public var whilePressed: Bool = false
     public var span: Double = 1.0 / 60
+    public var segments: Int? = nil
 
     public var drivers: EffectDriver {
         let drawn: EffectDriver = strokes.isEmpty ? [] : .clock
@@ -84,8 +85,8 @@ struct Swirl: Codable, FieldDesign {
     private func field(_ reading: Reading, of touch: Touch) -> Field {
         let start = touch.place - touch.velocity * Float(max(0, span))
         let path = field_instruction(operation: .capsule, frame: .identity, first: SIMD4(lowHalf: start, highHalf: touch.place), second: .zero)
-        let away = Field.shape([field_figure(shape: path, carried: 0)], at: field_placement(basis: .side, origin: .init(), turn: .init()))
-        let near = Following(away, at: .steps(from: 0, to: Float(max(radius, 0))) { share in touch.share * (1 - share.eased) }).answered
+        let away = Field.shape([field_figure(shape: path, carried: 0)], at: .init(.side))
+        let near = Following(away, at: .steps(to: Float(max(radius, 0)), segments: segments) { share in touch.share * (1 - share.eased) }).answered
         return switch reading {
         case .cover: near
         case .velocity: near.combined(.product, with: .value(SIMD4(lowHalf: Float(gain) * touch.velocity, highHalf: .zero)))
@@ -100,7 +101,5 @@ extension Field {
         Self(Swirl(center: center.vector, turning: Float(turning), drawing: Float(drawing), core: Float(max(core, 1e-6))))
     }
 
-    public static func scattered(_ elements: Scatter, softness: Double = 0) -> Self {
-        elements.covered(at: field_placement(basis: .side, origin: .init(), turn: .init()), softness: Float(softness), stream: "scattered")
-    }
+    public static func scattered(_ elements: Scatter, softness: Double = 0) -> Self { elements.covered(at: .init(.side), softness: Float(softness), stream: "scattered") }
 }

@@ -62,12 +62,13 @@ struct CommandPaletteView: View {
     let onDismiss: @MainActor () -> Void
 
     @Environment(\.overlayPresentation) private var presentation
+    @Environment(\.searchMatching) private var matching
 
     @State private var query = ""
 
     var body: some View {
         SearchLocaleReader { locale in
-            let results = center.inventory.results(for: query, in: center.groups, recent: center.recents.ids, recentLimit: center.recentLimit, locale: locale) { command in
+            let results = center.inventory.results(for: query, in: center.groups, recent: center.recents.ids, recentLimit: center.recentLimit, locale: locale, matching: matching) { command in
                 command.id != .palette && center.uncovers(command.id, dismissing: presentation)
             }
             let matches = results.matcher.withMatching { _, match in
@@ -144,13 +145,9 @@ private struct CommandPaletteResults: View {
     }
 
     private func commandRow(_ match: Match, isSelected: Bool, isHighlighted: Bool) -> some View {
-        CollectionRow(match.labels.title, subtitle: match.labels.subtitle, isSelected: isSelected, isHighlighted: isHighlighted) {
-            match.command.presentation.systemImage.map { symbol in
-                SystemSymbol(symbol).resolved.image.foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
-            }
-        } trailing: {
-            center.inventory.shortcuts(running: match.command).first.map { ShortcutBadge($0) }
-        }
+        CollectionRow(
+            match.labels.title, subtitle: match.labels.subtitle, icon: match.command.icon, isSelected: isSelected, isHighlighted: isHighlighted,
+            trailing: { center.inventory.shortcuts(running: match.command).first.map { ShortcutBadge($0) } })
     }
 
     private func legend(_ scopes: [(prefix: Character, title: LocalizedStringResource)]) -> some View {
@@ -179,6 +176,8 @@ private struct WindowCommandPalette: ViewModifier {
         let attachment: UUID?
         let modal: Overlay.Presentation.ID?
         let shortcuts: [Command.ID: [CommandShortcut]]
+        let failureIcon: SymbolSource
+        let failureHandler: Reference<@MainActor (any Error) -> Void>?
     }
 
     private struct Preferences: Equatable {
@@ -205,7 +204,9 @@ private struct WindowCommandPalette: ViewModifier {
 
     func body(content: Content) -> some View {
         let isAttached = overlays.isAttached
-        let admission = Admission(overlays: ObjectIdentifier(overlays), center: ObjectIdentifier(center), attachment: isShown ? attachment?.id : nil, modal: overlays.modal, shortcuts: shortcuts)
+        let admission = Admission(
+            overlays: ObjectIdentifier(overlays), center: ObjectIdentifier(center), attachment: isShown ? attachment?.id : nil, modal: overlays.modal, shortcuts: shortcuts,
+            failureIcon: theme.failureIcon, failureHandler: failureHandler)
         let store = configuration.recentStorage()
         let preferences = Preferences(
             center: ObjectIdentifier(center), recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, store: ObjectIdentifier(store), hints: hints)
@@ -213,7 +214,7 @@ private struct WindowCommandPalette: ViewModifier {
         let base = configuration.overlay ?? Overlay(.palette) { $0.transition = { AnyTransition(ScaleTransition(scale, anchor: .top).combined(with: .opacity)) } }
         let palette = Overlay(base) { palette in palette.maxWidth = configuration.maxWidth?.positiveFinite.map(Extent.points) ?? palette.maxWidth ?? .points(commandPaletteSize.width) }
         return content.commands(LocalizedStringResource.commands) {
-            Command(.palette, LocalizedStringResource.commandPalette, systemImage: "command", shortcuts: configuration.shortcuts, isEnabled: isAttached, recordsRecent: false) {
+            Command(.palette, LocalizedStringResource.commandPalette, icon: .system("command"), shortcuts: configuration.shortcuts, isEnabled: isAttached, recordsRecent: false) {
                 [weak center, weak overlays, configuration] in
                 let chosen: CommandPaletteChoice? = await overlays?.present(palette) { choose in
                     center.map { CommandPaletteView(center: $0, configuration: configuration, onSelect: { choose($0) }, onDismiss: { choose.presentation.dismiss() }) }
@@ -224,26 +225,23 @@ private struct WindowCommandPalette: ViewModifier {
                 }
             }
         }.commands(LocalizedStringResource.help, placement: .after(.help)) {
-            Command(.shortcuts, LocalizedStringResource.keyboardShortcuts, systemImage: "keyboard", shortcuts: configuration.referenceShortcuts, isEnabled: isAttached, recordsRecent: false) {
+            Command(.shortcuts, LocalizedStringResource.keyboardShortcuts, icon: .system("keyboard"), shortcuts: configuration.referenceShortcuts, isEnabled: isAttached, recordsRecent: false) {
                 [weak overlays, configuration] in _ = await overlays?.present(palette) { (_: Overlay.Reply<Never>) in ShortcutReference().environment(\.commandPaletteConfiguration, configuration) }
             }
-        }.environment(\.commandCenter, center).onChange(of: admission, initial: true) {
-            center.onFailure = report
+        }.environment(\.commandCenter, center).onChange(of: admission, initial: true) { [overlays] in
+            center.onFailure =
+                admission.failureHandler?.value ?? { @MainActor [weak overlays, icon = admission.failureIcon] failure in
+                    _ = overlays?.presentHUD(.commandFailed, subtitle: "\(failure.localizedDescription)", icon: icon, tone: .destructive)
+                }
             center.configure(overlays: overlays, shortcuts: admission.shortcuts)
             dispatch.follow(center, in: isShown ? attachment?.window : nil, attachment: admission.attachment)
-        }.onChange(of: failureHandler) { center.onFailure = report }.onChange(of: preferences, initial: true) {
-            center.configure(recentLimit: preferences.recentLimit, key: preferences.recentStorage, hints: preferences.hints, defaults: store, clock: clock)
-        }.onAppear { isShown = true }.onDisappear {
-            isShown = false
-            dispatch.follow(center, in: nil)
-        }
+        }.onChange(of: preferences, initial: true) { center.configure(recentLimit: preferences.recentLimit, key: preferences.recentStorage, hints: preferences.hints, defaults: store, clock: clock) }
+            .onAppear { isShown = true }.onDisappear {
+                isShown = false
+                dispatch.follow(center, in: nil)
+            }
     }
 
-    private var report: @MainActor (any Error) -> Void {
-        failureHandler?.value ?? { @MainActor [weak overlays] failure in
-            _ = overlays?.presentHUD(LocalizedStringResource.commandFailed, subtitle: "\(failure.localizedDescription)", systemImage: "exclamationmark.circle", tone: .destructive)
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

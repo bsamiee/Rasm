@@ -3,17 +3,21 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum FittedWidth: Layout, Equatable {
+enum FittedContent: Layout, Equatable {
     case limited(CGFloat)
+    case bounded(width: Extent?, height: Extent?)
     case balanced(precision: CGFloat)
+    case scrollHeight(CGFloat?)
     case report
 
     struct Measurement {
-        let layout: FittedWidth
+        let layout: FittedContent
         let room: ProposedViewSize
-        let proposal: ProposedViewSize
+        let proposal: ProposedViewSize?
         let size: CGSize
         let idealWidth: CGFloat
+
+        func placement(in bounds: CGRect) -> ProposedViewSize { proposal ?? ProposedViewSize(bounds.size) }
     }
 
     func makeCache(subviews _: Subviews) -> Measurement? { nil }
@@ -22,39 +26,57 @@ private enum FittedWidth: Layout, Equatable {
 
     func placeSubviews(in bounds: CGRect, proposal room: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) {
         let measurement = measure(subviews, in: room, cache: &cache)
-        subviews.first?.place(at: bounds.origin, proposal: measurement.proposal)
+        subviews.first?.place(at: bounds.origin, proposal: measurement.placement(in: bounds))
         subviews.dropFirst().first?.place(at: bounds.origin, proposal: ProposedViewSize(width: measurement.idealWidth, height: 0))
     }
 
     func spacing(subviews: Subviews, cache _: inout Measurement?) -> ViewSpacing { subviews.first?.spacing ?? .zero }
 
-    func explicitAlignment(of guide: HorizontalAlignment, in _: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) -> CGFloat? {
-        subviews.first?.dimensions(in: measure(subviews, in: proposal, cache: &cache).proposal)[explicit: guide]
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) -> CGFloat? {
+        subviews.first?.dimensions(in: measure(subviews, in: proposal, cache: &cache).placement(in: bounds))[explicit: guide]
     }
 
-    func explicitAlignment(of guide: VerticalAlignment, in _: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) -> CGFloat? {
-        subviews.first?.dimensions(in: measure(subviews, in: proposal, cache: &cache).proposal)[explicit: guide]
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) -> CGFloat? {
+        subviews.first?.dimensions(in: measure(subviews, in: proposal, cache: &cache).placement(in: bounds))[explicit: guide]
     }
 
     private func measure(_ subviews: Subviews, in room: ProposedViewSize, cache: inout Measurement?) -> Measurement {
-        switch cache {
-        case let previous? where previous.layout == self && previous.room == room: return previous
-        default:
-            let measurement = fitted(subviews, in: room)
-            cache = measurement
-            return measurement
-        }
+        let measurement = cache.flatMap { $0.layout == self && $0.room == room ? $0 : nil } ?? fitted(subviews, in: room)
+        cache = measurement
+        return measurement
     }
 
     private func fitted(_ subviews: Subviews, in room: ProposedViewSize) -> Measurement {
         let content = subviews.first
-        let ideal = self == .report && subviews.count < 2 ? nil : content?.sizeThatFits(.unspecified)
+        let ideal: CGSize? =
+            switch self {
+            case .scrollHeight: nil
+            case .bounded(let width, let height) where width != .content && height != .content: nil
+            case .report where subviews.count < 2: nil
+            default: content?.sizeThatFits(.unspecified)
+            }
         func fit(_ proposal: ProposedViewSize) -> Measurement {
             let size = (proposal == .unspecified ? ideal : nil) ?? content?.sizeThatFits(proposal) ?? .zero
             return Measurement(layout: self, room: room, proposal: proposal, size: size, idealWidth: ideal?.width.nonnegativeFinite ?? 0)
         }
         switch self {
+        case .scrollHeight(let limit):
+            let width = room.width?.nonnegativeFinite
+            let natural = content?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+            let height = min(natural.height.nonnegativeFinite ?? 0, limit?.nonnegativeFinite ?? .infinity, room.height?.nonnegativeFinite ?? .infinity)
+            let size = content == nil ? .zero : CGSize(width: width ?? natural.width.nonnegativeFinite ?? 0, height: height)
+            return Measurement(layout: self, room: room, proposal: nil, size: size, idealWidth: 0)
         case .report: return fit(room)
+        case .bounded(let width, let height):
+            func bound(_ available: CGFloat?, by extent: Extent?, ideal: CGFloat?) -> CGFloat? {
+                switch extent {
+                case .points(let length)?: length.nonnegativeFinite.map { min($0, available ?? $0) } ?? available
+                case .fraction?, .content?: available.flatMap { extent?.resolve(in: $0, content: ideal) } ?? available
+                case nil: available
+                }
+            }
+            let proposal = ProposedViewSize(width: bound(room.width, by: width, ideal: ideal?.width), height: bound(room.height, by: height, ideal: ideal?.height))
+            return Measurement(layout: self, room: room, proposal: nil, size: fit(proposal).size, idealWidth: 0)
         case .limited(let limit): return fit(ProposedViewSize(width: min(ideal?.width ?? 0, room.width?.nonnegativeFinite ?? limit, limit), height: room.height))
         case .balanced(let precision):
             let wrapped = fit(ProposedViewSize(width: room.width?.nonnegativeFinite, height: nil))
@@ -86,20 +108,25 @@ private struct TruncationHelp: ViewModifier {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
+    public func fittedScrollHeight(maxHeight: CGFloat? = nil) -> some View {
+        let layout = FittedContent.scrollHeight(maxHeight)
+        return layout { self }
+    }
+
     public func fittedWidth(maxWidth limit: CGFloat = .infinity) -> some View {
-        let layout = FittedWidth.limited(limit.isNaN ? .infinity : max(0, limit))
+        let layout = FittedContent.limited(limit.isNaN ? .infinity : max(0, limit))
         return layout { self }
     }
 
     public func balancedLines(precision: CGFloat = 1) -> some View {
-        let layout = FittedWidth.balanced(precision: precision.positiveFinite ?? 1)
+        let layout = FittedContent.balanced(precision: precision.positiveFinite ?? 1)
         return layout { self }
     }
 
     public func helpWhenTruncated(_ text: Text) -> some View { modifier(TruncationHelp(text: text)) }
 
     func reportsIdealWidth(_ report: @escaping (CGFloat) -> Void, enabled: Bool = true) -> some View {
-        FittedWidth.report {
+        FittedContent.report {
             self
             enabled ? Color.clear.onGeometryChange(for: CGFloat.self, of: \.size.width, action: report).allowsHitTesting(false).accessibilityHidden(true) : nil
         }

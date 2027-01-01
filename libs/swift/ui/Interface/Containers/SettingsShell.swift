@@ -26,7 +26,7 @@ private struct SettingsPane: Identifiable, Sendable {
 
     let id: ConcurrencyExtras.AnyHashableSendable
     let title: LocalizedStringResource
-    let systemImage: String
+    let icon: SymbolSource
     let subtitle: LocalizedStringResource?
     let keywords: [String]
     let searchEntries: [SettingsSearchEntry]
@@ -145,10 +145,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
     @State private var routes = NavigationRoutes<SettingsPane.ID>()
 
     public init(selection: Binding<Selection>?, sidebarWidth: CGFloat? = nil, isSearchable: Bool = true, @ContentBuilder content: () -> Content) {
-        self.selection = selection
-        self.sidebarWidth = sidebarWidth
-        self.isSearchable = isSearchable
-        self.content = content()
+        (self.selection, self.sidebarWidth, self.isSearchable, self.content) = (selection, sidebarWidth, isSearchable, content())
     }
 
     public init(sidebarWidth: CGFloat? = nil, isSearchable: Bool = true, @ContentBuilder content: () -> Content) where Selection == String {
@@ -184,8 +181,8 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                     SettingsPage(item: entries[id].map { entry in (entry.pane, entry.subview) }, search: search)
                 }.toolbar {
                     ToolbarItemGroup(placement: .navigation) {
-                        historyButton(.back, key: "[", symbol: "chevron.backward", title: LocalizedStringResource.back)
-                        historyButton(.forward, key: "]", symbol: "chevron.forward", title: LocalizedStringResource.forward)
+                        historyButton(.back)
+                        historyButton(.forward)
                     }
                 }
             }.onChange(of: selectionState, initial: true) { previous, current in
@@ -205,8 +202,9 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
         }
     }
 
-    private func historyButton(_ direction: NavigationDirection, key: KeyEquivalent, symbol: String, title: LocalizedStringResource) -> some View {
-        Button(title, systemImage: symbol) { routes.step(direction) }.keyboardShortcut(key, modifiers: .command).disabled(!routes.canStep(direction)).help(Text(title))
+    private func historyButton(_ direction: NavigationDirection) -> some View {
+        let (key, title): (KeyEquivalent, LocalizedStringResource) = direction == .back ? ("[", .back) : ("]", .forward)
+        return direction.button(title) { routes.step(direction) }.keyboardShortcut(key, modifiers: .command).disabled(!routes.canStep(direction))
     }
 
     private func visit(_ location: SettingsLocation?, from active: SettingsPane.ID?) {
@@ -226,10 +224,12 @@ private struct SettingsNavigator: View {
     @Bindable var search: SettingsSearch
     let visit: @MainActor (SettingsLocation?) -> Void
 
+    @Environment(\.searchMatching) private var matching
+
     var body: some View {
         SearchLocaleReader { locale in
             let query = isSearchable ? $search.query : nil
-            let matcher = SearchMatcher(query?.wrappedValue ?? "", locale: locale)
+            let matcher = SearchMatcher(query?.wrappedValue ?? "", locale: locale, matching: matching)
             let currentPane = activeID.map { SettingsLocation(pane: $0) }
             let target = search.reveal?.target
             let selected = target?.pane == activeID ? target : currentPane
@@ -288,9 +288,8 @@ private struct SettingsSidebar: View {
                         Section {
                             ForEach(group.value.results, id: \.result.id) { result, title, subtitle in
                                 let metadata = pane(result.id.pane)
-                                CollectionRow(title, subtitle: subtitle, isHighlighted: visibleHighlight == result.id) {
-                                    metadata.map { SystemSymbol($0.systemImage).resolved.image.foregroundStyle(theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true) }
-                                }.badge(result.id.row == nil ? metadata?.badge : nil).tag(result.id)
+                                CollectionRow(title, subtitle: subtitle, icon: metadata?.icon, isHighlighted: visibleHighlight == result.id).badge(result.id.row == nil ? metadata?.badge : nil).tag(
+                                    result.id)
                             }
                         } header: {
                             switch (isSearching, group.value.header) {
@@ -414,15 +413,14 @@ extension EnvironmentValues {
 
 extension View {
     public func settingsPane(
-        _ title: LocalizedStringResource, systemImage: String, id: (any Hashable & Sendable)? = nil, subtitle: LocalizedStringResource? = nil, keywords: [String] = [],
+        _ title: LocalizedStringResource, icon: SymbolSource, id: (any Hashable & Sendable)? = nil, subtitle: LocalizedStringResource? = nil, keywords: [String] = [],
         searchEntries: [SettingsSearchEntry] = [], badge: Text? = nil, scrolls: Bool = true
     ) -> some View {
         let key: any Hashable & Sendable = id ?? title.key
         let paneID = SettingsPane.identifier(key)
         return environment(\.settingsPaneID, paneID).containerValue(
             \.settingsPane,
-            SettingsPane(
-                id: paneID, title: title, systemImage: systemImage, subtitle: subtitle, keywords: keywords, searchEntries: searchEntries, badge: badge, presentation: scrolls ? .scrolling : .native))
+            SettingsPane(id: paneID, title: title, icon: icon, subtitle: subtitle, keywords: keywords, searchEntries: searchEntries, badge: badge, presentation: scrolls ? .scrolling : .native))
     }
 
     public func settingsSearchTarget(_ id: String) -> some View { modifier(SettingsTargetModifier(id: id)) }

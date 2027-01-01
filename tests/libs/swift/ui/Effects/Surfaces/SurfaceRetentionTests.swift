@@ -43,7 +43,7 @@ struct SurfaceRetentionTests {
             report.finish()
             waiting.cancel()
         }
-        let deadline = try #require(await waits.next())
+        let deadline = try await waits.requireNext()
         #expect(deadline.input == .seconds(10))
         let act: @MainActor () async -> [SurfaceRetention] =
             switch event {

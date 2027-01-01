@@ -94,12 +94,7 @@ public struct SolvedColorScheme: Hashable, Sendable {
         public var info: PerceptualColor = PerceptualColor(oklch: .init(lightness: 0.60, chroma: 0.16, hue: 245))
 
         public subscript(canvas mode: Mode) -> PerceptualColor {
-            get {
-                switch mode {
-                case .light: light
-                case .dark: dark
-                }
-            }
+            get { mode == .light ? light : dark }
             set {
                 switch mode {
                 case .light: light = newValue
@@ -165,9 +160,9 @@ public struct SolvedColorScheme: Hashable, Sendable {
 
         public func contrast(of role: Role) -> Contrast? { policy.contrast[role]?.promoted(for: contrast, through: policy.promotion) }
 
-        public func separation(of role: Role, from ground: Role = .canvas) -> Double? {
-            role == ground ? nil : policy.separation[role].map { steps in max(0, steps) * distinction } ?? (Role.surfaces.contains(role) ? distinction : nil)
-        }
+        public func separation(of role: Role, from ground: Role = .canvas) -> Double? { role == ground ? nil : separation(for: role) }
+
+        fileprivate func separation(for role: Role) -> Double? { policy.separation[role].map { steps in max(0, steps) * distinction } ?? (Role.surfaces.contains(role) ? distinction : nil) }
 
         fileprivate func replacing(_ canvas: PerceptualColor, for mode: Mode) -> Self {
             var next = self
@@ -234,9 +229,9 @@ public struct SolvedColorScheme: Hashable, Sendable {
         var bounded = configuration
         bounded.distinction = max(PerceptualColor.jnd, configuration.distinction)
         let initial = Self(deriving: bounded)
-        let failed = Set(initial.shortfalls.map(\.mode))
+        let failed = modes.isEmpty ? [] : Set(initial.shortfalls.map(\.mode))
         let order = Mode.allCases.filter(modes.contains).sorted { lhs, rhs in !failed.contains(lhs) && failed.contains(rhs) }
-        self = try failed.isEmpty ? initial : order.isEmpty ? initial.verified() : initial.corrected(order)
+        self = try modes.isEmpty ? initial.verified() : failed.isEmpty ? initial : initial.corrected(order)
     }
 
     private init(deriving configuration: Configuration) {
@@ -249,28 +244,25 @@ public struct SolvedColorScheme: Hashable, Sendable {
             let distinct = sight.map { sight in others.allSatisfy { other in sight.distance(to: other) >= gap } } ?? true
             return tone.isMet && distinct ? (tone.color, sight) : nil
         }
-        let start = (keys: keys.makeIterator(), misses: 0, accepted: [(light: Sight, dark: Sight)]())
-        let attempts = sequence(state: start) { state -> (key: Int, light: PerceptualColor, dark: PerceptualColor)?? in
-            switch state.misses < derivations.light.levels.count ? state.keys.next() : nil {
-            case nil: return nil
-            case let key?:
-                let bright = admitted(light.candidate(key), apartFrom: state.accepted.lazy.map(\.light))
-                let pair = bright.flatMap { bright in admitted(dark.candidate(key), apartFrom: state.accepted.lazy.map(\.dark)).map { dim in (bright, dim) } }
-                state.misses = pair == nil ? state.misses + 1 : 0
-                return .some(
-                    pair.map { bright, dim in
+        let start = (keys: keys, accepted: [(light: Sight, dark: Sight)]())
+        let pairs = sequence(state: start) { state -> (Int, (light: PerceptualColor, dark: PerceptualColor))? in
+            state.keys.prefix(derivations.light.levels.count).firstNonNil { key in
+                admitted(light.candidate(key), apartFrom: state.accepted.lazy.map(\.light)).flatMap { bright in
+                    admitted(dark.candidate(key), apartFrom: state.accepted.lazy.map(\.dark)).map { dim in
                         switch (bright.sight, dim.sight) {
                         case (let light?, let dark?): state.accepted.append((light, dark))
                         default: break
                         }
-                        return (key, bright.color, dim.color)
-                    })
+                        state.keys = (key + 1)..<keys.upperBound
+                        return (key, (bright.color, dim.color))
+                    }
+                }
             }
         }
-        let chart = Array(attempts.compacted())
+        let chart = OrderedDictionary(uniqueKeysWithValues: pairs)
         self.configuration = configuration
-        self.light = light.appearance(chart: OrderedDictionary(uniqueKeysWithValues: chart.lazy.map { entry in (entry.key, entry.light) }))
-        self.dark = dark.appearance(chart: OrderedDictionary(uniqueKeysWithValues: chart.lazy.map { entry in (entry.key, entry.dark) }))
+        self.light = light.appearance(chart.mapValues(\.light))
+        self.dark = dark.appearance(chart.mapValues(\.dark))
     }
 
     public subscript(mode: Mode) -> Appearance {
@@ -290,7 +282,7 @@ public struct SolvedColorScheme: Hashable, Sendable {
     }
 
     private func restored(_ mode: Mode, to original: PerceptualColor) -> Self {
-        let (first, last) = (original.oklch.lightness, configuration.seeds[canvas: mode].oklch.lightness)
+        let (first, last) = (original.oklab.x, configuration.seeds[canvas: mode].oklab.x)
         func moved(_ lightness: Double) -> Configuration {
             configuration.replacing(lightness == first ? original : original.adjusted(in: configuration.gamut) { color in color.lightness = lightness }, for: mode)
         }
@@ -302,8 +294,8 @@ public struct SolvedColorScheme: Hashable, Sendable {
                 } where: { lightness in
                     Derivation.areFeasible(in: moved(lightness))
                 } ?? first
-            let nearest = trial(start)
-            return nearest.isVerified ? nearest : refined(from: start, to: (last, self), along: trial) { scheme in scheme.isVerified }
+            let nearest = start == first ? nil : trial(start)
+            return nearest.flatMap { scheme in scheme.isVerified ? scheme : nil } ?? refined(from: start, to: (last, self), along: trial, where: \.isVerified)
         }
         let exact = trial(first)
         return exact.isVerified ? exact : hosted()
@@ -400,18 +392,6 @@ private struct Sight {
 }
 
 private struct Derivation {
-    struct Solution {
-        let viewing: ViewingConditions
-        let colors: [SolvedColorScheme.Role: PerceptualColor]
-        let sequential: [PerceptualColor]
-        let diverging: [PerceptualColor]
-        let candidate: (Int) -> Contrast.Solution
-
-        func appearance(chart: OrderedDictionary<Int, PerceptualColor>) -> SolvedColorScheme.Appearance {
-            SolvedColorScheme.Appearance(viewing: viewing, colors: colors, chart: chart, sequential: sequential, diverging: diverging)
-        }
-    }
-
     private struct UnreachableAppearance: Error {}
 
     let configuration: SolvedColorScheme.Configuration
@@ -473,39 +453,63 @@ private struct Derivation {
     private func arranged() -> (colors: [SolvedColorScheme.Role: PerceptualColor], isFeasible: Bool) {
         let (extreme, opposite) = isLight ? (black, white) : (white, black)
         let surfaces = SolvedColorScheme.Role.surfaces
-        let labels = Set(SolvedColorScheme.Role.fills.map(\.label))
-        let minimums = configuration.policy.contrast.keys.filter { role in !labels.contains(role) }.map(minimum) + levels
-        let gap = product(surfaces, surfaces).compactMap { role, ground in configuration.separation(of: role, from: ground) }.max() ?? configuration.distinction
+        let minimums = configuration.policy.contrast.keys.filter { role in !SolvedColorScheme.Role.fills.contains { fill in role == fill.label } }.map(minimum) + levels
         let strictest = Contrast(wcag21: minimums.compactMap(\.wcag21).max(), apca: minimums.compactMap(\.apca).max())
-        func isReadable(_ ground: PerceptualColor) -> Bool {
-            extreme.meets(strictest, against: [ground] + SolvedColorScheme.Role.overlays.map { role in overlay(role, over: [ground]).composited(over: ground) }, view: viewing.corresponding)
+        let origin = (role: SolvedColorScheme.Role.canvas, color: canvas)
+        func spacing(_ role: SolvedColorScheme.Role) -> Double { configuration.separation(for: role) ?? configuration.distinction }
+        func gap(_ first: SolvedColorScheme.Role, _ second: SolvedColorScheme.Role) -> Double { max(spacing(first), spacing(second)) }
+        func fits(_ role: SolvedColorScheme.Role, _ color: PerceptualColor, among others: ArraySlice<(role: SolvedColorScheme.Role, color: PerceptualColor)>) -> Bool {
+            others.allSatisfy { other in isDistinct(viewing.distance(from: other.color, to: color), by: gap(role, other.role)) }
         }
-        func isApart(_ color: PerceptualColor, from others: some Sequence<PerceptualColor>) -> Bool { others.allSatisfy { other in isDistinct(viewing.distance(from: other, to: color), by: gap) } }
-        func isFeasible(_ colors: [SolvedColorScheme.Role: PerceptualColor]) -> Bool {
-            let ordered = surfaces.compactMap { role in colors[role] }
-            return ordered.indexed().allSatisfy { index, ground in isReadable(ground) && isApart(ground, from: ordered[..<index]) }
+        func separated(_ grounds: [(role: SolvedColorScheme.Role, color: PerceptualColor)]) -> Bool {
+            grounds.indexed().allSatisfy { index, ground in fits(ground.role, ground.color, among: grounds[..<index]) }
         }
-        func surface(_ count: Int, from start: PerceptualColor? = nil, toward end: PerceptualColor) -> PerceptualColor { step(from: start ?? canvas, toward: end, by: Double(count) * gap) }
+        func painted(
+            _ placed: [(role: SolvedColorScheme.Role, color: PerceptualColor)], adding next: (role: SolvedColorScheme.Role, color: PerceptualColor)? = nil
+        ) -> (colors: [SolvedColorScheme.Role: PerceptualColor], isReadable: Bool) {
+            let grounds = chain(placed, CollectionOfOne(next).compacted())
+            let colors = grounds.map(\.color)
+            let overlays = SolvedColorScheme.Role.overlays.map { role in (role, overlay(role, over: colors)) }
+            let paints = Dictionary(uniqueKeysWithValues: chain(grounds.lazy.map { ($0.role, $0.color) }, overlays))
+            return (paints, extreme.meets(strictest, against: layered(paints).map(\.color), view: viewing.corresponding))
+        }
+        func line(
+            _ roles: ArraySlice<SolvedColorScheme.Role>, from start: (role: SolvedColorScheme.Role, color: PerceptualColor), toward end: PerceptualColor
+        ) -> ArraySlice<(role: SolvedColorScheme.Role, color: PerceptualColor)> {
+            roles.reductions(start) { previous, role in (role: role, color: step(from: previous.color, toward: end, by: gap(previous.role, role))) }.dropFirst()
+        }
 
-        let layouts = (0..<planes.count).reversed().lazy.map { turning in
-            let flat = planes.enumerated().map { index, role in (role, index <= turning ? surface(index, toward: contrasting) : surface(index - turning, toward: opposite)) }
-            let lightest = flat.lazy.map(\.1).max { lhs, rhs in lhs.luminance < rhs.luminance } ?? canvas
-            return Dictionary(uniqueKeysWithValues: flat + raised.enumerated().map { index, role in (role, surface(index + 1, from: lightest, toward: white)) })
+        let layouts = planes.indices.reversed().lazy.map { turning -> [(role: SolvedColorScheme.Role, color: PerceptualColor)] in
+            let flat: [(role: SolvedColorScheme.Role, color: PerceptualColor)] =
+                [origin] + line(planes[...turning].dropFirst(), from: origin, toward: contrasting) + line(planes.dropFirst(turning + 1), from: origin, toward: opposite)
+            let lightest = flat.max { lhs, rhs in lhs.color.luminance < rhs.color.luminance } ?? origin
+            return flat + line(raised[...], from: lightest, toward: white)
         }
-        return layouts.first(where: isFeasible).map { colors in (colors, true) }
+        let preferred = layouts.filter(separated).map { grounds in painted(grounds) }.first(where: \.isReadable)
+        return preferred.map { result in (result.colors, true) }
             ?? {
                 let ends = [contrasting, opposite] + [contrasting, opposite].flatMap(apexes)
-                let origin = surface(0, toward: contrasting)
-                let placed = surfaces.dropFirst().reduce(into: [(ray: -1, color: origin)]) { placed, _ in
-                    func candidate(_ ray: Int) -> (ray: Int, color: PerceptualColor) { (ray, surface(placed.count { place in place.ray == ray } + 1, toward: ends[ray])) }
-                    let next = ends.indices.firstNonNil { ray -> (ray: Int, color: PerceptualColor)? in
-                        let choice = candidate(ray)
-                        return isReadable(choice.color) && isApart(choice.color, from: placed.lazy.map(\.color)) ? choice : nil
-                    }
-                    placed.append(next ?? candidate(ends.startIndex))
+                let tints = [seeds.accent] + SolvedColorScheme.Role.statuses.compactMap(seeds.color(of:))
+                let order = [origin.role] + surfaces.dropFirst().sorted { lhs, rhs in spacing(lhs) < spacing(rhs) }
+                func grounds(_ colors: [SolvedColorScheme.Role: PerceptualColor]) -> [(role: SolvedColorScheme.Role, color: PerceptualColor)] {
+                    order.compactMap { role in colors[role].map { (role, $0) } }
                 }
-                let colors = Dictionary(uniqueKeysWithValues: zip(surfaces, placed.lazy.map(\.color)))
-                return (colors, isFeasible(colors))
+                let result = order.dropFirst().reduce((colors: [origin.role: canvas], isReadable: true)) { prior, role in
+                    let placed = grounds(prior.colors)
+                    func candidate(
+                        _ start: (role: SolvedColorScheme.Role, color: PerceptualColor), toward end: PerceptualColor
+                    ) -> (colors: [SolvedColorScheme.Role: PerceptualColor], isReadable: Bool)? {
+                        let color = step(from: start.color, toward: end, by: gap(start.role, role))
+                        let choice = fits(role, color, among: placed[...]) ? painted(placed, adding: (role, color)) : nil
+                        return choice.flatMap { result in result.isReadable ? result : nil }
+                    }
+                    let previous = placed.last ?? origin
+                    let next =
+                        ends.firstNonNil { end in placed.reversed().firstNonNil { start in candidate(start, toward: end) } }
+                        ?? tints.firstNonNil { tint in candidate(previous, toward: tint.adjusted(in: gamut) { color in color.lightness = previous.color.oklab.x }.withAlpha(1)) }
+                    return next ?? painted(placed, adding: (role, step(from: previous.color, toward: contrasting, by: gap(previous.role, role))))
+                }
+                return (result.colors, result.isReadable && separated(grounds(result.colors)))
             }()
     }
 
@@ -523,11 +527,10 @@ private struct Derivation {
 
     // --- [INKS]
 
-    func solved() -> Solution {
+    func solved() -> (appearance: (OrderedDictionary<Int, PerceptualColor>) -> SolvedColorScheme.Appearance, candidate: (Int) -> Contrast.Solution) {
         let (direction, extreme): (Contrast.Direction, PerceptualColor) = isLight ? (.darker, black) : (.lighter, white)
-        let arranged = arranged().colors
-        let surfaces = SolvedColorScheme.Role.surfaces.compactMap { role in arranged[role] }
-        let painted = arranged.merging(SolvedColorScheme.Role.overlays.map { role in (role, overlay(role, over: surfaces)) }) { ground, _ in ground }
+        let painted = arranged().colors
+        let surfaces = SolvedColorScheme.Role.surfaces.compactMap { role in painted[role] }
         let evaluation = Contrast.Evaluation(backdrops: layered(painted).map(\.color), view: viewing.corresponding)
         let limit = viewing.correlates(of: extreme).lightness
 
@@ -586,9 +589,12 @@ private struct Derivation {
         }
         let sequential = levels.first.map { floor in arm(seeds.accent, over: floor) } ?? []
         let diverging = levels.first.map { floor in arm(turned(policy.divergingHueTurn), over: floor).reversed() + [readable(threshold, floor)] + sequential } ?? []
-        return Solution(viewing: viewing, colors: painted.merging(inks) { _, ink in ink }.merging(borders + states) { _, state in state }, sequential: sequential, diverging: diverging) { key in
-            evaluation.tones([levels[key % levels.count]], from: turned(Double(key) * policy.chartHueTurn), in: gamut)[0]
+        let colors = painted.merging(inks) { _, ink in ink }.merging(borders + states) { _, state in state }
+        func appearance(_ chart: OrderedDictionary<Int, PerceptualColor>) -> SolvedColorScheme.Appearance {
+            SolvedColorScheme.Appearance(viewing: viewing, colors: colors, chart: chart, sequential: sequential, diverging: diverging)
         }
+        func candidate(_ key: Int) -> Contrast.Solution { evaluation.tones([levels[key % levels.count]], from: turned(Double(key) * policy.chartHueTurn), in: gamut)[0] }
+        return (appearance, candidate)
     }
 
     private func reconstructed(
@@ -599,7 +605,11 @@ private struct Derivation {
         let gap = configuration.policy.statusSeparation * configuration.distinction
         var known: [Double: PerceptualColor] = [:]
 
-        func fitted(_ lightness: Double) throws(UnreachableAppearance) -> PerceptualColor {
+        func curve(_ lightness: Double) throws(UnreachableAppearance) -> PerceptualColor {
+            switch known[lightness] {
+            case let color?: return color
+            case nil: break
+            }
             func color(_ colorfulness: Double) -> PerceptualColor? { viewing.color(.lightness(lightness), .colorfulness(colorfulness), .angle(target.hue)) }
             func fits(_ color: PerceptualColor?) -> Bool { color?.inGamut(gamut) == true }
             let requested = lightness == 0 ? black : color(target.colorfulness)
@@ -610,16 +620,9 @@ private struct Derivation {
                     case let neutral: neutral
                     }
                 }
-            return try UnreachableAppearance.require(nearest, or: UnreachableAppearance()).gamutMapped(to: gamut)
-        }
-        func curve(_ lightness: Double) throws(UnreachableAppearance) -> PerceptualColor {
-            let color =
-                switch known[lightness] {
-                case let color?: color
-                case nil: try fitted(lightness)
-                }
-            known[lightness] = color
-            return color
+            let fitted = try UnreachableAppearance.require(nearest, or: UnreachableAppearance()).gamutMapped(to: gamut)
+            known[lightness] = fitted
+            return fitted
         }
         func readable() throws(UnreachableAppearance) -> PerceptualColor {
             switch try firstAccepted(from: target.lightness, to: limit, along: curve, where: { color in evaluation.margin(of: color, minimum) >= 1 }) {
@@ -662,8 +665,7 @@ extension PerceptualColor {
 }
 
 private func layered(_ colors: [SolvedColorScheme.Role: PerceptualColor]) -> [(roles: [SolvedColorScheme.Role], color: PerceptualColor)] {
-    SolvedColorScheme.Role.surfaces.flatMap { ground in
-        let base = colors[ground] ?? .clear
-        return [([ground], base)] + SolvedColorScheme.Role.overlays.map { overlay in ([overlay, ground], (colors[overlay] ?? .clear).composited(over: base)) }
+    SolvedColorScheme.Role.surfaces.compactMap { ground in colors[ground].map { (ground, $0) } }.flatMap { ground, base in
+        [([ground], base)] + SolvedColorScheme.Role.overlays.map { overlay in ([overlay, ground], (colors[overlay] ?? .clear).composited(over: base)) }
     }
 }

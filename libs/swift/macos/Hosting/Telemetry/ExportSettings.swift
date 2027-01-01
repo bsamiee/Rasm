@@ -15,6 +15,8 @@ private let unsupportedSamplers: Set<String> = ["parentbased_jaeger_remote", "ja
 struct ExportSettings: Sendable {
     private let environment: [String: String]
     private let preferences: [String: String]
+    let exported: [ExportSignal]
+    let refusals: [(signal: ExportSignal, key: String)]
 
     init(environment: [String: String], preferences: [AbsoluteConfigKey: ConfigValue] = [:]) {
         let preferred = preferences.compactMap { key, value -> (String, String)? in
@@ -25,7 +27,21 @@ struct ExportSettings: Sendable {
         }
         self.preferences = Dictionary(preferred) { _, last in last }
         let stated = self.preferences.merging(environment) { _, stated in stated }
-        self.environment = stated["OTEL_SDK_DISABLED"]?.lowercased() == "true" ? [:] : stated
+        let environment = stated["OTEL_SDK_DISABLED"]?.lowercased() == "true" ? [:] : stated
+        self.environment = environment
+        func key(_ option: String, for signal: ExportSignal) -> String {
+            let specific = "OTEL_EXPORTER_OTLP_\(signal.rawValue.uppercased())_\(option)"
+            return environment[specific] == nil ? "OTEL_EXPORTER_OTLP_\(option)" : specific
+        }
+        let requested = ExportSignal.allCases.filter { signal in
+            switch environment["OTEL_\(signal.rawValue.uppercased())_EXPORTER"] {
+            case let exporter?: exporter == "otlp"
+            case nil: environment[key("ENDPOINT", for: signal)] != nil
+            }
+        }
+        let decisions = requested.map { signal in (signal, Self.unsupportedKey(for: signal, transport: key("PROTOCOL", for: signal), in: environment)) }
+        exported = decisions.compactMap { signal, key in key == nil ? signal : nil }
+        refusals = decisions.compactMap { signal, key in key.map { (signal, $0) } }
     }
 
     // --- [SIGNALS]
@@ -34,24 +50,7 @@ struct ExportSettings: Sendable {
         environment["OTEL_LOGS_EXPORTER"] == "console" ? environment["OTEL_SWIFT_LOG_LEVEL"].flatMap { text in Logging.Logger.Level(rawValue: text.lowercased()) } ?? .info : nil
     }
 
-    var exported: [ExportSignal] { requested.filter { signal in unsupportedKey(for: signal) == nil } }
-    var refusals: [(signal: ExportSignal, key: String)] { requested.compactMap { signal in unsupportedKey(for: signal).map { key in (signal, key) } } }
-
-    private var requested: [ExportSignal] {
-        ExportSignal.allCases.filter { signal in
-            switch environment["OTEL_\(signal.rawValue.uppercased())_EXPORTER"] {
-            case let exporter?: exporter == "otlp"
-            case nil: environment[key("ENDPOINT", for: signal)] != nil
-            }
-        }
-    }
-
-    private func key(_ option: String, for signal: ExportSignal) -> String {
-        let specific = "OTEL_EXPORTER_OTLP_\(signal.rawValue.uppercased())_\(option)"
-        return environment[specific] == nil ? "OTEL_EXPORTER_OTLP_\(option)" : specific
-    }
-
-    private func unsupportedKey(for signal: ExportSignal) -> String? {
+    private static func unsupportedKey(for signal: ExportSignal, transport: String, in environment: [String: String]) -> String? {
         let isZero: (String) -> Bool = { text in Int(text) == 0 }
         let limits: KeyValuePairs<String, (String) -> Bool> =
             switch signal {
@@ -63,7 +62,6 @@ struct ExportSettings: Sendable {
                     "OTEL_BSP_MAX_EXPORT_BATCH_SIZE": isZero
                 ]
             }
-        let transport = key("PROTOCOL", for: signal)
         return environment[transport] == "grpc" ? transport : limits.first { key, refuses in environment[key].map(refuses) == true }?.key
     }
 

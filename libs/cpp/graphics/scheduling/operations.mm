@@ -131,9 +131,9 @@ public:
         std::variant<std::shared_ptr<const std::vector<Made>>, Transients> value;
         std::vector<Source> sources{};
 
-        auto prepared() const -> std::optional<std::uint64_t> { return std::holds_alternative<Transients>(value) ? std::nullopt : key; }
+        auto prepared() const -> std::optional<std::uint64_t> { return data::outcomes::alternative<Transients>(value) ? std::nullopt : key; }
 
-        auto made() const -> std::shared_ptr<const std::vector<Made>> { return std::get<std::shared_ptr<const std::vector<Made>>>(value); }
+        auto made() const -> std::shared_ptr<const std::vector<Made>> { return data::outcomes::alternative<std::shared_ptr<const std::vector<Made>>>(value).value_or(nullptr); }
     };
 
     Cache(const Memory& memory, std::uint64_t limit)

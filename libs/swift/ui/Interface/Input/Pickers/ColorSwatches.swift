@@ -27,7 +27,7 @@ public struct ColorSwatchBar: View {
     }
 
     public var body: some View {
-        FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
+        FlowLayout(spacing: theme.spacing.xs) {
             ForEach(swatches.enumerated(), id: \.offset) { _, swatch in
                 Group {
                     switch onSelect {
@@ -36,7 +36,7 @@ public struct ColorSwatchBar: View {
                             onSelect(swatch)
                         } label: {
                             tile(swatch)
-                        }.buttonStyle(.plain).contentShape(.focusEffect, theme.surfaceShape(.control))
+                        }.buttonStyle(.plain).contentShape(.focusEffect, theme.surfaceShape(theme.colorEditor.controlCorners))
                     case nil: tile(swatch).focusable(isEnabled, interactions: .edit)
                     }
                 }.copyable([swatch.color.swiftUIColor])
@@ -46,15 +46,14 @@ public struct ColorSwatchBar: View {
 
     private func tile(_ swatch: ColorSwatch) -> some View {
         let isSelected = selection == swatch.color
-        let (border, width, size): (SolvedColorScheme.Role, CGFloat, CGFloat) = isSelected ? (.accent, theme.colorEditor.selectedBorder, 1) : (.borderSubtle, 1, 0)
         let name = swatch.label.map { Text($0) } ?? Text("\(accessibilityName: swatch.color.swiftUIColor)")
         let weight = swatch.weight.map { Text($0, format: .percent.precision(.fractionLength(0))) }
         return VStack(spacing: theme.spacing.xs) {
-            ColorChip(color: swatch.color).frame(width: theme.colorEditor.swatchSize, height: theme.colorEditor.swatchSize).hairlineBorder(
-                .theme(border), in: theme.surfaceShape(.control), widthMultiplier: width
+            ColorChip(color: swatch.color).hairlineBorder(
+                .theme(isSelected ? .accent : .borderSubtle), in: theme.surfaceShape(theme.colorEditor.controlCorners), widthMultiplier: isSelected ? theme.colorEditor.selectedBorder : 1
             ).overlay {
                 Image(systemName: "checkmark").font(theme.typography.caption2.weight(.bold)).foregroundStyle((swatch.color.prefersLightForeground ? PerceptualColor.white : .black).swiftUIColor)
-                    .opacity(size).accessibilityHidden(true)
+                    .opacity(isSelected ? 1 : 0).accessibilityHidden(true)
             }
             showsWeights ? weight?.font(theme.typography.caption2.monospacedDigit()).foregroundStyle(.theme(.secondary)) : nil
         }.draggable(swatch.color.swiftUIColor).help(Text(verbatim: swatch.color.formatted(.hex))).accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue(
@@ -68,7 +67,10 @@ struct ColorChip: View {
 
     @Environment(\.theme) private var theme
 
-    var body: some View { ColorCheckerboard().overlay(color.swiftUIColor).clipShape(theme.surfaceShape(.control)) }
+    var body: some View {
+        let size = theme.colorEditor.swatchSize
+        ColorCheckerboard().overlay(color.swiftUIColor).clipShape(theme.surfaceShape(theme.colorEditor.controlCorners)).frame(width: size, height: size)
+    }
 }
 
 struct ColorCheckerboard: View {

@@ -47,7 +47,7 @@ internal import SwiftUI
         contents = EditorContents(lines: document.lineIndex, folds: position.folds, problems: document.problems)
         (style, look, find) = (restyled?.style ?? style, next, found)
         highlighting.stylesSpans = !next.appearance.traits.isEmpty
-        highlighting.update(for: document, mode: next.mode, isParked: host.isSuspended)
+        highlighting.update(for: document, mode: next.mode, isParked: host.isSuspended, behavior: host.behavior)
         ink.formUnion(isRecolored ? everything : changed)
         relayout(isRelaid ? everything : RangeSet())
         repaint()
@@ -61,7 +61,7 @@ internal import SwiftUI
     }
 
     func reveal(_ ranges: [NSRange]) {
-        let selected = look?.mode.marks == .hidden ? contents.lines.covering(ranges) : RangeSet()
+        let selected = look?.mode.markdown?.marks == .hidden ? contents.lines.covering(ranges) : RangeSet()
         let changed = exchange(&revealed, with: selected).symmetricDifference(selected)
         relayout(lines: changed)
     }
@@ -104,7 +104,7 @@ internal import SwiftUI
         let (palette, context, runs) = (look.appearance.resolved, look.fontContext, highlighting.markdownRuns.overlapping(range, at: \.range))
         line.addAttributes(style.attributes, range: NSRange(location: 0, length: line.length))
         runs.forEach { run in
-            let font = run.level.map { level in look.typography.font(for: .heading(level)) } ?? style.font
+            let font = run.level.map { level in look.typography.font(for: look.metrics.heading(level)) } ?? style.font
             let attributes: [NSAttributedString.Key: Any?] = [
                 .font: font.formatted(run.intent).resolve(in: context).ctFont as NSFont, .strikethroughStyle: run.intent.contains(.strikethrough) ? NSUnderlineStyle.single.rawValue : nil,
                 .link: run.target?.url, .foregroundColor: run.role.map { role in palette[role].nsColor }
@@ -112,7 +112,7 @@ internal import SwiftUI
             line.addAttributes(attributes.compactMapValues { value in value }, range: NSIntersectionRange(range, run.range).shifted(by: -range.location))
         }
         let isRevealed = revealed.contains(contents.lines.lineIndex(atUTF16Offset: range.location))
-        look.mode.marks.apply(to: line, at: range, runs: runs, isRevealed: isRevealed, dimmed: palette[.punctuation].nsColor)
+        look.mode.markdown?.marks.apply(to: line, at: range, runs: runs, isRevealed: isRevealed, dimmed: palette[.punctuation].nsColor)
         look.appearance.traits.apply(to: line, at: range, spans: highlighting.spans, font: style.font, in: context)
         return line
     }
@@ -149,28 +149,29 @@ internal import SwiftUI
         case let visible?:
             ink.remove(contentsOf: visible)
             layout.setRenderingAttributes([:], for: fragment.rangeInElement)
-            inks(in: NSRange(visible)).forEach { range, key, value in
-                let shared = NSIntersectionRange(range, NSRange(visible))
-                let covered = shared.length > 0 ? layout.textRange(shared.lowerBound..<shared.upperBound) : nil
-                covered.map { covered in layout.addRenderingAttribute(key, value: value, for: covered) }
-            }
+            look.map { look in paint(visible, in: look) }
         }
     }
 
-    private func inks(in visible: NSRange) -> [(NSRange, NSAttributedString.Key, Any)] {
-        (look?.appearance).map { appearance in
-            let roles = highlighting.spans.overlapping(visible, at: \.range).map { span -> (NSRange, NSAttributedString.Key, Any) in
-                (span.range, .foregroundColor, appearance.resolved[span.role].nsColor)
+    private func paint(_ visible: Range<Int>, in look: EditorHost.Look) {
+        let (fragment, appearance) = (NSRange(visible), look.appearance)
+        func covered(_ range: NSRange) -> NSTextRange? {
+            let shared = NSIntersectionRange(range, fragment)
+            return shared.length > 0 ? layout.textRange(shared.lowerBound..<shared.upperBound) : nil
+        }
+        highlighting.spans.overlapping(fragment, at: \.range).forEach { span in
+            covered(span.range).map { range in layout.addRenderingAttribute(.foregroundColor, value: appearance.resolved[span.role].nsColor, for: range) }
+        }
+        contents.problems.overlapping(visible).forEach { problem in
+            covered(problem.range).map { range in
+                layout.addRenderingAttribute(.underlineStyle, value: look.metrics.diagnosticUnderline.rawValue, for: range)
+                layout.addRenderingAttribute(.underlineColor, value: appearance.resolved[problem.severity.token].nsColor, for: range)
             }
-            let problems = contents.problems.overlapping(visible.lowerBound..<visible.upperBound).flatMap { problem -> [(NSRange, NSAttributedString.Key, Any)] in
-                let line = NSUnderlineStyle([.thick, .patternDot]).rawValue
-                return [(problem.range, .underlineStyle, line), (problem.range, .underlineColor, problem.severity.color(in: appearance.resolved).nsColor)]
-            }
-            let matches = (find?.matches ?? []).overlapping(visible, at: \.self).map { range -> (NSRange, NSAttributedString.Key, Any) in
-                (range, .backgroundColor, (range == find?.active ? appearance.activeFindMatch : appearance.findMatch).nsColor)
-            }
-            return roles + problems + matches
-        } ?? []
+        }
+        find?.matches.overlapping(fragment, at: \.self).forEach { match in
+            let color = match == find?.active ? appearance.activeFindMatch : appearance.findMatch
+            covered(match).map { range in layout.addRenderingAttribute(.backgroundColor, value: color.nsColor, for: range) }
+        }
     }
 
     // --- [CLEANUP]

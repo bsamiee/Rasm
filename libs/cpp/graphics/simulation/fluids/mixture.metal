@@ -9,10 +9,6 @@
 #include "frame.h"
 #include "transport.hxx"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constant uint mixture_followed [[function_constant(simulation_constant_followed)]];
-
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -44,7 +40,7 @@ auto phase(const Grid grid, const float share) -> float4 {
         return metal::mix(held, metal::saturate(fed.feed.source.fraction), replaced);
     };
     const bool open = metal::is_null_texture(faces) || faces.sample(tile_linear, grid.coordinate(float3(index) + 0.5F)).w > 0.0F;
-    const float given = open && step.mixture.density > 0.0F ? fold_feeds(step, rows, grid, point, mixture_followed != 0U, own, supplied) : 0.0F;
+    const float given = open && step.mixture.density > 0.0F ? fold_feeds(step, rows, grid, point, own, supplied) : 0.0F;
     output.write(phase(grid, given), index);
 }
 

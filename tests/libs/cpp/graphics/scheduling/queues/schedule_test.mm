@@ -182,7 +182,7 @@ TEST_CASE("a shader library built from headers with a moved field is refused and
         const scheduling_shaders built{.path = path.c_str()};
         const id<MTL4CommandQueue> commands = [MTLCreateSystemDefaultDevice() newMTL4CommandQueue];
         REQUIRE(commands != nil);
-        const auto opened = Queue::open(commands, {.shaders = std::span{&built, 1UZ}, .layout = digest});
+        const auto opened = Queue::open(commands, {.shaders = std::span{&built, 1UZ}, .layout = digest, .validation = shader_validation(NSProcessInfo.processInfo)});
         CHECK(opened.has_value() == (host == shaders));
         CHECK((opened.has_value() || opened.error().cause == Cause::unsupported));
     }
@@ -194,7 +194,7 @@ TEST_CASE("a queue that never answers is reported within its patience and gets n
     @autoreleasepool {
         constexpr scheduling_pace hurried{.command = 0.008F, .share = 0.5F, .timeout = 0.1F};
         TSTSilentQueue* const silent = [TSTSilentQueue new];
-        const auto queue = Queue::open(static_cast<id>(silent), {});
+        const auto queue = Queue::open(static_cast<id>(silent), {.validation = shader_validation(NSProcessInfo.processInfo)});
         REQUIRE(queue.has_value());
         const auto start = std::chrono::steady_clock::now();
         std::ranges::for_each(std::array{Cause::timed_out, Cause::interrupted}, [&](Cause refusal) {

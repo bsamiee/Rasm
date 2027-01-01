@@ -11,17 +11,25 @@ private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum FindOption: String, Codable, Hashable, Sendable {
+public enum FindOption: String, CaseIterable, Codable, Hashable, Sendable {
     case caseSensitive
     case wholeWord
     case regularExpression
     case wrapAround
     case inSelection
+
+    fileprivate var label: (title: LocalizedStringResource, symbol: String) {
+        switch self {
+        case .caseSensitive: (.matchCase, "textformat")
+        case .wholeWord: (.wholeWord, "character.textbox")
+        case .regularExpression: (.regularExpression, "asterisk")
+        case .wrapAround: (.wrapAround, "repeat")
+        case .inSelection: (.findInSelection, "selection.pin.in.out")
+        }
+    }
 }
 
 public struct FindReplacePanelMetrics: Codable, Hashable, Sendable {
-    public static let standard = Self()
-
     public var summaryMinWidth: CGFloat
     public var optionButtonSize: CGFloat
     public var contentPadding: CGFloat?
@@ -254,7 +262,7 @@ public struct FindReplacePanelMetrics: Codable, Hashable, Sendable {
 }
 
 public struct FindReplacePanel: View {
-    @MainActor private enum Document {
+    @MainActor public enum Document {
         case readOnly(String)
         case editable(Binding<String>)
         case session(EditorSession)
@@ -292,6 +300,7 @@ public struct FindReplacePanel: View {
     @Binding private var query: FindQuery
 
     private let document: Document
+    private let options: [FindOption]
     private let onDismiss: @MainActor () -> Void
 
     @Environment(\.theme) private var theme
@@ -306,8 +315,9 @@ public struct FindReplacePanel: View {
     @FocusState private var isFindFocused: Bool
     @FocusState private var isDismissFocused: Bool
 
-    private init(query: Binding<FindQuery>, document: Document, showsReplacement: Bool = false, onDismiss: @escaping @MainActor () -> Void) {
+    public init(query: Binding<FindQuery>, document: Document, options: [FindOption] = FindOption.allCases, showsReplacement: Bool = false, onDismiss: @escaping @MainActor () -> Void) {
         (_query, self.document, self.onDismiss) = (query, document, onDismiss)
+        self.options = options.uniqued().filter { $0 != .inSelection || document.session != nil }
         _isReplaceExpanded = State(initialValue: showsReplacement)
     }
 
@@ -411,11 +421,12 @@ public struct FindReplacePanel: View {
             }
             summary.font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors[validation.traits.role ?? .secondary]).frame(minWidth: metrics.summaryMinWidth, alignment: .trailing)
                 .accessibilityLabel(Text(.matchCount)).accessibilityValue(Text(verbatim: announcement))
-            optionToggle(.caseSensitive, LocalizedStringResource.matchCase, systemImage: "textformat")
-            optionToggle(.wholeWord, LocalizedStringResource.wholeWord, systemImage: "character.textbox")
-            optionToggle(.regularExpression, LocalizedStringResource.regularExpression, systemImage: "asterisk")
-            optionToggle(.wrapAround, LocalizedStringResource.wrapAround, systemImage: "repeat")
-            document.session.map { _ in optionToggle(.inSelection, LocalizedStringResource.findInSelection, systemImage: "selection.pin.in.out") }
+            ForEach(options, id: \.self) { option in
+                let (title, symbol) = option.label
+                Toggle(isOn: $query.options[contains: option]) {
+                    Label(title, systemImage: symbol).font(theme.typography.caption).frame(width: metrics.optionButtonSize, height: metrics.optionButtonSize)
+                }.toggleStyle(ControlToggleStyle.icon).help(Text(title))
+            }
             Group {
                 Button(LocalizedStringResource.previousMatch, systemImage: "chevron.up") { step(by: -1) }.keyboardShortcut("g", modifiers: [.command, .shift]).help(Text(.previousMatch))
                 Button(LocalizedStringResource.nextMatch, systemImage: "chevron.down") { step(by: 1) }.keyboardShortcut("g").help(Text(.nextMatch))
@@ -425,21 +436,6 @@ public struct FindReplacePanel: View {
         }.labelStyle(.iconOnly)
     }
 
-    private func optionToggle(_ option: FindOption, _ title: LocalizedStringResource, systemImage: String) -> some View {
-        Toggle(isOn: $query.options[contains: option]) {
-            Label(title, systemImage: systemImage).font(theme.typography.caption).frame(width: metrics.optionButtonSize, height: metrics.optionButtonSize)
-        }.toggleStyle(.control(.icon)).help(Text(title))
-    }
-}
-
-extension FindReplacePanel {
-    public init(query: Binding<FindQuery>, text: Binding<String>, showsReplacement: Bool = false, onDismiss: @escaping @MainActor () -> Void) {
-        self.init(query: query, document: .editable(text), showsReplacement: showsReplacement, onDismiss: onDismiss)
-    }
-    public init(query: Binding<FindQuery>, text: String, onDismiss: @escaping @MainActor () -> Void) { self.init(query: query, document: .readOnly(text), onDismiss: onDismiss) }
-    public init(query: Binding<FindQuery>, session: EditorSession, showsReplacement: Bool = false, onDismiss: @escaping @MainActor () -> Void) {
-        self.init(query: query, document: .session(session), showsReplacement: showsReplacement, onDismiss: onDismiss)
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -453,4 +449,4 @@ extension NSPasteboard.Name {
     }
 }
 
-extension EnvironmentValues { @Entry public var findReplacePanelMetrics = FindReplacePanelMetrics.standard }
+extension EnvironmentValues { @Entry public var findReplacePanelMetrics = FindReplacePanelMetrics() }

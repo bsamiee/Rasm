@@ -64,12 +64,13 @@ extension FlowField {
         chart_flow_drawing(flow: flow, width: UInt32(vectors.texture.width), height: UInt32(vectors.texture.height), trails: trails)
     }
 
-    fileprivate func buffers(
-        _ roles: [chart_flow_role], by drawing: chart_flow_drawing, reading given: [chart_flow_role: Pass.Plan.Resource?] = [:], over size: SIMD2<Int>, graph: inout PassGraph
-    ) throws(RenderingError) -> [any MTLBuffer] {
+    fileprivate func buffers<Output>(
+        by drawing: chart_flow_drawing, reading given: [chart_flow_role: Pass.Plan.Resource?] = [:], over size: SIMD2<Int>, graph: inout PassGraph,
+        _ assemble: ((chart_flow_role) throws(RenderingError) -> any MTLBuffer) throws(RenderingError) -> Output
+    ) throws(RenderingError) -> Output {
         try RenderingError.require(drawing.places(over: size) > 0, .parameters)
-        let made = try roles.map { role throws(RenderingError) in try graph.buffer(of: UInt8.self, count: drawing.size(width: Float(size.x), height: Float(size.y), of: role), label: "Chart.Flow") }
-        try graph.encode(traced(Dictionary(uniqueKeysWithValues: zip(roles, made.map { buffer in Pass.Plan.Resource.buffer(buffer) })), by: drawing, reading: given, over: size))
+        let (made, writing) = try graph.chartBuffers(label: "Chart.Flow", size: { drawing.size(width: Float(size.x), height: Float(size.y), of: $0) }, assemble)
+        try graph.encode(traced(writing, by: drawing, reading: given, over: size))
         return made
     }
 
@@ -140,7 +141,7 @@ extension ArrowLayer {
         let size = page.points
         let flow = try field.record(stated, on: page.frame, over: CGSize(width: size.x, height: size.y))
         let drawing = field.drawing(flow)
-        let arrows = try field.buffers([.arrows], by: drawing, over: size, graph: &graph)[0]
+        let arrows = try field.buffers(by: drawing, over: size, graph: &graph) { make throws(RenderingError) in try make(.arrows) }
         func column(_ member: PartialKeyPath<chart_arrow>, lane: Int = 0) throws(RenderingError) -> ChartColumn {
             try ChartColumn(arrows, member: member, lane: lane, count: drawing.places(over: size))
         }
@@ -206,14 +207,17 @@ extension TrailLayer {
             .texture(try graph.picture(of: mask, over: EffectTextures(destination: field.vectors.texture, session: page.session.instance(Int(role.rawValue))), in: lying))
         }
         let drawn = field.drawing(flow, trails: trails)
-        let made = try field.buffers([.joints, .distances, .paths, .trails, .paints], by: drawn, reading: followed.merging([.knots: table.knots]) { mask, _ in mask }, over: size, graph: &graph)
+        let inputs = followed.merging([.knots: table.knots]) { mask, _ in mask }
+        let made = try field.buffers(by: drawn, reading: inputs, over: size, graph: &graph) { make throws(RenderingError) in
+            let joined = try VectorRibbons.Joined(paths: .buffer(make(.paths)), joints: .buffer(make(.joints)), distances: .buffer(make(.distances)))
+            return (joined: joined, trails: try make(.trails), paints: try make(.paints))
+        }
         let isOpen = fading > 0 || strength.value < 1 || strength.follows != nil || colors.knots(in: page.context).contains { knot in knot.value.w < 1 }
         let drawing = VectorRibbons(
-            strokes: [VectorRibbons.Stroke(width: stroke.width, style: stroke.style, medium: medium)], painted: .buffer(made[4]),
-            joined: VectorRibbons.Joined(paths: .buffer(made[2]), joints: .buffer(made[0]), distances: .buffer(made[1])), view: page.placement.view(nearest: 0x1p-20), page: page.sheet(of: paper),
-            heights: paper.heights, gathers: medium != nil || isOpen, hasHalos: false)
+            strokes: [VectorRibbons.Stroke(width: stroke.width, style: stroke.style, medium: medium)], painted: .buffer(made.paints), joined: made.joined, view: page.placement.view(nearest: 0x1p-20),
+            page: page.sheet(of: paper), heights: paper.heights, gathers: medium != nil || isOpen, hasHalos: false)
         let grid = Pass.MeshGrid.threadgroups(MTLSize(width: drawn.places(over: size), height: 1, depth: 1))
-        return [try drawing.pass([VectorRibbons.Slice(ribbons: .buffer(made[3]), grid: grid)], into: page.target, label: "Chart.Trails", graph: &graph)]
+        return [try drawing.pass([VectorRibbons.Slice(ribbons: .buffer(made.trails), grid: grid)], into: page.target, label: "Chart.Trails", graph: &graph)]
     }
 }
 

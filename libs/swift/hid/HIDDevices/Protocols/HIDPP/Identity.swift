@@ -35,11 +35,16 @@ extension HIDPP {
         public var rawVersion: UInt16 { reading.word(4) }
         public var rawBuild: UInt16 { reading.word(6) }
         public var active: Bool { reading[8] & 1 != 0 }
-        public var transport: Data { reading.bytes(9..<16) }
+        public var transport: Data { reading.bytes(9..<Frame.long.capacity) }
         public var version: UInt16? { Self.decimal(rawVersion) }
         public var build: UInt16 { Self.decimal(rawBuild) ?? rawBuild }
 
-        private static func decimal(_ value: UInt16) -> UInt16? { UInt16(String(value, radix: 16)) }
+        private static func decimal(_ value: UInt16) -> UInt16? {
+            stride(from: UInt16.bitWidth - 4, through: 0, by: -4).reduce(UInt16?.some(0)) { result, shift in
+                let digit = value >> shift & 0xF
+                return digit < 10 ? result.map { $0 * 10 + digit } : nil
+            }
+        }
     }
 
     public struct Battery: Sendable {
@@ -93,10 +98,10 @@ extension HIDPP.Device {
     public func identity(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Identity {
         try await turn(until: deadline) { turn async throws(DeviceError) in
             let feature = try await turn.require(3)
-            let info = try await turn.query(feature, 0, isLong: feature.revision >= 1)
-            try turn.remember(HIDPP.Identity(reading: info, serial: nil))
+            let info = try await turn.query(feature, 0, minimum: feature.revision >= 1 ? .long : .short)
+            try turn.remember(HIDPP.Identity(reading: info, serial: nil).unit, for: target)
             let hasSerial = feature.revision >= 4 && info[14] & 1 != 0
-            let serial = await turn.outcome(when: hasSerial) { () async throws(DeviceError) in try await turn.query(feature, 2, isLong: true).bytes(0..<12) }
+            let serial = await turn.outcome(when: hasSerial) { () async throws(DeviceError) in try await turn.query(feature, 2, minimum: .long).bytes(0..<12) }
             try turn.with { _ in () }
             return HIDPP.Identity(reading: info, serial: serial)
         }
@@ -106,7 +111,7 @@ extension HIDPP.Device {
         try await turn(until: deadline) { turn async throws(DeviceError) in
             let feature = try await turn.require(3)
             return try await turn.rows(count: turn.query(feature, 0)[0]) { index async throws(DeviceError) in
-                HIDPP.Firmware(reading: try await turn.query(feature, 1, [index], isLong: true), index: index)
+                HIDPP.Firmware(reading: try await turn.query(feature, 1, [index], minimum: .long), index: index)
             }
         }
     }
@@ -135,17 +140,16 @@ extension HIDPP.Device {
             let feature = try DeviceError.require(live.friendlyInfo?.feature, or: .unsupportedReport)
             try DeviceError.require((name?.utf8.count ?? 0) <= Int(live.maximum ?? 0), .unsupportedReport)
             let isChanged = try live.difference(name == nil ? live.defaultName.get() : name, expecting: names) { try? $0.friendly.get() } != nil
-            let writes = name.map { feature.chunks(of: $0, function: 3, size: 15, field: .name) } ?? [feature.write(4, fields: [.name], storage: .persistent)]
+            let writes = name.map { feature.chunks(of: $0, function: 3, field: .name) } ?? [feature.write(4, fields: [.name], storage: .persistent)]
             return isChanged ? writes : []
         }
     }
 }
 
 extension HIDPP.Feature {
-    func chunks(of text: String, function: UInt8, prefix: [UInt8] = [], size: Int, padding: Int = 0, field: HIDPP.Field) -> [HIDConnection.Step] {
-        text.utf8.padded(to: padding).chunks(ofCount: size).enumerated().map { index, bytes in
-            write(function, prefix + [UInt8(index * size)] + bytes.padded(to: size), fields: [field], storage: .persistent)
-        }
+    func chunks(of text: String, function: UInt8, prefix: [UInt8] = [], padding: Int = 0, field: HIDPP.Field) -> [HIDConnection.Step] {
+        let size = HIDPP.Frame.long.capacity - prefix.count - 1
+        return text.utf8.padded(to: padding).chunks(ofCount: size).map { bytes in write(function, prefix + [UInt8(bytes.startIndex)] + bytes.padded(to: size), fields: [field], storage: .persistent) }
     }
 }
 
@@ -154,24 +158,24 @@ extension HIDConnection.Turn {
         do throws(DeviceError) {
             switch try await lookup(3, on: subject) {
             case let feature? where feature.revision >= 1:
-                let identity = HIDPP.Identity(reading: try await query(feature, 0, isLong: true), serial: nil)
-                try remember(identity)
-                return identity.unit
+                let unit = HIDPP.Identity(reading: try await query(feature, 0, minimum: .long), serial: nil).unit
+                try remember(unit, for: subject)
+                return unit
             default: return nil
             }
         } catch .conflict { throw retire(subject) }
     }
 
-    fileprivate func remember(_ identity: HIDPP.Identity) throws(DeviceError) {
-        let isSame = try directory(identity.reading.target) { directory in
-            defer { directory.unit = directory.unit ?? identity.unit }
-            return directory.unit == nil || directory.unit == identity.unit
+    fileprivate func remember(_ unit: HIDPP.Identity.Unit?, for subject: HIDConnection.Target) throws(DeviceError) {
+        let isSame = try directory(subject) { directory in
+            directory.unit = directory.unit ?? unit
+            return directory.unit == unit
         }
-        try DeviceError.require(isSame, retire(identity.reading.target))
+        try DeviceError.require(isSame, retire(subject))
     }
 
     func bytes(count: Int, chunk: (Data) async throws(DeviceError) -> Data) async throws(DeviceError) -> Data {
-        var bytes = Data()
+        var bytes = Data(capacity: count)
         while bytes.count < count, case let part = try await chunk(bytes), !part.isEmpty { bytes.append(part.prefix(count - bytes.count)) }
         return bytes
     }

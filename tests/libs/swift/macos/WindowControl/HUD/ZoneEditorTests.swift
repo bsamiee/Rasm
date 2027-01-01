@@ -100,9 +100,9 @@ struct ZoneEditorTests {
     func applyingAnEditorMovesADigitOnlyWhenOneWasChosen(digit: Digit, isClaimed: Bool, digits: [Int?]) throws {
         let edited = ZoneLayout(name: "Edited", kind: .columns(count: 2), quickHotkey: 3)
         let other = ZoneLayout(name: "Other", kind: .rows(count: 2), quickHotkey: isClaimed ? 3 : nil)
-        var state = DesktopFixtures.makeState()
-        state.run(.zones(.assign(layout: edited, surface: DesktopFixtures.surface)))
-        state.run(.zones(.edit(surface: DesktopFixtures.surface)))
+        var state = DesktopState([])
+        state.run(.zones(.assign(layout: edited, surface: primarySurface)))
+        state.run(.zones(.edit(surface: primarySurface)))
         let opening = try #require(state.interactionMode[case: \.zoneEditing])
         state.zones = state.zones.registering(other)
         var draft = ZoneEditorModel(layout: edited, referenceSize: Self.size)

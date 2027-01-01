@@ -34,7 +34,7 @@ public import System
 }
 
 extension HostQuery {
-    func require<Value>(_ answer: Value?) throws(HostError) -> Value { try HostError.require(answer, or: .absent(self)) }
+    func require<Value: ~Copyable>(_ answer: consuming Value?) throws(HostError) -> Value { try HostError.require(answer, or: .absent(self)) }
 
     func decode<Value>(_ answer: Any?) throws(HostError) -> Value {
         let answer = try require(answer)

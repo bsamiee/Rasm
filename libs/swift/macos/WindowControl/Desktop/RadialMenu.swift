@@ -74,8 +74,8 @@ struct RadialSession: Editable, Equatable, Sendable {
     var isLatched = false
 
     var isCentered: Bool { path.isEmpty && state.currentSlot == nil && !state.cancelled }
-    var levels: [[RadialSector]] { path.reductions(into: roots) { level, id in level = level.first { sector in sector.id == id }?.children ?? [] }.filter { !$0.isEmpty } }
-    var reach: Double { levels.joined().map(\.band.upperBound).max() ?? metrics.commitRadius }
+    var levels: [[RadialSector]] { path.reductions(roots) { level, id in level.first { sector in sector.id == id }?.children ?? [] }.filter { !$0.isEmpty } }
+    var reach: Double { levels.last?.first?.band.upperBound ?? metrics.commitRadius }
     var opensFolder: Bool { path.last.map { id in levels.joined().contains { sector in sector.id == id && !sector.placement.children.isEmpty } } == true }
 
     private var isNested: Bool { roots.contains { sector in !sector.placement.children.isEmpty } }
@@ -223,27 +223,25 @@ extension DesktopState {
     private mutating func steer(_ session: RadialSession, by action: RadialInput.Action, at location: CGPoint?) -> [DesktopEffect] {
         switch action {
         case .open: []
-        case .move(let movement): show(session.moving(to: location, by: movement))
+        case .move(let movement): show(.radial(session.moving(to: location, by: movement)))
         case .release: release(session.moving(to: location))
         case .click: click(session, at: location ?? session.pointer)
-        case .advance: show(session.advancing(in: policy))
-        case .step(let order): show(session.stepping(order) { id in session.command(for: id, in: policy) != nil })
+        case .advance: show(.radial(session.advancing(in: policy)))
+        case .step(let order): show(.radial(session.stepping(order) { id in session.command(for: id, in: policy) != nil }))
         case .activate(let id?) where session.command(for: id, in: policy) == nil: []
         case .activate(let id?): session.selecting(id).map { choice in commitRadial(choice) } ?? []
         case .activate(nil): commitRadial(session)
-        case .cancel: cancelRadial()
+        case .cancel: exitInteractionMode()
         }
     }
 
     mutating func steerRadial(_ session: RadialSession, with gesture: TrackpadGestureEvent) -> [DesktopEffect] {
         switch gesture.phase {
-        case .began, .changed: show(session.steering(gesture.kind, maxRings: settings.input.multitouch.maximumPinchRing))
+        case .began, .changed: show(.radial(session.steering(gesture.kind, maxRings: settings.input.multitouch.maximumPinchRing)))
         case .ended: commitRadial(session)
-        case .cancelled: cancelRadial()
+        case .cancelled: exitInteractionMode()
         }
     }
-
-    mutating func moveRadial(_ session: RadialSession, to location: CGPoint) -> [DesktopEffect] { show(session.moving(to: location)) }
 
     // --- [LIFECYCLE]
 
@@ -263,24 +261,19 @@ extension DesktopState {
         } ?? []
     }
 
-    private mutating func show(_ session: RadialSession) -> [DesktopEffect] {
-        interactionMode = .radial(session)
-        return []
-    }
-
     private mutating func release(_ session: RadialSession) -> [DesktopEffect] {
         switch (session.state.release(acceptingOnClick: policy.radialCommit == .click), policy.radialCommit) {
         case (.latched, .release(latchWithoutTravel: false)), (.slot, _): commitRadial(session)
-        case (.latched, _): show(session.with { $0.isLatched = true })
+        case (.latched, _): show(.radial(session.with { $0.isLatched = true }))
         case (.cancelled, .release(latchWithoutTravel: false)) where session.isCentered: commitRadial(session)
-        case (.cancelled, _): cancelRadial()
+        case (.cancelled, _): exitInteractionMode()
         }
     }
 
     private mutating func click(_ session: RadialSession, at location: CGPoint) -> [DesktopEffect] {
         let chosen = session.pointing(at: location)
         let distance = hypot(location.x - session.state.origin.x, location.y - session.state.origin.y)
-        return distance > session.reach ? cancelRadial() : chosen.opensFolder ? show(chosen) : commitRadial(chosen)
+        return distance > session.reach ? exitInteractionMode() : chosen.opensFolder ? show(.radial(chosen)) : commitRadial(chosen)
     }
 
     private mutating func commitRadial(_ session: RadialSession) -> [DesktopEffect] {
@@ -289,11 +282,6 @@ extension DesktopState {
         let choice = accepts ? session.choice(in: policy) : nil
         interactionMode = .idle
         return choice.map { choice in perform(choice, on: recipient) } ?? []
-    }
-
-    mutating func cancelRadial() -> [DesktopEffect] {
-        interactionMode = interactionMode.is(\.radial) ? .idle : interactionMode
-        return []
     }
 
     // --- [OVERLAY]

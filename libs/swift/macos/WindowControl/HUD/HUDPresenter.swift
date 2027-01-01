@@ -128,10 +128,7 @@ internal import os
 
     func configure(_ next: WindowSettings.Overlays, settlingWithin timeout: Duration) async throws(WindowServerError) {
         try await lockScreen.adopt(next.lockScreenLevel, settlingWithin: timeout) { () throws(WindowServerError) in
-            switch next.focusBorder {
-            case settings.focusBorder: ()
-            default: try focusBorder.configure(next.focusBorder)
-            }
+            try (next.focusBorder == settings.focusBorder ? nil : focusBorder)?.configure(next.focusBorder)
         }
         request &+= 1
         let previous = exchange(&settings, with: next)
@@ -139,14 +136,8 @@ internal import os
         case (previous.glassVariant, previous.forcesActiveAppearance): ()
         default: lockScreen.panels.forEach { panel in panel.refreshGlass() }
         }
-        switch next.radial {
-        case previous.radial: ()
-        default: radial.configure(next.radial)
-        }
-        switch next.zones {
-        case previous.zones: ()
-        default: zonePreview.configuration = next.zones
-        }
+        (next.radial == previous.radial ? nil : radial)?.configure(next.radial)
+        (next.zones == previous.zones ? nil : zonePreview)?.configuration = next.zones
     }
 
     func shutdown() async {
@@ -157,14 +148,8 @@ internal import os
         dismissNotice()
         let last = exchange(&shown, with: Layers())
         remove(last.panel?.value, unlessIn: nil)
-        switch last.preview {
-        case .some: zonePreview.dismiss()
-        case nil: ()
-        }
-        switch last.border {
-        case .some: focusBorder.hide()
-        case nil: ()
-        }
+        (last.preview == nil ? nil : zonePreview)?.dismiss()
+        (last.border == nil ? nil : focusBorder)?.hide()
         exchange(&navigation, with: [:]).values.forEach { overlay in overlay.hide() }
         await lockScreen.shutdown()
     }
@@ -191,7 +176,10 @@ internal import os
             let panels = [
                 Update(isChanged: previous.panel != next.panel || desktop.displays != borderDisplays && next.panel?.value.switcher != nil, display: next.panel?.display) { accent in
                     self.replace(previous.panel?.value, with: next.panel, in: desktop, on: connection, accent: accent)
-                }, Update(isChanged: previous.preview != next.preview, display: next.preview?.display) { accent in self.replacePreview(with: next.preview?.value, accent: accent) },
+                },
+                Update(isChanged: previous.preview != next.preview, display: next.preview?.display) { accent in
+                    self.zonePreview.present(next.preview?.value, accent: accent.map(AdaptiveColor.init(uniform:)))
+                },
                 Update(isChanged: previous.border != next.border || redrawBorder && next.border != nil, display: next.border?.display) { accent in
                     self.replaceBorder(previous.border, with: next.border, isRestyled: redrawBorder, on: connection, displays: displays, accent: accent)
                 }
@@ -241,102 +229,88 @@ internal import os
         return turn == request && !Task.isCancelled ? tints : nil
     }
 
-    private func replacePreview(with next: ZonePreviewSnapshot?, accent: PerceptualColor?) {
-        switch next {
-        case let preview?: zonePreview.present(preview, cursor: preview.cursor, accent: accent.map(AdaptiveColor.init(uniform:)))
-        case nil: zonePreview.dismiss()
-        }
-    }
-
     private func replaceBorder(
         _ previous: Placed<WindowSnapshot>?, with next: Placed<WindowSnapshot>?, isRestyled: Bool, on connection: ServerConnection, displays: [Desktop.Display], accent: PerceptualColor?
     ) {
-        let isMoved = previous.flatMap { old in next.map { new in !isRestyled && old.display == new.display && old.value.with { window in window.frame = new.value.frame } == new.value } } == true
-        let isFollowing = isMoved && previous?.value.frame.size == next?.value.frame.size && next.map { next in focusBorder.follows(next.value) } == true
-        switch next?.value {
-        case _ where isFollowing: ()
-        case let window?:
+        switch (previous, next) {
+        case (let old?, let new?)
+        where !isRestyled && old.display == new.display && old.value.frame.size == new.value.frame.size && old.value.with({ $0.frame = new.value.frame }) == new.value && focusBorder.follows(new.value):
+            ()
+        case (_, let next?):
+            let window = next.value
             do throws(WindowServerError) { try focusBorder.show(window, on: connection, displays: displays, accent: accent) } catch {
                 shown.border = nil
                 focusBorder.hide()
                 logger.error("Focus border unavailable: \(String(describing: error), privacy: .public)")
             }
-        case nil: focusBorder.hide()
+        case (_, nil): focusBorder.hide()
         }
     }
 
     private func replace(_ previous: DesktopOverlays.Panel?, with next: Placed<DesktopOverlays.Panel>?, in desktop: DesktopState, on connection: ServerConnection, accent: PerceptualColor?) {
-        let accent = accent.map(AdaptiveColor.init(uniform:))
         remove(previous, unlessIn: next?.value)
-        switch next?.value {
-        case .radial(let menu)?: radial.show(menu, accent: accent)
-        case .switcher(let state)?: present(state, on: next?.display, in: desktop, connection: connection, accent: accent)
-        case .zoneEditor(let edit)?:
-            let editor = EditorPanel(
-                source: ZoneEditorModel(layout: edit.layout, referenceSize: edit.display.usableBounds.size, metrics: appearance.zoneEditor), title: LocalizedStringResource("Apply", bundle: .module),
-                accent: accent, showing: edit.id
-            ) { [send] edited in
-                send(.zonesEdited(edit, draft: edited))
-            } cancel: { [send] in
-                send(.zonesEdited(edit, draft: nil))
-            } editor: { model in
-                ZoneLayoutEditorView(model: model)
-            }
-            zoneEditor.onInteractiveDismissRequest = { [cancel = editor.cancel] _ in cancel() }
-            zoneEditor.show(at: .screen(displayID: edit.display.id.rawValue), referenceScreen: edit.display.id.screen) { editor }
-        case .capture(let capture)?:
-            let editor = EditorPanel(source: capture, title: LocalizedStringResource("Save", bundle: .module), accent: accent, showing: capture.opening, canSave: \.canSave) { [send] edited in
-                send(.captureEnded(capture.opening, layout: edited.snapshot))
-            } cancel: { [send] in
-                send(.captureEnded(capture.opening, layout: nil))
-            } editor: { [metrics = appearance.captureEditor] model in
-                DesktopCaptureEditorView(model: model, metrics: metrics)
-            }
-            workspaceCapture.onInteractiveDismissRequest = { [cancel = editor.cancel] _ in cancel() }
-            workspaceCapture.show(at: .screen(displayID: next?.display.id.rawValue), referenceScreen: next?.display.id.screen) { editor }
+        switch next {
         case nil: ()
+        case let next?:
+            let accent = accent.map(AdaptiveColor.init(uniform:))
+            switch next.value {
+            case .radial(let menu): radial.show(menu, accent: accent)
+            case .switcher(let state): present(state, on: next.display, in: desktop, connection: connection, accent: accent)
+            case .zoneEditor(let edit):
+                let model = ZoneEditorModel(layout: edit.layout, referenceSize: next.display.usableBounds.size, metrics: appearance.zoneEditor)
+                let editor = EditorPanel(source: model, title: LocalizedStringResource("Apply", bundle: .module), accent: accent, showing: edit.id) { [send] draft in
+                    send(.zonesEdited(edit, draft: draft))
+                } editor: { model in
+                    ZoneLayoutEditorView(model: model)
+                }
+                present(editor, in: zoneEditor, on: next.display) { [finish = editor.finish] in finish(nil) }
+            case .capture(let capture):
+                let editor = EditorPanel(source: capture, title: LocalizedStringResource("Save", bundle: .module), accent: accent, showing: capture.opening, canSave: \.canSave) {
+                    [send, id = capture.opening] draft in
+                    send(.captureEnded(id, layout: draft?.snapshot))
+                } editor: { [metrics = appearance.captureEditor] model in
+                    DesktopCaptureEditorView(model: model, metrics: metrics)
+                }
+                present(editor, in: workspaceCapture, on: next.display) { [finish = editor.finish] in finish(nil) }
+            }
         }
     }
 
     private func remove(_ panel: DesktopOverlays.Panel?, unlessIn next: DesktopOverlays.Panel?) {
-        switch (panel, next) {
-        case (.radial, .radial), (.zoneEditor, .zoneEditor), (.capture, .capture), (nil, _): ()
-        case (.radial, _): radial.hide()
-        case (.zoneEditor, _):
-            zoneEditor.onInteractiveDismissRequest = nil
-            zoneEditor.dismiss(animated: false)
-        case (.capture, _):
-            workspaceCapture.onInteractiveDismissRequest = nil
-            workspaceCapture.dismiss(animated: false)
-        case (.switcher(let prior), .switcher(let state)) where prior.id == state.id: ()
-        case (.switcher(let prior), .switcher): thumbnails.reset(session: prior.id)
-        case (.switcher(let prior), _):
+        switch panel {
+        case .radial where next?.radial == nil: radial.hide()
+        case .zoneEditor where next?.zoneEditor == nil: zoneEditor.closeSession()
+        case .capture where next?.capture == nil: workspaceCapture.closeSession()
+        case .switcher(let prior) where prior.id != next?.switcher?.id:
             thumbnails.reset(session: prior.id)
-            switcher.onInteractiveDismissRequest = nil
-            switcher.dismiss(animated: false)
+            (next?.switcher == nil ? switcher : nil)?.closeSession()
+        case .radial, .zoneEditor, .capture, .switcher, nil: ()
         }
     }
 
-    private func present(_ state: SwitcherState, on display: Desktop.Display?, in desktop: DesktopState, connection: ServerConnection, accent: AdaptiveColor?) {
+    private func present(_ state: SwitcherState, on display: Desktop.Display, in desktop: DesktopState, connection: ServerConnection, accent: AdaptiveColor?) {
         latestSwitcherSession = state.id
         switch notice?.session {
         case state.id, nil: ()
         case .some: dismissNotice()
         }
-        switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.input(.switcher(.acted(.cancel, from: .panel(id))))) }
+        let dispatch: @MainActor (SwitcherEvent.Action) -> Void = { [send, id = state.id] action in send(.input(.switcher(.acted(action, from: .panel(id))))) }
         let size = SwitcherPanelView.preferredSize(
-            in: display?.usableBounds.size ?? .zero, columns: desktop.policy.switcherColumns, configuration: settings.switcher, environment: appearance.environment(scale: display?.drawingScale ?? 1))
-        let visible = switcher.show(at: .screen(displayID: display?.id.rawValue), size: size, referenceScreen: display?.id.screen) {
-            SwitcherPanelView(
-                state: state, policy: desktop.policy, configuration: settings.switcher, accent: accent, displays: desktop.displays, destination: display, thumbnails: thumbnails,
-                capture: CaptureService(connection: connection), requestingScreenCapture: requestingScreenCapture, send: send)
-        }
-        switch display {
-        case let display? where visible && switcher.isPresented && !display.isRetired: ()
-        case .some, nil:
-            remove(shown.panel?.value, unlessIn: nil)
-            shown.panel = nil
-            send(.input(.switcher(.acted(.cancel, from: .panel(state.id)))))
+            in: display.usableBounds.size, columns: desktop.policy.switcherColumns, configuration: settings.switcher, environment: appearance.environment(scale: display.drawingScale))
+        let content = SwitcherPanelView(
+            state: state, policy: desktop.policy, configuration: settings.switcher, accent: accent, displays: desktop.displays, destination: display, thumbnails: thumbnails,
+            capture: CaptureService(connection: connection), requestingScreenCapture: requestingScreenCapture, dispatch: dispatch)
+        present(content, in: switcher, on: display, size: size) { dispatch(.cancel) }
+    }
+
+    private func present<Content: View>(_ content: Content, in panel: SurfacePanel<Content>, on display: Desktop.Display, size: CGSize? = nil, cancel: @escaping @MainActor () -> Void) {
+        let turn = request
+        panel.onInteractiveDismissRequest = { _ in cancel() }
+        switch panel.place(on: display, at: .screen(displayID: display.id.rawValue), size: size, content: { content }) {
+        case nil where request == turn:
+            remove(shown.panel.take()?.value, unlessIn: nil)
+            cancel()
+        case .some, nil: ()
         }
     }
 
@@ -353,11 +327,15 @@ internal import os
     // --- [MOTION]
 
     func proxy(_ moves: [WindowMove], mode: WindowProxyMode, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection, displays: [Desktop.Display]) async -> ProxyAnimatorOverlay? {
-        let captures = rendering == .native ? [:] : await ProxyAnimatorOverlay.capture(moves, on: connection, displays: displays, pixelBudget: settings.proxyPixelBudget)
-        let pictured = rendering == .native ? [] : mode == .edgePeek ? moves : moves.filter { move in captures[move.id] != nil }
-        let ordered = captures.isEmpty ? pictured : backToFront(pictured)
-        return ordered.isEmpty
-            ? nil : ProxyAnimatorOverlay(ordered, mode: mode, rendering: rendering, style: settings.proxy, appearance: appearance, captures: captures, displays: displays, host: host)
+        switch rendering {
+        case .native: return nil
+        case .shader, .combined:
+            let style = settings.proxy
+            let captures = await ProxyAnimatorOverlay.capture(moves, on: connection, displays: displays, pixelBudget: settings.proxyPixelBudget, maxConcurrent: style.maximumConcurrentCaptures)
+            let pictured = mode == .edgePeek ? moves : moves.filter { captures[$0.id] != nil }
+            let ordered = captures.isEmpty ? pictured : backToFront(pictured)
+            return ordered.isEmpty ? nil : ProxyAnimatorOverlay(ordered, mode: mode, rendering: rendering, style: style, appearance: appearance, captures: captures, displays: displays, host: host)
+        }
     }
 
     private func backToFront(_ moves: [WindowMove]) -> [WindowMove] {
@@ -440,10 +418,10 @@ internal import os
                 profile.staysAboveLockScreen = lockScreen.isActive
                 [toast, notchToast].filter { other in other !== panel }.forEach { other in other.dismiss(animated: false) }
                 panel.applyProfile(profile)
-                let presented = panel.show(at: placement, referenceScreen: display.id.screen) { notice.content }
-                switch placement {
-                case .anchored(let span, _, _, _, _) where presented && (panel.frame?.width ?? .infinity) > span.width:
-                    panel.updateFrame(at: belowMenu(on: display), referenceScreen: display.id.screen)
+                let shown = panel.place(on: display, at: placement) { notice.content }
+                switch (shown, placement) {
+                case (let shown?, .anchored(let span, _, _, _, _)) where (shown.frame?.width ?? .infinity) > span.width:
+                    shown.updateFrame(at: belowMenu(on: display), referenceScreen: display.id.screen)
                 default: ()
                 }
             }
@@ -562,8 +540,8 @@ private struct EditorPanel<Model: Equatable, Editor: View>: View {
             VStack {
                 panel.editor(Binding(get: { draft[of: source] }, set: { edited in draft[of: source] = edited }))
                 HStack {
-                    Button(LocalizedStringResource("Cancel", bundle: .module), role: .cancel, action: panel.cancel)
-                    Button(panel.title) { panel.save(draft[of: source]) }.disabled(!panel.canSave(draft[of: source])).keyboardShortcut(.defaultAction)
+                    Button(LocalizedStringResource("Cancel", bundle: .module), role: .cancel) { panel.finish(nil) }
+                    Button(panel.title) { panel.finish(draft[of: source]) }.disabled(!panel.canSave(draft[of: source])).keyboardShortcut(.defaultAction)
                 }
             }
         }
@@ -574,9 +552,17 @@ private struct EditorPanel<Model: Equatable, Editor: View>: View {
     let accent: AdaptiveColor?
     let showing: UUID
     var canSave: (Model) -> Bool = { _ in true }
-    let save: (Model) -> Void
-    let cancel: () -> Void
+    let finish: (Model?) -> Void
     let editor: (Binding<Model>) -> Editor
 
     var body: some View { Editing(panel: self).environment(\.themeAccent, accent).id(showing) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SurfacePanel {
+    fileprivate func closeSession() {
+        onInteractiveDismissRequest = nil
+        dismiss(animated: false)
+    }
 }

@@ -367,7 +367,7 @@ struct AdjustmentTests {
 
     @Test func aCancelledEditGivesBackWhereItBegan() {
         var edit = Edit(of: $value, commit: .continuously)
-        edit.write(5)
+        edit = edit.applying({ _ in 5 }, transaction: edit.source.transaction)
         #expect(value == 5)
         edit.end(reverting: true)
         #expect(value == 1)
@@ -377,8 +377,8 @@ struct AdjustmentTests {
         var writes: [Double] = []
         let source = Binding(get: { writes.last ?? value }, set: { writes.append($0) })
         var edit = Edit(of: source, commit: .atEnd)
-        edit.write(3)
-        edit.write(5)
+        edit = edit.applying({ _ in 3 }, transaction: edit.source.transaction)
+        edit = edit.applying({ _ in 5 }, transaction: edit.source.transaction)
         #expect(writes.isEmpty)
         #expect(edit.value == 5)
         edit.end(reverting: false)
@@ -387,9 +387,9 @@ struct AdjustmentTests {
 
     @Test func aChangeMadeElsewhereWinsOverTheEdit() {
         var edit = Edit(of: $value, commit: .continuously)
-        edit.write(5)
+        edit = edit.applying({ _ in 5 }, transaction: edit.source.transaction)
         value = 9
-        edit.write(6)
+        edit = edit.applying({ _ in 6 }, transaction: edit.source.transaction)
         #expect(value == 9)
         #expect(edit.end(reverting: true) == nil)
         #expect(value == 9)
@@ -398,8 +398,8 @@ struct AdjustmentTests {
     @Test func anEditIsUndoneInOneStepAndDoneAgain() throws {
         let manager = UndoManager()
         var edit = Edit(of: $value, commit: .continuously)
-        edit.write(5)
-        edit.write(7)
+        edit = edit.applying({ _ in 5 }, transaction: edit.source.transaction)
+        edit = edit.applying({ _ in 7 }, transaction: edit.source.transaction)
         let previous = try #require(edit.end(reverting: false))
         manager.registerUndo(to: previous, in: $value, named: "Change Value")
         #expect(manager.undoActionName == "Change Value")
@@ -413,13 +413,15 @@ struct AdjustmentTests {
 
     @Test func anEditThatChangesNothingLeavesNoStep() {
         var edit = Edit(of: $value, commit: .continuously)
-        edit.write(5)
-        edit.write(1)
+        edit = edit.applying({ _ in 5 }, transaction: edit.source.transaction)
+        edit = edit.applying({ _ in 1 }, transaction: edit.source.transaction)
         #expect(edit.end(reverting: false) == nil)
     }
 }
 
 @MainActor struct EditedTests {
+    @Binding(storing: 1.0) private var value: Double
+
     private func session<Value: Equatable>(of value: Edited<Value>, commit: EditCommit = .continuously) throws -> EditSession<Value> {
         var session: EditSession<Value>?
         _ = Offscreen().host(EditedProbe(value) { found in session = found }.editCommit(commit), size: CGSize(width: 10, height: 10))
@@ -427,7 +429,6 @@ struct AdjustmentTests {
     }
 
     @Test func aHandReplacedByAnotherChangesNothingWhenItLetsGoLate() throws {
-        @Binding(storing: 1.0) var value: Double
         var changes: [Bool] = []
         let field = try session(of: Edited($value) { isEditing in changes.append(isEditing) })
         let (first, second) = (field.begin(), field.begin())
@@ -443,7 +444,6 @@ struct AdjustmentTests {
     }
 
     @Test(arguments: [true, false]) func anEditStartedByACallbackKeepsOwnership(replaceOnBegin: Bool) throws {
-        @Binding(storing: 1.0) var value: Double
         var changes: [Bool] = []
         var replace: (() -> Void)?
         var successor: EditSession<Double>?
@@ -468,7 +468,6 @@ struct AdjustmentTests {
     }
 
     @Test func aFieldWritesNothingWhileAnotherHandHoldsItsValue() throws {
-        @Binding(storing: 1.0) var value: Double
         let field = try session(of: Edited($value))
         let hand = field.begin()
         hand.set(7)
@@ -480,7 +479,6 @@ struct AdjustmentTests {
     }
 
     @Test func aValueAlreadyHeldIsNotTakenBySomeOtherGesture() throws {
-        @Binding(storing: 1.0) var value: Double
         let field = try session(of: Edited($value))
         let hand = try #require(field.claim())
         hand.set(7)

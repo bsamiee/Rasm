@@ -53,7 +53,7 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
         supplies(request, imaging_relighting_role_scene, "scene"),
         supplies(request, imaging_relighting_role_depth, "depth"),
         within("present.taps", scene.present.taps, asked ? 1.0 : 0.0, imaging_relighting_most_taps),
-        scheduling::direct_lamps("relighting.lamps", scene.lamps, scene.relighting.lamps, shading_most_lamps, &imaging_relighting_lamp::light))
+        scheduling::direct_lamps("relighting.lamps", scene, scene.relighting.lamps, shading_most_lamps, &imaging_relighting_lamp::light))
         .transform([&] {
             Plan plan{request, imaging_relighting_role_picture};
             const auto picture = plan.supplied(imaging_relighting_role_scene);

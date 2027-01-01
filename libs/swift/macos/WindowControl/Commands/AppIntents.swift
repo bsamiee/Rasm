@@ -12,8 +12,10 @@ internal import Tagged
 
     public static let catalog: [Self] =
         PlacementPreset.catalog.map { entry in Self(id: entry.id, title: entry.title, command: entry.preset.command) } + [
-            Self(id: "stash-left", title: "Stash Left", command: .stash(edge: .left)), Self(id: "stash-right", title: "Stash Right", command: .stash(edge: .right)),
-            Self(id: "unstash-left", title: "Unstash Left", command: .unstash(edge: .left)), Self(id: "unstash-right", title: "Unstash Right", command: .unstash(edge: .right))
+            Self(id: "stash-left", title: String(localized: "Stash Left", bundle: .module), command: .stash(edge: .left)),
+            Self(id: "stash-right", title: String(localized: "Stash Right", bundle: .module), command: .stash(edge: .right)),
+            Self(id: "unstash-left", title: String(localized: "Unstash Left", bundle: .module), command: .unstash(edge: .left)),
+            Self(id: "unstash-right", title: String(localized: "Unstash Right", bundle: .module), command: .unstash(edge: .right))
         ]
         + [
             ("tile-promote", .tile(.promote)), ("tile-toggle-float", .tile(.toggleFloating)), ("tile-balance", .tile(.balance)), ("tile-flatten", .tile(.flatten)), ("tile-all", .arrange(.tile())),
@@ -61,8 +63,6 @@ public struct WindowEntity: AppEntity {
     }
 
     public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)", subtitle: "\(app)") }
-
-    fileprivate var target: WindowTarget { .instance(id: id) }
 }
 
 public struct WindowEntityQuery: EntityStringQuery, EnumerableEntityQuery {
@@ -113,7 +113,7 @@ public struct WorkspaceLayoutEntityQuery: EntityStringQuery, EnumerableEntityQue
     }
 
     public func entities(matching text: String) async -> [WorkspaceLayoutEntity] { await allEntities().filter { layout in layout.name.localizedStandardContains(text) } }
-    public func allEntities() async -> [WorkspaceLayoutEntity] { await controller.snapshot.workspaceLayouts.map { layout in WorkspaceLayoutEntity(layout) } }
+    public func allEntities() async -> [WorkspaceLayoutEntity] { await controller.snapshot.workspaceLayouts.map(WorkspaceLayoutEntity.init) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -138,7 +138,7 @@ public struct PlaceWindowIntent: AppIntent {
     public init(command: WindowCommandEntity, window: WindowEntity? = nil) { (self.command, self.window) = (command, window) }
 
     public func perform() async throws(WindowControlError) -> some IntentResult & ReturnsValue<WindowEntity?> {
-        let placed = try await controller.execute(command.command, target: window?.target ?? .focused).resolvedWindow
+        let placed = try await controller.execute(command.command, target: window.map { .instance(id: $0.id) } ?? .focused).resolvedWindow
         return .result(value: placed.flatMap(WindowEntity.init))
     }
 }
@@ -183,8 +183,8 @@ public struct CaptureWorkspaceLayoutIntent: AppIntent {
 
     public func perform() async throws(WindowControlError) -> some IntentResult & ReturnsValue<WorkspaceLayoutEntity?> {
         let id = WorkspaceLayoutSnapshot.ID(UUID())
-        _ = try await controller.execute(.workspace(review ? .editCapture(name: layoutName, id: id) : .capture(name: layoutName, id: id)))
-        return .result(value: await controller.snapshot.workspaceLayouts.first { layout in layout.id == id }.map { layout in WorkspaceLayoutEntity(layout) })
+        _ = try await controller.execute(.workspace(.capture(named: layoutName, reviewing: review, id: id)))
+        return .result(value: await controller.snapshot.workspaceLayouts.first { layout in layout.id == id }.map(WorkspaceLayoutEntity.init))
     }
 }
 

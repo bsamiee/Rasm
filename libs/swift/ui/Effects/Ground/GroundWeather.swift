@@ -30,8 +30,7 @@ internal import ShadingLayout
             .scene: true, .depth: read.depth, .whole: read.whole, .whole_depth: read.wholeDepth, .normals: normals != nil, .sky: openness != nil, .sunlight: sunlight != nil,
             .cover: amount.follows != nil, .shelter: storm.shelter != nil, .surroundings: read.surroundings
         ]
-        let laid = [normals, openness, sunlight, storm.shelter?.depth].compactMap(\.self).readsContent
-        let isBounded = !scene.readsContent && !laid && amount.follows?.field.readsContent != true
+        let isBounded = !scene.readsContent && !inputs.readsContent && storm.shelter?.depth.source != .content && amount.follows?.field.readsContent != true
         return try isBounded ? plan(size: frame.pixels, raining: amount.value, in: frame, reading: .expected(where: given)).reach : .whole
     }
 

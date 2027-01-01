@@ -33,16 +33,23 @@ extension Configuration {
         let developer = environment["DEVELOPER_DIR"].flatMap { path in FilePath(path).extension == "xctoolchain" ? nil : path }
         let discovery = Environment.inherit.updating(["TOOLCHAINS": nil, "SDKROOT": nil, "DEVELOPER_DIR": developer])
         let xcrun = Configuration(executable: .name("xcrun"), environment: discovery, workingDirectory: directory)
-        let queries = [["--find", "metal"], ["--show-sdk-path"], ["--show-sdk-build-version"], ["metal", "--version"], ["metal", "-print-resource-dir"]]
-        let replies = try await queries.concurrentMap { query async throws(CompilerError) in
-            let value = try await xcrun.run(["--sdk", "macosx"] + query, output: .string(limit: .max)).trimmingCharacters(in: .whitespacesAndNewlines)
-            try CompilerError.require(!value.isEmpty, .invalidReport(query))
+        @Sendable func query(_ arguments: String...) async throws(CompilerError) -> String {
+            let value = try await xcrun.run(["--sdk", "macosx"] + arguments, output: .string(limit: .max)).trimmingCharacters(in: .whitespacesAndNewlines)
+            try CompilerError.require(!value.isEmpty, .invalidReport(arguments))
             return value
+        }
+        let (driver, sdk, build, version, resources) = try await CompilerError.catching {
+            async let driver = query("--find", "metal")
+            async let sdk = query("--show-sdk-path")
+            async let build = query("--show-sdk-build-version")
+            async let version = query("metal", "--version")
+            async let resources = query("metal", "-print-resource-dir")
+            return try await (driver, sdk, build, version, resources)
         }
         let search = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "MACOSX_DEPLOYMENT_TARGET"].compactMap { name in environment[name].map { value in "\(name)=\(value)" } }
         let host = Configuration(executable: .path(cmake), environment: .inherit)
-        let metal = Configuration(executable: .path(FilePath(replies[0])), environment: discovery.updating(["SDKROOT": replies[1]]), workingDirectory: directory)
-        return (host, metal, replies + search, FilePath(replies[1]), FilePath(replies[4]))
+        let metal = Configuration(executable: .path(FilePath(driver)), environment: discovery.updating(["SDKROOT": sdk]), workingDirectory: directory)
+        return (host, metal, [driver, sdk, build, version, resources] + search, FilePath(sdk), FilePath(resources))
     }
 
     consuming func run<Output: OutputProtocol>(_ arguments: [String], output: Output) async throws(CompilerError) -> Output.OutputType {

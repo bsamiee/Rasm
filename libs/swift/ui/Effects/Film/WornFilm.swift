@@ -152,13 +152,7 @@ internal import SwiftUI
     }
 }
 
-extension WornFilm.Leak {
-    fileprivate func record(on shown: imaging_film_frame) -> imaging_light_leak {
-        var lit = light
-        lit.frame = advance.frame(shown, on: .camera)
-        return lit
-    }
-}
+extension WornFilm.Leak { fileprivate func record(on shown: imaging_film_frame) -> imaging_light_leak { light.with { leak in leak.frame = advance.frame(shown, on: .camera) } } }
 
 extension WornFilm.Marks: ExpressibleByArrayLiteral {
     public init(arrayLiteral kinds: imaging_film_marks...) { self.init(kinds: kinds) }
@@ -183,11 +177,7 @@ extension WornFilm.Marks: ExpressibleByArrayLiteral {
     }
 
     fileprivate func rows(at place: imaging_film_place) -> RecordRows {
-        let placed = kinds.map { kind in
-            var mark = kind
-            mark.place = place
-            return mark
-        }
+        let placed = kinds.map { kind in kind.with { mark in mark.place = place } }
         return RecordRows(placed) + RecordRows(events) + RecordRows(points)
     }
 }

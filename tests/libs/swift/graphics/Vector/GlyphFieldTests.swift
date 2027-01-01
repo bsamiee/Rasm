@@ -19,11 +19,13 @@ struct GlyphFieldTests {
 
     // --- [BITMAPS]
 
+    private static func bitmap(_ glyph: GlyphField.Shaped) -> GlyphField.Bitmap? { if case .bitmap(let image) = glyph.shape { image } else { nil } }
+
     @Test(arguments: ["🎱", "🕶️", "🖤"]) func aDarkEmojiKeepsTheTonesItsFontDraws(_ emoji: String) throws {
         let line = try Self.line(emoji)
         let scale: CGFloat = 16
         let shaped = try GlyphField.shaped(in: [(line: line, clipTransform: matrix_identity_float4x4)], source: emoji, color: .one, rasterScale: scale)
-        let glyph = try #require(shaped.first?.shape.bitmap)
+        let glyph = try #require(shaped.first.flatMap(Self.bitmap))
         let (width, height) = (Int(glyph.size.x), Int(glyph.size.y))
         let image = try CGImage.drawn(width: width, height: height) { context in
             context.scaleBy(x: scale, y: scale)
@@ -75,7 +77,7 @@ struct GlyphFieldTests {
 
     @Test func theLinesOfAFieldShareItsTexels() throws {
         let lines = try ["🎱", "🖤"].map { emoji in (line: try Self.line(emoji), clipTransform: matrix_identity_float4x4) }
-        let sizes = try GlyphField.shaped(in: lines, source: "", color: .one).compactMap(\.shape.bitmap?.size)
+        let sizes = try GlyphField.shaped(in: lines, source: "", color: .one).compactMap { Self.bitmap($0)?.size }
         let texels = sizes.reduce(0) { sum, size in sum + Int(size.x * size.y) }
         let last = try #require(sizes.last)
         #expect(sizes.count == lines.count)

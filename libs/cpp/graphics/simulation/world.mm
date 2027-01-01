@@ -8,6 +8,8 @@
 #include <new>
 #include <set>
 
+#import <Foundation/NSProcessInfo.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
@@ -27,6 +29,7 @@ using graphics::scheduling::Queue;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
+using graphics::scheduling::shader_validation;
 using graphics::scheduling::Shape;
 using graphics::scheduling::valid;
 using graphics::simulation::World;
@@ -484,7 +487,9 @@ auto simulation_library_open(
     -> scheduling_status {
     return reported(error, [&] {
         return required(static_cast<id<MTL4CommandQueue>>(queue), nil, "the solvers need a Metal 4 command queue", Cause::missing)
-            .and_then([&](id<MTL4CommandQueue> held) { return Queue::open(held, Opening::of(borrowed(opening), borrowed(shaders, count), simulation_interface_digest)); })
+            .and_then([&](id<MTL4CommandQueue> held) {
+                return Queue::open(held, Opening::of(borrowed(opening), borrowed(shaders, count), shader_validation(NSProcessInfo.processInfo), simulation_interface_digest));
+            })
             .transform([&](std::shared_ptr<Queue> opened) { *library = std::make_unique<simulation_library>(std::move(opened)).release(); });
     });
 }

@@ -1,3 +1,4 @@
+private import Algorithms
 private import Concurrency
 private import CoreFoundation
 public import CoreHID
@@ -13,27 +14,21 @@ private import MemberwiseInit
 
 extension HIDDiscovery {
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct ReportCollection: Hashable, Sendable {
-        enum USBNode: Sendable {
+        enum USBNode: Equatable, Sendable {
             case interface(id: UInt64, number: UInt8?)
             case device
-            case service(parents: [Self]?)
+            case ambiguous
 
-            var interfaceNumber: UInt8? {
-                switch interfaces {
-                case let found? where found.count == 1: found.values.first.flatMap { $0 }
-                default: nil
-                }
-            }
+            var interfaceNumber: UInt8? { if case .interface(_, let number) = self { number } else { nil } }
 
-            private var interfaces: [UInt64: UInt8?]? {
-                switch self {
-                case .interface(let id, let number): [id: number]
-                case .device: [:]
-                case .service(let parents):
-                    parents?.reduce(Optional<[UInt64: UInt8?]>.some([:])) { found, parent in
-                        found.flatMap { found in parent.interfaces.map { found.merging($0) { left, right in left == right ? left : nil } } }
+            static func service(parents: [Self]?) -> Self {
+                parents?.reduce(Self.device) { found, parent in
+                    switch (found, parent) {
+                    case (.device, _): parent
+                    case (_, .device): found
+                    default: found == parent ? found : .ambiguous
                     }
-                }
+                } ?? .ambiguous
             }
         }
 
@@ -44,13 +39,6 @@ extension HIDDiscovery {
         fileprivate var predicate: [String: Any] {
             let values: [String: Any?] = [kIOHIDVendorIDKey: vendorID, kIOHIDProductIDKey: productID, kIOHIDDeviceUsagePageKey: usage?.page, kIOHIDDeviceUsageKey: usage?.usage]
             return values.compactMapValues(\.self)
-        }
-
-        fileprivate func matched(_ device: IOHIDDevice) -> Self? {
-            let (vendor, product): (UInt32?, UInt32?) = (device[kIOHIDVendorIDKey], device[kIOHIDProductIDKey])
-            let found = usage.map { usage in device.usages.first { $0.page == usage.page && (usage.usage == nil || $0.usage == usage.usage) } }
-            let isMatch = vendor == vendorID && (productID == nil || productID == product) && found != .some(nil)
-            return isMatch ? Self(vendorID: vendorID, productID: product, usage: found ?? nil) : nil
         }
 
         static func report(status: Int32, type: HIDReportType?, rawID: UInt32, count: Int, capacity: Int, descriptor: HIDConnection.Descriptor, copy: (Int) -> Data) throws(DeviceError) -> HIDReport {
@@ -70,7 +58,7 @@ extension HIDDiscovery {
         private let native = IOHIDManagerCreate(kCFAllocatorDefault, IOHIDManagerOptions.independentDevices.rawValue)
         private let watch: Watch
         private let criteria: [ReportCollection]
-        private var devices: [UInt64: Service]? = [:]
+        private var devices: [UInt64: UInt64] = [:]
 
         private final class Service: Sendable {
             let object: io_service_t
@@ -94,48 +82,39 @@ extension HIDDiscovery {
             let registration = Self.callbacks.register(self)
             IOHIDManagerSetDeviceMatchingMultiple(native, criteria.map(\.predicate) as CFArray)
             unsafe IOHIDManagerRegisterDeviceMatchingCallback(native, { context, _, _, device in unsafe Manager.callbacks[context]?.matched(device) }, registration.context)
-            unsafe IOHIDManagerRegisterDeviceRemovalCallback(native, { context, _, _, device in unsafe Manager.callbacks[context]?.removed(device) }, registration.context)
+            unsafe IOHIDManagerRegisterDeviceRemovalCallback(native, { context, _, _, device in unsafe Manager.callbacks[context]?.removed(device.identity) }, registration.context)
             IOHIDManagerSetDispatchQueue(native, queue)
             IOHIDManagerSetCancelHandler(native) { registration.cancel() }
             IOHIDManagerActivate(native)
         }
 
-        func cancel() {
-            devices = nil
-            IOHIDManagerCancel(native)
-        }
+        func cancel() { IOHIDManagerCancel(native) }
 
         private nonisolated func matched(_ device: IOHIDDevice) {
-            let object = UInt64(UInt(bitPattern: ObjectIdentifier(device)))
-            let collection = criteria.lazy.compactMap { $0.matched(device) }.first
-            let service = IOHIDDeviceGetService(device)
-            assumeIsolated { $0.match(collection, service: service, object: object) }
-        }
-
-        private nonisolated func removed(_ device: IOHIDDevice) {
-            let object = UInt64(UInt(bitPattern: ObjectIdentifier(device)))
-            assumeIsolated { $0.remove(object) }
-        }
-
-        private func match(_ collection: ReportCollection?, service: io_service_t, object: UInt64) {
-            switch (collection, Service(service)) {
-            case (let collection?, let matched?) where devices != nil:
-                devices?[object] = matched
-                watch.match(.reportCollection(collection), deviceID: matched.id, object: object) { [self, matched] connection async throws(DeviceError) in
-                    defer { extendLifetime(self) }
-                    return try await Device().open(matched.object, connection: connection)
+            let object = device.identity
+            let (vendor, product): (UInt32?, UInt32?) = (device[kIOHIDVendorIDKey], device[kIOHIDProductIDKey])
+            lazy var usages = device.usages.all
+            let collection = criteria.firstNonNil { criterion -> ReportCollection? in
+                switch criterion.usage {
+                case _ where criterion.vendorID != vendor || criterion.productID != nil && criterion.productID != product: nil
+                case let usage?: usages.first(where: usage.matches).map { ReportCollection(vendorID: criterion.vendorID, productID: product, usage: $0) }
+                case nil: ReportCollection(vendorID: criterion.vendorID, productID: product)
                 }
-            default: devices?[object] = nil
+            }
+            switch (collection, Service(IOHIDDeviceGetService(device))) {
+            case (let collection?, let service?):
+                assumeIsolated { manager in
+                    manager.devices[object] = service.id
+                    manager.watch.match(.reportCollection(collection), deviceID: service.id, object: object) { [self, service] connection async throws(DeviceError) in
+                        defer { extendLifetime((self, service)) }
+                        return try await Device().open(service.object, connection: connection)
+                    }
+                }
+            default: break
             }
         }
 
-        private func remove(_ object: UInt64) {
-            switch devices?.removeValue(forKey: object) {
-            case let known?: watch.remove(deviceID: known.id, object: object)
-            case nil: ()
-            }
-        }
-
+        private nonisolated func removed(_ object: UInt64) { assumeIsolated { manager in manager.devices.removeValue(forKey: object).map { manager.watch.remove(deviceID: $0, object: object) } } }
     }
 
     @safe private actor Device {
@@ -186,7 +165,7 @@ extension HIDDiscovery {
 
         private func monitor(_ connection: HIDConnection, _ descriptor: HIDConnection.Descriptor, capacity: Int?, admit: @Sendable () throws(DeviceError) -> Void) throws(DeviceError) {
             let native = try DeviceError.require(device, or: .closed)
-            let declared = descriptor.inputIDs.compactMap { descriptor.wireLength(.input, id: $0) }.max() ?? 0
+            let declared = descriptor.inputIDs.lazy.compactMap { descriptor.wireLength(.input, id: $0) }.max() ?? 0
             let size: Int = declared == 0 ? 0 : Swift.max(native[kIOHIDMaxInputReportSizeKey] ?? 0, declared)
             let (entry, current): (Int, Int) = (native[kIOHIDReportBufferEntrySizeKey] ?? size, native[kIOHIDMaxReportBufferCountKey] ?? 0)
             try admit()
@@ -214,19 +193,25 @@ extension HIDDiscovery {
 
         private func send(_ report: HIDReport, admit: @Sendable () throws(DeviceError) -> Duration) throws(DeviceError) {
             let (native, type) = (try DeviceError.require(device, or: .closed), try DeviceError.require(report.type.native, or: .unsupportedRoute))
-            let bytes = Array(report.wireBytes)
-            _ = try admit()
-            try DeviceError.check(unsafe IOHIDDeviceSetReport(native, type, CFIndex(report.id?.rawValue ?? 0), bytes, bytes.count))
+            try unsafe report.wireBytes.withUnsafeBytes { bytes throws(DeviceError) in
+                let address = try unsafe DeviceError.require(bytes.bindMemory(to: UInt8.self).baseAddress, or: .unsupportedReport)
+                _ = try admit()
+                try DeviceError.check(unsafe IOHIDDeviceSetReport(native, type, CFIndex(report.id?.rawValue ?? 0), address, bytes.count))
+            }
         }
 
         private func report(_ type: HIDReportType, id: HIDReportID?, declared: Int, admit: @Sendable () throws(DeviceError) -> Duration) throws(DeviceError) -> Data {
             let (native, kind) = (try DeviceError.require(device, or: .closed), try DeviceError.require(type.native, or: .unsupportedRoute))
             let size: Int = Swift.max(native[type == .feature ? kIOHIDMaxFeatureReportSizeKey : kIOHIDMaxOutputReportSizeKey] ?? 0, declared)
-            var (bytes, count) = ([UInt8](repeating: 0, count: size), size)
-            _ = try admit()
-            try DeviceError.check(unsafe IOHIDDeviceGetReport(native, kind, CFIndex(id?.rawValue ?? 0), &bytes, &count))
+            var (data, count) = (Data(count: size), size)
+            try unsafe data.withUnsafeMutableBytes { bytes throws(DeviceError) in
+                let address = try unsafe DeviceError.require(bytes.bindMemory(to: UInt8.self).baseAddress, or: .unsupportedReport)
+                _ = try admit()
+                try DeviceError.check(unsafe IOHIDDeviceGetReport(native, kind, CFIndex(id?.rawValue ?? 0), address, &count))
+            }
             try DeviceError.require((0...size).contains(count), .inputLost)
-            return Data(bytes.prefix(count))
+            data.count = count
+            return data
         }
 
         private func close() async throws(DeviceError) {
@@ -270,24 +255,26 @@ extension HIDReportType {
 }
 
 extension IOHIDDevice {
+    fileprivate var identity: UInt64 { UInt64(UInt(bitPattern: ObjectIdentifier(self))) }
+
     fileprivate subscript<Value>(key: String) -> Value? { IOHIDDeviceGetProperty(self, key as CFString) as? Value }
 
     fileprivate subscript<Value: FixedWidthInteger>(key: String) -> Value? { RegistryEntry.integer(IOHIDDeviceGetProperty(self, key as CFString)) }
 
-    fileprivate var primaryUsage: HIDUsage? { self[kIOHIDPrimaryUsagePageKey].map { (page: UInt16) in HIDUsage(page: page, usage: self[kIOHIDPrimaryUsageKey]) } }
-
-    fileprivate var usages: [HIDUsage] {
+    fileprivate var usages: (primary: HIDUsage?, all: [HIDUsage]) {
+        let primary = self[kIOHIDPrimaryUsagePageKey].map { (page: UInt16) in HIDUsage(page: page, usage: self[kIOHIDPrimaryUsageKey]) }
         let pairs: [[String: Any]] = self[kIOHIDDeviceUsagePairsKey] ?? []
-        return ([primaryUsage] + pairs.map { pair in RegistryEntry.integer(pair[kIOHIDDeviceUsagePageKey]).map { HIDUsage(page: $0, usage: RegistryEntry.integer(pair[kIOHIDDeviceUsageKey])) } })
-            .compactMap(\.self)
+        let reported = pairs.compactMap { pair in RegistryEntry.integer(pair[kIOHIDDeviceUsagePageKey]).map { HIDUsage(page: $0, usage: RegistryEntry.integer(pair[kIOHIDDeviceUsageKey])) } }
+        return (primary, [primary].compactMap(\.self) + reported)
     }
 
     fileprivate func descriptor(of service: io_service_t) -> HIDConnection.Descriptor {
         let transport = self[kIOHIDTransportKey].map(HIDDeviceTransport.init(property:))
+        let (primary, usages) = self.usages
         return HIDConnection.Descriptor(
             bytes: self[kIOHIDReportDescriptorKey] ?? Data(), vendorID: self[kIOHIDVendorIDKey], productID: self[kIOHIDProductIDKey], usages: usages,
             usbInterfaceNumber: transport == .usb ? RegistryEntry(service).usbInterfaceNumber : nil, standardType: self[kIOHIDStandardTypeKey], keyboardLayoutValue: self[kIOHIDKeyboardLayoutValueKey],
-            primaryUsage: primaryUsage, transport: transport, versionNumber: self[kIOHIDVersionNumberKey], locationID: self[kIOHIDLocationIDKey], isBuiltIn: self[kIOHIDBuiltInKey],
+            primaryUsage: primary, transport: transport, versionNumber: self[kIOHIDVersionNumberKey], locationID: self[kIOHIDLocationIDKey], isBuiltIn: self[kIOHIDBuiltInKey],
             localizationCode: self[kIOHIDCountryCodeKey].flatMap(HIDDeviceLocalizationCode.init(country:)), product: self[kIOHIDProductKey], manufacturer: self[kIOHIDManufacturerKey],
             modelNumber: self[kIOHIDModelNumberKey], serialNumber: self[kIOHIDSerialNumberKey], uniqueID: self[kIOHIDUniqueIDKey])
     }
@@ -303,9 +290,9 @@ extension RegistryEntry {
 
     private var usbNode: HIDDiscovery.ReportCollection.USBNode {
         switch (conforms(to: kIOUSBHostInterfaceClassName), conforms(to: kIOUSBHostDeviceClassName)) {
-        case (true, _): id.map { .interface(id: $0, number: RegistryEntry.integer(property(kUSBHostMatchingPropertyInterfaceNumber))) } ?? .service(parents: nil)
+        case (true, _): id.map { .interface(id: $0, number: RegistryEntry.integer(property(kUSBHostMatchingPropertyInterfaceNumber))) } ?? .ambiguous
         case (false, true): .device
-        case (false, false): .service(parents: parents { parent in parent.usbNode })
+        case (false, false): .service(parents: parents(\.usbNode))
         }
     }
 }

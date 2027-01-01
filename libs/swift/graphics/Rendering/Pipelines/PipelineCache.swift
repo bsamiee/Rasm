@@ -32,13 +32,12 @@ final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
 
     func ready(for key: Key, requiring requirement: RenderingError.Requirement? = nil, compile: @escaping @Sendable () async throws(RenderingError) -> Value) throws(RenderingError) -> Value? {
         let waits = SubmissionWaits.current
-        let lookup = lookup(key)
-        switch waits?.found(lookup, as: Value.self) {
+        switch waits?.found(lookup(key), as: Value.self) {
         case let value?: return value
         case nil:
             return switch entry(for: key, repeatingFailure: false, compile) {
             case .completed(let outcome): try outcome.get()
-            case .compiling(let answer): waits?.ready(lookup, requiring: requirement) { () async throws(RenderingError) in try await answer.value() }
+            case .compiling(let answer): waits?.ready(lookup(key), requiring: requirement) { () async throws(RenderingError) in try await answer.value() }
             }
         }
     }

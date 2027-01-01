@@ -26,10 +26,9 @@ extension BarLayer {
                     return (tile: tile, cushion: cushion)
                 }
             })
-        func column(_ value: (TreemapTile) -> Float) throws(RenderingError) -> ChartColumn { try ChartColumn(raised.map { row in value(row.tile) }, on: device) }
-        let rows = try ChartRows(
-            across: column { tile in tile.across.lowerBound }, up: column { tile in tile.up.lowerBound }, acrossEnd: column { tile in tile.across.upperBound },
-            upEnd: column { tile in tile.up.upperBound }, color: .colors(.rows, of: raised.map(\.tile.color)))
+        let columns = try ChartColumn.packed(
+            [raised.map(\.tile.across.lowerBound), raised.map(\.tile.up.lowerBound), raised.map(\.tile.across.upperBound), raised.map(\.tile.up.upperBound)], on: device)
+        let rows = ChartRows(across: columns[0], up: columns[1], acrossEnd: columns[2], upEnd: columns[3], color: .colors(.rows, of: raised.map(\.tile.color)))
         self.init(rows, cushions: height > 0 ? Cushions(raised.map(\.cushion), light: light.light, ambient: light.ambient) : nil)
     }
 }

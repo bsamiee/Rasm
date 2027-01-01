@@ -18,15 +18,11 @@ internal import Foundation
             let name = installation.bundleName ?? installation.name
             let directory = URL.cachesDirectory.appending(component: name.hasPrefix("Adobe ") ? name : "Adobe \(name)", directoryHint: .isDirectory)
             let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants])
-            return files?.compactMap { item -> (file: URL, rank: Int)? in
-                switch item {
-                case let file as URL where file.pathExtension == "sdef":
-                    releases.firstIndex(of: file.deletingLastPathComponent().lastPathComponent).flatMap { rank in
-                        (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? (file, rank) : nil
-                    }
-                default: nil
+            return files?.lazy.compactMap { $0 as? URL }.filter { $0.pathExtension == "sdef" }.compactMap { file in
+                releases.firstIndex(of: file.deletingLastPathComponent().lastPathComponent).flatMap { rank in
+                    (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? (file: file, rank: rank, path: file.path()) : nil
                 }
-            }.sorted { first, second in (first.rank, first.file.path()) < (second.rank, second.file.path()) }.map(\.file) ?? []
+            }.sorted { first, second in (first.rank, first.path) < (second.rank, second.path) }.map(\.file) ?? []
         default: return []
         }
     }

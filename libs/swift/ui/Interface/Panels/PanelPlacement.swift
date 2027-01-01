@@ -145,13 +145,14 @@ public struct NotchGeometry: Equatable, Sendable {
         let pressed = press.flatMap { press in
             let mirrored = button.map { button in (center: press.screen.frame.maxX - (button.screen.frame.maxX - button.bounds.midX), reach: button.bounds.width * 0.5) }
             let center = mirrored.flatMap { abs($0.center - press.point.x) <= $0.reach ? $0.center : nil } ?? press.point.x
-            return PanelPlacement.StatusAnchor(at: CGPoint(x: center, y: press.screen.visibleFrame.maxY), on: press.screen)
+            return PanelPlacement.StatusAnchor(at: CGPoint(x: center, y: statusBand(of: press.screen).minY), on: press.screen)
         }
         anchor = matching.flatMap { PanelPlacement.StatusAnchor(at: CGPoint(x: $0.bounds.midX, y: $0.bounds.minY), on: $0.screen) } ?? pressed ?? (saved == nil ? nil : anchor)
         return (expected ?? matching?.screen ?? NSScreen.main ?? screens.first).map { [anchor] display in
-            let hang = anchor.flatMap { $0.displayID == display.cgDirectDisplayID ? $0.point(in: display.frame, within: statusBand(of: display)) : nil }
+            let band = statusBand(of: display)
+            let hang = anchor.flatMap { $0.displayID == display.cgDirectDisplayID ? $0.point(in: display.frame, within: band) : nil }
             let visible = display.visibleFrame
-            let top = min(visible.maxY, (hang?.y ?? visible.maxY) - (margin.isFinite ? margin : 0))
+            let top = min(visible.maxY, (hang?.y ?? band.minY) - (margin.isFinite ? margin : 0))
             let bounds = top > visible.minY ? CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: top - visible.minY) : visible
             let point = CGPoint(x: hang?.x ?? bounds.maxX, y: bounds.maxY)
             return fitting(in: bounds, scale: display.backingScaleFactor) { alignedFrame(size: $0, anchorPoint: point, alignment: CGPoint(x: hang == nil ? 1 : 0.5, y: 1)) }
@@ -190,6 +191,7 @@ public struct NotchGeometry: Equatable, Sendable {
         let scale = offscreen?.backingScaleFactor ?? screen?.backingScaleFactor ?? 1
         let limit = constrained ? bounds : nil
         let step = cascade.isFinite ? cascade : 0
+        let advance = Edge.trailing.physical(in: direction).outwardNormal.dx * step
         switch placement {
         case .frame(let rect) where rect.isFiniteNonEmpty:
             let offset = rect.offsetBy(dx: step, dy: -step)
@@ -199,38 +201,33 @@ public struct NotchGeometry: Equatable, Sendable {
         case _ where !bounds.isFiniteNonEmpty: return nil
 
         case .screen(let unit, let inset, _):
-            let x = direction == .rightToLeft ? 1 - unit.x : unit.x
-            let top = min(bounds.maxY, screen.flatMap { unit.y == 0 ? $0.frame.maxY - $0.menuBarHeight : nil } ?? bounds.maxY)
+            let x = unit.physical(in: direction).x
+            let top = min(bounds.maxY, screen.flatMap { unit.y == 0 ? statusBand(of: $0).minY : nil } ?? bounds.maxY)
             let point = CGPoint(x: bounds.minX + x * bounds.width + inset.width * (1 - 2 * x), y: top - unit.y * bounds.height - inset.height * (1 - 2 * unit.y))
-            let directionX = Edge.trailing.physical(in: direction).outwardNormal.dx
-            let horizontal = (unit.x > UnitPoint.center.x ? -step : step) * directionX
-            let vertical = unit.y > UnitPoint.center.y ? step : -step
+            let offset = CGSize(width: unit.x > UnitPoint.center.x ? -advance : advance, height: unit.y > UnitPoint.center.y ? step : -step)
             let alignment = CGPoint(x: x, y: 1 - unit.y)
             let fittingBounds = limit.map { insetBounds($0, from: point, alignedAt: alignment) }
-            return Fitting(availableSize: fittingBounds?.size) { size in
+            return fitting(in: limit, scale: scale, room: fittingBounds?.size, offset: offset) { size in
                 let frame = alignedFrame(size: size, anchorPoint: point, alignment: alignment)
-                let fitted = fittingBounds.map { frame.clamped(to: $0) } ?? frame
-                let cascaded = fitted.offsetBy(dx: horizontal, dy: vertical)
-                return (limit.map { cascaded.clamped(to: $0) } ?? cascaded).pixelAligned(scale: scale)
+                return fittingBounds.map { frame.clamped(to: $0) } ?? frame
             }
 
         case .cursor(nil, _): return nil
         case .cursor(let pointer?, let offset):
-            let point = CGPoint(x: pointer.x + offset.width, y: pointer.y + offset.height)
+            let point = CGPoint(x: pointer.x + offset.width + advance, y: pointer.y + offset.height - step)
             return fitting(in: limit, scale: scale) { alignedFrame(size: $0, anchorPoint: point, alignment: CGPoint(x: 0.5, y: 1)) }
 
-        case .anchored(let anchorRect, let edge, let stated, let margin, let flipIfOverflow):
-            let alignment = UnitPoint(x: direction == .rightToLeft ? 1 - stated.x : stated.x, y: stated.y)
+        case .anchored(let rect, let edge, let alignment, let margin, let flips):
             let edge = edge.physical(in: direction)
-            let available = limit.map { bounds in
-                let preferred = edge.space(beyond: anchorRect, margin: margin, within: bounds)
-                let alternate = flipIfOverflow ? edge.opposite.space(beyond: anchorRect, margin: margin, within: bounds) : preferred
-                let size = CGSize(width: max(preferred.width, alternate.width), height: max(preferred.height, alternate.height))
-                return size.isPositiveFinite ? size : bounds.size
+            let alignment = alignment.physical(in: direction)
+            let room = limit.map { bounds in
+                let preferred = edge.space(beyond: rect, margin: margin, within: bounds)
+                let room = flips ? max(preferred, edge.opposite.space(beyond: rect, margin: margin, within: bounds)) : preferred
+                let size = edge.isHorizontal ? CGSize(width: room, height: bounds.height) : CGSize(width: bounds.width, height: room)
+                return size.isPositiveFinite ? size.capped(to: bounds.size) : bounds.size
             }
-            return Fitting(availableSize: available) { size in
-                resolveAnchored(anchorRect: anchorRect, size: size, edge: edge, alignment: alignment, margin: margin, flipIfOverflow: flipIfOverflow, visibleBounds: bounds, constrained: constrained)
-                    .pixelAligned(scale: scale)
+            return fitting(in: limit, scale: scale, room: room, offset: CGSize(width: advance, height: -step)) { size in
+                resolveAnchored(anchorRect: rect, size: size, edge: edge, alignment: alignment, margin: margin, flipIfOverflow: flips, visibleBounds: bounds, constrained: false)
             }
         }
     }
@@ -238,9 +235,10 @@ public struct NotchGeometry: Equatable, Sendable {
     static func resolveAnchored(
         anchorRect: CGRect, size: CGSize, edge: Edge, alignment: UnitPoint = .center, margin: CGFloat, flipIfOverflow: Bool, visibleBounds: CGRect, constrained: Bool = true
     ) -> CGRect {
-        let primary = edge.candidateFrame(anchorRect: anchorRect, size: size, alignment: alignment, margin: margin)
-        let alternate = edge.opposite.candidateFrame(anchorRect: anchorRect, size: size, alignment: alignment, margin: margin)
-        let frame = flipIfOverflow && edge.opposite.overflow(of: alternate, beyond: visibleBounds) < edge.overflow(of: primary, beyond: visibleBounds) ? alternate : primary
+        let length = edge.isHorizontal ? size.width : size.height
+        let room = edge.space(beyond: anchorRect, margin: margin, within: visibleBounds)
+        let flip = flipIfOverflow && length > room && edge.opposite.space(beyond: anchorRect, margin: margin, within: visibleBounds) > room
+        let frame = (flip ? edge.opposite : edge).candidateFrame(anchorRect: anchorRect, size: size, alignment: alignment, margin: margin)
         return constrained ? frame.clamped(to: visibleBounds) : frame
     }
 
@@ -249,7 +247,7 @@ public struct NotchGeometry: Equatable, Sendable {
         let visible = offscreen?.screenVisibleFrame ?? screen?.visibleFrame ?? frame
         let scale = offscreen?.backingScaleFactor ?? screen?.backingScaleFactor ?? 1
         let bounds = (offscreen?.screenFrame ?? screen?.frame)?.intersects(frame) == true ? visible.union(frame) : visible
-        let limit = availableSize.map { size in CGSize(width: min(size.width, visible.width), height: min(size.height, visible.height)) } ?? visible.size
+        let limit = visible.size.capped(to: availableSize)
         return Fitting(availableSize: limit) { size in CGRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height).clamped(to: bounds).pixelAligned(scale: scale) }
     }
 
@@ -261,9 +259,9 @@ public struct NotchGeometry: Equatable, Sendable {
         return maxX > minX && maxY > minY ? CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY) : bounds
     }
 
-    private static func fitting(in bounds: CGRect?, scale: CGFloat, candidate: @escaping (CGSize) -> CGRect) -> Fitting {
-        Fitting(availableSize: bounds?.size) { size in
-            let frame = candidate(size)
+    private static func fitting(in bounds: CGRect?, scale: CGFloat, room: CGSize? = nil, offset: CGSize = .zero, candidate: @escaping (CGSize) -> CGRect) -> Fitting {
+        Fitting(availableSize: room ?? bounds?.size) { size in
+            let frame = candidate(size).offsetBy(dx: offset.width, dy: offset.height)
             return (bounds.map { frame.clamped(to: $0) } ?? frame).pixelAligned(scale: scale)
         }
     }
@@ -323,13 +321,10 @@ extension Edge {
         return over.offsetBy(dx: outwardNormal.dx * travel, dy: -outwardNormal.dy * travel)
     }
 
-    fileprivate func overflow(of frame: CGRect, beyond bounds: CGRect) -> CGFloat { max(0, reach(of: frame) - reach(of: bounds)) }
-
-    fileprivate func space(beyond anchor: CGRect, margin: CGFloat, within bounds: CGRect) -> CGSize {
-        let room = max(0, reach(of: bounds) - reach(of: anchor) - margin)
-        return isHorizontal ? CGSize(width: min(bounds.width, room), height: bounds.height) : CGSize(width: bounds.width, height: min(bounds.height, room))
-    }
+    fileprivate func space(beyond anchor: CGRect, margin: CGFloat, within bounds: CGRect) -> CGFloat { reach(of: bounds) - reach(of: anchor) - margin }
 }
+
+extension UnitPoint { func physical(in direction: LayoutDirection) -> Self { direction == .rightToLeft ? Self(x: 1 - x, y: y) : self } }
 
 struct FittedSize: Equatable, Sendable {
     private(set) var value: CGSize?
@@ -338,14 +333,15 @@ struct FittedSize: Equatable, Sendable {
 
     mutating func rest() { (direction, turns) = (.zero, []) }
 
-    mutating func follow(_ measured: CGSize, within room: CGSize?, at time: Duration, allowing limit: Int = 4, per span: Duration = .seconds(1)) {
-        let asked = measured.capped(to: room)
+    mutating func follow(_ measured: CGSize, within room: CGSize?, at time: Duration, sizing: PanelSizing = .fitted, currentHeight: CGFloat? = nil) {
+        let held = sizing.keepsTallestHeight ? currentHeight ?? value?.height ?? 0 : 0
+        let asked = CGSize(width: measured.width, height: max(held, measured.height)).capped(to: room)
         let last = value?.capped(to: room) ?? asked
         let step = SIMD2(asked.width - last.width, asked.height - last.height)
-        let recent = (turns.filter { time - $0 < span } + (any(step * direction .< 0) ? [time] : [])).suffix(max(0, limit) + 1)
-        let next = recent.count > limit ? CGSize(width: max(asked.width, last.width), height: max(asked.height, last.height)) : asked
-        turns = Array(recent)
+        let limit = max(0, sizing.allowedReversals)
+        turns.removeAll { time - $0 >= sizing.reversalInterval }
+        turns = sizing.reversalInterval > .zero && any(step * direction .< 0) ? Array(turns.suffix(limit)) + [time] : turns
         direction.replace(with: step, where: step .!= 0)
-        value = next
+        value = turns.count > limit ? CGSize(width: max(asked.width, last.width), height: max(asked.height, last.height)) : asked
     }
 }

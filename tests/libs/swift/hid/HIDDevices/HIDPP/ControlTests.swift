@@ -240,7 +240,7 @@ extension HIDPP.Device {
     @Test func aHeldPressBelongsToSetupAndOnlyTheLastScopeRestores() async throws {
         let (held, first, second) = (Deferred<HIDConnection.Receipt, Never>(), Hold(), Hold())
         defer { [first, second].forEach { hold in hold.release.resolve() } }
-        let install = [reading("00"), reading("00"), setting("33"), reading("11").then { connection in held.resolve(connection.beginReceipt()) }]
+        let install = [reading("00"), reading("00"), setting("33"), reading("11").then { connection, _ in held.resolve(connection.beginReceipt()) }]
         let restore = [reading("11"), setting("20"), reading("01")] + restoration
         let conversation = Conversation(with: bluetoothMouse, controls(), install, [reading("11")], restore)
         try await conversation.mouse(observing: allReports) { mouse in
@@ -295,13 +295,13 @@ extension HIDPP.Device {
     @Test func cancellingSetupBeforeItsReadbackRestoresThePossibleChangeAlone() async throws {
         let (fixture, body) = (DeviceFixture(), Hold())
         defer { body.release.resolve() }
-        let unanswered = Exchange("11 FF 09 31 00 C3 03").then { _ in fixture.clock.advance(by: .milliseconds(7)) }
+        let (unanswered, remaining) = fixture.delaying("11 FF 09 31 00 C3 03", by: .milliseconds(7))
         let restore: [Exchange] = [reading("01 00 52"), "11 FF 09 32 00 C3 02 > 11 FF 09 32 00 C3 02", reading("00 00 52")]
         let conversation = Conversation(with: bluetoothMouse, controls(), [reading("00"), reading("00"), unanswered], restore, on: fixture)
         try await conversation.mouse(observing: allReports) { mouse in
             let events = try mouse.connection.events()
             let scope = mouse.divert(from: try await reporting(of: mouse), holding: body)
-            await fixture.reached(.milliseconds(59_993))
+            try await fixture.reached(remaining)
             scope.cancel()
             let error = await #expect(throws: DeviceError.self) { try await scope.value }
             #expect(error?.stage == .cancelled)
@@ -343,7 +343,7 @@ extension HIDPP.Device {
 
     @Test(arguments: sharedDeadlines) func independentRestorationsShareOneDeadlineAndSkipAFailedComparison(elapsed: Duration, remaining: [Exchange], errors: [DeviceError]) async throws {
         let fixture = DeviceFixture()
-        let expired = Exchange("11 FF 10 01").then { _ throws(DeviceError) in
+        let expired = Exchange("11 FF 10 01").then { _, _ throws(DeviceError) in
             fixture.clock.advance(by: elapsed)
             throw .coreHID(.timeout)
         }
@@ -367,7 +367,7 @@ extension HIDPP.Device {
     @Test(arguments: [true, false]) func aDroppedCursorAndTheScopeExitShareOneRestorationAndOneRefusal(cursorFirst: Bool) async throws {
         let (fixture, scope, comparison) = (DeviceFixture(), Hold(), Hold())
         defer { [scope, comparison].forEach { hold in hold.release.resolve() } }
-        let held = reading("01").then { _ async throws(DeviceError) in try await comparison.wait() }
+        let held = reading("01").then { _, _ async throws(DeviceError) in try await comparison.wait() }
         let conversation = Conversation(with: bluetoothMouse, controls(), [reading("00")], installation, [held, refusedSetting], on: fixture)
         let error = try await #require(throws: DeviceError.self) {
             try await conversation.mouse(observing: allReports) { mouse in

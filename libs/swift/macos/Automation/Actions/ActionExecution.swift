@@ -125,20 +125,13 @@ extension ActionStep.Execution {
     }
 
     private func lifting(_ input: Input<ActionStep.PointerTarget>, ending held: ActionStep.HeldContact) async throws(AutomationError) -> ActionStep.StepOutcome {
-        let samples = try await AutomationError.catching {
-            try await Array(
-                (input.contact.isKeyboard ? [] : input.path).async.map { point async throws(any Error) -> ActionStep.Sample in
-                    switch point {
-                    case .point(let sample): return sample
-                    case .element(let reference):
-                        let placed = try await session.frame(of: reference, revealing: false)
-                        try AutomationError.require(placed.window.map { $0 == held.host || $0 == held.window.id } != false, .notOpen(nearest: nil))
-                        return try AutomationError.require(ActionStep.Sample.aimed(within: placed.frame, at: nil), or: .absent)
-                    }
-                })
+        let path = input.contact.isKeyboard ? [] : input.path
+        let reached = try await path.resolving { reference async throws(AutomationError) in
+            let placed = try await session.frame(of: reference, revealing: false)
+            try AutomationError.require(placed.window.map { $0 == held.host || $0 == held.window.id } != false, .notOpen(nearest: nil))
+            return (try AutomationError.require(ActionStep.Sample.aimed(within: placed.frame, at: nil), or: .absent), placed.window)
         }
-        try AutomationError.checkCancellation()
-        let raised = Input(input.contact, along: samples, modifiers: held.modifiers, pacing: input.pacing)
+        let raised = Input(input.contact, along: reached.map(\.sample), modifiers: held.modifiers, pacing: input.pacing)
         let plan = ActionStep.ExecutionPlan.posting(window: held.window.id, inputs: [raised], readBack: ActionStep.ReadBack(of: input, observing: policy.observations))
         let aimed = step.aimed ?? held.target
         let receiver = await ApplicationSession.ActionTarget(window: held.host, control: aimed, container: session.container(of: aimed), placed: session.placements())
@@ -211,15 +204,7 @@ extension ActionStep.Planner {
         default: break
         }
         let expected = expecting(value, before: shown)
-        let encoded: AttributeValue<Element> =
-            switch value {
-            case .bool(let flag): .bool(value: flag)
-            case .number(let number): .real(value: number)
-            case .text(let text): .text(value: text)
-            case .date(let date): .date(value: date)
-            case .rect(let frame): .rect(value: frame)
-            }
-        do throws(AccessibilityError) { try await element.attribute(attribute)(assign: encoded) } catch where error.cause == .unansweredMayHaveRun { return planned(.uncertain(expected)) } catch
+        do throws(AccessibilityError) { try await element.attribute(attribute)(assign: .init(value)) } catch where error.cause == .unansweredMayHaveRun { return planned(.uncertain(expected)) } catch
             where error.unsupportedWrite
         {
             let refusal = AutomationError(error)

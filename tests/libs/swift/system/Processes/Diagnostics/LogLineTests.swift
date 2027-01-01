@@ -66,10 +66,10 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
         try await LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")) { updates in
             var reads = updates.makeAsyncIterator()
             try await append([Data(Array("ready\nprefix ".utf8) + [0xF0, 0x9F])])
-            let ready = try await reads.next(isolation: #isolation)?.get().text
+            let ready = try await reads.requireNext().get().text
             expectNoDifference(ready, "ready")
             try await append([Data([0x98, 0x80] + Array("\n".utf8))])
-            let joined = try await reads.next(isolation: #isolation)?.get().text
+            let joined = try await reads.requireNext().get().text
             expectNoDifference(joined, "prefix 😀")
         }
     }
@@ -148,14 +148,14 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
         try await LogLine.follow(in: .init(url: folder)) { updates in
             var iterator = updates.makeAsyncIterator()
             try await append([Data("first\nstale ".utf8)])
-            #expect(try await iterator.next(isolation: #isolation)?.get().text == "first")
+            #expect(try await iterator.requireNext().get().text == "first")
             let writer = try FileHandle(forWritingTo: current)
             try writer.truncate(atOffset: 0)
             try writer.write(contentsOf: Data("x\n".utf8))
-            #expect(try await iterator.next(isolation: #isolation)?.get().text == "x")
+            #expect(try await iterator.requireNext().get().text == "x")
             try writer.write(contentsOf: Data("next\n".utf8))
             try writer.close()
-            #expect(try await iterator.next(isolation: #isolation)?.get().text == "next")
+            #expect(try await iterator.requireNext().get().text == "next")
         }
     }
 
@@ -163,9 +163,9 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
         try await LogLine.follow(in: LogLine.Folder(url: folder)) { updates in
             var reads = updates.makeAsyncIterator()
             try Data("first\n".utf8).write(to: current)
-            let first = try await reads.next(isolation: #isolation)?.get().text
+            let first = try await reads.requireNext().get().text
             try await append([Data("last\n".utf8)]) { try FileManager.default.removeItem(at: current) }
-            let last = try await reads.next(isolation: #isolation)?.get().text
+            let last = try await reads.requireNext().get().text
             expectNoDifference([first, last], ["first", "last"])
         }
     }
@@ -174,12 +174,12 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
         try await LogLine.follow(in: LogLine.Folder(url: folder), openFiles: 1) { updates in
             var reads = updates.makeAsyncIterator()
             try Data("first\nheld ".utf8).write(to: current)
-            let first = try await reads.next(isolation: #isolation)?.get().text
+            let first = try await reads.requireNext().get().text
             try Data("other\n".utf8).write(to: folder.appending(component: "other.log"))
-            let other = try await reads.next(isolation: #isolation)?.get().text
+            let other = try await reads.requireNext().get().text
             try await append([Data("over\nlast\n".utf8)])
-            let resumed = try await reads.next(isolation: #isolation)?.get().text
-            let last = try await reads.next(isolation: #isolation)?.get().text
+            let resumed = try await reads.requireNext().get().text
+            let last = try await reads.requireNext().get().text
             expectNoDifference([first, other, resumed, last], ["first", "other", "held over", "last"])
         }
     }
@@ -193,12 +193,12 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
             var reads = updates.makeAsyncIterator()
             try nested.createDirectory()
             try Data("first\nheld ".utf8).write(to: file)
-            let first = try await reads.next(isolation: #isolation)?.get().text
+            let first = try await reads.requireNext().get().text
             try Data("other\n".utf8).write(to: folder.appending(component: "other.log"))
-            let other = try await reads.next(isolation: #isolation)?.get().text
+            let other = try await reads.requireNext().get().text
             try allow(0)
-            let refused = await reads.next(isolation: #isolation)
-            let failure = try #require(refused?[case: \.failure])
+            let refused = try await reads.requireNext()
+            let failure = try #require(refused[case: \.failure])
             #expect(failure[case: \.system]?.0 == .permissionDenied || failure[case: \.cocoa]?.code == .fileReadNoPermission, "\(failure)")
             try allow(0o700)
             let writer = try FileHandle(forWritingTo: file)
@@ -224,8 +224,8 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
             await Result {
                 try await LogLine.follow(in: LogLine.Folder(url: folder)) { updates in
                     try Data("first\npending\n".utf8).write(to: current)
-                    let first = try await updates.first { _ in true }?.get()
-                    #expect(first?.text == "first")
+                    let first = try await updates.requireFirst().get()
+                    #expect(first.text == "first")
                     #expect(try isOpen())
                     switch departure {
                     case .returned: ()

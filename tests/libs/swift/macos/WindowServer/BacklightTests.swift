@@ -28,9 +28,9 @@ private final class Screen: Sendable {
         let (pauses, pause) = Call<Duration, Void>.held()
         let dimmer = screen.dimmer(HeldClock(pause: pause))
         async let first = dimmer.step(by: 0.25)
-        let firstPause = try #require(await pauses.first { _ in true })
+        let firstPause = try await pauses.requireFirst()
         async let second = dimmer.step(by: 0.125)
-        let secondPause = try #require(await pauses.first { _ in true })
+        let secondPause = try await pauses.requireFirst()
         firstPause.answer()
         let goal = try await first
         let writes = screen.writes.count

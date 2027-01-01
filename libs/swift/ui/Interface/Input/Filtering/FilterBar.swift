@@ -9,12 +9,12 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct FilterBarMetrics: Equatable, Sendable {
-    public var spacing: CGFloat? = nil
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct FilterBarMetrics: Equatable, Sendable {
+    public var spacing: CGFloat?
     public var editorMinWidth: CGFloat = 260
     public var searchableOptionCount: Int = 7
-    public var arrowEdge: Edge? = nil
-    public var relativePeriod: DatePeriod = .trailing(7, .day)
+    public var arrowEdge: Edge?
+    public var relativePeriod: DatePeriod = .trailing()
 }
 
 public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
@@ -54,7 +54,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
                     }.pickerStyle(.menu).labelsHidden().fixedSize() : nil
                 query.isEmpty ? nil : Button(LocalizedStringResource.clear) { query.clear() }.buttonStyle(.borderless)
             }
-            query.criteria.isEmpty ? nil : FlowLayout(spacing: spacing, lineSpacing: spacing) { ForEach(query.criteria) { criterion in pill($query[criterion], in: fields[id: criterion.fieldID]) } }
+            query.criteria.isEmpty ? nil : FlowLayout(spacing: spacing) { ForEach(query.criteria) { criterion in pill($query[criterion], in: fields[id: criterion.fieldID]) } }
         }.onChange(of: editing) { closed, _ in query.criteria.removeAll { $0.id == closed && $0.condition.admitsAll && !$0.isLocked && fields.ids.contains($0.fieldID) } }.onChange(of: fields.ids) {
             _, offered in editing = editing.flatMap { id in query.criteria[id: id].map { offered.contains($0.fieldID) } == true ? id : nil }
         }.motionAnimation(.micro, value: query.criteria.ids)
@@ -69,11 +69,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
                     query.criteria.updateOrAppend(criterion)
                     editing = criterion.id
                 } label: {
-                    Label {
-                        Text(field.title)
-                    } icon: {
-                        field.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
-                    }
+                    Text(field.title).labeled(with: field.icon)
                 }
             }
         } label: {
@@ -83,20 +79,20 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
 
     private func pill(_ criterion: Binding<FilterQuery<FieldID>.Criterion>, in field: FilterField<Record, FieldID>?) -> some View {
         let value = criterion.wrappedValue
-        let summary = value.condition.summary(of: field.map { Text($0.title) } ?? Text(.unavailableFilter), options: field?.kind.options(in: locale) ?? [], calendar: calendar)
+        let summary = value.condition.summary(of: field.map { Text($0.title) } ?? Text(.unavailableFilter), kind: field?.kind, locale: locale, calendar: calendar)
         let (tone, appearance): (SolvedColorScheme.Role, BadgeAppearance) = value.isEnabled ? (.accent, .subtle) : (.secondary, .outline)
         let locked = Text("This filter cannot be removed.", bundle: .module)
         return HStack(spacing: theme.spacing.xxs) {
             Button {
                 editing = value.id
             } label: {
-                Badge(summary, tone: tone, appearance: appearance, isSelected: value.isEnabled, leading: { field?.systemImage.map { Image(systemName: $0).accessibilityHidden(true) } })
+                Badge(summary, tone: tone, appearance: appearance, isSelected: value.isEnabled, leading: { field?.icon.map { Glyph($0) } })
             }.buttonStyle(.plain).contentShape(.focusEffect, theme.surfaceShape(.pill)).accessibilityHint(Text(.editFilter)).disabled(field == nil)
             Group {
                 if value.isLocked {
                     Image(systemName: "lock.fill").accessibilityLabel(locked).help(locked)
                 } else {
-                    IconButton(Text("Remove \(summary)", bundle: .module), systemImage: "xmark") { query.criteria.remove(id: value.id) }
+                    IconButton(Text("Remove \(summary)", bundle: .module), icon: .system("xmark")) { query.criteria.remove(id: value.id) }
                 }
             }.imageScale(.small).foregroundStyle(.theme(.muted))
         }.popover(isPresented: $editing[equals: value.id], arrowEdge: theme.filterBar.arrowEdge) {
@@ -147,14 +143,13 @@ public struct FilterEditor: View {
             $condition[case: \.date].map { date($0, in: bounds) }
             $condition[case: \.period].map { period($0) }
         case .choice(let options): $condition[case: \.choice].map { choice($0, among: options) }
-        case .flag:
-            $condition[case: \.flag].map { expected in Toggle(isOn: expected) { Text(expected.wrappedValue ? "True" : "False", bundle: .module) }.toggleStyle(.switch).accessibilityLabel(Text(title)) }
+        case .flag: $condition[case: \.flag].map { expected in Toggle(isOn: expected) { expected.wrappedValue.label }.toggleStyle(.switch).accessibilityLabel(Text(title)) }
         }
     }
 
     private func relate(isRelative: Bool) {
-        let isDated = condition.date != nil || condition.period != nil
-        $condition.commit(!isDated ? condition : isRelative ? .period(theme.filterBar.relativePeriod) : kind.condition(on: today ?? .now))
+        let next = isRelative ? condition.date.map { _ in FilterCondition.period(theme.filterBar.relativePeriod) } : condition.period.map { _ in kind.condition(on: today ?? .now) }
+        next.map($condition.commit)
     }
 
     private func relation<Relation: Hashable>(_ selection: Binding<Relation>, among relations: [Relation], label: @escaping (Relation) -> LocalizedStringResource) -> some View {
@@ -188,47 +183,48 @@ public struct FilterEditor: View {
 
     @ContentBuilder private func period(_ condition: Binding<DatePeriod>) -> some View {
         let fixed = DatePeriod.Unit.allCases.flatMap { [DatePeriod.current($0), .previous($0)] }
-        let period = condition.wrappedValue
+        let trailing = condition[case: \.trailing]
+        let fallback = theme.filterBar.relativePeriod
         Picker(selection: condition) {
             ForEach(fixed, id: \.self) { Text($0.label) }
-            let fallback = theme.filterBar.relativePeriod
-            Text(.theLast).tag(DatePeriod.trailing(period.trailing?.count ?? fallback.count, period.trailing?.unit ?? fallback.unit))
+            Text(.theLast).tag(trailing != nil ? condition.wrappedValue : fallback.is(\.trailing) ? fallback : .trailing())
         } label: {
             Text(title)
         }.labelsHidden()
-        period.trailing == nil
-            ? nil
-            : HStack {
-                NumberField(LocalizedStringResource.value, value: condition.count.real, scale: NumericScale(in: 1 ... .infinity, step: 1))
-                Picker(selection: condition.unit) {
-                    ForEach(DatePeriod.Unit.allCases, id: \.self) { Text($0.label(count: period.count)) }
+        trailing.map { interval in
+            HStack {
+                NumberField(LocalizedStringResource.value, value: interval[dynamicMember: \.0].real, scale: NumericScale(in: 1 ... .infinity, step: 1))
+                Picker(selection: interval[dynamicMember: \.1]) {
+                    ForEach(DatePeriod.Unit.allCases, id: \.self) { Text($0.label(count: interval.wrappedValue.0)) }
                 } label: {
                     Text(.unit)
                 }.labelsHidden()
             }
+        }
     }
 
     @ContentBuilder private func choice(_ condition: Binding<FilterCondition.Choice>, among options: [FilterCondition.Choice.Option]) -> some View {
         relation(condition.excludes, among: [false, true], label: \.exclusionLabel)
-        SearchPicker(title, options, children: \.children, selection: condition.options) { option in
+        let picker = SearchPicker(title, options, children: \.children, selection: condition.options) { option in
             PickerOption(option.title.resolved(in: locale), subtitle: option.subtitle?.resolved(in: locale), keywords: option.keywords, icon: option.icon, isDisabled: option.isDisabled)
-        }.searchPickerStyle(.inline(isSearchable: options.count >= theme.filterBar.searchableOptionCount))
+        }
+        picker.searchPickerStyle(.inline(isSearchable: picker.optionCount >= theme.filterBar.searchableOptionCount))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FilterCondition {
-    fileprivate func summary(of title: Text, options: [(id: String, title: String)], calendar: Calendar) -> Text {
-        let day = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone).day().month().year()
+    fileprivate func summary(of title: Text, kind: Kind?, locale: Locale, calendar: Calendar) -> Text {
+        var day: Date.FormatStyle { Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).day().month().year() }
         let (relation, value): (LocalizedStringResource, Text?) =
             switch self {
             case .text(let text): (text.relation.label, text.relation == .isEmpty || text.text.isEmpty ? nil : Text(verbatim: text.text))
             case .number(let number): (number.relation.label, number.summary { Text($0, format: .number) })
             case .date(let date): (date.relation.dateLabel, date.summary { Text($0, format: day) })
-            case .period(let period): (period.label, period.trailing.map { Text($0.unit.label(count: $0.count)) })
-            case .choice(let choice): (choice.excludes.exclusionLabel, choice.options.isEmpty ? nil : Text(options.filter { choice.options.contains($0.id) }.map(\.title), format: .list(type: .or)))
-            case .flag(let expected): (false.exclusionLabel, Text(expected ? "True" : "False", bundle: .module))
+            case .period(let period): (period.label, period[case: \.trailing].map { count, unit in Text(unit.label(count: count)) })
+            case .choice(let choice): (choice.excludes.exclusionLabel, choice.summary(in: kind, locale: locale))
+            case .flag(let expected): (FilterRelation.equal.label, expected.label)
             }
         return value.map { Text("\(title) \(Text(relation)) \($0)", bundle: .module) } ?? Text("\(title) \(Text(relation))", bundle: .module)
     }
@@ -236,11 +232,14 @@ extension FilterCondition {
 
 extension FilterCondition.Comparison { fileprivate func summary(_ text: (Value) -> Text) -> Text { relation == .between ? Text("\(text(value))–\(text(upperValue))", bundle: .module) : text(value) } }
 
-extension FilterCondition.Kind {
-    fileprivate func options(in locale: Locale) -> [(id: String, title: String)] {
-        switch self {
-        case .choice(let options): Outline(options, children: \.children).rows.filter { !$0.isBranch }.map { ($0.id, $0.item.title.resolved(in: locale)) }
-        case .text, .number, .date, .flag: []
+extension FilterCondition.Choice {
+    fileprivate func summary(in kind: FilterCondition.Kind?, locale: Locale) -> Text? {
+        switch kind {
+        case .choice(let rows)? where !options.isEmpty:
+            let titles = Outline(rows, children: \.children).rows.compactMap { row in !row.isBranch && options.contains(row.id) ? row.item.title.resolved(in: locale) : nil }
+            let unavailable = titles.count == options.count ? [] : [LocalizedStringResource.unavailable.resolved(in: locale)]
+            return Text(titles + unavailable, format: .list(type: .or))
+        default: return nil
         }
     }
 }
@@ -250,7 +249,7 @@ extension FilterCondition.Match.Relation {
         switch self {
         case .contains: LocalizedStringResource("contains", bundle: .module)
         case .doesNotContain: LocalizedStringResource("does not contain", bundle: .module)
-        case .equals: LocalizedStringResource("is", bundle: .module)
+        case .equals: FilterRelation.equal.label
         case .startsWith: LocalizedStringResource("starts with", bundle: .module)
         case .endsWith: LocalizedStringResource("ends with", bundle: .module)
         case .isEmpty: LocalizedStringResource("is empty", bundle: .module)
@@ -279,29 +278,12 @@ extension FilterRelation {
         case .atMost: LocalizedStringResource("is on or before", bundle: .module)
         case .greater: LocalizedStringResource("is after", bundle: .module)
         case .atLeast: LocalizedStringResource("is on or after", bundle: .module)
-        case .between: LocalizedStringResource("is between", bundle: .module)
+        case .between: label
         }
     }
 }
 
 extension DatePeriod {
-    fileprivate var trailing: (count: Int, unit: Unit)? {
-        switch self {
-        case .trailing(let count, let unit): (count, unit)
-        case .current, .previous: nil
-        }
-    }
-
-    fileprivate var count: Int {
-        get { trailing?.count ?? 7 }
-        set { self = trailing.map { .trailing(max(1, newValue), $0.unit) } ?? self }
-    }
-
-    fileprivate var unit: Unit {
-        get { trailing?.unit ?? .day }
-        set { self = trailing.map { .trailing($0.count, newValue) } ?? self }
-    }
-
     fileprivate var label: LocalizedStringResource {
         switch self {
         case .current(.day): LocalizedStringResource("is today", bundle: .module)
@@ -328,4 +310,7 @@ extension DatePeriod.Unit {
     }
 }
 
-extension Bool { fileprivate var exclusionLabel: LocalizedStringResource { self ? LocalizedStringResource("is not", bundle: .module) : LocalizedStringResource("is", bundle: .module) } }
+extension Bool {
+    fileprivate var exclusionLabel: LocalizedStringResource { (self ? FilterRelation.notEqual : .equal).label }
+    fileprivate var label: Text { self ? Text("True", bundle: .module) : Text("False", bundle: .module) }
+}

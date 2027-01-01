@@ -13,11 +13,6 @@ public import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct DisplayTopology: Equatable, Sendable {
-    private struct Reading: Sendable {
-        let topology: DisplayTopology?
-        let isNative: Bool
-    }
-
     public let displays: [Display]
     public let spacesByDisplay: [UUID: SpaceRecord.ID]
     public let activeDisplayID: Display.ID?
@@ -36,21 +31,19 @@ public struct DisplayTopology: Equatable, Sendable {
         let location = focused == nil ? CGEvent(source: nil)?.location : nil
         activeDisplayID = focused ?? location.flatMap { [displays] point in displays.display(at: point)?.id }
         let records = connection.managedDisplays()
-        let grouped = Dictionary(grouping: records, by: \.displayUUID)
-        let registered = Set(displays.compactMap(\.configuration.registeredUUID))
-        let surfaces: [UUID: ManagedDisplayRecord] =
-            switch layout {
-            case .separate: grouped.filter { uuid, matches in matches.count == 1 && registered.contains(uuid) }.compactMapValues(\.first)
-            case .shared(let primary): Self.sharedSpaces(primary.flatMap { grouped[$0] } ?? records, on: displays)
-            }
+        let surfaces: [UUID: ManagedDisplayRecord]
+        switch layout {
+        case .separate:
+            let registered = Set(displays.lazy.compactMap(\.configuration.registeredUUID))
+            surfaces = Dictionary(grouping: records.lazy.filter { registered.contains($0.displayUUID) }, by: \.displayUUID).compactMapValues { $0.count == 1 ? $0.first : nil }
+        case .shared:
+            let shared = try? layout.display(in: records)
+            surfaces = shared.map { [displays] record in Dictionary(displays.lazy.map { ($0.configuration.uuid, record) }) { first, _ in first } } ?? [:]
+        }
         spacesByDisplay = surfaces.compactMapValues(\.activation.current)
         managedSpaces = surfaces.mapValues(\.managedSpaceIDs)
-        fullScreenDisplays = Set(surfaces.filter { _, record in record.showsFullScreenSpace }.keys)
+        fullScreenDisplays = Set(surfaces.lazy.compactMap { $0.value.showsFullScreenSpace ? $0.key : nil })
         dock = Dock.process
-    }
-
-    private static func sharedSpaces(_ records: [ManagedDisplayRecord], on displays: [Display]) -> [UUID: ManagedDisplayRecord] {
-        records.count == 1 ? Set(displays.map(\.configuration.uuid)).keyed(by: \.self).compactMapValues { _ in records.first } : [:]
     }
 
     init(displays: [Display], spacesByDisplay: [UUID: SpaceRecord.ID], activeDisplayID: Display.ID?) {
@@ -69,12 +62,10 @@ public struct DisplayTopology: Equatable, Sendable {
 
     @concurrent private static func observed(on connection: ServerConnection, reusing accepted: @Sendable () -> [Display]) async -> Self? {
         let sampled = await MainActor.run { Display.observedScreens().map { (screens: $0, focus: NSScreen.main?.displayID, layout: connection.spaceLayout) } }
-        switch sampled {
-        case (let screens, let focus, let layout)?:
+        return sampled.map { screens, focus, layout in
             var topology = Self(screens.displays, focus: focus, layout: layout, reusing: accepted(), on: connection)
             topology.observation = screens.observation
             return topology
-        case nil: return nil
         }
     }
 
@@ -105,11 +96,11 @@ public struct DisplayTopology: Equatable, Sendable {
         isCurrent: @escaping @Sendable (Display.Configuration) -> Bool = { _ in true }, read: @escaping @Sendable () async -> Self?
     ) -> some AsyncSequence<Self, Never> & Sendable {
         let events = chain([false].async, merge(triggers.map { _ in false }, activations.map { _ in true }))
-        let opening = Reading(topology: nil, isNative: false)
-        let readings = events.reductions(opening) { previous, isNative -> Reading in
+        let opening: (topology: Self?, isNative: Bool) = (nil, false)
+        let readings = events.reductions(opening) { previous, isNative in
             let next = await read()
             let isUsable = !Task.isCancelled && next?.isCurrent(isCurrent) == true
-            return Reading(topology: isUsable ? next : nil, isNative: isNative || (previous.isNative && previous.topology == nil))
+            return (topology: isUsable ? next : nil, isNative: isNative || (previous.isNative && previous.topology == nil))
         }
         let settled = readings.filter { reading in reading.topology != nil }.removeDuplicates { previous, next in
             !next.isNative && previous.topology == next.topology && previous.topology?.observation == next.topology?.observation && previous.topology?.isCurrent(isCurrent) == true

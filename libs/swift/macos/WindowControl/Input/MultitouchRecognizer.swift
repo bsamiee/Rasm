@@ -7,6 +7,7 @@ internal import Encoding
 internal import Foundation
 internal import HIDDevices
 internal import Keyboard
+internal import MemberwiseInit
 internal import Pointer
 internal import Synchronization
 public import Trackpad
@@ -27,16 +28,15 @@ public enum GestureActivationRegion: Codable, Hashable, Sendable {
     }
 }
 
-public struct MultitouchPolicy: Codable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct MultitouchPolicy: Codable, Equatable, Sendable {
     public static let `default` = Self()
 
-    public var recognition = TouchRecognizer.Configuration()
+    public var recognition: TouchRecognizer.Configuration = .init()
     public var maximumPinchRing = 32
     public var haptic: MultitouchDevice.Haptic? = .alignment
     public var builtInTrackpadOnly = false
-    public var activationRegion = GestureActivationRegion.anywhere
-
-    public init() {}
+    public var activationRegion: GestureActivationRegion = .anywhere
+    public var activationFingerCounts: Set<Int>? = nil
 
     mutating func clamp() {
         maximumPinchRing = min(max(1, maximumPinchRing), Int.max / 4)
@@ -109,7 +109,8 @@ final class MultitouchRecognizer: Sendable {
         var isConfirmed: Bool?
 
         init?(_ contacts: [MultitouchContact], at reading: Reading) {
-            let region = contacts.count == 2 ? reading.policy.activationRegion : .anywhere
+            let restricted = reading.policy.activationFingerCounts?.contains(contacts.count) ?? (contacts.count == 2)
+            let region = restricted ? reading.policy.activationRegion : .anywhere
             switch reading.pointer.flatMap({ pointer in reading.projection.origin(at: pointer.location, modifiers: pointer.modifiers, region: region) }) {
             case let origin?: (self.origin, self.reading, isConfirmed) = (origin, reading, region == .anywhere ? true : nil)
             case nil: return nil
@@ -120,10 +121,13 @@ final class MultitouchRecognizer: Sendable {
             projection.admits && projection.radialInvocation == reading.projection.radialInvocation && (origin.region == .anywhere || projection.accepts(origin))
         }
 
-        func decision(for event: TouchRecognizer.Event, at current: Reading) -> TrackpadGestureEvent.Decision? {
+        func session(for event: TouchRecognizer.Event, at current: Reading, registration: UUID, revision: UInt64) -> TrackpadGestureEvent.Session? {
             let isAdmitted = isConfirmed == true && reading.inputRevision == current.inputRevision && current.projection.admits
             return (isAdmitted ? TrackpadGestureEvent.Kind(event) : nil).flatMap { kind in reading.projection.claims(kind, at: origin) }.flatMap { decision in
-                current.projection.accepts(decision) ? decision : nil
+                current.projection.accepts(decision)
+                    ? TrackpadGestureEvent.Session(
+                        id: UUID(), registrationID: registration, sender: reading.sender == current.sender ? current.sender : nil, inputRevision: current.inputRevision, recognitionRevision: revision,
+                        onset: reading.receivedAt, threshold: current.receivedAt, decision: decision) : nil
             }
         }
     }
@@ -140,7 +144,7 @@ final class MultitouchRecognizer: Sendable {
 
         mutating func receive(_ frame: MultitouchDevice.Frame?, reading: Reading) -> TrackpadGestureEvent? {
             var landing = landing
-            var decision: TrackpadGestureEvent.Decision?
+            var opened: TrackpadGestureEvent.Session?
             let event: TouchRecognizer.Event?
             switch frame {
             case nil: return cancel(.gap, at: reading.receivedAt)
@@ -151,17 +155,10 @@ final class MultitouchRecognizer: Sendable {
                         landing = Landing(contacts, at: reading)
                         return landing != nil
                     },
-                    admitting: { event in
-                        decision = landing?.decision(for: event, at: reading)
-                        return decision != nil
+                    admitting: { [registrationID, revision] event in
+                        opened = landing?.session(for: event, at: reading, registration: registrationID, revision: revision)
+                        return opened != nil
                     })
-            }
-            let opened = landing.flatMap { landing in
-                decision.map { decision in
-                    TrackpadGestureEvent.Session(
-                        id: UUID(), registrationID: registrationID, sender: landing.reading.sender == reading.sender ? reading.sender : nil, inputRevision: reading.inputRevision,
-                        recognitionRevision: revision, onset: landing.reading.receivedAt, threshold: reading.receivedAt, decision: decision)
-                }
             }
             self.landing = opened == nil && recognizer.isTracking ? landing : nil
             gesture = opened.map { session in (session, 0) } ?? gesture
@@ -350,13 +347,12 @@ final class MultitouchRecognizer: Sendable {
 
     func devicesChanged(_ change: HIDDiscovery.Change) {
         publish([])
-        let isRemoval =
-            switch change {
-            case .removed: true
-            case .matched: false
-            }
-        let attached = isRemoval ? (try? client.attachedDevices()) : nil
-        retire(because: .deviceRemoved) { device in isRemoval && (device.registryID == nil || attached?.contains { item in (item.id, item.registryID) == (device.id, device.registryID) } == false) }
+        switch change {
+        case .matched: ()
+        case .removed:
+            let attached = try? client.attachedDevices()
+            retire(because: .deviceRemoved) { device in device.registryID == nil || attached?.contains { item in (item.id, item.registryID) == (device.id, device.registryID) } == false }
+        }
     }
 
     private func refresh(_ requested: MultitouchPolicy?) throws(WindowControlError) {
@@ -365,7 +361,10 @@ final class MultitouchRecognizer: Sendable {
         let (policy, cancelled) = registry.withLock { registry in
             let previous = registry.policy
             let next = requested ?? previous
-            let changed = previous.recognition != next.recognition || (previous.activationRegion, previous.maximumPinchRing) != (next.activationRegion, next.maximumPinchRing)
+            let changed =
+                (previous.recognition, previous.activationRegion, previous.activationFingerCounts, previous.maximumPinchRing) != (
+                    next.recognition, next.activationRegion, next.activationFingerCounts, next.maximumPinchRing
+                )
             registry.policy = next
             registry.policyRevision &+= changed ? 1 : 0
             let cancelled = changed ? registry.streams.values.map { stream in stream.session.change { contact in contact.cancel(.policyChanged, at: now, applying: next.recognition) } } : []

@@ -6,18 +6,16 @@ public import Processes
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct PowerAssertion: ~Copyable, Sendable {
-    private let reason: String
+    let query: HostQuery
     private let releaseID: @Sendable (IOPMAssertionID) -> IOReturn
     private(set) var id = IOPMAssertionID(kIOPMNullAssertionID)
 
-    init(reason: String, releaseID: @escaping @Sendable (IOPMAssertionID) -> IOReturn) { (self.reason, self.releaseID) = (reason, releaseID) }
-
-    deinit {
-        let release = id == kIOPMNullAssertionID ? nil : releaseID
-        _ = release?(id)
+    init(reason: String, releaseID: @escaping @Sendable (IOPMAssertionID) -> IOReturn, _ declare: (inout IOPMAssertionID) -> IOReturn) throws(HostError) {
+        (query, self.releaseID) = (.sleepAssertion(reason), releaseID)
+        try acquire(declare)
     }
 
-    var query: HostQuery { .sleepAssertion(reason) }
+    deinit { _ = (id == kIOPMNullAssertionID ? nil : releaseID)?(id) }
 
     mutating func acquire(_ declare: (inout IOPMAssertionID) -> IOReturn) throws(HostError) {
         var next = id
@@ -26,7 +24,6 @@ struct PowerAssertion: ~Copyable, Sendable {
     }
 
     consuming func release() throws(HostError) {
-        let query = query
         let held = exchange(&id, with: IOPMAssertionID(kIOPMNullAssertionID))
         try query.check(releaseID(held))
     }
@@ -52,16 +49,15 @@ extension SystemSleep {
         }
 
         private let setTimeout: @Sendable (IOPMAssertionID, Double) -> IOReturn
-        private var held: PowerAssertion
+        private let held: PowerAssertion
 
         public init(_ kind: Kind, reason: String, timeout: Duration? = nil) throws(HostError) { try self.init(kind, reason: reason, timeout: timeout, through: Calls()) }
 
         init(_ kind: Kind, reason: String, timeout: Duration?, through calls: Calls) throws(HostError) {
             setTimeout = calls.setTimeout
-            held = PowerAssertion(reason: reason, releaseID: calls.release)
             let seconds = try timeout.map { limit throws(HostError) in try HostQuery.sleepAssertion(reason).seconds(limit) }
             let properties: [String: Any?] = [kIOPMAssertionTypeKey: kind.rawValue, kIOPMAssertionNameKey: reason, kIOPMAssertionTimeoutKey: seconds]
-            try held.acquire { id in calls.create(properties.compactMapValues(\.self), &id) }
+            held = try PowerAssertion(reason: reason, releaseID: calls.release) { id in calls.create(properties.compactMapValues(\.self), &id) }
         }
 
         public func rearm(timeout: Duration) throws(HostError) { try held.query.check(setTimeout(held.id, held.query.seconds(timeout))) }

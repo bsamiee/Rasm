@@ -29,7 +29,9 @@ CF_IMPLICIT_BRIDGING_ENABLED
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { skylight_space_desktop = 0, skylight_space_unmanaged = 3 };
+enum : uint32_t { skylight_space_desktop = 0, skylight_space_fullscreen = 1, skylight_space_system = 2, skylight_space_unmanaged = 3, skylight_space_tiled = 4 };
+
+enum : uint32_t { skylight_managed_space_fullscreen = 4 };
 
 enum : uint32_t {
     skylight_space_scope_current = 1U << 0U,
@@ -203,25 +205,6 @@ SPI_WEAK_SYMBOL(CGError, sls_set_window_tags, SLSSetWindowTags, int32_t connecti
 SPI_WEAK_SYMBOL(CGError, sls_set_window_property, SLSSetWindowProperty, int32_t connection, CGWindowID window, CFStringRef property, CFTypeRef value);
 
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED sls_window_query_result_ref _Nullable, sls_window_query_windows, SLSWindowQueryWindows, int32_t connection, CFArrayRef window_ids, uint64_t options);
-SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED sls_window_iterator_ref _Nullable, sls_window_query_result_copy_windows, SLSWindowQueryResultCopyWindows, sls_window_query_result_ref result);
-
-#define SLS_WINDOW_ITERATOR(result, name, symbol) SPI_WEAK_SYMBOL(result, sls_window_iterator_##name, SLSWindowIterator##symbol, sls_window_iterator_ref iterator)
-
-SLS_WINDOW_ITERATOR(bool, advance, Advance);
-SLS_WINDOW_ITERATOR(CGWindowID, get_window_id, GetWindowID);
-SLS_WINDOW_ITERATOR(CGWindowID, get_parent_id, GetParentID);
-SLS_WINDOW_ITERATOR(pid_t, get_pid, GetPID);
-SLS_WINDOW_ITERATOR(int32_t, get_owner, GetOwner);
-SLS_WINDOW_ITERATOR(int32_t, get_level, GetLevel);
-SLS_WINDOW_ITERATOR(CGRect, get_bounds, GetBounds);
-SLS_WINDOW_ITERATOR(uint64_t, get_attributes, GetAttributes);
-SLS_WINDOW_ITERATOR(float, get_alpha, GetAlpha);
-SLS_WINDOW_ITERATOR(uint64_t, get_tags, GetTags);
-SLS_WINDOW_ITERATOR(CF_RETURNS_RETAINED CFStringRef _Nullable, copy_title, CopyTitle);
-SLS_WINDOW_ITERATOR(CF_RETURNS_RETAINED CFArrayRef _Nullable, get_resolved_corner_radii, GetResolvedCornerRadii);
-SLS_WINDOW_ITERATOR(CF_RETURNS_RETAINED sls_space_iterator_ref _Nullable, copy_spaces, CopySpaces);
-
-#undef SLS_WINDOW_ITERATOR
 
 #define SLS_WINDOW_LOCATION int32_t connection, int32_t zero, int32_t one, int32_t other, const CGPoint *screen, CGPoint *local, CGWindowID *window_id
 
@@ -234,21 +217,40 @@ SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFArrayRef _Nullable, slshw_capture_window_l
 
 SPI_WEAK_SYMBOL(void, cg_image_set_caching_flags, CGImageSetCachingFlags, CGImageRef image, uint32_t flags);
 
-// --- [SPACES]
+// --- [ITERATORS]
 
+SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED sls_window_iterator_ref _Nullable, sls_window_query_result_copy_windows, SLSWindowQueryResultCopyWindows, sls_window_query_result_ref result);
 SPI_WEAK_SYMBOL(
     CF_RETURNS_RETAINED sls_managed_display_iterator_ref _Nullable, sls_window_query_result_copy_managed_displays, SLSWindowQueryResultCopyManagedDisplays, sls_window_query_result_ref result);
 
-SPI_WEAK_SYMBOL(bool, sls_managed_display_iterator_advance, SLSManagedDisplayIteratorAdvance, sls_managed_display_iterator_ref iterator);
-SPI_WEAK_SYMBOL(CFUUIDBytes, sls_managed_display_iterator_get_uuid_bytes, SLSManagedDisplayIteratorGetUUIDBytes, sls_managed_display_iterator_ref iterator);
+#define SLS_ITERATOR(kind, stem, result, name, symbol) SPI_WEAK_SYMBOL(result, sls_##kind##_iterator_##name, SLS##stem##Iterator##symbol, sls_##kind##_iterator_ref iterator)
 
-SPI_WEAK_SYMBOL(
-    CF_RETURNS_RETAINED sls_space_iterator_ref _Nullable, sls_managed_display_iterator_copy_managed_spaces, SLSManagedDisplayIteratorCopyManagedSpaces, sls_managed_display_iterator_ref iterator);
+SLS_ITERATOR(window, Window, bool, advance, Advance);
+SLS_ITERATOR(window, Window, CGWindowID, get_window_id, GetWindowID);
+SLS_ITERATOR(window, Window, CGWindowID, get_parent_id, GetParentID);
+SLS_ITERATOR(window, Window, pid_t, get_pid, GetPID);
+SLS_ITERATOR(window, Window, int32_t, get_owner, GetOwner);
+SLS_ITERATOR(window, Window, int32_t, get_level, GetLevel);
+SLS_ITERATOR(window, Window, CGRect, get_bounds, GetBounds);
+SLS_ITERATOR(window, Window, uint64_t, get_attributes, GetAttributes);
+SLS_ITERATOR(window, Window, float, get_alpha, GetAlpha);
+SLS_ITERATOR(window, Window, uint64_t, get_tags, GetTags);
+SLS_ITERATOR(window, Window, CF_RETURNS_RETAINED CFStringRef _Nullable, copy_title, CopyTitle);
+SLS_ITERATOR(window, Window, CF_RETURNS_RETAINED CFArrayRef _Nullable, get_resolved_corner_radii, GetResolvedCornerRadii);
+SLS_ITERATOR(window, Window, CF_RETURNS_RETAINED sls_space_iterator_ref _Nullable, copy_spaces, CopySpaces);
 
-SPI_WEAK_SYMBOL(bool, sls_space_iterator_advance, SLSSpaceIteratorAdvance, sls_space_iterator_ref iterator);
-SPI_WEAK_SYMBOL(uint64_t, sls_space_iterator_get_space_id, SLSSpaceIteratorGetSpaceID, sls_space_iterator_ref iterator);
-SPI_WEAK_SYMBOL(uint32_t, sls_space_iterator_get_type, SLSSpaceIteratorGetType, sls_space_iterator_ref iterator);
-SPI_WEAK_SYMBOL(uint64_t, sls_space_iterator_get_attributes, SLSSpaceIteratorGetAttributes, sls_space_iterator_ref iterator);
+SLS_ITERATOR(managed_display, ManagedDisplay, bool, advance, Advance);
+SLS_ITERATOR(managed_display, ManagedDisplay, CFUUIDBytes, get_uuid_bytes, GetUUIDBytes);
+SLS_ITERATOR(managed_display, ManagedDisplay, CF_RETURNS_RETAINED sls_space_iterator_ref _Nullable, copy_managed_spaces, CopyManagedSpaces);
+
+SLS_ITERATOR(space, Space, bool, advance, Advance);
+SLS_ITERATOR(space, Space, uint64_t, get_space_id, GetSpaceID);
+SLS_ITERATOR(space, Space, uint32_t, get_type, GetType);
+SLS_ITERATOR(space, Space, uint64_t, get_attributes, GetAttributes);
+
+#undef SLS_ITERATOR
+
+// --- [SPACES]
 
 SPI_WEAK_SYMBOL(uint64_t, sls_managed_display_get_current_space, SLSManagedDisplayGetCurrentSpace, int32_t connection, CFStringRef display_identifier);
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFArrayRef _Nullable, sls_copy_managed_display_spaces, SLSCopyManagedDisplaySpaces, int32_t connection);

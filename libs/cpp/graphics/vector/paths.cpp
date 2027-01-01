@@ -145,13 +145,7 @@ struct Outline_pen {
     vector_contour drawing{};
     std::optional<vector_verb> previous{};
 
-    auto outline(const vector_paths& paths, std::uint32_t* _Nullable before = nullptr) -> std::optional<vector_outline> {
-        const bool readable = paths.path_count <= (paths.paths != nullptr ? +vector_none : 0U) && paths.verb_count <= (paths.verbs != nullptr ? +vector_none : 0U)
-                              && paths.point_count <= (paths.points != nullptr ? 3UZ * paths.verb_count : 0UZ) && paths.weight_count <= (paths.weights != nullptr ? paths.verb_count : 0UZ);
-        return readable && trace(paths, borrowed(before, paths.path_count + 1UZ)) ? std::optional{made} : std::nullopt;
-    }
-
-    auto trace(const vector_paths& paths, std::span<std::uint32_t> numbered) -> bool {
+    auto trace(const vector_paths& paths, std::span<std::uint32_t> numbered = {}) -> bool {
         const auto listed = borrowed(paths.paths, paths.path_count);
         auto verbs = borrowed(paths.verbs, paths.verb_count);
         points = borrowed(paths.points, paths.point_count);
@@ -316,6 +310,11 @@ auto vector_stroke_margin(vector_stroke stroke, packed_float2 viewport) noexcept
 
 namespace {
 
+auto readable(const vector_paths& paths) -> bool {
+    return paths.path_count <= (paths.paths != nullptr ? +vector_none : 0U) && paths.verb_count <= (paths.verbs != nullptr ? +vector_none : 0U)
+           && paths.point_count <= (paths.points != nullptr ? 3UZ * paths.verb_count : 0UZ) && paths.weight_count <= (paths.weights != nullptr ? paths.verb_count : 0UZ);
+}
+
 auto extended(const vector_curve& curve) -> bool {
     const auto& [start, leaving, arriving, end] = Cubic::of(curve).controls;
     return !met(start, end) || !met(start, leaving) || !met(end, arriving);
@@ -336,23 +335,28 @@ auto length(const vector_curve& curve, const Projective& space) -> double {
 }
 
 vector_outline vector_paths_outline(const vector_paths paths, vector_curve* _Nullable const curves, vector_contour* _Nullable const contours, uint32_t* _Nullable const contours_before) noexcept {
-    return Outline_pen{.curves = curves, .contours = contours}.outline(paths, contours_before).value_or(vector_outline{});
+    Outline_pen pen{.curves = curves, .contours = contours};
+    return readable(paths) && pen.trace(paths, borrowed(contours_before, paths.path_count + 1UZ)) ? pen.made : vector_outline{};
 }
 
 auto graphics::vector::Outlined_paths::trace(const vector_paths& paths, float flatness) -> std::expected<Outlined_paths, scheduling_refusal> {
-    const auto needs = Outline_pen{}.outline(paths).value_or(vector_outline{.curve_count = vector_none});
-    return scheduling::every(scheduling::within("paths.verbs", needs.curve_count, 0U, std::uint32_t{vector_curve_limit}), scheduling::within("flatness", flatness, 0, scheduling::greatest_finite))
+    const auto verbs = [](std::uint32_t count) static { return scheduling_refusal{.control = "paths.verbs", .value = static_cast<double>(count), .most = double{vector_curve_limit}}; };
+    Outline_pen pen{};
+    const auto needs = readable(paths) && pen.trace(paths) ? pen.made : vector_outline{.curve_count = vector_none};
+    return scheduling::every(scheduling::kept_within(verbs(needs.curve_count)), scheduling::within("flatness", flatness, 0, scheduling::greatest_finite))
         .and_then([&] {
             const auto places = data::outcomes::borrowed(static_cast<const float*>(__builtin_assume_aligned(paths.points, alignof(float))), 2U * paths.point_count);
             return scheduling::finite("paths.points", places, 2U);
         })
-        .transform([&] { return Outlined_paths{paths, needs}; });
+        .and_then([&] {
+            return data::outcomes::filled(Outlined_paths{paths, needs}, verbs(vector_none), [&](Outlined_paths& drawn) {
+                return drawn.curves.empty() || Outline_pen{.curves = drawn.curves.data(), .contours = drawn.contours.data()}.trace(paths, drawn.before);
+            });
+        });
 }
 
 graphics::vector::Outlined_paths::Outlined_paths(const vector_paths& paths, vector_outline needs)
-    : source{paths}, curves(needs.curve_count), contours(needs.contour_count), before(paths.path_count + 1UZ) {
-    Outline_pen{.curves = curves.data(), .contours = contours.data()}.trace(curves.empty() ? vector_paths{} : paths, before);
-}
+    : source{paths}, curves(needs.curve_count), contours(needs.contour_count), before(paths.path_count + 1UZ) {}
 
 auto graphics::vector::measure(std::span<const vector_curve> curves, std::span<const vector_contour> contours, std::uint32_t first, const Projective& space, std::span<vector_span> spans) -> void {
     struct Walk {

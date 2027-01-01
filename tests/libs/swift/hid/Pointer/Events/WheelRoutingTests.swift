@@ -27,7 +27,7 @@ private struct Step: Sendable {
 
 private struct Gesture: CustomTestStringConvertible, Sendable {
     let testDescription: String
-    var policy = WheelRoutingPolicy(momentumHandoff: .milliseconds(100))
+    var policy = WheelRoutingPolicy()
     let steps: [Step]
 }
 
@@ -92,19 +92,18 @@ private let gestures: [Gesture] = [
 struct WheelRoutingTests {
     @Test(arguments: gestures) fileprivate func eachEventReachesTheOwnerOfItsGesture(_ gesture: Gesture) {
         var capture: WheelCapture<String>?
-        let deliveries = gesture.steps.map { step -> (routed: (capture: WheelCapture<String>?, owner: String?, startsSequence: Bool), priorOwners: [String?]) in
+        gesture.steps.forEach { step in
             var priorOwners: [String?] = []
             let routed = step.timing.route(capture, policy: gesture.policy) { prior in
                 priorOwners.append(prior)
                 return step.offered
             }
+            expectNoDifference(routed.capture, step.capture)
+            expectNoDifference(routed.owner, step.owner)
+            expectNoDifference(routed.startsSequence, step.starts)
+            expectNoDifference(priorOwners, step.priorOwners)
             capture = routed.capture
-            return (routed: routed, priorOwners: priorOwners)
         }
-        expectNoDifference(deliveries.map(\.routed.capture), gesture.steps.map(\.capture))
-        expectNoDifference(deliveries.map(\.routed.owner), gesture.steps.map(\.owner))
-        expectNoDifference(deliveries.map(\.routed.startsSequence), gesture.steps.map(\.starts))
-        expectNoDifference(deliveries.map(\.priorOwners), gesture.steps.map(\.priorOwners))
     }
 
     @Test func anAcceptedOwnerWithoutAPositionKeepsItsGesture() {

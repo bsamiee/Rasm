@@ -50,7 +50,7 @@ struct RefreshScheduleTests {
     @MainActor @Test(arguments: [(0, false), (1_799, false), (1_800, true), (-60, true)] as [(TimeInterval, Bool)]) func accountIsReadAgainAfterItsRestAndAfterAClockSetBack(
         elapsed: TimeInterval, isDue: Bool
     ) throws {
-        let model = AccountModel(.init(account: try .named("ada")))
+        let model = AccountModel(.init(account: try .init("ada")))
         model.recordUsage(AccountUsage(observedAt: .testEpoch), at: .testEpoch)
         expectNoDifference(model.needsUsage(at: .testEpoch + elapsed), isDue)
     }

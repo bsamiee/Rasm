@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import CustomDump
 internal import Dispatch
+internal import Encoding
 internal import Foundation
 internal import Synchronization
 internal import Tagged
@@ -65,9 +66,7 @@ struct FrameScheduleTests {
         #expect(frames.record.retired == [], "Memory of a frame returned while an earlier one can read it")
         #expect(frames.schedule.completedThrough == 0)
         frames.finish(first)
-        #expect(frames.record.answers == [.init(first), .init(second)])
-        #expect(frames.record.signaled == [first, second])
-        #expect(frames.record.retired == [first, second])
+        expectNoDifference(frames.record, .init(answers: [.init(first), .init(second)], signaled: [first, second], retired: [first, second]))
         #expect(frames.schedule.completedThrough == second)
     }
 
@@ -82,16 +81,17 @@ struct FrameScheduleTests {
     }
 
     @Test func isClosedBeforeAnybodyHearsOfTheFailure() async throws {
-        let schedule = FrameSchedule(depth: 2, limit: .seconds(3), access: GPUAccess(scheduler: Time().scheduler))
+        let schedule = Frames(depth: 2).schedule
         let answers = Recorded<Result<Int?, RenderingError>>()
         let slots = try (0..<2).map { _ in try #require(try schedule.tryAcquire()) }
         let ids = try slots.map { slot in try schedule.begin(on: slot, answer: { _, _ in answers.append(Result { () throws(RenderingError) in try schedule.tryAcquire() }) }) }
         let executor = ManualExecutor()
+        defer { executor.release() }
         let waiter = Task(executorPreference: executor) { try await schedule.acquire() }
         executor.runUntilIdle()
         ids.forEach { id in schedule.complete(id, with: .init(start: 1, end: 2, error: .gpu(3))) }
         executor.runUntilIdle()
-        #expect(answers.elements == [.failure(.ringFaulted(ids[0])), .failure(.ringFaulted(ids[0]))])
+        #expect(answers.elements == Array(repeating: .failure(.ringFaulted(ids[0])), count: ids.count))
         await #expect(throws: RenderingError.ringFaulted(ids[0])) { try await waiter.value }
     }
 
@@ -158,18 +158,18 @@ struct FrameScheduleTests {
     @Test func aFollowerThatEndsDuringCleanupRetiresAfterIt() throws {
         let schedule = Frames(depth: 2).schedule
         let slots = try (0..<2).map { _ in try #require(try schedule.tryAcquire()) }
-        let follower = Mutex<GPUCommitMetrics.ID?>(nil)
-        let turns = Recorded<String>()
+        let finish = Mutex<(@Sendable () -> Void)?>(nil)
+        let turns = Recorded<Int>()
         let head = try schedule.begin(
             on: slots[0], answer: { _, _ in },
             retire: {
-                follower.withLock(\.self).map { id in schedule.complete(id, with: .unmeasured) }
-                turns.append("head")
+                finish.withLock(\.self)?()
+                turns.append(slots[0])
             })
-        let next = try schedule.begin(on: slots[1], answer: { _, _ in }, retire: { turns.append("follower") })
-        follower.withLock { $0 = next }
+        let next = try schedule.begin(on: slots[1], answer: { _, _ in }, retire: { turns.append(slots[1]) })
+        finish.withLock { $0 = { schedule.complete(next, with: .unmeasured) } }
         schedule.complete(head, with: .unmeasured)
-        #expect(turns.elements == ["head", "follower"])
+        #expect(turns.elements == slots)
         #expect(schedule.freeSlots == slots)
     }
 
@@ -214,14 +214,16 @@ struct FrameScheduleTests {
         let frames = Frames()
         frames.finish(try frames.send(), driver)
         try await frames.recover()
-        frames.time.advance(by: .seconds(20))
+        let interval = Duration.seconds(20)
+        frames.time.advance(by: interval)
         frames.finish(try frames.send(), driver)
-        let recovered = await Result { () async throws(RenderingError) in try await frames.recover() }.map { _ in true }
+        let recovered = await Result { () async throws(RenderingError) in try await frames.recover() }
         let acquired = Result { () throws(RenderingError) in try frames.schedule.tryAcquire() }
-        let pause = RenderingError.suspended(for: .seconds(40))
-        #expect(recovered == (suspends ? .failure(pause) : .success(true)))
-        #expect(acquired == (suspends ? .failure(pause) : .success(2)))
-        frames.time.advance(by: .seconds(40))
+        let remaining = Duration.seconds(60) - interval
+        let expected: Result<Int?, RenderingError> = suspends ? .failure(.suspended(for: remaining)) : .success(2)
+        #expect(recovered.failure == expected.failure)
+        #expect(acquired == expected)
+        frames.time.advance(by: remaining)
         try await frames.recover()
         #expect(try frames.schedule.tryAcquire() == (suspends ? 2 : 0))
     }
@@ -272,7 +274,7 @@ struct FrameScheduleTests {
     // --- [MEMORY]
 
     @Test(arguments: Ending.allCases) func triesAgainWheneverTheFrameHoldingItsMemoryEnds(_ ending: Ending) async throws {
-        let schedule = FrameSchedule(depth: 2, limit: .seconds(3), access: GPUAccess(scheduler: Time().scheduler))
+        let schedule = Frames(depth: 2).schedule
         let requirement = RenderingError.Requirement.workingSet(bytes: 2, limit: 1)
         let executor = ManualExecutor()
         let attempts = Recorded<Bool>()
@@ -330,17 +332,17 @@ struct FrameScheduleTests {
         let schedule = Frames(depth: 1).schedule
         let started = Deferred<@Sendable (Result<Int, RenderingError>) -> Void, Never>()
         let executor = ManualExecutor()
-        let hasReturned = Mutex(false)
+        let returned = Deferred<Void, Never>()
         let work = Task(executorPreference: executor) {
             let result: Int = try await schedule.value { finish in started.resolve(finish) }
-            hasReturned.withLock { $0 = true }
+            returned.resolve()
             return result
         }
         executor.runUntilIdle()
         let finish = await started.wait().get()
         work.cancel()
         executor.runUntilIdle()
-        #expect(!hasReturned.withLock { $0 })
+        #expect(!returned.isResolved)
         #expect(schedule.inFlightCount == 1)
         finish(.success(7))
         executor.release()
@@ -352,9 +354,9 @@ struct FrameScheduleTests {
         let started = Deferred<@Sendable (FrameSchedule.Feedback) -> Void, Never>()
         let work = Task { try await frames.schedule.run { finish in started.resolve(finish) } }
         let finish = await started.wait().get()
-        frames.time.advance(by: .seconds(3))
-        #expect(throws: RenderingError.renderTimedOut(.seconds(3))) { try frames.schedule.tryAcquire() }
-        await #expect(throws: RenderingError.renderTimedOut(.seconds(3))) { try await work.value }
+        frames.time.advance(by: GPU.commandLimit)
+        #expect(throws: Frames.timeout) { try frames.schedule.tryAcquire() }
+        await #expect(throws: Frames.timeout) { try await work.value }
         #expect(frames.schedule.inFlightCount == 1)
         finish(.unmeasured)
         try await frames.schedule.waitForRetirement()

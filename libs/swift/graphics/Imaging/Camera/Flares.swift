@@ -1,5 +1,6 @@
 internal import Encoding
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
 public import Rendering
@@ -7,17 +8,15 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DefaultedCodable public struct ImageFlare: Equatable, Ranged, RecordGroup, Sendable {
-    public var flare: imaging_flare = .init()
+@DefaultedCodable @MemberwiseInit(.public) public struct ImageFlare: Equatable, Ranged, RecordGroup, Sendable {
+    @Init(label: "_") public var flare: imaging_flare = .init()
     public var lamps: [imaging_lamp] = []
     public var elements: [imaging_flare_element] = []
-    public var glass = imaging_lens_prescription()
-    public var ghosts = imaging_ghost_copies()
-    public var shafts = imaging_shafts()
+    public var glass: imaging_lens_prescription = .init()
+    public var ghosts: imaging_ghost_copies = .init()
+    public var shafts: imaging_shafts = .init()
     public var threshold: Float = 0
     public var knee: Float = 0
-
-    public init(_ flare: imaging_flare = .init()) { self.flare = flare }
 
     @unsafe public init(_ look: imaging_flare_scene) {
         unsafe self.init(look.flare)
@@ -36,12 +35,6 @@ public import ShadingLayout
         holder.hold(&glass)
         holder.hold(&ghosts)
         holder.hold(&shafts)
-    }
-
-    public static func == (left: Self, right: Self) -> Bool {
-        let rows = left.lamps.elementsEqual(right.lamps, by: identical) && left.elements.elementsEqual(right.elements, by: identical)
-        return rows && (left.threshold, left.knee) == (right.threshold, right.knee) && identical(left.flare, right.flare) && identical(left.glass, right.glass) && identical(left.ghosts, right.ghosts)
-            && identical(left.shafts, right.shafts)
     }
 
     public func plan(

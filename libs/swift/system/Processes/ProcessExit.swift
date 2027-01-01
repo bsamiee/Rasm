@@ -4,6 +4,7 @@ internal import Dispatch
 internal import Encoding
 internal import Files
 public import Subprocess
+internal import Synchronization
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -50,7 +51,7 @@ extension ProcessExit {
         let seen = watch.flatMap { queue -> Self? in
             let owner = OwnedFileDescriptor(queue)
             defer { extendLifetime(owner) }
-            return try? Self.readEvent(from: owner.descriptor)
+            return try? Self.readEvent(from: owner.descriptor)?.exit
         }
         self =
             switch (seen, reaped == pid) {
@@ -61,10 +62,15 @@ extension ProcessExit {
             }
     }
 
-    static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
-        try Errno.require(pid > 0, .noSuchProcess)
+    private static func openQueue() throws(Errno) -> OwnedFileDescriptor {
         let owner = OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { kqueue() }))
         try owner.descriptor.preventInheritance()
+        return owner
+    }
+
+    static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
+        try Errno.require(pid > 0, .noSuchProcess)
+        let owner = try openQueue()
         let (queue, notes) = (owner.descriptor.rawValue, NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL))
         do throws(Errno) { try register(pid, notes: notes | UInt32(NOTE_EXITSTATUS), on: queue) } catch where error == .permissionDenied { try register(pid, notes: notes, on: queue) }
         return owner
@@ -75,16 +81,67 @@ extension ProcessExit {
         _ = try fileCall(retryingInterrupts: true) { unsafe kevent(queue, &change, 1, nil, 0, nil) }
     }
 
-    static func readEvent(from queue: FileDescriptor) throws(Errno) -> Self? {
+    fileprivate static func readEvent(from queue: FileDescriptor) throws(Errno) -> (pid: pid_t, exit: Self)? {
         var event = unsafe kevent()
         var now = timespec()
         let received = try fileCall(retryingInterrupts: true) { unsafe kevent(queue.rawValue, nil, 0, &event, 1, &now) }
+        let pid = unsafe pid_t(truncatingIfNeeded: event.ident)
         return switch (received, unsafe event.flags & UInt16(EV_ERROR), unsafe event.fflags & UInt32(NOTE_EXITSTATUS), unsafe Int32(truncatingIfNeeded: event.data)) {
         case (0, _, _, _): nil
         case (_, 1..., _, let error): throw Errno(rawValue: error)
-        case (_, _, 1..., let data): .exited(TerminationStatus(waitStatus: data), detail: Detail.all(in: data))
-        case (_, _, _, let data): .statusWithheld(detail: Detail.all(in: data))
+        case (_, _, 1..., let data): (pid, .exited(TerminationStatus(waitStatus: data), detail: Detail.all(in: data)))
+        case (_, _, _, let data): (pid, .statusWithheld(detail: Detail.all(in: data)))
         }
+    }
+
+    static func awaitGroup(_ group: pid_t, sending signal: () throws(ProcessError) -> Void) async throws(ProcessError) {
+        switch Result(catching: openQueue) {
+        case .failure(let error):
+            try signal()
+            throw .system(error)
+        case .success(let owner):
+            defer { extendLifetime(owner) }
+            let queue = owner.descriptor
+            let watched = Result { () throws(Errno) in
+                try ProcessInstance.living(inGroup: group).map { member in
+                    let failure = Errno.failure { () throws(Errno) in
+                        try register(member.pid, notes: NOTE_EXIT | UInt32(NOTE_EXITSTATUS), on: queue.rawValue)
+                        try Errno.require(member.presence() != .replaced, .noSuchProcess)
+                    }
+                    return (member, failure)
+                }
+            }
+            try signal()
+            let registrations = try watched.mapError(ProcessError.system).get()
+            let pending = Set(
+                registrations.compactMap { member, failure in
+                    let current = getpgid(member.pid)
+                    return failure == nil && (current == group || current < 0) ? member.pid : nil
+                })
+            switch pending.count {
+            case 0: break
+            default:
+                let watch = observe(pending, on: queue)
+                defer { await watch.end() }
+                _ = try await watch.exit.wait().mapError(ProcessError.system).get()
+            }
+            try registrations.compactMap { _, failure in failure }.first { $0 != .noSuchProcess }.map(ProcessError.system)?.raise()
+        }
+    }
+
+    fileprivate static func observe(_ members: Set<pid_t>, on queue: FileDescriptor) -> (exit: Deferred<Self, Errno>, end: @Sendable () async -> Void) {
+        let pending = Mutex(members)
+        let exit = Deferred<Self, Errno>()
+        let source = DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global(qos: .utility))
+        source.setEventHandler {
+            do throws(Errno) {
+                while let event = try readEvent(from: queue) {
+                    let last = pending.withLock { members in members.remove(event.pid) != nil && members.isEmpty }
+                    (last ? exit : nil)?.resolve(event.exit)
+                }
+            } catch { exit.resolve(with: .failure(error)) }
+        }
+        return (exit, monitor(source))
     }
 }
 
@@ -99,18 +156,17 @@ extension ProcessInstance {
             switch try presence() {
             case .replaced, .gone: return .unobserved(nil)
             case .zombie:
-                return switch try ProcessExit.readEvent(from: watch.descriptor) {
+                return switch try ProcessExit.readEvent(from: watch.descriptor)?.exit {
                 case let exit?: exit
                 case nil: try await unobservedExit()
                 }
             case .living:
-                let queue = watch.relinquish()
-                let exit = Deferred<ProcessExit, Errno>()
-                let source = DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global(qos: .utility))
-                source.setEventHandler { exit.resolve(with: Result { () throws(Errno) in try ProcessExit.readEvent(from: queue) ?? .unobserved(nil) }) }
-                let end = monitor(source) { _ = Darwin.close(queue.rawValue) }
-                defer { await end() }
-                return try await (exit.outcome() ?? .failure(.canceled)).get()
+                let observed = ProcessExit.observe([pid], on: watch.descriptor)
+                defer {
+                    await observed.end()
+                    extendLifetime(watch)
+                }
+                return try await (observed.exit.outcome() ?? .failure(.canceled)).get()
             }
         } catch where error == .noSuchProcess { return try await unobservedExit() }
     }
@@ -167,12 +223,9 @@ extension TerminationStatus {
     }
 }
 
-private func monitor(_ source: some DispatchSourceProtocol & Sendable, close: @escaping @Sendable () -> Void = {}) -> @Sendable () async -> Void {
+private func monitor(_ source: some DispatchSourceProtocol & Sendable) -> @Sendable () async -> Void {
     let closed = Deferred<Void, Never>()
-    source.setCancelHandler {
-        close()
-        closed.resolve()
-    }
+    source.setCancelHandler { closed.resolve() }
     source.activate()
     return {
         source.cancel()

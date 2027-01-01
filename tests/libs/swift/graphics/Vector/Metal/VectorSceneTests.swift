@@ -12,10 +12,9 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func rectangle(x: Float, y: Float, width: Float, height: Float) -> [VectorSegment] {
-    let corners = [SIMD2(x, y), SIMD2(x + width, y), SIMD2(x + width, y + height), SIMD2(x, y + height)]
-    return zip(corners, corners.dropFirst() + [corners[0]]).map { start, end in .line(start, end) }
-}
+func polygon(_ corners: [SIMD2<Float>]) -> [VectorSegment] { zip(corners, corners.dropFirst() + corners.prefix(1)).map { start, end in .line(start, end) } }
+
+private func rectangle(x: Float, y: Float, width: Float, height: Float) -> [VectorSegment] { polygon([SIMD2(x, y), SIMD2(x + width, y), SIMD2(x + width, y + height), SIMD2(x, y + height)]) }
 
 private func tile(x: Float, y: Float, width: Float, height: Float, _ color: SIMD4<Float>, id: UInt32 = 0) -> VectorNode {
     .fill(VectorPath(rectangle(x: x, y: y, width: width, height: height)), with: VectorPaint(color), id: id)
@@ -25,49 +24,53 @@ private func filling(_ nodes: [VectorNode], width: Int, height: Int) throws(Rend
     VectorScene(try VectorDrawing(nodes), view: VectorView(extent: SIMD2(UInt32(width), UInt32(height))))
 }
 
-private func drawn(_ nodes: [VectorNode], width: Int, height: Int) async throws -> [Raster<SIMD4<Float16>>] {
-    let device = try GPU.current.device
-    let scene = try filling(nodes, width: width, height: height)
-    let written = try device.output(.rgba16, width, height, usage: [.shaderRead, .shaderWrite])
-    let blended = try device.output(.rgba16, width, height, usage: [.shaderRead, .renderTarget])
-    _ = try await Renderer.shared(for: device).run([.vector(scene, into: written), .vector(scene, into: blended)])
-    return try [written, blended].map { target in try target.raster(.rgba16) }
-}
-
-private func repainted(_ first: [VectorNode], as second: [VectorNode], in view: VectorView) async throws -> (crop: VectorView, pages: [Raster<SIMD4<Float16>>]) {
-    let device = try GPU.current.device
-    let before = try VectorDrawing(first)
-    let after = try VectorDrawing(second, after: before)
-    let crop = try #require(try view.showing(after.changed))
-    let pages = try (0..<2).map { _ in try device.output(.rgba16, Int(view.extent.x), Int(view.extent.y), usage: [.shaderRead, .shaderWrite]) }
-    let draws = [(before, view, pages[0]), (after, crop, pages[0]), (after, view, pages[1])]
-    _ = try await Renderer.shared(for: device).run(draws.map { drawing, view, page in .vector(VectorScene(drawing, view: view), into: page) })
-    return (crop, try pages.map { page in try page.raster(.rgba16) })
-}
-
-private func queried() async throws -> (scene: VectorScene.Prepared, ring: FrameRing) {
-    let ring = try FrameRing(device: GPU.current.device)
-    let nodes = [tile(x: 0, y: 0, width: 20, height: 16, .one, id: 1), tile(x: 10, y: 2, width: 12, height: 12, .one, id: 2), tile(x: 8, y: 4, width: 8, height: 8, .one, id: 3)]
-    let library = try PipelineLibrary(device: ring.device, bundle: VectorScene.shaders)
-    return (try await filling(nodes, width: 64, height: 16).prepared(on: ring, using: library), ring)
-}
-
-private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIMD4<Float16>>, within tolerance: Float16 = 0.002, sourceLocation: SourceLocation = #Testing::sourceLocation) throws {
-    try #require(!pages.isEmpty, sourceLocation: sourceLocation)
-    try pages.forEach { page in try page.expect(matches: expected, within: tolerance, sourceLocation: sourceLocation) }
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) struct VectorSceneTests {
+    private let device: any MTLDevice
+
+    init() throws { device = try GPU.current.device }
+
+    private func expectDrawing(
+        _ nodes: [VectorNode], toMatch expected: Raster<SIMD4<Float16>>, within tolerance: Float16 = 0.002, sourceLocation: SourceLocation = #Testing::sourceLocation
+    ) async throws {
+        let scene = try filling(nodes, width: expected.width, height: expected.height)
+        let outputs = try [MTLTextureUsage.shaderWrite, .renderTarget].map { usage in try device.output(.rgba16, expected.width, expected.height, usage: [.shaderRead, usage]) }
+        _ = try await Renderer.shared(for: device).run(outputs.map { .vector(scene, into: $0) })
+        try outputs.forEach { target in try target.raster(.rgba16).expect(matches: expected, within: tolerance, "Texture usage \(target.usage)", sourceLocation: sourceLocation) }
+    }
+
+    private func expectRepaint(
+        _ first: [VectorNode], as second: [VectorNode], toMatch expected: Raster<SIMD4<Float16>>, transform: simd_float3x3 = matrix_identity_float3x3,
+        sourceLocation: SourceLocation = #Testing::sourceLocation
+    ) async throws -> VectorView {
+        let before = try VectorDrawing(first)
+        let after = try VectorDrawing(second, after: before)
+        let view = VectorView(extent: SIMD2(UInt32(expected.width), UInt32(expected.height)), transform: transform)
+        let crop = try #require(try view.showing(after.changed), sourceLocation: sourceLocation)
+        func page() throws -> any MTLTexture { try device.output(.rgba16, expected.width, expected.height, usage: [.shaderRead, .shaderWrite]) }
+        let (edited, full) = (try page(), try page())
+        let draws = [(before, view, edited), (after, crop, edited), (after, view, full)]
+        _ = try await Renderer.shared(for: device).run(draws.map { drawing, view, page in .vector(VectorScene(drawing, view: view), into: page) })
+        try edited.raster(.rgba16).expect(matches: expected, within: 0.002, "Repaint", sourceLocation: sourceLocation)
+        try full.raster(.rgba16).expect(matches: expected, within: 0.002, "Full draw", sourceLocation: sourceLocation)
+        return crop
+    }
+
+    private func queried() async throws -> (scene: VectorScene.Prepared, ring: FrameRing) {
+        let ring = try FrameRing(device: device)
+        let nodes = [tile(x: 0, y: 0, width: 20, height: 16, .one, id: 1), tile(x: 10, y: 2, width: 12, height: 12, .one, id: 2), tile(x: 8, y: 4, width: 8, height: 8, .one, id: 3)]
+        let library = try PipelineLibrary(device: ring.device, bundle: VectorScene.shaders)
+        return (try await filling(nodes, width: 64, height: 16).prepared(on: ring, using: library), ring)
+    }
 
     // --- [DRAWING]
 
     @Test func aSceneIsPreparedOnceAndAnyRingDrawsIt() async throws {
-        let device = try GPU.current.device
         let library = try PipelineLibrary(device: device, bundle: VectorScene.shaders)
         let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
-        let scene = try filling([.fill(VectorPath(rectangle(x: 8, y: 4, width: 12, height: 20)), with: VectorPaint(SIMD4(1, 0, 0, 1)))], width: 32, height: 28)
+        let expected = Raster<SIMD4<Float16>>(width: 32, height: 28) { x, y in (8..<20).contains(x) && (4..<24).contains(y) ? SIMD4(1, 0, 0, 1) : .zero }
+        let scene = try filling([tile(x: 8, y: 4, width: 12, height: 20, SIMD4(1, 0, 0, 1))], width: expected.width, height: expected.height)
         let first = try await scene.prepared(on: ring, using: library)
         let cancelled = Task {
             Task.cancelCurrent()
@@ -77,14 +80,12 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
         let second = try await scene.prepared(on: other, using: library)
         let segments = try #require(first.kept[.segments]?.buffer)
         #expect(second.kept[.segments]?.buffer === segments)
-        let target = try device.output(.rgba16, 32, 28, usage: [.shaderRead, .shaderWrite])
+        let target = try device.output(.rgba16, expected.width, expected.height, usage: [.shaderRead, .shaderWrite])
         _ = try await other.submit { graph throws(RenderingError) in try graph.encode(second.passes(into: [.color: target])) }.completion()
-        let expected = Raster<SIMD4<Float16>>(width: 32, height: 28) { x, y in (8..<20).contains(x) && (4..<24).contains(y) ? SIMD4(1, 0, 0, 1) : .zero }
         try target.raster(.rgba16).expect(matches: expected, within: 0.002)
     }
 
     @Test func aDashedStrokeFarFromTheOriginShowsItsImageOnBothRoutes() async throws {
-        let device = try GPU.current.device
         let origin = CGFloat(1 << 25)
         let line = CGMutablePath()
         line.move(to: CGPoint(x: origin, y: origin))
@@ -92,15 +93,13 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
         let style = VectorStrokeStyle(start: .butt, end: .butt, dashes: [4, 4], dashPhase: 2)
         let image = try device.texture(.rgba32, 24, 8) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
         let path = VectorPath(line, transform: .init(translationX: -origin, y: 4 - origin))
-        let expected = Raster<SIMD4<Float16>>(width: 24, height: 8) { x, y in (2..<6).contains(y) && (x + 2) % 8 < 4 ? SIMD4(Float16(x) / 8, 0, 0, 0.5) : .zero }
-        let routes = try await drawn([.stroke(path, with: VectorPaint(image: image), width: 4, style: style)], width: 24, height: 8)
-        try expect(routes, show: expected)
+        let expected = Raster<SIMD4<Float16>>(width: image.width, height: image.height) { x, y in (2..<6).contains(y) && (x + 2) % 8 < 4 ? SIMD4(Float16(x) / 8, 0, 0, 0.5) : .zero }
+        try await expectDrawing([.stroke(path, with: VectorPaint(image: image), width: 4, style: style)], toMatch: expected)
     }
 
     @Test func aPictureIsNotPaintedIntoItself() async throws {
-        let device = try GPU.current.device
         let picture = try device.output(.rgba8, 24, 8)
-        let scene = try filling([.fill(VectorPath(rectangle(x: 5, y: 2, width: 11, height: 4)), with: VectorPaint(image: picture))], width: 24, height: 8)
+        let scene = try filling([.fill(VectorPath(rectangle(x: 5, y: 2, width: 11, height: 4)), with: VectorPaint(image: picture))], width: picture.width, height: picture.height)
         await #expect(throws: RenderingError.unmet(.disjointStorage)) { try await Renderer.shared(for: device).run([.vector(scene, into: picture)]) }
     }
 
@@ -109,7 +108,7 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
         let holed = VectorPath(rectangle(x: 4, y: 3, width: 29, height: 21) + rectangle(x: 12, y: 8, width: 9, height: 8))
         let layer = VectorNode.fill(holed, with: VectorPaint(SIMD4(0.25, 0.8, 0.5, 1)), rule: .even_odd, blendMode: .multiply)
         let nodes: [VectorNode] = [
-            .fill(VectorPath(rectangle(x: 2, y: 2, width: 33, height: 23)), with: VectorPaint(SIMD4(0.8, 0.5, 0.25, 1))),
+            tile(x: 2, y: 2, width: 33, height: 23, SIMD4(0.8, 0.5, 0.25, 1)),
             clipped(to: rectangle(x: 6, y: 4, width: 23, height: 18), clipped(to: rectangle(x: 9, y: 6, width: 18, height: 14), layer))
         ]
         let expected = Raster<SIMD4<Float16>>(width: 43, height: 29) { x, y in
@@ -117,14 +116,12 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
             let multiplied = (9..<27).contains(x) && (6..<20).contains(y) && !((12..<21).contains(x) && (8..<16).contains(y))
             return covered ? multiplied ? SIMD4(0.65, 0.475, 0.21875, 1) : SIMD4(0.8, 0.5, 0.25, 1) : .zero
         }
-        let routes = try await drawn(nodes, width: 43, height: 29)
-        try expect(routes, show: expected, within: 0.004)
+        try await expectDrawing(nodes, toMatch: expected, within: 0.004)
     }
 
     // --- [VIEWS]
 
     @Test func eachViewShowsTheNodesItNamesAtItsOwnPlace() async throws {
-        let device = try GPU.current.device
         let (red, green, blue) = (SIMD4<Float>(1, 0, 0, 1), SIMD4<Float>(0, 1, 0, 1), SIMD4<Float>(0, 0, 1, 1))
         let drawing = try VectorDrawing([tile(x: 2, y: 2, width: 12, height: 12, red, id: 1), tile(x: 2, y: 2, width: 12, height: 12, green, id: 2)])
         let extent = SIMD2<UInt32>(16, 16)
@@ -132,14 +129,18 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
             VectorView(extent: extent, place: SIMD2(16, 0), nodes: drawing.nodes(identifiedBy: 1)), VectorView(extent: extent, nodes: drawing.nodes(identifiedBy: 2)),
             VectorView(extent: extent, background: blue, place: SIMD2(32, 0), nodes: 0..<0)
         ]
-        let sheet = try device.output(.rgba16, 48, 16, usage: [.shaderRead, .shaderWrite])
+        let sheet = try device.output(.rgba16, Int(extent.x) * views.count, Int(extent.y), usage: [.shaderRead, .shaderWrite])
         _ = try await Renderer.shared(for: device).run([.vector(VectorScene(drawing, views: views), into: sheet)])
         let shown = [green, red].map { color in SIMD4<Float16>(color) }
-        try expect([sheet.raster(.rgba16)], show: Raster(width: 48, height: 16) { x, y in x >= 32 ? SIMD4<Float16>(blue) : (2..<14).contains(x % 16) && (2..<14).contains(y) ? shown[x / 16] : .zero })
+        let expected = Raster<SIMD4<Float16>>(width: sheet.width, height: sheet.height) { x, y in
+            let (view, column) = x.quotientAndRemainder(dividingBy: Int(extent.x))
+            return view == shown.count ? SIMD4(blue) : (2..<14).contains(column) && (2..<14).contains(y) ? shown[view] : .zero
+        }
+        try sheet.raster(.rgba16).expect(matches: expected, within: 0.002)
     }
 
     @Test func aSceneWithoutAViewIsRefused() async throws {
-        let ring = try FrameRing(device: GPU.current.device)
+        let ring = try FrameRing(device: device)
         let scene = VectorScene(try VectorDrawing([tile(x: 0, y: 0, width: 4, height: 4, .one)]), views: [])
         let refusal = try await #require(throws: RenderingError.self) { try await scene.prepared(on: ring, using: PipelineLibrary(device: ring.device, bundle: VectorScene.shaders)) }.refusal
         #expect(refusal?.place == "view_count")
@@ -149,9 +150,9 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
 
     @Test func aShapeThatMovesUncoversWhatItStoodOnAndNothingBeyond() async throws {
         let (green, red) = (tile(x: 0, y: 0, width: 20, height: 16, SIMD4(0, 1, 0, 1)), SIMD4<Float>(1, 0, 0, 1))
-        let (crop, pages) = try await repainted([green, tile(x: 8, y: 4, width: 8, height: 8, red)], as: [green, tile(x: 12, y: 4, width: 8, height: 8, red)], in: VectorView(extent: SIMD2(64, 16)))
+        let expected = Raster<SIMD4<Float16>>(width: 64, height: 16) { x, y in x >= 20 ? .zero : x >= 12 && (4..<12).contains(y) ? SIMD4(1, 0, 0, 1) : SIMD4(0, 1, 0, 1) }
+        let crop = try await expectRepaint([green, tile(x: 8, y: 4, width: 8, height: 8, red)], as: [green, tile(x: 12, y: 4, width: 8, height: 8, red)], toMatch: expected)
         #expect(crop.extent.x < 20)
-        try expect(pages, show: Raster(width: 64, height: 16) { x, y in x >= 20 ? .zero : x >= 12 && (4..<12).contains(y) ? SIMD4(1, 0, 0, 1) : SIMD4(0, 1, 0, 1) })
     }
 
     @Test(arguments: [(0, 0x1p24, 8), (-1, -0x1p24, -8)] as [(Float, Float, Float)]) func aShapeWhoseFarEdgeNoFloatHoldsIsRepaintedToThatEdge(left: Float, shift: Float, scale: Float) async throws {
@@ -160,9 +161,9 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
             node.transform = packed_float3x2(rows: (SIMD2(1, 0), SIMD2(0, 1), SIMD2(shift, 0)))
             return node
         }
-        let view = VectorView(extent: SIMD2(16, 16), transform: simd_float3x3(columns: (SIMD3(scale, 0, 0), SIMD3(0, 8, 0), SIMD3(-0x1p27, 0, 1))))
-        let (_, pages) = try await repainted([placed(SIMD4(1, 0, 0, 1))], as: [placed(SIMD4(0, 1, 0, 1))], in: view)
-        try expect(pages, show: Raster(width: 16, height: 16) { x, y in x < 8 && y < 8 ? SIMD4(0, 1, 0, 1) : .zero })
+        let transform = simd_float3x3(columns: (SIMD3(scale, 0, 0), SIMD3(0, 8, 0), SIMD3(-shift * scale, 0, 1)))
+        let expected = Raster<SIMD4<Float16>>(width: 16, height: 16) { x, y in x < 8 && y < 8 ? SIMD4(0, 1, 0, 1) : .zero }
+        _ = try await expectRepaint([placed(SIMD4(1, 0, 0, 1))], as: [placed(SIMD4(0, 1, 0, 1))], toMatch: expected, transform: transform)
     }
 
     @Test func aMaskTurnedInsideOutRepaintsWhatLiesFarFromIt() async throws {
@@ -171,8 +172,8 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
             let mask = VectorGroup.Mask([tile(x: 0, y: 0, width: 4, height: 4, .one)], isInverted: isInverted)
             return [VectorNode(.group(VectorGroup(mask: mask), [tile(x: 0, y: 0, width: 32, height: 32, color)]))]
         }
-        let (_, pages) = try await repainted(masked(false), as: masked(true), in: VectorView(extent: SIMD2(32, 32)))
-        try expect(pages, show: Raster(width: 32, height: 32) { x, y in x < 4 && y < 4 ? .zero : SIMD4(color) })
+        let expected = Raster<SIMD4<Float16>>(width: 32, height: 32) { x, y in x < 4 && y < 4 ? .zero : SIMD4(color) }
+        _ = try await expectRepaint(masked(false), as: masked(true), toMatch: expected)
     }
 
     // --- [QUERIES]

@@ -21,6 +21,7 @@ public import SwiftUI
     public var turn: Angle = .degrees(30)
     public var scale: ClosedRange<CGFloat> = 0.5...1.2
     public var flight: Spring = .smooth(duration: 1.15)
+    public var restEpsilon: Double = 0.04
     public var limit: Int = 6
 
     func particles(of burst: Int) -> [Particle] { (0..<max(0, count)).map { index in Particle(index, of: burst, in: self) } }
@@ -53,10 +54,12 @@ struct Particle: Equatable, Sendable {
     }
 
     private static func draw(_ number: UInt64) -> SIMD4<Double> {
-        let steps: [(shift: UInt64, factor: UInt64)] = [(30, 0xBF58_476D_1CE4_E5B9), (27, 0x94D0_49BB_1331_11EB), (31, 1)]
-        let mixed = steps.reduce(number &* 0x9E37_79B9_7F4A_7C15) { bits, step in (bits ^ (bits >> step.shift)) &* step.factor }
+        let seed = number &* 0x9E37_79B9_7F4A_7C15
+        let first = (seed ^ (seed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        let second = (first ^ (first >> 27)) &* 0x94D0_49BB_1331_11EB
+        let mixed = second ^ (second >> 31)
         let parts = SIMD4<UInt64>(mixed, mixed >> 16, mixed >> 32, mixed >> 48)
-        return SIMD4<Double>(SIMD4<UInt16>(truncatingIfNeeded: parts)) / 65_536
+        return SIMD4<Double>(SIMD4<UInt16>(truncatingIfNeeded: parts)) / (Double(UInt16.max) + 1)
     }
 }
 
@@ -93,30 +96,6 @@ private struct FlightFrame {
     let travels: Bool
 }
 
-private struct Flight<Symbols: View>: View {
-    @Environment(\.renderActivity) private var activity
-
-    let bursts: Deque<Bursts.Burst>
-    let clock: AnyClock<Duration>
-    let room: CGFloat
-    let travels: Bool
-    let draw: (FlightFrame, Bursts.Burst, TimeInterval) -> Void
-    let symbols: Symbols
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: activity.frameInterval, paused: activity.isPaused)) { _ in
-            Canvas { context, size in
-                let (now, bounds) = (clock.now, CGRect(origin: .zero, size: size).insetBy(dx: room, dy: room))
-                let drawings = bursts.allSatisfy(\.particles.isEmpty) ? [] : context.symbols
-                let frame = FlightFrame(context: context, bounds: bounds, symbols: drawings, travels: travels)
-                bursts.forEach { burst in draw(frame, burst, burst.start.duration(to: now) / .seconds(1)) }
-            } symbols: {
-                symbols
-            }
-        }.padding(-room).allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
 private struct EmissionModifier<Trigger: Equatable, Symbols: View>: ViewModifier {
     @Environment(\.motionPolicy) private var policy
     @Environment(\.renderActivity) private var activity
@@ -132,17 +111,29 @@ private struct EmissionModifier<Trigger: Equatable, Symbols: View>: ViewModifier
     let lifetime: TimeInterval
     let room: CGFloat
     let isBehind: Bool
+    let fallback: Motion.Fallback
     var particles: (Int) -> [Particle] = { _ in [] }
     let symbols: Symbols
     let draw: (FlightFrame, Bursts.Burst, TimeInterval) -> Void
 
-    private var flight: Flight<Symbols>? {
-        bursts.flying.isEmpty || !isEnabled || !policy.permitsCrossfade
-            ? nil : clock.map { Flight(bursts: bursts.flying, clock: $0, room: room, travels: policy.permitsMotion, draw: draw, symbols: symbols) }
+    private func render(at clock: AnyClock<Duration>) -> some View {
+        let bursts = bursts.flying
+        let travels = policy.permitsMotion
+        return TimelineView(.animation(minimumInterval: activity.frameInterval, paused: activity.isPaused)) { _ in
+            Canvas { context, size in
+                let (now, bounds) = (clock.now, CGRect(origin: .zero, size: size).insetBy(dx: room, dy: room))
+                let drawings = bursts.allSatisfy(\.particles.isEmpty) ? [] : context.symbols
+                let frame = FlightFrame(context: context, bounds: bounds, symbols: drawings, travels: travels)
+                bursts.forEach { burst in draw(frame, burst, burst.start.duration(to: now) / .seconds(1)) }
+            } symbols: {
+                symbols
+            }
+        }.padding(-room).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     func body(content: Content) -> some View {
-        let isShown = isEnabled && policy.permitsCrossfade
+        let isShown = isEnabled && policy.limited(by: fallback).permitsCrossfade
+        let flight = isShown && !bursts.flying.isEmpty ? clock.map(render) : nil
         content.overlay { hasLayer || isBehind ? nil : flight }.background { hasLayer || !isBehind ? nil : flight }.background {
             hasLayer ? flight.map { flight in FlightReport(drawing: flight) } : nil
         }.onChange(of: trigger) {
@@ -152,12 +143,7 @@ private struct EmissionModifier<Trigger: Equatable, Symbols: View>: ViewModifier
             bursts.keep(limit)
         }.onChange(of: limit) { bursts.keep(limit) }.onChange(of: isShown) { bursts = isShown ? bursts : Bursts() }.onDisappear { (bursts, clock) = (Bursts(), nil) }.task(id: bursts.deadline) {
             switch (clock, bursts.deadline) {
-            case (let clock?, let deadline?):
-                do {
-                    try await clock.sleep(until: deadline)
-                    try Task.checkCancellation()
-                    bursts.retire(at: clock.now)
-                } catch { return }
+            case (let clock?, let deadline?) where (try? await clock.sleep(until: deadline)) != nil && !Task.isCancelled: bursts.retire(at: clock.now)
             default: ()
             }
         }
@@ -205,12 +191,13 @@ extension GraphicsContext {
 }
 
 extension View {
-    public func emit(_ emission: Emission = .spray, trigger: some Equatable, @ContentBuilder particles: () -> some View) -> some View {
+    public func emit(_ emission: Emission = .spray, trigger: some Equatable, isBehind: Bool = false, fallback: Motion.Fallback = .fade, @ContentBuilder particles: () -> some View) -> some View {
         let reach = max(abs(emission.distance.lowerBound), abs(emission.distance.upperBound)) + abs(emission.sway)
         return modifier(
             EmissionModifier(
-                trigger: trigger, limit: emission.limit, lifetime: emission.flight.settlingDuration(target: 1.0, epsilon: 0.04), room: reach.nonnegativeFinite ?? 0, isBehind: false,
-                particles: emission.particles(of:), symbols: Group(subviews: particles()) { views in ForEach(views.enumerated(), id: \.element.id) { index, view in view.tag(index) } }
+                trigger: trigger, limit: emission.limit, lifetime: emission.flight.settlingDuration(target: 1.0, epsilon: emission.restEpsilon.positiveFinite ?? .ulpOfOne),
+                room: reach.nonnegativeFinite ?? 0, isBehind: isBehind, fallback: fallback, particles: emission.particles(of:),
+                symbols: Group(subviews: particles()) { views in ForEach(views.enumerated(), id: \.element.id) { index, view in view.tag(index) } }
             ) { frame, burst, age in
                 let (bounds, symbols, travels) = (frame.bounds, frame.symbols, frame.travels)
                 let toward: CGFloat = frame.context.environment.layoutDirection == .rightToLeft ? -1 : 1
@@ -232,7 +219,7 @@ extension View {
 
     public func emitRings(
         in shape: some InsettableShape, style: some ShapeStyle = .tint, lineWidth: CGFloat? = nil, count: Int = 1, reach: CGFloat = 24, duration: TimeInterval = 0.9, interval: TimeInterval = 0.2,
-        limit: Int = 6, opacity: Double? = nil, trigger: some Equatable
+        limit: Int = 6, opacity: Double? = nil, trigger: some Equatable, isBehind: Bool = true, fallback: Motion.Fallback = .fade
     ) -> some View {
         let rings = max(1, count)
         let interval = interval.nonnegativeFinite ?? 0
@@ -243,7 +230,7 @@ extension View {
         let delay = interval * Double(rings - 1)
         let lifetime = duration.positiveFinite.map { $0 + delay } ?? 0
         return modifier(
-            EmissionModifier(trigger: trigger, limit: limit, lifetime: lifetime, room: room.nonnegativeFinite ?? 0, isBehind: true, symbols: EmptyView()) { frame, _, age in
+            EmissionModifier(trigger: trigger, limit: limit, lifetime: lifetime, room: room.nonnegativeFinite ?? 0, isBehind: isBehind, fallback: fallback, symbols: EmptyView()) { frame, _, age in
                 let direction = shape.layoutDirectionBehavior.transform(in: frame.bounds, for: frame.context.environment.layoutDirection)
                 let phases = (0..<rings).lazy.map { (age - interval * Double($0)) / duration }
                 phases.drop { $0 >= 1 }.prefix { $0 > 0 }.forEach { progress in

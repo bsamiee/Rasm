@@ -82,7 +82,8 @@ struct CalibrationTests {
         let fit = try CurveCalibration(thumbReference: 1).fitting(low: 2, samples: readings, knees: [1.5, 2])
         #expect(abs(fit.projection.accepted.ratio - 1.5) < 1e-9)
         #expect(fit.maximumError < 1e-9)
-        expectNoDifference([fit.projection.accepted.knee, Double(fit.projection.accepted.rise.rawValue)], [2, 1])
+        expectNoDifference(fit.projection.accepted.knee, 2)
+        expectNoDifference(fit.projection.accepted.rise, .parabolic)
     }
 
     @Test func aRollOffStaysAtItsTransitionWhileGainStillRises() throws {
@@ -91,15 +92,15 @@ struct CalibrationTests {
         expectNoDifference([reading.knee, reading.rollOff, reading.limitingGain], [1, 2, 2])
         let gains = try [2, 2.5, 3].map { (speed: Double) throws(PointerError) in try calibration.value(at: speed, using: curve) }
         let expected: [Double] = [1.5, 15.0.squareRoot() / 2.5, 21.0.squareRoot() / 3]
-        let errors: [Double] = zip(gains, expected).map { (gain: Double, target: Double) -> Double in abs(gain - target) }
-        #expect(errors.allSatisfy { error in error < 1e-12 })
+        #expect(gains.elementsEqual(expected) { gain, target in abs(gain - target) < 1e-12 })
     }
 
     @Test func aScrollKneeReadsBackThroughItsIntervalWeight() throws {
         let sensor = try PointerCalibration(dpi: 400, reportRate: 120, pointsPerMillimeter: 4)
-        let transfer = try WheelTransfer(.parametric(ParametricCurve(linear: 1, knee: 6.200_794_46)), resolution: 400, reportRate: 67)
+        let curve = try ParametricCurve(linear: 1, knee: 6.200_794_46)
+        let transfer = try WheelTransfer(.parametric(curve), resolution: 400, reportRate: 67)
         let calibration = try CurveCalibration(scroll: sensor, through: transfer, pointsPerLine: 10)
-        let knee = try #require(try calibration.reading(of: ParametricCurve(linear: 1, knee: 6.200_794_46)).knee)
+        let knee = try #require(try calibration.reading(of: curve).knee)
         #expect(abs(knee - 20.42) < 0.005)
     }
 

@@ -25,6 +25,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/parameter.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/control.h"
@@ -35,6 +36,7 @@
 #include "catalog.hxx"
 #include "design.h"
 #include "library.h"
+#include "slots.h"
 
 #pragma clang assume_nonnull begin
 
@@ -209,6 +211,33 @@ struct Importer {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [VALUES]
+
+inline auto control_size(const material_parameter& parameter) -> std::size_t { return std::size_t{parameter.lanes} * parameter_scalar_size(parameter.scalar); }
+
+constexpr auto with_slot(material_parameter_kind kind, auto slot, auto member) {
+    switch (kind) {
+    case material_parameter_kind_number:
+    case material_parameter_kind_color:
+    case material_parameter_kind_choice:
+    case material_parameter_kind_entry:
+    case material_parameter_kind_surface:
+    case material_parameter_kind_word:
+    case material_parameter_kind_part:
+    case material_parameter_kind_rows:
+        return member();
+    case material_parameter_kind_picture:
+        return slot.template operator()<Picture, field_picture_slot>();
+    case material_parameter_kind_guide:
+        return slot.template operator()<Guide, material_guide>();
+    case material_parameter_kind_response:
+        return slot.template operator()<Response, field_response>();
+    case material_parameter_kind_field:
+        return slot.template operator()<Source, std::uint32_t>();
+    }
+    __builtin_verbose_trap("material_parameter_kind", "the kind is no enumerator");
+}
 
 // --- [PLACES]
 

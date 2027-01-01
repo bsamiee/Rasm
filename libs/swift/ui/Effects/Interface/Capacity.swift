@@ -12,29 +12,16 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Capacity: Sendable {
-    struct Key: Hashable, Sendable {
+    private struct Key: Editable, Hashable, Sendable {
         let rows: Data
         let source: UInt32
         let size: CGSize
         let pixelSize: CGSize
         let samples: Int
-        let isRound: Bool
+        let depth: LiquidLevel.Depth
+        var course: SIMD4<Double>?
 
-        init(_ edge: LayerEdge, in frame: EffectFrame, isRound: Bool = false) {
-            (rows, source, size) = (edge.rows().bytes, edge.source.rawValue, frame.bounds.size)
-            (pixelSize, samples, self.isRound) = (frame.pixelSize, frame.budget.silhouetteSamples, isRound)
-        }
-    }
-
-    struct Passage: Sendable {
-        let arrivals: [Double]
-        let volumes: [Double]
-
-        func reached(holding share: Double) -> Double {
-            let wanted = share * (volumes.last ?? 0)
-            let first = volumes.partitioningIndex { volume in volume >= wanted }
-            return arrivals.indices.contains(first) ? arrivals[first] : 1
-        }
+        var cost: Int { MemoryLayout<Self>.stride + rows.count }
     }
 
     private struct Cell: Sendable {
@@ -42,48 +29,58 @@ struct Capacity: Sendable {
         let amount: Double
     }
 
-    private static let made = Mutex(BoundedCache<Key, Capacity>(costLimit: 1 << 25) { key, held in (cost: key.rows.count + held.cells.count * MemoryLayout<Cell>.stride, pinned: false) })
+    private static let made = Mutex(
+        BoundedCache<Key, (cells: [Cell], size: SIMD2<Double>)>(costLimit: 1 << 25) { key, held in (cost: key.cost + held.cells.count * MemoryLayout<Cell>.stride, pinned: false) })
 
     private static let passed = Mutex(
-        BoundedCache<ComputeEffectSession.Identity, Passage>(costLimit: 1 << 24) { _, held in (cost: 2 * held.arrivals.count * MemoryLayout<Double>.stride, pinned: false) })
+        BoundedCache<Key, [(at: Double, volume: Double)]>(costLimit: 1 << 24) { key, held in (cost: key.cost + held.count * MemoryLayout<(Double, Double)>.stride, pinned: false) })
 
-    private let cells: [Cell]
-    private let size: SIMD2<Double>
+    let edge: LayerEdge
+    let rows: RecordRows
+    private let key: Key
 
-    private init(of edge: LayerEdge, by key: Key) throws(RenderingError) {
-        let silhouette = edge.silhouette(over: key.size)
-        let extent = silhouette.boundingRect
-        func filled() throws(RenderingError) -> (cells: [Cell], size: SIMD2<Double>) {
-            let widthInPixels = Double(extent.width / key.pixelSize.width)
-            let heightInPixels = Double(extent.height / key.pixelSize.height)
-            let scale = min(1, (Double(key.samples) / (widthInPixels * heightInPixels)).squareRoot())
-            let width = min(key.samples, max(1, Int(exactly: (widthInPixels * scale).rounded()) ?? 1))
-            let height = min(key.samples / width, max(1, Int(exactly: (heightInPixels * scale).rounded()) ?? 1))
-            let cell = SIMD2(Double(extent.width) / Double(width), Double(extent.height) / Double(height))
-            let origin = SIMD2(Double(extent.minX), Double(extent.minY)) + 0.5 * cell
-            let rows = try Self.filled(silhouette, over: extent, width: width, height: height).chunks(ofCount: width)
-            let samples = rows.enumerated().flatMap { down, row in
-                let amounts = key.isRound ? Self.turned(row)[...] : row
-                return amounts.enumerated().lazy.filter { amount in amount.element > 0 }.map { across, amount in Cell(place: origin + SIMD2(Double(across), Double(down)) * cell, amount: amount) }
-            }
-            return (samples, cell)
-        }
-        (cells, size) = try extent.isEmpty || extent.isInfinite ? ([], .zero) : filled()
+    init(_ outline: LayerOutline, in frame: EffectFrame, depth: LiquidLevel.Depth = .flat) {
+        edge = outline.edge(in: frame)
+        rows = edge.rows()
+        key = Key(rows: rows.bytes, source: edge.source.rawValue, size: frame.bounds.size, pixelSize: frame.pixelSize, samples: frame.budget.silhouetteSamples, depth: depth)
     }
 
-    static func measured(of edge: LayerEdge, in frame: EffectFrame, isRound: Bool = false) throws(RenderingError) -> Self {
-        let key = Key(edge, in: frame, isRound: isRound)
-        return try made.value(forKey: key) { () throws(RenderingError) in try Self(of: edge, by: key) }
-    }
-
-    static func passage(over edge: LayerEdge, in frame: EffectFrame, along course: some Hashable & Sendable, by order: (SIMD2<Double>) -> Double) throws(RenderingError) -> Passage {
-        try passed.value(forKey: .init(Key(edge, in: frame), course)) { () throws(RenderingError) in
-            let cells = try measured(of: edge, in: frame).cells.map { cell in (at: order(cell.place), amount: cell.amount) }.sorted { left, right in left.at < right.at }
-            return Passage(arrivals: cells.map(\.at), volumes: Array(cells.reductions(0) { held, cell in held + cell.amount }.dropFirst()))
+    private func measured() throws(RenderingError) -> (cells: [Cell], size: SIMD2<Double>) {
+        try Self.made.value(forKey: key) { () throws(RenderingError) in
+            let silhouette = edge.silhouette(over: key.size)
+            let extent = silhouette.boundingRect
+            return try extent.isEmpty || extent.isInfinite ? ([], .zero) : sampled(silhouette, over: extent)
         }
     }
 
-    func surface(holding share: Double, falling down: SIMD2<Double>) -> effect_level_surface {
+    private func sampled(_ silhouette: Path, over extent: CGRect) throws(RenderingError) -> (cells: [Cell], size: SIMD2<Double>) {
+        let widthInPixels = Double(extent.width / key.pixelSize.width)
+        let heightInPixels = Double(extent.height / key.pixelSize.height)
+        let scale = min(1, (Double(key.samples) / (widthInPixels * heightInPixels)).squareRoot())
+        let width = min(key.samples, max(1, Int(exactly: (widthInPixels * scale).rounded()) ?? 1))
+        let height = min(key.samples / width, max(1, Int(exactly: (heightInPixels * scale).rounded()) ?? 1))
+        let cell = SIMD2(Double(extent.width) / Double(width), Double(extent.height) / Double(height))
+        let origin = SIMD2(Double(extent.minX), Double(extent.minY)) + 0.5 * cell
+        let rows = try Self.filled(silhouette, over: extent, width: width, height: height).chunks(ofCount: width)
+        let samples = rows.enumerated().flatMap { down, row in
+            let amounts = key.depth == .round ? Self.turned(row)[...] : row
+            return amounts.enumerated().lazy.filter { amount in amount.element > 0 }.map { across, amount in Cell(place: origin + SIMD2(Double(across), Double(down)) * cell, amount: amount) }
+        }
+        return (samples, cell)
+    }
+
+    func reached(_ share: Double, along course: SIMD4<Double>, by order: (SIMD2<Double>) -> Double) throws(RenderingError) -> Double {
+        let passage = try Self.passed.value(forKey: key.with { $0.course = course }) { () throws(RenderingError) in
+            let cells = try measured().cells.map { cell in (at: order(cell.place), volume: cell.amount) }.sorted { left, right in left.at < right.at }
+            return cells.reductions { held, cell in (cell.at, held.volume + cell.volume) }
+        }
+        let wanted = share * (passage.last?.volume ?? 0)
+        let first = passage.partitioningIndex { cell in cell.volume >= wanted }
+        return first < passage.endIndex ? passage[first].at : 1
+    }
+
+    func surface(holding share: Double, falling down: SIMD2<Double>) throws(RenderingError) -> effect_level_surface {
+        let (cells, size) = try measured()
         let across = SIMD2(down.y, -down.x)
         let (reach, breadth) = (simd_dot(abs(down), size) / 2, simd_dot(abs(across), size) / 2)
         let fallen = cells.map { cell in simd_dot(cell.place, down) }
@@ -152,7 +149,6 @@ extension LayerEdge {
 
 extension effect_layer_region {
     fileprivate var silhouette: Path {
-        let frame = CGRect(x: CGFloat(rectangle.x), y: CGFloat(rectangle.y), width: CGFloat(rectangle.z), height: CGFloat(rectangle.w))
         let rounded = { (share: CGFloat) in
             let corners = SIMD4<Double>(radii) * Double(share)
             return Path(

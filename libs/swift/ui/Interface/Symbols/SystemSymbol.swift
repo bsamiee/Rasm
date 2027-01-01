@@ -9,13 +9,18 @@ private import Synchronization
 public struct SystemSymbol: Hashable, Sendable {
     private static let availability = Mutex(BoundedCache<String, Bool>(capacity: 512))
 
+    public static var availabilityCacheCapacity: Int {
+        get { availability.withLock { $0.capacity ?? .max } }
+        set { availability.withLock { $0.capacity = newValue } }
+    }
+
     public let name: String
     public let variableValue: Double?
     public let fallback: ImageResource?
 
     public init(_ name: String, variableValue: Double? = nil, fallback: ImageResource? = nil) {
         self.name = name
-        self.variableValue = variableValue.flatMap { $0.isFinite ? min(max(0, $0), 1) : nil }
+        self.variableValue = variableValue.flatMap(\.unitFraction)
         self.fallback = fallback
     }
 

@@ -189,14 +189,14 @@ struct Ribbon_work {
     uint groups MEANING("Mesh groups of one layer") = 0U;
     uint layers = 1U;
 
-    static auto of(const vector_ribbon ribbon, const device vector_stroke* const strokes, const device vector_sketch* const sketches) -> Ribbon_work;
+    static auto of(const device vector_ribbon& ribbon, const device vector_stroke* const strokes, const device vector_sketch* const sketches) -> Ribbon_work;
     static auto of(const uint row) -> Ribbon_work;
 
     auto fits() const -> bool { return groups <= uint(vector_ribbon_group_limit) / layers; }
 
     MEANING("Ranges of one layer") auto spans() const -> uint { return (groups + vector_ribbon_group_limit - 1U) / vector_ribbon_group_limit; }
 
-    auto ranges() const -> uint { return groups == 0U ? 0U : fits() ? 1U : layers * spans(); }
+    auto ranges() const -> uint { return fits() ? metal::min(groups, 1U) : layers * spans(); }
 
     auto first_group(const uint range) const -> uint { return range / spans() * groups + range % spans() * vector_ribbon_group_limit; }
 
@@ -318,15 +318,14 @@ auto gathers() -> bool { return is_function_constant_defined(gathers_stated) && 
 
 auto sketched() -> bool { return is_function_constant_defined(sketched_stated) && sketched_stated; }
 
-inline auto Ribbon_work::of(const vector_ribbon ribbon, const device vector_stroke* const strokes, const device vector_sketch* const sketches) -> Ribbon_work {
-    constexpr uint most_passes = 8U;
+inline auto Ribbon_work::of(const device vector_ribbon& ribbon, const device vector_stroke* const strokes, const device vector_sketch* const sketches) -> Ribbon_work {
     const bool halo = ribbon.beneath != vector_none;
     const auto tipped = [&](const uint stroke) { return vector_end_pointed(strokes[stroke].start) ? 2U : uint(vector_end_pointed(strokes[stroke].end)); };
     const auto counted = [&] {
         const ulong run = ulong(ribbon.end.piece - ribbon.start.piece) + 1UL;
         const uint pointed = metal::max(tipped(ribbon.stroke), halo ? tipped(ribbon.beneath) : 0U);
-        const uint passes = sketched() ? metal::clamp(sketches[ribbon.stroke].passes, 1U, most_passes) : 1U;
-        return Ribbon_work{run, pointed, uint((run + pointed + vector_ribbon_group_pieces - 1U) / vector_ribbon_group_pieces), (passes + uint(halo)) * (gathers() ? 2U : 1U)};
+        const uint passes = sketched() ? sketches[ribbon.stroke].passes : 0U;
+        return Ribbon_work{run, pointed, uint((run + pointed + vector_ribbon_group_pieces - 1U) / vector_ribbon_group_pieces), vector_ribbon_layers(passes, halo, gathers())};
     };
     return ribbon.end.piece < ribbon.start.piece ? Ribbon_work{} : counted();
 }
@@ -527,9 +526,9 @@ inline auto Ribbon_line::dashed(const Dash_pattern stated, const float scale) co
     const uint count = run.path.joint_count > 0U ? uint(metal::min(payload.pieces + payload.tips - opening_piece, ulong(vector_ribbon_group_pieces))) : 0U;
     const ulong place = opening_piece + lane;
     const bool inked = is_function_constant_defined(inked_stated) && inked_stated;
-    const uint turn = layer / (gathers() ? 2U : 1U);
+    const uint turn = layer / (1U + uint(gathers()));
     const bool halo = ribbon.beneath != vector_none && turn == 0U;
-    const uint pass = turn - uint(ribbon.beneath != vector_none && !halo);
+    const uint pass = metal::subsat(turn, uint(ribbon.beneath != vector_none));
     const bool resolves = gathers() && (layer & 1U) != 0U;
     const uint number = halo ? ribbon.beneath : ribbon.stroke;
     const vector_stroke stroke = strokes[number];

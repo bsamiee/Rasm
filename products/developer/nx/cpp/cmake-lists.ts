@@ -52,13 +52,16 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
         })[1];
     }
 
-    get sources() {
+    sources(roots: ReadonlyMap<string, string>) {
         const commands = this.commands.filter(({ definition }) => definition === undefined);
         const argument = ({ start, end, value }: CMakeLists['commands'][number]['words'][number]) => {
             const bracket = this.text[end] === ']';
             const keyword = bracket || this.text[start - 1] === '"' ? '' : value;
-            const literal = bracket ? value : value.replaceAll(/\\\r?\n/gv, '').replaceAll(/\\(?<character>[\s\S])/gv, '$<character>');
-            const expansion = !bracket && /(?<!\\)\$(?:<|(?:CACHE|ENV)?\{)/v.test(value);
+            const [head = ''] = value.split('/', 1);
+            const root = bracket ? undefined : roots.get(head);
+            const rest = root === undefined ? value : value.slice(head.length);
+            const literal = bracket ? value : (root ?? '') + rest.replaceAll(/\\\r?\n/gv, '').replaceAll(/\\(?<character>[\s\S])/gv, '$<character>');
+            const expansion = !bracket && /(?<!\\)\$(?:<|(?:CACHE|ENV)?\{)/v.test(rest);
             return { keyword, path: literal === '' || expansion ? undefined : literal };
         };
         const recursive = commands.filter(({ name, words }) => name === 'file' && words[0]?.value === 'GLOB_RECURSE').flatMap(({ words }) => words.slice(2).flatMap((word, index) => (words[index + 1]?.value === 'RELATIVE' ? [] : Array.fromNullishOr(argument(word).path))));

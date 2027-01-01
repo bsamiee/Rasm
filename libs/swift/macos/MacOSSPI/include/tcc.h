@@ -79,9 +79,9 @@ SPI_WEAK_SYMBOL(int32_t,
 
 // --- [ACCESS]
 
-[[clang::weak_import, gnu::nothrow]] tcc_access_preflight_result TCCAccessPreflight(CFStringRef service, CFDictionaryRef _Nullable options);
-[[clang::weak_import, gnu::nothrow]] tcc_access_preflight_result TCCAccessPreflightWithAuditToken(CFStringRef service, audit_token_t token, CFDictionaryRef _Nullable options);
-[[clang::weak_import, gnu::nothrow]] Boolean TCCAccessRestricted(CFStringRef service);
+SPI_WEAK_SYMBOL(tcc_access_preflight_result, tcc_access_preflight, TCCAccessPreflight, CFStringRef service, CFDictionaryRef _Nullable options);
+SPI_WEAK_SYMBOL(tcc_access_preflight_result, tcc_access_preflight_with_audit_token, TCCAccessPreflightWithAuditToken, CFStringRef service, audit_token_t token, CFDictionaryRef _Nullable options);
+SPI_WEAK_SYMBOL(Boolean, tcc_access_restricted, TCCAccessRestricted, CFStringRef service);
 
 CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END

@@ -221,7 +221,7 @@ struct CaptureTests {
         let rest = try [between].compactMap(\.self).map { status in try sample(status) } + [sample(.idle)]
         (first + rest).forEach { sample in output.receive(sample, of: .screen) }
         var changes = output.changes.makeAsyncIterator()
-        let read = try #require(try await changes.next())
+        let read = try await changes.requireNext()
         output.receive(try sample(.idle), of: .screen)
         output.finish()
         let after = try await changes.next()
@@ -267,10 +267,10 @@ struct CaptureTests {
         let (reads, read) = Call<Int, ImagePalette?>.held()
         let service = WallpaperPaletteService(clock: HeldClock()) { _ throws(WindowServerError) in (700, try await WindowServerError.catching { try await read(700) }) }
         async let shown = service.palette()
-        let first = try #require(await reads.first { _ in true })
+        let first = try await reads.requireFirst()
         service.invalidate(for: .window(700, .destroyed), on: connection)
         first.answer(nil)
-        let second = try #require(await reads.first { _ in true })
+        let second = try await reads.requireFirst()
         second.answer(extracted)
         let palette = try await shown
         expectNoDifference(palette, extracted)

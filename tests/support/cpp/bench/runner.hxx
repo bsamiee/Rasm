@@ -31,6 +31,11 @@ private:
     std::vector<std::byte> bytes_;
 };
 
+struct Pipeline_settings {
+    std::optional<std::filesystem::path> capture_directory{};
+    bool validation{};
+};
+
 class Measurement {
 public:
     explicit Measurement(benchmark::State& state [[clang::lifetimebound]]);
@@ -39,7 +44,7 @@ public:
     auto operator=(Measurement&&) -> Measurement& = delete;
     ~Measurement();
 
-    static auto capture_directory() noexcept -> const std::optional<std::filesystem::path>&;
+    static auto pipelines() noexcept -> const Pipeline_settings&;
 
     auto resume() -> void;
     auto pause() -> void;

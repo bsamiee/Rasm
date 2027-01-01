@@ -1,36 +1,28 @@
 package import Concurrency
 package import Foundation
+internal import MemberwiseInit
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-package struct Refusal: CancellableError, Equatable {
+@MemberwiseInit(.package) package struct Refusal: CancellableError, Equatable {
     package static let cancelled = Self("cancelled")
-
-    package let operation: String
-
-    package init(_ operation: String = "work") { self.operation = operation }
+    @Init(default: "work", label: "_") package let operation: String
 }
 
-package struct ChainedError: CustomNSError, LocalizedError {
-    package let errorDescription: String?
-    private let underlying: (any Error)?
-
-    package init(label: String, underlying: (any Error)?) { (errorDescription, self.underlying) = (label, underlying) }
+@MemberwiseInit(.package) package struct ChainedError: CustomNSError, LocalizedError {
+    @Init(label: "label") package let errorDescription: String?
+    @Init(.package) private let underlying: (any Error)?
 
     package var errorUserInfo: [String: Any] { underlying.map { error in [NSUnderlyingErrorKey: error] } ?? [:] }
 }
 
-package struct MultiCauseError: CustomNSError {
-    package let errorCode: Int
-    private let causes: [any Error]
-    private let description: String?
-
-    package init(causes: [any Error], code: Int = 1, description: String? = nil) { (self.causes, errorCode, self.description) = (causes, code, description) }
+@MemberwiseInit(.package) package struct MultiCauseError: CustomNSError {
+    @Init(.package) private let causes: [any Error]
+    @Init(default: 1, label: "code") package let errorCode: Int
+    @Init(.package, default: nil) private let description: String?
 
     package var errorUserInfo: [String: Any] {
-        switch description {
-        case let text?: [NSMultipleUnderlyingErrorsKey: causes, NSLocalizedDescriptionKey: text]
-        case nil: [NSMultipleUnderlyingErrorsKey: causes]
-        }
+        let fields: [String: Any?] = [NSMultipleUnderlyingErrorsKey: causes, NSLocalizedDescriptionKey: description]
+        return fields.compactMapValues(\.self)
     }
 }

@@ -420,7 +420,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
 
     @Test func aDefectOfNoCallEndsTheConnectionAndEveryCall() async throws {
         let wire = LineTransport()
-        defer { wire.finishWriting() }
+        defer { wire.output.finish() }
         let connection = Connection(to: wire.transport(), options: .init(timeout: .seconds(5)))
         async let running = Result(catching: connection.run)
         async let pending = connection.outcome(of: [2])

@@ -1,10 +1,8 @@
 internal import Algorithms
 package import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
-internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 internal import Encoding
-internal import OrderedCollections
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,22 +19,27 @@ final class AttributeRecovery: Sendable {
         }
     }
 
-    fileprivate func hasAttempts(for name: NSAccessibility.Attribute) -> Bool { remaining.withLock { $0[name, default: limit] != 0 } }
+    fileprivate func hasAttempts(for name: NSAccessibility.Attribute) -> Bool { limit == nil || remaining.withLock { $0[name, default: limit] != 0 } }
 
     fileprivate func recover(
         _ field: ElementSnapshot<AXElementHandle>.Field, by retry: (ElementSnapshot<AXElementHandle>.Field) throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field
     ) throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field? {
-        let attempts = remaining.withLock { held in
-            let available = held[field.name, default: limit]
-            held.updateValue(available.map { max(0, $0 - 1) }, forKey: field.name)
-            return available
+        let attempts = limit.flatMap { limit in
+            remaining.withLock { held in
+                let available = held[field.name, default: limit]
+                held.updateValue(available.map { max(0, $0 - 1) }, forKey: field.name)
+                return available
+            }
         }
         switch attempts {
         case 0?: return nil
-        default:
+        case nil: return try retry(field)
+        case .some:
             let reply = try retry(field)
-            let isRecovered = reply.error == nil && reply.observation[case: \.value]?.isComplete == true
-            remaining.withLock { held in _ = isRecovered ? held.updateValue(nil, forKey: field.name) : nil }
+            switch reply.observation {
+            case .value(let value) where reply.error == nil && value.isComplete: remaining.withLock { $0[field.name, default: limit] = nil }
+            default: break
+            }
             return reply
         }
     }
@@ -45,15 +48,15 @@ final class AttributeRecovery: Sendable {
 extension AXUIElement {
     package struct Attributes: Sendable {
         package let answer: AXError
-        package let fields: [ElementSnapshot<AXElementHandle>.Field]
-        let isSupplemented: Bool
+        package private(set) var fields: [ElementSnapshot<AXElementHandle>.Field]
+        private(set) var isSupplemented: Bool
         fileprivate let failure: AccessibilityError?
-        fileprivate let isRecovered: Bool
+        private var isRecovered = false
         private let positions: [NSAccessibility.Attribute: Int]
 
-        init(answer: AXError, fields: [ElementSnapshot<AXElementHandle>.Field], failure: AccessibilityError? = nil, isRecovered: Bool = false, isSupplemented: Bool = false) {
-            (self.answer, self.fields, self.failure, self.isRecovered, self.isSupplemented) = (answer, fields, failure, isRecovered, isSupplemented)
-            positions = Dictionary(fields.enumerated().map { index, field in (field.name, index) }) { first, _ in first }
+        init(answer: AXError, fields: [ElementSnapshot<AXElementHandle>.Field], failure: AccessibilityError? = nil, isSupplemented: Bool = false) {
+            (self.answer, self.fields, self.failure, self.isSupplemented) = (answer, fields, failure, isSupplemented)
+            positions = Dictionary(fields.enumerated().lazy.map { index, field in (field.name, index) }) { first, _ in first }
         }
 
         init(answer: AXError, names: [NSAccessibility.Attribute], entries: (any RandomAccessCollection<AnyObject?>)?, decoding: AttributeDecoding = .init()) {
@@ -98,6 +101,20 @@ extension AXUIElement {
 
         // --- [OUTCOME]
 
+        fileprivate mutating func supplement(
+            _ slots: [Int], by read: (ElementSnapshot<AXElementHandle>.Field) throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field?
+        ) throws(AccessibilityError) {
+            try slots.forEach { slot throws(AccessibilityError) in
+                switch try read(fields[slot]) {
+                case nil: break
+                case let reply?:
+                    fields[slot] = reply
+                    isSupplemented = true
+                    isRecovered = isRecovered || reply.error == nil
+                }
+            }
+        }
+
         package func answered() throws(AccessibilityError) -> Self {
             try failure?.raise()
             try AccessibilityError.require(answer == .success || isRecovered, answer.responseError())
@@ -120,49 +137,47 @@ extension AXUIElement {
         _ requested: [NSAccessibility.Attribute], recovery: AttributeRecovery?, required: Set<NSAccessibility.Attribute>, decoding: AttributeDecoding = .init(),
         advertised: [NSAccessibility.Attribute]? = nil
     ) -> Attributes {
-        let names = OrderedSet(requested).elements
         do throws(AccessibilityError) {
-            let batch = names.isEmpty ? Attributes(answer: .success, fields: []) : try recovered(names, by: recovery, requiring: required, decoding: decoding, advertised: advertised)
-            return names.count == requested.count
-                ? batch : Attributes(answer: batch.answer, fields: requested.compactMap { batch[$0] }, failure: batch.failure, isRecovered: batch.isRecovered, isSupplemented: batch.isSupplemented)
+            return requested.isEmpty ? Attributes(answer: .success, fields: []) : try recovered(requested, by: recovery, requiring: required, decoding: decoding, advertised: advertised)
         } catch { return Attributes(unread: requested, failure: error) }
     }
 
     private func recovered(
         _ names: [NSAccessibility.Attribute], by recovery: AttributeRecovery?, requiring required: Set<NSAccessibility.Attribute>, decoding: AttributeDecoding, advertised: [NSAccessibility.Attribute]?
     ) throws(AccessibilityError) -> Attributes {
-        func supplement<Value>(_ read: () throws(AccessibilityError) -> Value) throws(AccessibilityError) -> Result<Value, AccessibilityError> {
+        func attempt<Value>(_ read: () throws(AccessibilityError) -> Value) throws(AccessibilityError) -> Result<Value, AccessibilityError> {
             do throws(AccessibilityError) { return .success(try read()) } catch where ![.cancelled, .noSuchProcess, .notOpen].contains(error.cause) { return .failure(error) }
         }
         func discover() throws(AccessibilityError) -> Result<Set<NSAccessibility.Attribute>, AccessibilityError> {
             switch advertised {
             case let names?: .success(Set(names))
-            case nil: try supplement { () throws(AccessibilityError) in try Set(attributeNames()) }
+            case nil: try attempt { () throws(AccessibilityError) in try Set(attributeNames()) }
             }
         }
 
         let initial = try copyAttributes(names, decoding: decoding)
-        let isRefused = [.failure, .attributeUnsupported, .illegalArgument, .notImplemented].contains(initial.answer)
-        let discovery = isRefused ? try discover() : nil
-        let offered = discovery?.success.map { available in names.filter(available.contains) } ?? []
+        let discovery: Result<Set<NSAccessibility.Attribute>, AccessibilityError>?
+        switch initial.answer {
+        case .failure, .attributeUnsupported, .illegalArgument, .notImplemented: discovery = try discover()
+        case .success where initial.failure == nil && (recovery != nil || !required.isEmpty) && initial.fields.contains(where: { $0.observation.isOmitted }): discovery = nil
+        default: return initial
+        }
+        let offered = discovery?.success.map { names.filter($0.contains) } ?? []
         let isNarrower = !offered.isEmpty && offered.count < names.count
-        let narrowing = isNarrower ? try supplement { () throws(AccessibilityError) in try copyAttributes(offered, decoding: decoding).answered() } : nil
-        let received = narrowing?.success ?? initial
+        let narrowing = isNarrower ? try attempt { () throws(AccessibilityError) in try copyAttributes(offered, decoding: decoding).answered() } : nil
+        var slots = narrowing?.success?.fields.makeIterator()
         let base =
             discovery == nil
             ? initial.fields
             : initial.fields.map { field in
-                let failure = discovery?.failure ?? (discovery?.success?.contains(field.name) == true ? narrowing?.failure : nil)
-                return failure.map { field.failing(with: $0) } ?? received[field.name] ?? field
+                switch discovery {
+                case .failure(let error)?: field.failing(with: error)
+                case .success(let names)? where names.contains(field.name): narrowing?.failure.map { field.failing(with: $0) } ?? slots?.next() ?? field
+                default: field
+                }
             }
-        func assembled(_ replies: [ElementSnapshot<AXElementHandle>.Field]) -> Attributes {
-            let latest = replies.keyed(by: \.name)
-            return Attributes(
-                answer: received.answer, fields: base.map { latest[$0.name] ?? $0 }, failure: received.failure, isRecovered: replies.contains { $0.error == nil },
-                isSupplemented: isNarrower || !replies.isEmpty)
-        }
         func retry(_ field: ElementSnapshot<AXElementHandle>.Field) throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field {
-            let reply = try supplement { () throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field in
+            let reply = try attempt { () throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field in
                 let read = try observeField(field.name, decoding: decoding)
                 _ = try read.observation.value()
                 return read
@@ -173,33 +188,26 @@ extension AXUIElement {
             }
         }
 
-        let isPartial = received.failure == nil && (received.answer == .success || discovery != nil)
-        let omissions = isPartial ? base.filter { received.answer != .success || received[$0.name]?.observation.isOmitted ?? true } : []
-        switch discovery {
-        case nil where omissions.isEmpty: return initial
+        var batch = discovery == nil ? initial : Attributes(answer: narrowing?.success?.answer ?? initial.answer, fields: base, isSupplemented: isNarrower)
+        let omissions = base.indices.filter { batch.answer != .success || isNarrower && discovery?.success?.contains(names[$0]) == false || base[$0].observation.isOmitted }
+        let (optional, demanded) = omissions.partitioned { required.contains(names[$0]) }
+        let (details, probes) = demanded.partitioned { recovery?.protecting == true && contentProtectionAttributes.contains(names[$0]) }
+        let retried = optional.filter { recovery?.hasAttempts(for: names[$0]) == true }
+        try batch.supplement(probes, by: retry)
+        switch recovery {
+        case let recovery? where recovery.protecting && (!details.isEmpty || !retried.isEmpty) && Result(catching: batch.isProtected) != .success(false): return batch
         default: break
         }
-        let (optional, demanded) = omissions.partitioned { required.contains($0.name) }
-        let (details, probes) = demanded.partitioned { recovery?.protecting == true && contentProtectionAttributes.contains($0.name) }
-        let retried = optional.filter { recovery?.hasAttempts(for: $0.name) == true }
-        let evidence = try probes.map(retry)
-        let hasFurtherWork = !details.isEmpty || !retried.isEmpty
-        let isWithheld = recovery?.protecting == true && hasFurtherWork && Result(catching: assembled(evidence).isProtected) != .success(false)
-        let answers = isWithheld ? [] : try details.map(retry)
-        let available: Result<Set<NSAccessibility.Attribute>, AccessibilityError>? =
-            switch (isWithheld || retried.isEmpty, discovery) {
-            case (true, _): nil
-            case (false, let known?): known
-            case (false, nil): try discover()
-            }
-        let supplemental = try retried.map { field throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field? in
+        try batch.supplement(details, by: retry)
+        let available = retried.isEmpty || discovery != nil ? discovery : try discover()
+        try batch.supplement(retried) { field throws(AccessibilityError) in
             switch available {
             case .success(let names)? where names.contains(field.name): try recovery?.recover(field, by: retry)
             case .failure(let error)?: field.failing(with: error)
             default: nil
             }
         }
-        return assembled(evidence + answers + supplemental.compactMap(\.self))
+        return batch
     }
 
     private func copyAttributes(_ names: [NSAccessibility.Attribute], decoding: AttributeDecoding) throws(AccessibilityError) -> Attributes {

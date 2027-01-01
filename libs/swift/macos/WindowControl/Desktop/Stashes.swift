@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import CoreGraphics
 internal import Desktop
 internal import IdentifiedCollections
@@ -43,7 +42,7 @@ extension DesktopState {
     mutating func unstashWindows(at edge: Direction) -> [DesktopEffect] {
         let released = stash.filter { stashed in stashed.edge == edge }.restoredFrames
         managed.filter { _, window in window.pendingEdge == edge }.keys.forEach { id in managed[id]?.pendingEdge = nil }
-        forgetStash(Array(released.keys))
+        forgetStash(released.keys)
         return release(released)
     }
 
@@ -56,7 +55,7 @@ extension DesktopState {
         return written(writes) + homes.flatMap { key in reconcile(key) }
     }
 
-    mutating func forgetStash(_ ids: [WindowSnapshot.ID]) {
+    mutating func forgetStash(_ ids: some Sequence<WindowSnapshot.ID>) {
         ids.forEach { id in
             stash.remove(id: id)
             managed[id]?.pendingEdge = nil
@@ -68,10 +67,13 @@ extension DesktopState {
     mutating func restoreDeferredStash() -> [DesktopEffect] {
         let active = Set(activeSpaceByDisplay.values)
         let writes = settle(managed.compactMapValues(\.releaseFrame), animates: true, within: active)
-        let replay = managed.compactMapValues(\.pendingEdge).filter { id, _ in windows[id].map { window in window.nativeMembershipConfirmed && active.contains(window.spaceID) } == true }.sorted {
-            lhs, rhs in lhs.key < rhs.key
+        let pending = managed.compactMapValues(\.pendingEdge).sorted { lhs, rhs in lhs.key < rhs.key }
+        let restashed = pending.flatMap { id, edge -> [DesktopEffect] in
+            switch windows[id] {
+            case let window? where window.nativeMembershipConfirmed && active.contains(window.spaceID): stashWindow(window, at: edge)
+            default: []
+            }
         }
-        let restashed = replay.flatMap { id, edge in windows[id].map { window in stashWindow(window, at: edge) } ?? [] }
         return written(writes) + restashed
     }
 
@@ -83,15 +85,16 @@ extension DesktopState {
     }
 
     private mutating func settle(_ frames: [WindowSnapshot.ID: CGRect], animates: Bool, within spaces: Set<Tagged<Space, UInt64>>?) -> [FrameWriteRequest?] {
-        let (due, waiting) = frames.sorted { lhs, rhs in lhs.key < rhs.key }.partitioned { id, _ in
+        frames.sorted { lhs, rhs in lhs.key < rhs.key }.map { id, frame in
             switch (windows[id], spaces) {
-            case (let window?, let active?): !window.nativeMembershipConfirmed || !active.contains(window.spaceID)
-            case (nil, _), (_, nil): false
+            case (let window?, let active?) where !window.nativeMembershipConfirmed || !active.contains(window.spaceID):
+                managed[id, default: ManagedWindow()].releaseFrame = frame
+                return nil
+            default:
+                managed[id]?.releaseFrame = nil
+                return move(id, to: frame, animates: animates)
             }
         }
-        frames.keys.forEach { id in managed[id]?.releaseFrame = nil }
-        waiting.forEach { id, frame in managed[id, default: ManagedWindow()].releaseFrame = frame }
-        return due.map { id, frame in move(id, to: frame, animates: animates) }
     }
 
     mutating func park(_ id: WindowSnapshot.ID, animates: Bool) -> FrameWriteRequest? {
@@ -120,12 +123,10 @@ extension DesktopState {
 
     func stashedWindow(at cursor: CGPoint) -> WindowSnapshot.ID? {
         let reach = policy.stash.geometry.revealHysteresis
-        return stash.filter { stashed in
+        return stash.lazy.filter { stashed in
             display(holding: stashed).map { display in stashed.frame(in: display.usableBounds, policy: policy.stash.geometry).insetBy(dx: -reach, dy: -reach).contains(cursor) } == true
-        }.ids.min()
+        }.map(\.id).min()
     }
-
-    mutating func dropOnStash(_ id: WindowSnapshot.ID) -> [DesktopEffect] { revealStash([(id, .revealed)]) + focus(id) }
 
     mutating func revealStash(of pid: pid_t, process: ProcessInstance? = nil, bundleID: String?) -> [DesktopEffect] {
         revealStash(

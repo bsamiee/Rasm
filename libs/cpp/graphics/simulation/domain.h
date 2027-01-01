@@ -18,8 +18,6 @@
 
 enum { simulation_most_side = 2048, simulation_most_bodies = 1024, simulation_most_cycles = 32 };
 
-typedef enum __attribute__((enum_extensibility(closed))) simulation_constant : uint32_t { simulation_constant_followed MEANING("1 where a record of the pass follows a field") } simulation_constant;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_side : uint32_t {

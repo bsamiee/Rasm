@@ -14,7 +14,7 @@ extension SurfaceEffect where Self == LayerBody {
 
     public static var meltingShapes: Self {
         let disc = LayerDrops(count: 1, radius: .share(0.09), orbit: 0, center: .pointer(resting: UnitPoint(x: 0.72, y: 0.5)), turnsPerSecond: .zero, spreadsPerSecond: 0)
-        let rim = LayerStyle.stroke(RegionLine(thickness: 1.5)).with { rim in rim.ink = .regions([.theme(.accent), .theme(.selected)]) }
+        let rim = LayerStyle(style: .fill, ink: .regions([.theme(.accent), .theme(.selected)]), line: RegionLine(thickness: 1.5))
         return .styles(rim, outline: .figures([.rounded(.even(.share(0.045)), inset: .share(0.15)), .drops(disc)], flow: .share(0.027)))
     }
 
@@ -116,18 +116,17 @@ extension SurfaceEffect where Self == DrivenEffect<LayerBody> {
 
 extension Following {
     public static func drainingFilm(
-        _ micrometers: ClosedRange<Double> = 0.013...0.7, swirl: Double = 0.5, holes: Double = 0.3, beads: Double = 0.25, changesPerSecond: Double = 0, seed: UInt32 = 0
+        _ micrometers: ClosedRange<Double> = 0.013...0.7, swirl: Double = 0.5, holes: Double = 0.3, beads: Double = 0.25, changesPerSecond: Double = 0, seed: UInt32 = 0, segments: Int? = nil
     ) -> Self {
-        let place = field_placement(basis: .side, origin: .init(), turn: .init())
+        let place = field_placement(.side)
         let (thinnest, thickest, steps) = (Float(max(micrometers.lowerBound, 0.001)), Float(max(micrometers.upperBound, 0.001)), (1...5).map { count in 0.013 * Float(count) })
-        var eddies = field_noise()
-        (eddies.place, eddies.basis, eddies.seed) = (place, .perlin, shading_random_seed(seed: seed, stream: "film eddies").hashed)
-        (eddies.wavelength, eddies.distortion, eddies.stages, eddies.evolution) = (.init(x: 0.5, y: 0.35, z: 0), 0.9, 2, Float(changesPerSecond))
-        eddies.octaves = shading_octaves(detail: 2, roughness: 0.45, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+        var eddies = Octaves(roughness: 0.45).perlin(SIMD2(0.5, 0.35), at: place, seed: .init(seed: seed, stream: "film eddies"))
+        (eddies.distortion, eddies.stages, eddies.evolution) = (0.9, 2, Float(changesPerSecond))
         let discs = Scatter(spacing: 0.06, size: 0.008, density: Varying(holes), seed: seed, sizes: .logNormal(deviation: 0.7, within: 0.25...6), gains: .uniform(0.3...0.8))
         let drops = Scatter(spacing: 0.03, size: 0.004, density: Varying(beads), seed: seed, sizes: .logNormal(deviation: 0.4, within: 0.4...3))
-        let drained = Self(Self.linear(start: .top, end: .bottom).field, at: .steps(from: 0, to: 1) { share in thinnest * pow(thickest / thinnest, share) }, lane: .y)
-        let swirled = drained.combined(with: Self(Field(eddies), at: .steps(from: -2, to: 2) { share in exp2(Float(swirl) * (4 * share - 2)) }))
+        let drainage = FieldResponse(knots: .steps(segments: segments) { share in thinnest * pow(thickest / thinnest, share) })
+        let drained = Self.linear(start: .top, end: .bottom, response: drainage)
+        let swirled = drained.combined(with: Self(Field(eddies), at: .steps(from: -2, to: 2, segments: segments) { share in exp2(Float(swirl) * (4 * share - 2)) }))
         let pierced = swirled.combined(with: Self(discs.covered(at: place, softness: 0, stream: "film holes")).inverted)
         let thickness = pierced.combined(.sum, with: Self(drops.covered(at: place, softness: 1, stream: "film beads")).scaled(from: 0, to: 0.5))
         let flat = zip(steps, steps.dropFirst()).flatMap { low, high in [FieldResponse.Knot(low, low), FieldResponse.Knot(high, low)] }

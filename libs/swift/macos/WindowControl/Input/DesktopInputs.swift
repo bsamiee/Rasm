@@ -4,13 +4,11 @@ internal import Applications
 internal import AsyncAlgorithms
 internal import Clocks
 internal import Concurrency
-internal import Containers
 internal import CoreGraphics
 internal import Desktop
 internal import Encoding
 internal import Foundation
 internal import HIDDevices
-internal import Host
 internal import IdentifiedCollections
 internal import Keyboard
 internal import Logging
@@ -35,8 +33,8 @@ struct DesktopInputs {
     var tap: EventTapRouter?
     var multitouch: MultitouchRecognizer?
     var keyboards: DeviceWatch?
-    var layouts: [KeyboardLayout]? { didSet { shortcuts = SystemWindowCommand.switcherShortcuts(on: layouts ?? []) } }
-    private var shortcuts: OrderedDictionary<SystemShortcut, SystemWindowCommand> = [:]
+    var layouts: [KeyboardLayout]? { didSet { shortcuts = nil } }
+    private var shortcuts: (bindings: [SystemWindowCommand: KeyChord], resolved: OrderedDictionary<SystemShortcut, SystemWindowCommand>)?
     var registrations: [SystemShortcut: GlobalHotKey.Availability] = [:]
     var shortcutError: WindowControlError?
     var tapError: WindowControlError?
@@ -58,9 +56,12 @@ struct DesktopInputs {
             eventTapError: tapError, trackpadError: trackpadError, permissions: Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, permission.status()) }))
     }
 
-    func project(_ state: DesktopState) {
-        tap?.project(state, shortcuts: shortcuts)
-        tap?.followPointer(state.readsPointer)
+    mutating func project(_ state: DesktopState) {
+        let configuration = state.settings.overlays.switcher
+        let bindings = configuration.commandShortcuts
+        let resolved = shortcuts.flatMap { cached in cached.bindings == bindings ? cached.resolved : nil } ?? configuration.switcherShortcuts(on: layouts ?? [])
+        shortcuts = (bindings, resolved)
+        tap?.project(state, shortcuts: resolved)
     }
 
     mutating func request(_ policy: EventTapPolicy) {

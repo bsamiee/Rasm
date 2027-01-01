@@ -30,6 +30,12 @@ func write(_ bytes: Data, to file: URL, at date: Date = .testEpoch) throws {
 
 private func write(_ plist: [String: Any], to file: URL) throws { try write(PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0), to: file) }
 
+private func write(actions: String, package: String? = nil, in owner: URL) throws {
+    let extract = owner.appending(path: "Resources/Metadata.appintents/extract")
+    let files = ["actionsdata": actions, "packagedata": package].compactMapValues(\.self)
+    try files.forEach { kind, contents in try write(Data(contents.utf8), to: extract.appendingPathExtension(kind)) }
+}
+
 func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, information: String = "Contents/Info.plist") throws -> URL {
     let bundle = folder.appending(component: "\(name).app", directoryHint: .isDirectory)
     try write(["CFBundleIdentifier": "com.example.\(name.lowercased())", "CFBundlePackageType": "APPL"].merging(plist) { _, stated in stated }, to: bundle.appending(path: information))
@@ -69,21 +75,17 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
     @Test func intentOwnersAreTraversedOnceAndEachExtensionFindsItsOwnFramework() async throws {
         let bundle = try application("Studio", in: root)
         let contents = bundle.appending(component: "Contents")
-        let plugin = "PlugIns/Export.appex/Contents"
+        let plugin = contents.appending(path: "PlugIns/Export.appex/Contents")
+        let helper = contents.appending(path: "Frameworks/HelperKit.framework")
         let framework = "Frameworks/Local.framework"
-        try write(["CFBundleIdentifier": "com.example.export", "CFBundlePackageType": "XPC!"], to: contents.appending(path: plugin + "/Info.plist"))
+        try write(["CFBundleIdentifier": "com.example.export", "CFBundlePackageType": "XPC!"], to: plugin.appending(component: "Info.plist"))
         let mode = IntentModes.foreground(.immediate).rawValue
-        let extracts = [
-            ("Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"run":{"identifier":"run","title":{"key":"Run"},"openAppWhenRun":true}}}"#),
-            ("Resources/Metadata.appintents/extract.packagedata", #"{"includes":["9HelperKit","9HelperKit","9Short"]}"#),
-            (plugin + "/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"export":{"identifier":"export"}},"includes":["5Local"]}"#),
-            ("Frameworks/HelperKit.framework/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"inspect":{"identifier":"inspect","openAppWhenRun":false,"supportedModes":\#(mode)}}}"#),
-            (plugin + "/" + framework + "/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"save":{"identifier":"save","parameters":[{"name":"file","isOptional":false}]}}}"#),
-            ("Frameworks/HelperKit.framework/Resources/Metadata.appintents/extract.packagedata", #"{"includes":["9HelperKit"]}"#),
-            (framework + "/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"other":{"identifier":"other"}}}"#),
-            ("Frameworks/Short.framework/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"short":{"identifier":"short"}}}"#)
-        ]
-        try extracts.forEach { path, text in try write(Data(text.utf8), to: contents.appending(path: path)) }
+        try write(actions: #"{"actions":{"run":{"identifier":"run","title":{"key":"Run"},"openAppWhenRun":true}}}"#, package: #"{"includes":["9HelperKit","9HelperKit","9Short"]}"#, in: contents)
+        try write(actions: #"{"actions":{"export":{"identifier":"export"}},"includes":["5Local"]}"#, in: plugin)
+        try write(actions: #"{"actions":{"inspect":{"identifier":"inspect","openAppWhenRun":false,"supportedModes":\#(mode)}}}"#, package: #"{"includes":["9HelperKit"]}"#, in: helper)
+        try write(actions: #"{"actions":{"save":{"identifier":"save","parameters":[{"name":"file","isOptional":false}]}}}"#, in: plugin.appending(path: framework))
+        try write(actions: #"{"actions":{"other":{"identifier":"other"}}}"#, in: contents.appending(path: framework))
+        try write(actions: #"{"actions":{"short":{"identifier":"short"}}}"#, in: contents.appending(path: "Frameworks/Short.framework"))
         let installation = try Installation(at: bundle)
         let summary = try await installation.metadata(includingAppIntents: false)
         let detail = try await installation.metadata()
@@ -106,7 +108,7 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
 
     @Test func aMalformedExtractAffectsOnlyTheDetailedIntentField() async throws {
         let bundle = try application("Broken", in: root)
-        try write(Data("{".utf8), to: bundle.appending(path: "Contents/Resources/Metadata.appintents/extract.actionsdata"))
+        try write(actions: "{", in: bundle.appending(component: "Contents"))
         let installation = try Installation(at: bundle)
         let summary = try await installation.metadata(includingAppIntents: false)
         let detail = try await installation.metadata()
@@ -134,7 +136,7 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
 
     @Test func aChangeAtEitherEndOfTheBundlePathInvalidatesOnlyThatCopy() throws {
         let copy = try Installation(at: application("Reader", in: root))
-        let path = try #require(FilePath(copy.url))
+        let path = try copy.url.localPath
         let parent = path.removingLastComponent()
         #expect(copy.canReuse(after: [parent.appending("Reader.app.old")]))
         #expect(!copy.canReuse(after: [parent]))
@@ -255,11 +257,11 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
         var results = live.search().makeAsyncIterator()
         live.receive([:], needsRescan: true)
         additions.append(indexed)
-        live.update([try #require(FilePath(indexed))])
+        live.update([try indexed.localPath])
         launches.append(running)
         live.runningChanged()
         live.gather()
-        let opening = try #require(await results.next(isolation: #isolation))
+        let opening = try await results.requireNext()
         expectNoDifference(Set(opening.installations), Set(listing.installations))
         [listing, opening].forEach { result in
             expectNoDifference(Set(result.installations.map(\.url)), Set(expected))
@@ -328,7 +330,7 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
         let first = try application("First", in: folder)
         let second = try application("Second", in: folder)
         let other = try application("Other", in: root)
-        let path = try #require(FilePath(first))
+        let path = try first.localPath
         let running = Recorded<URL>()
         let reads = AsyncStream<Void>.makeStream()
         var started = reads.stream.makeAsyncIterator()
@@ -340,7 +342,7 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
             }, running: { running.elements })
         var results = query.search(bufferCapacity: 1).makeAsyncIterator()
         query.gather()
-        let initial = try #require(await results.next(isolation: #isolation))
+        let initial = try await results.requireNext()
         _ = await started.next(isolation: #isolation)
         expectNoDifference(Set(initial.installations.map(\.url)), [first, second])
         #expect(initial.refreshes.isEmpty)
@@ -351,12 +353,12 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
         _ = await started.next(isolation: #isolation)
         query.update([])
         _ = await started.next(isolation: #isolation)
-        let joined = try #require(await results.next(isolation: #isolation))
+        let joined = try await results.requireNext()
         expectNoDifference(Set(joined.installations.map(\.url)), [first, second, other])
         let revision = try #require(joined.refreshes[first])
         expectNoDifference(Set(joined.refreshes.keys), [first, other])
         query.update([path])
-        let changed = try #require(await results.next(isolation: #isolation))
+        let changed = try await results.requireNext()
         let newer = try #require(changed.refreshes[first])
         #expect(newer > revision)
         expectNoDifference(changed.refreshes[second], nil)
@@ -369,18 +371,18 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
         let query = ApplicationQuery(directories: [root], indexed: { [] }, running: { [] })
         var results = query.search().makeAsyncIterator()
         query.gather()
-        let initial = try #require(await results.next(isolation: #isolation))
+        let initial = try await results.requireNext()
         #expect(initial.refreshes.isEmpty)
-        let failure = FileError.watchFailed([try #require(FilePath(root))])
+        let failure = FileError.watchFailed([try root.localPath])
         query.receive(.failure(failure))
-        let failed = try #require(await results.next(isolation: #isolation))
+        let failed = try await results.requireNext()
         expectNoDifference(failed.unreadable, [.init(url: nil, failure: .file(failure))])
         expectNoDifference(Set(failed.refreshes.keys), [steady, changed])
         let refreshed = try #require(failed.refreshes[changed])
         _ = try application("Writer", ["CFBundleVersion": "2"], in: root)
         let added = try application("Viewer", in: root)
         query.update([])
-        let found = try #require(await results.next(isolation: #isolation))
+        let found = try await results.requireNext()
         expectNoDifference(Set(found.installations.map(\.url)), [steady, changed, added])
         expectNoDifference(found.installations.first { $0.url == changed }?.build, "2")
         expectNoDifference(found.refreshes[steady], failed.refreshes[steady])
@@ -401,29 +403,29 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
         let query = ApplicationQuery(directories: [root], indexed: { [] }, running: { [] })
         var results = query.search().makeAsyncIterator()
         query.gather()
-        let initial = try #require(await results.next(isolation: #isolation))
+        let initial = try await results.requireNext()
         expectNoDifference(Set(initial.installations.map(\.url)), [unknown, absent])
         #expect(initial.refreshes.isEmpty)
         let other = try application("Other", in: root)
-        let path = try #require(FilePath(other))
+        let path = try other.localPath
         query.receive([path: [.itemIsDir, .itemCreated]])
-        let added = try #require(await results.next(isolation: #isolation))
+        let added = try await results.requireNext()
         let first = try #require(added.refreshes[unknown])
         expectNoDifference(added.refreshes[absent], nil)
         try FileManager.default.removeItem(at: other)
         query.receive([path: [.itemIsDir, .itemRemoved]])
-        let removed = try #require(await results.next(isolation: #isolation))
+        let removed = try await results.requireNext()
         let second = try #require(removed.refreshes[unknown])
         #expect(second > first)
         expectNoDifference(removed.refreshes[absent], nil)
         try FileManager.default.removeItem(at: file)
         query.update([path])
-        let repaired = try #require(await results.next(isolation: #isolation))
+        let repaired = try await results.requireNext()
         let confirmed = try #require(repaired.refreshes[unknown])
         #expect(confirmed > second)
         _ = try application("Other", in: root)
         query.receive([path: [.itemIsDir, .itemCreated]])
-        let stable = try #require(await results.next(isolation: #isolation))
+        let stable = try await results.requireNext()
         expectNoDifference(stable.refreshes[unknown], confirmed)
         expectNoDifference(stable.refreshes[absent], nil)
         expectNoDifference(stable.installations.first { $0.url == unknown }, try Installation(at: unknown))
@@ -433,28 +435,28 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
         let reader = try application("Reader", in: root)
         let writer = try application("Writer", in: root)
         let link = root.appending(component: "Selected.app")
-        let path = try #require(FilePath(link))
+        let path = try link.localPath
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: reader)
         let query = ApplicationQuery(directories: [], indexed: { [link] }, running: { [] })
         var results = query.search().makeAsyncIterator()
         query.gather()
-        let first = try #require(await results.next(isolation: #isolation))
+        let first = try await results.requireNext()
         expectNoDifference(first.installations.map(\.url), [reader])
         try FileManager.default.removeItem(at: link)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: writer)
         query.receive([path: [.itemIsSymlink, .itemRemoved, .itemCreated]])
-        let second = try #require(await results.next(isolation: #isolation))
+        let second = try await results.requireNext()
         expectNoDifference(second.installations.map(\.url), [writer])
         let revision = try #require(second.refreshes[writer])
         try write(["CFBundlePackageType": "APPL"], to: writer.appending(path: "Contents/Info.plist"))
         query.update([path])
-        let missing = try #require(await results.next(isolation: #isolation))
+        let missing = try await results.requireNext()
         #expect(missing.installations.isEmpty)
         #expect(missing.refreshes.isEmpty)
         expectNoDifference(missing.unreadable, [.init(url: writer, failure: .absent)])
         _ = try application("Writer", in: root)
         query.receive([:], needsRescan: true)
-        let recovered = try #require(await results.next(isolation: #isolation))
+        let recovered = try await results.requireNext()
         expectNoDifference(recovered.installations.map(\.url), [writer])
         #expect(recovered.unreadable.isEmpty)
         let repaired = try #require(recovered.refreshes[writer])

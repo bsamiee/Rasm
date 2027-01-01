@@ -100,8 +100,7 @@ public struct SymbolCatalog: Sendable {
                 filled: lists.filled[name], formerNames: former[name] ?? [], scripts: shapes, takesVariableValue: categories.contains("variable"), isMulticolor: categories.contains("multicolor"),
                 ownUse: restriction)
         }
-        let memberships: [(category: String, symbol: String)] = symbols.flatMap { symbol in symbol.categories.map { category in (category, symbol.id) } }
-        let members = Dictionary(grouping: memberships, by: \.category)
+        let members = Dictionary(grouping: symbols.lazy.flatMap { symbol in symbol.categories.lazy.map { (category: $0, symbol: symbol.id) } }, by: \.category)
         self.symbols = IdentifiedArray(uniqueElements: symbols)
         categories = IdentifiedArray(
             lists.subjects.compactMap { (subject: Lists.Subject) -> Category? in

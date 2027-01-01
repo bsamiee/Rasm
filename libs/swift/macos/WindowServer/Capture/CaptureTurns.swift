@@ -24,13 +24,6 @@ public final class CaptureTurns: Sendable {
         case overdue
     }
 
-    private struct Reply {
-        let recipients: [Deferred<Void, WindowServerError>]
-        let outcome: Result<Void, WindowServerError>
-
-        func send() { recipients.forEach { recipient in recipient.resolve(with: outcome) } }
-    }
-
     private struct State {
         var policy: Policy
         var turns: Deque<Deferred<Void, WindowServerError>> = []
@@ -46,7 +39,7 @@ public final class CaptureTurns: Sendable {
             }
         }
 
-        mutating func interrupt(_ pending: Deferred<Void, WindowServerError>, at now: Duration) -> Reply? {
+        mutating func interrupt(_ pending: Deferred<Void, WindowServerError>, at now: Duration) -> (@Sendable () -> Void)? {
             let waiting: [Deferred<Void, WindowServerError>]
             switch phase {
             case .permission(let answer)? where answer === pending: waiting = [answer] + turns.dropFirst()
@@ -56,7 +49,7 @@ public final class CaptureTurns: Sendable {
             let next = cooldown.map { last in min(last.duration * 2, policy.pause.upperBound) } ?? policy.pause.lowerBound
             turns.removeSubrange(1...)
             (phase, checkedAt, cooldown) = (.overdue, nil, (next, now + next))
-            return Reply(recipients: waiting, outcome: .failure(.circuitOpen(retryAfter: next)))
+            return { waiting.forEach { $0.resolve(with: .failure(.circuitOpen(retryAfter: next))) } }
         }
 
         mutating func leave(_ turn: Deferred<Void, WindowServerError>) -> Deferred<Void, WindowServerError>? {
@@ -104,18 +97,15 @@ public final class CaptureTurns: Sendable {
         let watch = watch(turn, until: deadline)
         defer { watch.cancel() }
         let outcome = await Result(catching: capture)
-        let (refusal, following) = state.withLock { held -> (Reply?, Deferred<Void, WindowServerError>?) in
+        let failed = outcome.failure != nil
+        let (refusal, following) = state.withLock { held in
             let now = elapsed()
             let expired = now >= deadline
             let refusal = expired ? held.interrupt(turn, at: now) : nil
-            held.cooldown =
-                switch outcome {
-                case .failure where expired: held.cooldown
-                case .success, .failure: nil
-                }
+            held.cooldown = expired && failed ? held.cooldown : nil
             return (refusal, held.leave(turn))
         }
-        refusal?.send()
+        refusal?()
         following?.resolve()
         return try outcome.get()
     }
@@ -139,41 +129,33 @@ public final class CaptureTurns: Sendable {
     private func acquire(reading missing: (@Sendable () -> PrivacyError?)?) async throws(WindowServerError) -> Deferred<Void, WindowServerError> {
         try WindowServerError.checkCancellation()
         let turn = Deferred<Void, WindowServerError>()
-        try state.withLock { held throws(WindowServerError) -> Deferred<Void, WindowServerError>? in
-            switch held.refusal(at: elapsed()) {
-            case let refusal?: throw refusal
-            case nil:
-                held.turns.append(turn)
-                return held.turns.count == 1 ? turn : nil
-            }
-        }?.resolve()
-        switch await turn.outcome() {
-        case .success?: ()
-        case .failure(let refusal)?: throw refusal
-        case nil:
-            leave(turn)
-            throw .cancelled
+        let queued = try state.withLock { held throws(WindowServerError) -> Deferred<Void, WindowServerError>? in
+            try held.refusal(at: elapsed())?.raise()
+            held.turns.append(turn)
+            return held.turns.count == 1 ? nil : turn
         }
-        let started = elapsed()
-        let (deadline, isFresh) = state.withLock { held in (started + held.policy.slowCheck, held.checkedAt.map { at in started - at < held.policy.checkLifetime } == true) }
-        let answer: Result<Void, WindowServerError> =
-            switch (Task.isCancelled, isFresh && missing == nil) {
-            case (true, _): .failure(.cancelled)
-            case (false, true): .success(())
-            case (false, false): await ask(for: turn, until: deadline, reading: missing)
-            }
-        switch answer {
-        case .success where !Task.isCancelled: return turn
-        case .failure(let refusal):
-            switch refusal {
-            case .privacy, .cancelled: leave(turn)
-            default: break
+        do throws(WindowServerError) {
+            try await queued?.value()
+            let started = elapsed()
+            let deadline = state.withLock { held in
+                let fresh = held.checkedAt.map { started - $0 < held.policy.checkLifetime } == true
+                return fresh && missing == nil ? nil : started + held.policy.slowCheck
             }
             try WindowServerError.checkCancellation()
-            throw refusal
-        case .success:
-            leave(turn)
-            throw .cancelled
+            switch deadline {
+            case let deadline?:
+                try await ask(for: turn, until: deadline, reading: missing).get()
+                try WindowServerError.checkCancellation()
+            case nil: break
+            }
+            return turn
+        } catch {
+            switch error {
+            case .circuitOpen: break
+            default: leave(turn)
+            }
+            try WindowServerError.checkCancellation()
+            throw error
         }
     }
 
@@ -188,20 +170,20 @@ public final class CaptureTurns: Sendable {
                 case let read?: read().map { .failure(.privacy($0)) } ?? .success(())
                 case nil: .success(check())
                 }
-            let (reply, following) = state.withLock { held -> (Reply?, Deferred<Void, WindowServerError>?) in
+            let reply = state.withLock { held -> (@Sendable () -> Void)? in
                 let now = elapsed()
                 switch held.phase {
                 case .permission(let pending)? where pending === answer && now < deadline:
                     (held.phase, held.checkedAt) = (nil, now)
                     held.cooldown = missing == nil ? held.cooldown : nil
-                    return (Reply(recipients: [answer], outcome: outcome), nil)
+                    return { answer.resolve(with: outcome) }
                 default:
                     let refusal = held.interrupt(answer, at: now)
-                    return (refusal, held.leave(turn))
+                    _ = held.leave(turn)
+                    return refusal
                 }
             }
-            reply?.send()
-            following?.resolve()
+            reply?()
         }
         return await answer.wait()
     }
@@ -212,7 +194,7 @@ public final class CaptureTurns: Sendable {
         Task { [self] in
             do {
                 try await sleepUntil(deadline)
-                state.withLock { held in held.interrupt(pending, at: elapsed()) }?.send()
+                state.withLock { held in held.interrupt(pending, at: elapsed()) }?()
             } catch { () }
         }
     }

@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CustomDump
 internal import Synchronization
 internal import TestSupport
@@ -41,8 +42,9 @@ internal import Testing
         }
         let together = (0..<3).map { _ in Task.immediate { await tasks.outcome(for: "image", work) } }
         gate.resolve(7)
-        let outcomes = [await together[0].value, await together[1].value, await together[2].value, await tasks.outcome(for: "image", work)]
-        expectNoDifference(outcomes, [.success(1), .success(1), .success(1), .success(2)])
+        let outcomes = await Array(together.async.map { await $0.value })
+        expectNoDifference(outcomes, Array(repeating: .success(1), count: together.count))
+        #expect(await tasks.outcome(for: "image", work) == .success(2))
     }
 
     @Test func aRunningKeyHoldsUpNoOther() async {
@@ -62,9 +64,10 @@ internal import Testing
 
     @Test func aFailureReachesEveryCallerAndIsNotKept() async throws {
         let waiting = (0..<2).map { _ in Task.immediate { await tasks.outcome(for: "image") { [gate] () async throws(Refusal) in try await gate.value() } } }
-        gate.resolve(with: .failure(Refusal("work")))
-        #expect(await waiting[0].value == .failure(Refusal("work")))
-        #expect(await waiting[1].value == .failure(Refusal("work")))
+        let failure = Refusal("work")
+        gate.resolve(with: .failure(failure))
+        let outcomes = await Array(waiting.async.map { await $0.value })
+        expectNoDifference(outcomes, Array(repeating: .failure(failure), count: waiting.count))
         #expect(try await tasks.value(for: "image") { 1 } == 1)
     }
 
@@ -89,11 +92,10 @@ internal import Testing
 
     @Test func aCallerCancelledBeforeItAsksStartsNothing() async {
         let starts = Atomic(0)
-        let outcome = await withTaskGroup(of: Result<Int, Refusal>?.self) { group in
-            group.cancelAll()
-            group.addTask { await tasks.outcome(for: "image") { starts.add(1, ordering: .relaxed).newValue } }
-            return await group.next(isolation: #isolation).flatMap(\.self)
-        }
+        let outcome = await Task {
+            Task.cancelCurrent()
+            return await tasks.outcome(for: "image") { starts.add(1, ordering: .relaxed).newValue }
+        }.value
         #expect(outcome == nil)
         #expect(starts.load(ordering: .relaxed) == 0)
     }

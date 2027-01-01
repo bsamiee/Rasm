@@ -13,10 +13,6 @@
 
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constant uint liquid_followed [[function_constant(simulation_constant_followed)]];
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Feed {
@@ -109,8 +105,7 @@ static inline auto coast(const metal::texture3d<float> sea, const Grid grid, con
     const Feed start = metal::is_null_texture(sea) ? Feed{} : ocean();
     const Feed feed = fold_chain<simulation_most_sources>(rows, count, start, [&](const device uchar* const row, const Feed held) {
         const simulation_fluid_source stated = row_record<simulation_fluid_source>(row);
-        const auto [entry, amount] =
-            liquid_followed != 0U ? row_followed(row, stated, stated.shape, cell_site(grid, point, frame.time, frame.interval)) : Followed_row<simulation_fluid_source>{stated, float4(1.0F)};
+        const auto [entry, amount] = row_followed(row, stated, stated.shape, cell_site(grid, point, frame.time, frame.interval));
         const bool active = frame.time >= entry.active.x && (entry.active.y <= entry.active.x || frame.time <= entry.active.y);
         const float share = active ? occupied(entry.shape, point, grid.narrowest(), amount) : 0.0F;
         return share > held.motion.w ? Feed{float4(float3(entry.velocity), share), float4(float3(entry.matter.color), entry.matter.temperature)} : held;

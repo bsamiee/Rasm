@@ -19,22 +19,6 @@ internal import WindowServer
 
 private let menuRoles: Set<NSAccessibility.Role> = [.menuBar, .menuBarItem, .menu, .menuItem]
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-extension ApplicationSession {
-    private struct Search {
-        let children: Result<[Element], AccessibilityError>
-        let limit: Int
-
-        var isCut: Bool {
-            switch children {
-            case .success(let found): found.count >= limit
-            case .failure(let failure): !failure.isAbsent
-            }
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ElementSnapshot<ElementID> {
@@ -77,13 +61,14 @@ extension ElementSnapshotRequest {
             .childrenInNavigationOrderAttribute, .linkedUIElements, .modal, .value, .enabled, .focused, .selected, .expanded, .alternateUIVisible, .hasPopup, .popupValue, .containsProtectedContent
         ] + menuCommands
 
+    private static let collectionRoles: Set<NSAccessibility.Role> = [.table, .outline, .list, .browser, .grid]
     private static let roleScopedAttributes: [(attributes: [NSAccessibility.Attribute], roles: Set<NSAccessibility.Role>)] = [
         ([.document, .fullScreen, .minimized, .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton, .fullScreenButton], [.window, .sheet, .drawer, .popover, .unknown]),
         ([.loaded, .loadingProgress], [.webAreaRole, .group, .unknown]), ([.headingLevelAttribute], [.headingRole, .unknown]), ([.visitedAttribute], [.link, .unknown]),
         ([.embeddedImageDescriptionAttribute], [.image, .unknown]), (menuCommands, [.menuItem, .menuBarItem, .unknown]),
-        ([.contentSize, .horizontalScrollBar, .verticalScrollBar], [.scrollArea, .unknown]), ([.tabs], [.tabGroup, .unknown]), ([.rowCount], [.table, .outline, .list, .browser, .grid]),
-        ([.columns, .visibleColumns, .visibleRows, .visibleChildren, .sortDirection], [.table, .outline, .list, .browser, .grid, .column, .button, .cell, .group, .unknown]),
-        ([.header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index], [.table, .outline, .list, .browser, .grid, .column, .row, .cell, .disclosureTriangle, .group, .unknown]),
+        ([.contentSize, .horizontalScrollBar, .verticalScrollBar], [.scrollArea, .unknown]), ([.tabs], [.tabGroup, .unknown]), ([.rowCount], collectionRoles),
+        ([.columns, .visibleColumns, .visibleRows, .visibleChildren, .sortDirection], collectionRoles.union([.column, .button, .cell, .group, .unknown])),
+        ([.header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index], collectionRoles.union([.column, .row, .cell, .disclosureTriangle, .group, .unknown])),
         (
             [.placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges, .textInputMarkedRangeAttribute, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber],
             [.textField, .textArea, .comboBox, .dateField, .timeField, .dateTimeAreaRole, .staticText, .webAreaRole, .group, .unknown]
@@ -97,12 +82,12 @@ extension ElementSnapshotRequest {
     private static let rolesByAttribute = Dictionary(
         roleScopedAttributes.flatMap { rule in rule.attributes.map { attribute in (attribute, rule.roles) } }, uniquingKeysWith: { first, added in first.union(added) })
 
-    private static let rolesByDetail: [Details: Set<NSAccessibility.Role>] = [.rowCount: [.table, .outline, .list, .browser, .grid], .window: [.window, .sheet, .popover, .drawer, .menu]]
-    private static let actionDetails: Details = [.actions, .actionDescriptions]
+    private static let rolesByDetail: [Detail: Set<NSAccessibility.Role>] = [.rowCount: collectionRoles, .window: [.window, .sheet, .popover, .drawer, .menu]]
+    private static let actionDetails: Set<Detail> = [.actions, .actionDescriptions]
 
     static let standard = profile(standardAttributes, reading: [.actions, .settableValue, .rowCount, .window])
     static let tree = profile(treeAttributes, reading: actionDetails.union([.rowCount, .window]))
-    static let leaf = profile(leafAttributes, reading: actionDetails.union(.rowCount))
+    static let leaf = profile(leafAttributes, reading: actionDetails.union([.rowCount]))
 
     static let page: Self = {
         let supplied: Set<NSAccessibility.Attribute> = [.children, .childrenInNavigationOrderAttribute, .visibleChildren, .visibleRows]
@@ -110,10 +95,10 @@ extension ElementSnapshotRequest {
     }()
 
     static let application = Self(attributes: applicationAttributes, counting: [.windows])
-    static let windowHeader = profile(windowHeaderAttributes, reading: .window)
-    static let menu = profile(menuAttributes, reading: actionDetails.union(.window))
+    static let windowHeader = profile(windowHeaderAttributes, reading: [.window])
+    static let menu = profile(menuAttributes, reading: actionDetails.union([.window]))
 
-    private static func profile(_ attributes: [NSAccessibility.Attribute], reading details: Details) -> Self {
+    private static func profile(_ attributes: [NSAccessibility.Attribute], reading details: Set<Detail>) -> Self {
         let recoverProtection = attributes.contains(.subrole) && attributes.contains(.containsProtectedContent)
         return Self(
             attributes: attributes, details: details, rolesByAttribute: rolesByAttribute, rolesByDetail: rolesByDetail, retryingOmissions: recoverProtection,
@@ -149,10 +134,9 @@ extension ApplicationSession {
             return (element: element, request: request)
         }
         let replies = await accessibility.snapshots(binding: inputs, startingAt: asked)
-        let owned = zip(inputs, replies).filter { input, _ in input.element.success?.process == process }.map(\.1)
+        let owned = zip(inputs, replies).lazy.filter { input, _ in input.element.success?.process == process }.map(\.1)
         let isAnswered = owned.contains { reply in reply.success != nil }
-        let isSilent = owned.contains { reply in reply.failure?.cause == .unanswered }
-        recordAccessibilityReply(isAnswered || isSilent ? isAnswered : nil, asked: asked)
+        recordAccessibilityReply(isAnswered || owned.contains { $0.failure?.cause == .unanswered } ? isAnswered : nil, asked: asked)
         return hasCurrentElements(since: asked) ? replies.map { reply in reply.map { snapshot in snapshot.map(intern) } } : requests.map { _ in .failure(.unanswered) }
     }
 
@@ -202,7 +186,7 @@ extension ApplicationSession {
             let visit = resolvable[index].visit
             return visit.reach == .menu && page?.collection != visit.id && batch[index].success.map { reached(visit, $0).reach == .window } == true
         }
-        let expanded = await readBatch(raised.map { index in (resolvable[index].element, .tree) }, startingAt: asked)
+        let expanded = raised.isEmpty ? [] : await readBatch(raised.map { index in (resolvable[index].element, .tree) }, startingAt: asked)
         try AutomationError.checkCancellation()
         zip(raised, expanded).forEach { index, reply in batch[index] = reply }
         let denied = batch.lazy.compactMap { result in result.failure }.first { failure in
@@ -219,18 +203,25 @@ extension ApplicationSession {
                 return isRemote ? elementReferences.bindings[node.id].map { (id: node.id, element: $0) } : nil
             }
         }
-        let (searches, _) = await remote.async.reduce(into: (found: [ElementID: Search](), room: max(0, room - resolvable.count))) { state, area in
+        let budget = max(0, room - resolvable.count)
+        let (searches, _) = await remote.async.reduce(into: (found: [ElementID: (visible: [Element], truncated: Bool)](), room: budget)) { state, area in
             let limit = state.room
-            let search = Result<[Element], AccessibilityError>.success([])
-            let children = limit == 0 ? search : await Result { () async throws(AccessibilityError) in try await area.element.search(SearchPredicate(limit: limit, visibleOnly: true)) }
-            state.found[area.id] = Search(children: children, limit: limit)
-            state.room -= children.success?.count ?? 0
+            do throws(AccessibilityError) {
+                let children = limit == 0 ? [] : try await area.element.search(SearchPredicate(limit: limit, visibleOnly: true))
+                state.found[area.id] = (children, children.count >= limit)
+                state.room -= children.count
+            } catch { state.found[area.id] = ([], !error.isAbsent) }
         }
         try requireOpen(since: asked)
         let answers = zip(resolvable, batch).map { item, result in (visit: item.visit, reading: reading(of: result, at: item.visit, searched: searches[item.visit.id], page: page)) }
-        let unresolved = Set(visits.map(\.id)).subtracting(resolvable.map(\.visit.id))
-        let skipped = visits.filter { unresolved.contains($0.id) }.map { visit in (visit: visit, reading: Walk<ElementSnapshot<ElementID>>.Reading(truncated: [visit.parent ?? visit.id])) }
-        return (answers + skipped, batch.count { result in result.failure?.isUnanswered == true }, asked)
+        let unanswered = batch.count { result in result.failure?.isUnanswered == true }
+        switch answers.count {
+        case visits.count: return (answers, unanswered, asked)
+        default:
+            let found = Set(resolvable.lazy.map(\.visit.id))
+            let skipped = visits.filter { !found.contains($0.id) }.map { visit in (visit: visit, reading: Walk<ElementSnapshot<ElementID>>.Reading(truncated: [visit.parent ?? visit.id])) }
+            return (answers + skipped, unanswered, asked)
+        }
     }
 
     private func reached(_ visit: Walk<ElementSnapshot<ElementID>>.Visit, _ node: ElementSnapshot<ElementID>) -> (reach: Reach, depth: Int) {
@@ -241,7 +232,8 @@ extension ApplicationSession {
     }
 
     private func reading(
-        of result: Result<ElementSnapshot<ElementID>, AccessibilityError>, at visit: Walk<ElementSnapshot<ElementID>>.Visit, searched: Search?, page: AccessibilitySnapshot.Page?
+        of result: Result<ElementSnapshot<ElementID>, AccessibilityError>, at visit: Walk<ElementSnapshot<ElementID>>.Visit, searched: (visible: [Element], truncated: Bool)?,
+        page: AccessibilitySnapshot.Page?
     ) -> Walk<ElementSnapshot<ElementID>>.Reading {
         let failure = result.failure?.cause
         switch result {
@@ -251,7 +243,7 @@ extension ApplicationSession {
         case .failure: return .init(truncated: [visit.parent ?? visit.id])
         case .success(let node):
             let (reach, depth) = reached(visit, node)
-            let hits = searched?.children.success ?? []
+            let hits = searched?.visible ?? []
             let visible = hits.map(intern).filter { child in child != node.id }
             let (children, below): ([ElementID], Reach)
             let relationships: [NSAccessibility.Attribute]
@@ -277,11 +269,11 @@ extension ApplicationSession {
             let handles = elementReferences.handles
             let origin = applicationElement
             let climb = above.filter { parent in reach != .menu && node.role != .window && parent != node.id && handles[parent] != origin }
-            let partial = searched?.isCut == true || node.role == nil || relationships.contains { !node.hasCompleteReferences(in: $0) }
+            let partial = searched?.truncated == true || node.role == nil || relationships.contains { !node.hasCompleteReferences(in: $0) }
             return .init(
                 node: visible.isEmpty ? node : node.merging([.children: .list(values: visible.map(AttributeValue<ElementID>.element(id:)))]), depth: reach == .application ? nil : depth,
                 next: climb.map { parent in .init(id: parent, parent: nil, reach: .application, depth: 0) }
-                    + children.map { child in .init(id: child, parent: node.id, reach: below, depth: depth - 1) }, truncated: [node.id].filter { _ in partial },
+                    + children.map { child in .init(id: child, parent: node.id, reach: below, depth: depth - 1) }, truncated: partial ? [node.id] : [],
                 isNewSurface: isSurface && visit.parent != nil && elementReferences.referencesByElement()[node.id].flatMap { open[$0] } == nil)
         }
     }

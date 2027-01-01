@@ -25,10 +25,12 @@ private final class CountedPicture: NSObject, Sendable {
     }
 }
 
+private let frameSide = 16
+
 private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
     var frame: CVPixelBuffer?
     let attributes: [CFString: Any] = [kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any]]
-    let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, format, attributes as CFDictionary, &frame)
+    let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, frameSide, frameSide, format, attributes as CFDictionary, &frame)
     expectNoDifference(status, kCVReturnSuccess)
     return try #require(frame)
 }
@@ -36,8 +38,9 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct ImagingQueueTests {
-    private static let frames: [(OSType, [MTLPixelFormat], [Int])] = [
-        (kCVPixelFormatType_32BGRA, [.bgra8Unorm], [16]), (kCVPixelFormatType_64RGBAHalf, [.rgba16Float], [16]), (kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [.r8Unorm, .rg8Unorm], [16, 8])
+    private static let frames: [(OSType, [(format: MTLPixelFormat, width: Int)])] = [
+        (kCVPixelFormatType_32BGRA, [(.bgra8Unorm, frameSide)]), (kCVPixelFormatType_64RGBAHalf, [(.rgba16Float, frameSide)]),
+        (kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [(.r8Unorm, frameSide), (.rg8Unorm, frameSide / 2)])
     ]
 
     private let queue: ImagingQueue
@@ -61,12 +64,11 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
     @Test func queuesOfOneRendererShareTheContextOfTheirSpaceAndPrecision() throws {
         let renderer = try Renderer(device: queue.device)
         let shared = try renderer.imageContext()
-        let contracts = [PixelContract.sdr, .edr, PixelContract(prefersDisplayP3: false), PixelContract(isDeep: true)]
-        let same = try contracts.map { contract in
+        try [(PixelContract.sdr, true), (.edr, true), (PixelContract(prefersDisplayP3: false), false), (PixelContract(isDeep: true), false)].forEach { contract, shares in
             let asked = try renderer.imageContext(color: contract)
-            return [asked.ciContext === shared.ciContext, asked.commandQueue === shared.commandQueue]
+            #expect((asked.ciContext === shared.ciContext) == shares)
+            #expect((asked.commandQueue === shared.commandQueue) == shares)
         }
-        expectNoDifference(same, [[true, true], [true, true], [false, false], [false, false]])
     }
 
     @Test func criticalPressureEmptiesTheRingOfItsQueueAlone() async throws {
@@ -110,15 +112,16 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
     // --- [PYRAMIDS]
 
     @Test func readsAPictureOnceForAllLevelsOfItsPyramid() async throws {
-        let pictures = (0..<2).map { _ in CountedPicture() }
-        let revisions = try pictures.map { picture in
-            try RasterRevision(CIImage(imageProvider: picture, size: 8, 8, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3), options: nil))
+        func reads(levels: Int) async throws -> Int {
+            let picture = CountedPicture()
+            let image = CIImage(imageProvider: picture, size: 8, 8, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3), options: nil)
+            _ = try await queue.pyramid(of: RasterRevision(image), levels: levels)
+            return picture.reads.load(ordering: .relaxed)
         }
-        _ = try await queue.pyramid(of: revisions[0], levels: 1)
-        _ = try await queue.pyramid(of: revisions[1], levels: 3)
-        let reads = pictures.map { picture in picture.reads.load(ordering: .relaxed) }
-        #expect(reads[0] > 0)
-        expectNoDifference(reads[1], reads[0])
+        let single = try await reads(levels: 1)
+        #expect(single > 0)
+        let pyramid = try await reads(levels: 3)
+        expectNoDifference(pyramid, single)
     }
 
     @Test func aPyramidKeepsItsTopAtTheTop() async throws {
@@ -159,20 +162,20 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
 
     // --- [VIDEO]
 
-    @Test(arguments: frames) func everyPlaneOfASurfaceIsATexture(format: OSType, planes: [MTLPixelFormat], widths: [Int]) throws {
+    @Test(arguments: frames) func everyPlaneOfASurfaceIsATexture(format: OSType, planes: [(format: MTLPixelFormat, width: Int)]) throws {
         let buffer = try frame(format)
         let held = withExtendedLifetime(buffer) { unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() }
         let surface = try #require(held)
         let textures = try planes.indices.map { plane in try queue.makeTexture(from: surface, planeIndex: plane, usage: .shaderRead) }
-        expectNoDifference(textures.map(\.pixelFormat), planes)
-        expectNoDifference(textures.map(\.width), widths)
+        expectNoDifference(textures.map(\.pixelFormat), planes.map(\.format))
+        expectNoDifference(textures.map(\.width), planes.map(\.width))
         #expect(throws: RenderingError.unmet(.parameters)) { _ = try queue.makeTexture(from: surface, planeIndex: planes.count, usage: .shaderRead) }
     }
 
-    @Test(arguments: frames) func theLastPlaneOfAPixelBufferIsATexture(format: OSType, planes: [MTLPixelFormat], widths: [Int]) throws {
+    @Test(arguments: frames) func theLastPlaneOfAPixelBufferIsATexture(format: OSType, planes: [(format: MTLPixelFormat, width: Int)]) throws {
         let last = try queue.makeTexture(from: frame(format), planeIndex: planes.count - 1)
-        expectNoDifference(last.texture.pixelFormat, planes.last)
-        expectNoDifference(last.texture.width, widths.last)
+        expectNoDifference(last.texture.pixelFormat, planes.last?.format)
+        expectNoDifference(last.texture.width, planes.last?.width)
         #expect(throws: RenderingError.unmet(.parameters)) { _ = try queue.makeTexture(from: frame(format), planeIndex: planes.count) }
     }
 

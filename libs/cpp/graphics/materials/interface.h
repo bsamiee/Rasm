@@ -32,7 +32,8 @@ extern "C" {
     OPERATION(library_destroy) \
     OPERATION(design_read) \
     OPERATION(design_edit) \
-    OPERATION(design_lift) OPERATION(design_graph_read) OPERATION(design_text_read) OPERATION(design_weave_read) OPERATION(design_changes_read) OPERATION(design_compile) OPERATION(design_destroy) \
+    OPERATION(design_lift) \
+    OPERATION(design_graph_read) OPERATION(design_text_read) OPERATION(design_weave_read) OPERATION(design_changes_read) OPERATION(design_compile) OPERATION(design_destroy) \
         OPERATION(program_graph_read) OPERATION(program_sample) OPERATION(program_destroy) OPERATION(search_create) OPERATION(search_find) OPERATION(matches_rank) OPERATION(matches_read) \
             OPERATION(matches_destroy) OPERATION(search_destroy) OPERATION(appearance_measure) OPERATION(appearance_compare) OPERATION(program_spacings_read) OPERATION(spacing_fit_read) \
                 OPERATION(spacings_across_read) OPERATION(spacings_down_read) OPERATION(spacing_value_read) OPERATION(daylight_read) OPERATION(lamp_response) OPERATION(layers_fold) \

@@ -1,3 +1,4 @@
+internal import CasePathsCore
 package import Containers
 internal import Encoding
 package import Foundation
@@ -12,9 +13,22 @@ package import ShadingLayout
 @safe package struct FieldTypes: Sendable {
     package static let shared = unsafe Self(count: 0) { nil }
 
-    private static let kinds: [String: UInt32] = Dictionary(
-        uniqueKeysWithValues: (1..<field_kind.added.rawValue).compactMap { number in
-            unsafe field_kind(rawValue: number).flatMap { kind in unsafe field_kind_type(kind) }.map { type in unsafe (String(cString: type.pointee.name), number) }
+    fileprivate static let kinds: [String: (number: UInt32, bases: [Int], clock: Int?)] = Dictionary(
+        uniqueKeysWithValues: (1..<field_kind.added.rawValue).compactMap(field_kind.init(rawValue:)).compactMap { kind in
+            unsafe field_kind_type(kind).map { address in
+                let type = unsafe address.pointee
+                let members = unsafe UnsafeBufferPointer(start: type.members, count: type.member_count)
+                let bases = unsafe members.compactMap { member in member.kind == .basis ? Int(member.offset) : nil }
+                let clock: Int? =
+                    switch kind {
+                    case .noise: MemoryLayout<field_noise>.offset(of: \.clock)
+                    case .scatter: MemoryLayout<field_scatter>.offset(of: \.clock)
+                    case .time: MemoryLayout<field_time>.offset(of: \.clock)
+                    case .touches: unsafe MemoryLayout<field_touches>.offset(of: \.clock)
+                    default: nil
+                    }
+                return unsafe (String(cString: type.name), (kind.rawValue, bases, clock))
+            }
         })
 
     @unsafe fileprivate let added: @Sendable () -> UnsafePointer<field_type>?
@@ -28,11 +42,10 @@ package import ShadingLayout
         names = Dictionary(entries) { first, _ in first }
     }
 
+    package static func basisOffsets(of record: AuthoredRecord) -> [Int]? { kinds[record.name]?.bases }
+
     fileprivate func type(of record: AuthoredRecord) throws(RenderingError) -> UInt32 {
-        switch Self.kinds[record.name] ?? names[record.name] {
-        case let type?: return type
-        case nil: throw FieldRefusal(cause: .type, field: Field(record)).error
-        }
+        try RenderingError.require(Self.kinds[record.name]?.number ?? names[record.name], or: FieldRefusal(cause: .type, field: Field(record)).error)
     }
 }
 
@@ -54,9 +67,8 @@ package struct FieldMeasurement: Equatable, Sendable {
     package var delay: Double = 0
     package var isSketched: Bool = false
 
-    private var clock: Field? { delay == 0 ? nil : Field(field_time(clock: 0, offset: Float(delay), pace: 1, hold: 0, period: 0, returning: 0)) }
-
     func dependencies(of roots: [Field]) throws(RenderingError) -> OrderedDictionary<Field, AuthoredRecord> {
+        let clock = delay == 0 ? nil : Field(field_time(clock: 0, offset: Float(delay), pace: 1, hold: 0, period: 0, returning: 0))
         var order: OrderedDictionary<Field, AuthoredRecord> = [:]
         var active: Set<Field> = []
         var visits = roots.reversed().map { (field: $0, record: Optional<AuthoredRecord>.none) }
@@ -66,7 +78,8 @@ package struct FieldMeasurement: Equatable, Sendable {
                 active.remove(field)
                 order[field] = record
             case nil where order[field] == nil:
-                let record = record(of: field)
+                let source = shown((prepared[field] ?? field).record(over: extent))
+                let record = clock.map { clock in field == clock ? source : source.timed(by: clock) } ?? source
                 try RenderingError.require(active.insert(field).inserted, .circular, at: record.name, stating: "\(record.name) refers to itself")
                 visits.append((field, record))
                 visits.append(contentsOf: record.reads.reversed().map { ($0, nil) })
@@ -78,19 +91,13 @@ package struct FieldMeasurement: Equatable, Sendable {
 
     fileprivate func shown(_ record: AuthoredRecord) -> AuthoredRecord { content.map(record.showing) ?? record }
 
-    fileprivate func record(of field: Field) -> AuthoredRecord {
-        let record = shown((prepared[field] ?? field).record(over: extent))
-        return clock.map { clock in field == clock ? record : record.timed(by: clock) } ?? record
-    }
-
     fileprivate func eased(after refusal: FieldRefusal, preparing prepare: (Field) throws(RenderingError) -> Field?) throws(RenderingError) -> Self? {
         switch (refusal.cause, refusal.field) {
         case (.steps, let field?), (.places, let field?): return try prepared[field] == nil ? prepare(field).map { picture in with { eased in eased.prepared[field] = picture } } : nil
-        case (.distribution, let field?):
-            let share = field_measure(rawValue: refusal.reason).map { measure in FieldShare(field: field, measure: measure, extent: extent) }
-            let isKnown = measurements.contains { held in held.field == field && held.measure == share?.measure }
-            return try (isKnown ? nil : share).flatMap { share throws(RenderingError) in
-                try (isSketched ? share.blank : share.measurement()).map { measurement in with { eased in eased.measurements.append(measurement) } }
+        case (.distribution, let field?) where !measurements.contains(where: { held in held.field == field && held.measure.rawValue == refusal.reason }):
+            return try field_measure(rawValue: refusal.reason).flatMap { measure throws(RenderingError) in
+                let share = FieldShare(field: field, measure: measure, extent: extent)
+                return try (isSketched ? share.blank : share.measurement()).map { measurement in with { eased in eased.measurements.append(measurement) } }
             }
         case (_, _): return nil
         }
@@ -107,10 +114,10 @@ package struct FieldLists: Sendable {
 extension FieldLists {
     package init(stating lists: [[(type: UInt32, record: AuthoredRecord)]], under conditions: FieldConditions = .init(), types: FieldTypes = .shared) throws(RenderingError) {
         let shown = lists.map { list in list.map { (type: $0.type, record: conditions.shown($0.record)) } }
-        let records = shown.flatMap { $0.map(\.record) }
+        let records = shown.joined().map(\.record)
         let found = try conditions.dependencies(of: records.flatMap(\.reads))
         let fields = try found.values.map { record throws(RenderingError) in (type: try types.type(of: record), record: record) }
-        let pictures = OrderedSet(found.values.flatMap(\.pictures)).union(records.flatMap(\.pictures))
+        let pictures = OrderedSet(found.values.lazy.flatMap(\.pictures)).union(records.lazy.flatMap(\.pictures))
         try Self.fit(pictures.count, stride: unsafe MemoryLayout<field_picture_slot>.stride)
         try ([fields.count] + shown.map(\.count)).forEach { count throws(RenderingError) in try Self.fit(count, stride: unsafe MemoryLayout<field_node>.stride) }
         try Self.fit(conditions.measurements.count, stride: unsafe MemoryLayout<field_measurement>.stride)
@@ -118,7 +125,7 @@ extension FieldLists {
         try RenderingError.require(isWhole, .unfit, stating: "A distribution needs all of its bins")
         try found.values.forEach { record throws(RenderingError) in try record.fit() }
         try records.forEach { record throws(RenderingError) in try record.fit() }
-        self.init(lists: shown, fields: fields, order: found.keys, pictures: pictures)
+        self.init(lists: shown, fields: fields, order: found.keys, pictures: pictures.filter { $0.source != .content })
     }
 
     fileprivate var writer: RecordWriter { RecordWriter(order: order, pictures: pictures) }
@@ -169,43 +176,40 @@ private struct FieldRefusal: Error {
     var part: UInt32 = 0
 
     var error: RenderingError {
-        let kind: RenderingError.Refusal.Reason =
-            switch cause {
-            case .type: .unknown
-            case .order: .circular
-            case .record: .invalid
-            case .steps, .places, .list, .visits, .capacity: .unfit
-            case .none, .distribution, .picture, .memory: .missing
-            }
-        let row = cause == .list ? Int(part) : nil
-        let facts = [reason == 0 ? nil : "reason \(reason)", entry == 0 ? nil : "entry \(entry)", row.map { "row \($0)" } ?? (part == 0 ? nil : "part \(part)")].compactMap(\.self)
-        let description = ([cause.meaning ?? String(describing: cause)] + facts).joined(separator: ", ")
-        return cause == .memory ? .operationFailed(.out_of_memory, nil) : .refused(.init(kind, at: field?.record.name, row: row, stating: description))
-    }
-}
+        func detail(_ name: String, _ value: UInt32) -> String? { value == 0 ? nil : "\(name) \(value)" }
 
-private struct PlacedList {
-    let place: Int
-    let count: Int
-    let row: RecordLayout
+        func refused(_ kind: RenderingError.Refusal.Reason, row: Int? = nil) -> RenderingError {
+            let place = row.map { "row \($0)" } ?? detail("part", part)
+            let facts: [String?] = [cause.meaning ?? String(describing: cause), detail("reason", reason), detail("entry", entry), place]
+            let description = facts.compactMap(\.self).joined(separator: ", ")
+            return .refused(.init(kind, at: field?.record.name, row: row, stating: description))
+        }
+        return switch cause {
+        case .type: refused(.unknown)
+        case .order: refused(.circular)
+        case .record: refused(.invalid)
+        case .list: refused(.unfit, row: Int(part))
+        case .steps, .places, .visits, .capacity: refused(.unfit)
+        case .none, .distribution, .picture: refused(.missing)
+        case .memory: .operationFailed(.out_of_memory, nil)
+        }
+    }
 }
 
 @safe private struct RecordWriter {
     let arena: RecordArena
     let order: OrderedSet<Field>
     private let pictures: OrderedSet<FieldPicture>
-    @unsafe private let first: UnsafeMutableRawPointer
+    @unsafe private let first: UnsafeMutableRawPointer?
 
     init(order: OrderedSet<Field>, pictures: OrderedSet<FieldPicture>) {
         let arena = RecordArena()
         (self.arena, self.order, self.pictures) = (arena, order, pictures)
-        unsafe first = arena.room(pictures.count, alignment: 1)
+        unsafe first = pictures.isEmpty ? nil : arena.room(pictures.count)
     }
 
-    func number(of field: Field) -> UInt32 { order.firstIndex(of: field).map { index in UInt32(index + 1) } ?? 0 }
-
     @unsafe func nodes(_ entries: [(type: UInt32, record: AuthoredRecord)]) -> (first: UnsafePointer<field_node>?, count: Int) {
-        let nodes = unsafe entries.map { type, record in unsafe node(record, type: type).value }
+        let nodes = unsafe entries.lazy.map { type, record in unsafe node(record, type: type).value }
         return unsafe (arena.buffer(nodes), entries.count)
     }
 
@@ -214,8 +218,8 @@ private struct PlacedList {
         let bytes = unsafe arena.copy(record.bytes, alignment: record.layout.alignment)
         var lists: OrderedDictionary<Int, field_list> = unsafe [:]
         record.members.forEach { member in
-            switch (member.content, member.slot) {
-            case (.rows(let rows, let count), let slot?):
+            switch member.content {
+            case .rows(let rows, let count, let slot):
                 let address = unsafe bytes.advanced(by: member.offset)
                 let first = unsafe count == 0 ? nil : arena.copy(rows.bytes, alignment: slot.row.alignment)
                 unsafe address.storeBytes(of: first, toByteOffset: slot.first, as: UnsafeMutableRawPointer?.self)
@@ -231,7 +235,7 @@ private struct PlacedList {
             let row = unsafe member.row.flatMap { row in unsafe lists[row.list].map { list in unsafe list.rows.advanced(by: row.index * Int(list.size)) } }
             let at = unsafe row ?? bytes
             switch member.content {
-            case .field(let field): unsafe at.storeBytes(of: number(of: field), toByteOffset: member.offset, as: UInt32.self)
+            case .field(let field): unsafe at.storeBytes(of: order.number(of: field), toByteOffset: member.offset, as: UInt32.self)
             case .picture(let picture): unsafe at.storeBytes(of: slot(of: picture), toByteOffset: member.offset, as: field_picture_slot.self)
             case .following, .rows, .refused: ()
             }
@@ -247,29 +251,29 @@ private struct PlacedList {
     }
 
     @unsafe private func control(_ member: AuthoredRecord.Member) -> field_control? {
-        switch member.content {
-        case .field, .picture, .rows, .refused: return nil
-        case .following(let following, let lanes, let scalar):
+        unsafe member.content.following.map { following, lanes, scalar in
+            let (rows, row) = member.row.map { row in (UInt32(row.list + 1), UInt32(row.index)) } ?? (0, 0)
             return unsafe field_control(
-                response: following.response.record(in: arena), field: number(of: following.field), lane: following.lane, reach: following.reach, lanes: UInt16(lanes), offset: UInt32(member.offset),
-                mask: 0, scalar: scalar, rows: member.row.map { row in UInt32(row.list + 1) } ?? 0, row: member.row.map { row in UInt32(row.index) } ?? 0, least: 0, most: 0)
+                response: following.response.record(in: arena), field: order.number(of: following.field), lane: following.lane, reach: following.reach, lanes: UInt16(lanes),
+                offset: UInt32(member.offset), mask: 0, scalar: scalar, rows: rows, row: row, least: 0, most: 0)
         }
     }
 
     @unsafe private func slot(of picture: FieldPicture) -> field_picture_slot {
-        let token = unsafe picture.source == .content ? nil : pictures.firstIndex(of: picture).map { index in unsafe first.advanced(by: index) }
+        let token = unsafe pictures.firstIndex(of: picture).flatMap { index in unsafe first?.advanced(by: index) }
         return unsafe field_picture_slot(texture: token, path: nil, content: picture.holds, form: picture.form, slot: 0)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension OrderedSet { fileprivate func number(of entry: Element) -> UInt32 { firstIndex(of: entry).map { index in UInt32(index + 1) } ?? 0 } }
+
 // --- [FIELDS]
 
 extension Field {
     package var readsContent: Bool { (try? sources().contains { $0.source == .content }) ?? false }
     var isEverMoving: Bool { (try? AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).lowered(under: FieldConditions(isSketched: true)))?.isMoving == true }
-    var isMeasurable: Bool { (try? sources().allSatisfy(\.isMeasurable)) == true }
 
     @unsafe package func made(by build: (UnsafeRawPointer, UnsafeMutableRawPointer?) -> field_made) -> Data? {
         let lists = try? FieldLists(stating: [[(type: 0, record: record)]])
@@ -306,7 +310,7 @@ extension FieldPicture {
 
 extension AuthoredRecord {
     fileprivate func fit() throws(RenderingError) {
-        let refused = refusals.filter { refusal in
+        let refused = refusals.lazy.filter { refusal in
             switch refusal.reason {
             case .outside: false
             default: true
@@ -319,36 +323,31 @@ extension AuthoredRecord {
         try members.forEach { member throws(RenderingError) in try fit(member, beside: lists) }
     }
 
-    private func placedLists() throws(RenderingError) -> [Int: PlacedList] {
-        let stated = try members.map { member throws(RenderingError) -> PlacedList? in
-            switch (member.content, member.slot) {
-            case (.rows(let rows, let count), let slot?):
-                try FieldLists.fit(count, stride: slot.row.stride, at: name)
-                let pointer = unsafe MemoryLayout<UnsafeRawPointer>.size
-                let end = max(slot.first + pointer, slot.count + MemoryLayout<UInt32>.size, slot.offset + MemoryLayout<UInt32>.size)
-                let isPlaced: Bool = member.row == nil && member.offset >= 0 && member.offset <= bytes.count - end && rows.bytes.count == slot.row.stride * count
-                try RenderingError.require(isPlaced, .unfit, at: name, stating: "The list at \(member.offset) leaves its record")
-                return PlacedList(place: member.offset, count: count, row: slot.row)
-            case (.rows, nil): throw .refused(.init(.unfit, at: name, stating: "The list at \(member.offset) needs its own measured storage"))
-            case (.field, _), (.picture, _), (.following, _), (.refused, _): return nil
-            }
-        }
-        let lists = stated.compactMap(\.self)
+    private func placedLists() throws(RenderingError) -> [Int: (count: Int, stride: Int)] {
+        let lists = members.compactMap { member in member.content.rows.map { (member, $0) } }
         _ = try lists.folded(from: bytes.count) { end, list throws(RenderingError) in
-            let next = RecordArena.aligned(end) + list.count * list.row.stride
+            let (member, (rows, count, slot)) = list
+            try FieldLists.fit(count, stride: slot.row.stride, at: name)
+            let width = unsafe max(slot.first + MemoryLayout<UnsafeRawPointer>.size, slot.count + MemoryLayout<UInt32>.size, slot.offset + MemoryLayout<UInt32>.size)
+            let placed = member.row == nil && member.offset >= 0 && member.offset <= bytes.count - width && rows.bytes.count == slot.row.stride * count
+            try RenderingError.require(placed, .unfit, at: name, stating: "The list at \(member.offset) leaves its record")
+            let next = RecordArena.aligned(end) + rows.bytes.count
             try FieldLists.fit(next, stride: 1, at: name)
             return next
         }
-        let placed = Dictionary(lists.map { list in (list.place, list) }) { first, _ in first }
+        let placed = Dictionary(lists.lazy.map { member, list in (member.offset, (count: list.count, stride: list.slot.row.stride)) }) { first, _ in first }
         try RenderingError.require(placed.count == lists.count, .repeated, at: name, stating: "\(name) declares a list twice")
         return placed
     }
 
-    private func fit(_ member: Member, beside lists: [Int: PlacedList]) throws(RenderingError) {
-        let list = member.row.flatMap { row in lists[row.list].flatMap { list in (0..<list.count).contains(row.index) ? list : nil } }
-        try member.row.map { row throws(RenderingError) in
-            try RenderingError.require(list != nil, .refused(.init(.absent, at: name, row: row.index, stating: "\(name) has no row \(row.index) at \(row.list)")))
-        }
+    private func fit(_ member: Member, beside lists: [Int: (count: Int, stride: Int)]) throws(RenderingError) {
+        let room =
+            try member.row.map { row throws(RenderingError) -> Int in
+                switch lists[row.list] {
+                case let list? where (0..<list.count).contains(row.index): list.stride
+                default: throw .refused(.init(.absent, at: name, row: row.index, stating: "\(name) has no row \(row.index) at \(row.list)"))
+                }
+            } ?? bytes.count
         let width: Int
         switch member.content {
         case .field: width = MemoryLayout<UInt32>.size
@@ -356,10 +355,9 @@ extension AuthoredRecord {
         case .rows, .refused: return
         case .following(let follower, let lanes, let scalar):
             try FieldLists.fit(follower.response.knots.count, stride: MemoryLayout<field_knot>.stride, at: name)
-            try RenderingError.require((1...4).contains(lanes) && scalar.size > 0, .unfit, at: name, stating: "A control needs one to four numeric lanes")
+            try RenderingError.require((1...SIMD4<Float>.scalarCount).contains(lanes) && scalar.size > 0, .unfit, at: name, stating: "A control needs one to four numeric lanes")
             width = lanes * Int(scalar.size)
         }
-        let room = list?.row.stride ?? bytes.count
         try RenderingError.require(member.offset >= 0 && member.offset <= room - width, .unfit, at: name, stating: "The control at \(member.offset) needs \(width) bytes of \(room)")
     }
 }
@@ -371,87 +369,76 @@ extension AuthoredRecord {
         behind heading: Self? = nil, under conditions: FieldConditions = .init(), types: FieldTypes = .shared,
         preparing prepare: (Field) throws(RenderingError) -> Field? = { _ throws(RenderingError) in nil }
     ) throws(RenderingError) -> LoweredRecord {
-        let whole = heading.map { heading in heading.followed(by: self) } ?? self
-        let lists = try FieldLists(stating: [[(type: 0, record: whole)]], under: conditions, types: types)
-        let kinds = lists.fields.reduce(field_kind_bit(field_kind.value.rawValue)) { mask, field in mask | field_kind_bit(field.type) }
-        let start = heading.map { heading in RecordArena.aligned(heading.bytes.count) } ?? 0
-        let own = lists.lists[0][0].record
-        switch own.lowered(from: start, through: lists, kinds: kinds, under: conditions, types: types) {
-        case .success(let lowered): return lowered
-        case .failure(let refusal):
-            let eased = try RenderingError.require(conditions.eased(after: refusal, preparing: prepare), or: refusal.error)
-            return try lowered(behind: heading, under: eased, types: types, preparing: prepare)
+        let (whole, start) = heading.map { heading in (heading.followed(by: self), RecordArena.aligned(heading.bytes.count)) } ?? (self, 0)
+        func attempt(_ current: FieldConditions) throws(RenderingError) -> Result<LoweredRecord, FieldRefusal> {
+            let lists = try FieldLists(stating: [[(type: 0, record: whole)]], under: current, types: types)
+            return Result { () throws(FieldRefusal) in try lists.lists[0][0].record.lowered(from: start, through: lists, under: current, types: types) }
         }
+        var current = conditions
+        var result = try attempt(current)
+        while case .failure(let refusal) = result, let eased = try current.eased(after: refusal, preparing: prepare) {
+            current = eased
+            result = try attempt(eased)
+        }
+        return try result.mapError(\.error).get()
     }
 
-    private func lowered(from start: Int, through graphLists: FieldLists, kinds: UInt32, under conditions: FieldConditions, types: FieldTypes) -> Result<LoweredRecord, FieldRefusal> {
+    private func lowered(from start: Int, through graphLists: FieldLists, under conditions: FieldConditions, types: FieldTypes) throws(FieldRefusal) -> LoweredRecord {
         let writer = graphLists.writer
         defer { extendLifetime(writer) }
         let fields = unsafe writer.nodes(graphLists.fields)
         let (own, lists) = unsafe writer.node(self, type: 0)
         let (arena, record) = unsafe (writer.arena, UnsafeMutableRawPointer(mutating: own.record))
-        let results = OrderedSet(
-            members.compactMap { member -> Field? in
-                switch member.content {
-                case .field(let field): field
-                case .following, .picture, .rows, .refused: nil
-                }
-            })
+        let results = OrderedSet(members.lazy.compactMap { $0.content.field })
         let measurements = unsafe conditions.measurements.compactMap { measurement in
-            unsafe writer.order.contains(measurement.field)
-                ? field_measurement(
-                    field: writer.number(of: measurement.field), measure: measurement.measure,
-                    distribution: arena.value(measurement.distribution.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: field_distribution.self) })) : nil
+            unsafe writer.order.firstIndex(of: measurement.field).map { index in
+                unsafe field_measurement(
+                    field: UInt32(index + 1), measure: measurement.measure,
+                    distribution: arena.copy(measurement.distribution, alignment: MemoryLayout<field_distribution>.alignment).bindMemory(to: field_distribution.self, capacity: 1))
+            }
         }
         var graph = unsafe field_graph(
-            fields: fields.first, field_count: fields.count, controls: own.controls, control_count: Int(own.control_count), results: arena.buffer(results.map(writer.number(of:))),
+            fields: fields.first, field_count: fields.count, controls: own.controls, control_count: Int(own.control_count), results: arena.buffer(results.lazy.map(writer.order.number(of:))),
             result_count: results.count, added: types.added(), added_count: types.count, measurements: arena.buffer(measurements), measurement_count: measurements.count, extent: conditions.extent,
             time: Float(conditions.time), shutter: Float(conditions.shutter))
         let storageLists = unsafe arena.buffer(lists.values)
 
-        func lower(into chain: UnsafeMutableRawPointer?, _ slots: UnsafeMutablePointer<field_picture_slot>?, sized: field_lowered? = nil) -> Result<field_lowered, FieldRefusal> {
+        func lower(into chain: UnsafeMutableRawPointer? = nil, slots: UnsafeMutablePointer<field_picture_slot>? = nil, sized: field_lowered = .init()) throws(FieldRefusal) -> field_lowered {
             var storage = unsafe field_storage(
-                record: record, lists: storageLists, list_count: lists.count, bytes: chain, capacity: Int(sized?.bytes ?? 0), pictures: slots, picture_capacity: Int(sized?.pictures ?? 0))
+                record: record, lists: storageLists, list_count: lists.count, bytes: chain, capacity: Int(sized.bytes), pictures: slots, picture_capacity: Int(sized.pictures))
             let lowered = unsafe field_graph_lower(&graph, &storage)
             let index = Int(lowered.field) - 1
-            let field = writer.order.indices.contains(index) ? writer.order[index] : nil
-            return lowered.refusal == .none ? .success(lowered) : .failure(FieldRefusal(cause: lowered.refusal, field: field, reason: lowered.reason, entry: lowered.entry, part: lowered.part))
+            try FieldRefusal.require(
+                lowered.refusal == .none,
+                .init(cause: lowered.refusal, field: writer.order.indices.contains(index) ? writer.order[index] : nil, reason: lowered.reason, entry: lowered.entry, part: lowered.part))
+            return lowered
         }
-        return lower(into: nil, nil).flatMap { sized -> Result<LoweredRecord, FieldRefusal> in
-            let chain = unsafe arena.room(Int(sized.bytes))
-            let slots = unsafe arena.rows(Int(sized.pictures), of: field_picture_slot.self)
-            return unsafe lower(into: chain, slots, sized: sized).flatMap { lowered -> Result<LoweredRecord, FieldRefusal> in
-                switch (lowered.bytes, lowered.pictures) {
-                case (let bytes, let pictures) where bytes > sized.bytes || pictures > sized.pictures: return .failure(FieldRefusal(cause: .capacity))
-                default: break
-                }
-                let numbered = unsafe UnsafeBufferPointer(start: slots, count: Int(lowered.pictures)).compactMap { slot in unsafe writer.picture(in: slot) }
-                switch numbered.count {
-                case Int(lowered.pictures): break
-                default: return .failure(FieldRefusal(cause: .picture))
-                }
-                let bound = OrderedSet(numbered).union(pictures.filter { picture in picture.source != .content })
-                let laid = unsafe packed(record, lists: lists, from: start, answering: results, pictures: bound)
-                return unsafe .success(
-                    LoweredRecord(
-                        heading: laid.prefix(start), bytes: Data(laid.dropFirst(start)), chain: Data(bytes: chain, count: Int(lowered.bytes)), kinds: lowered.bytes == 0 ? 0 : kinds,
-                        pictures: bound.elements, reach: Double(lowered.reach), isMoving: lowered.moving != 0 || bound.contains(where: \.isMoving),
-                        readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content }))
-            }
+        let sized = try lower()
+        var chain = Data(count: Int(sized.bytes))
+        let slots = unsafe sized.pictures == 0 ? nil : arena.rows(Int(sized.pictures), of: field_picture_slot.self)
+        let lowered = try unsafe chain.isEmpty ? sized : chain.withUnsafeMutableBytes { bytes throws(FieldRefusal) in try unsafe lower(into: bytes.baseAddress, slots: slots, sized: sized) }
+        try FieldRefusal.require(lowered.bytes <= sized.bytes && lowered.pictures <= sized.pictures, .init(cause: .capacity))
+        let numbered = try unsafe UnsafeBufferPointer(start: slots, count: Int(lowered.pictures)).map { slot throws(FieldRefusal) in
+            try unsafe FieldRefusal.require(writer.picture(in: slot), or: .init(cause: .picture))
         }
+        let bound = OrderedSet(numbered).union(pictures.lazy.filter { picture in picture.source != .content })
+        let laid = unsafe packed(record, lists: lists, from: start, answering: results, pictures: bound)
+        let kinds = lowered.bytes == 0 ? 0 : graphLists.fields.reduce(field_kind_bit(field_kind.value.rawValue)) { mask, field in mask | field_kind_bit(field.type) }
+        return LoweredRecord(
+            heading: laid.prefix(start), bytes: Data(laid.dropFirst(start)), chain: chain.prefix(Int(lowered.bytes)), kinds: kinds, pictures: bound.elements, reach: Double(lowered.reach),
+            isMoving: lowered.moving != 0 || bound.contains(where: \.isMoving), readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
     }
 
     @unsafe private func packed(
         _ record: UnsafeMutableRawPointer, lists: OrderedDictionary<Int, field_list>, from start: Int, answering results: OrderedSet<Field>, pictures: OrderedSet<FieldPicture>
     ) -> Data {
-        func number<Entry: Hashable>(_ entry: Entry, in entries: OrderedSet<Entry>) -> UInt32 { entries.firstIndex(of: entry).map { index in UInt32(index + 1) } ?? 0 }
         var data = unsafe Data(bytes: record, count: bytes.count)
         var positions: [Int: (base: Int, stride: Int)] = [:]
         members.forEach { member in
-            switch (member.content, member.slot) {
-            case (.rows(let rows, _), let slot?):
+            switch member.content {
+            case .rows(let rows, _, let slot):
                 let base = RecordArena.aligned(data.count)
-                data.append(Data(count: base - data.count))
+                data.count = base
                 data.store(UInt.zero, at: member.offset + slot.first)
                 data.store(UInt32(base - (member.offset < start ? 0 : start)), at: member.offset + slot.offset)
                 positions[member.offset] = (base, slot.row.stride)
@@ -463,8 +450,8 @@ extension AuthoredRecord {
             let base = member.row.flatMap { row in positions[row.list].map { $0.base + $0.stride * row.index } } ?? 0
             let offset = base + member.offset
             switch member.content {
-            case .field(let field): data.store(number(field, in: results), at: offset)
-            case .picture(let picture): unsafe data.store(field_picture_slot(texture: nil, path: nil, content: picture.holds, form: picture.form, slot: number(picture, in: pictures)), at: offset)
+            case .field(let field): data.store(results.number(of: field), at: offset)
+            case .picture(let picture): unsafe data.store(field_picture_slot(texture: nil, path: nil, content: picture.holds, form: picture.form, slot: pictures.number(of: picture)), at: offset)
             case .following, .rows, .refused: return
             }
         }
@@ -472,11 +459,9 @@ extension AuthoredRecord {
     }
 
     fileprivate func timed(by clock: Field) -> Self {
-        unsafe timed(by: clock, at: \field_noise.clock).timed(by: clock, at: \field_scatter.clock).timed(by: clock, at: \field_time.clock).timed(by: clock, at: \field_touches.clock)
-    }
-
-    private func timed<Record: BitwiseCopyable>(by clock: Field, at place: KeyPath<Record, UInt32>) -> Self {
-        let isTimed = name == String(describing: Record.self) && !members.contains { member in member.offset == MemoryLayout<Record>.place(of: place) }
-        return isTimed ? adding(FieldMember.field(clock, at: place)) : self
+        switch FieldTypes.kinds[name]?.clock {
+        case let offset? where !members.contains(where: { member in member.row == nil && member.offset == offset }): adding(.init(offset: offset, .field(clock)))
+        default: self
+        }
     }
 }

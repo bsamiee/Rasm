@@ -1,5 +1,4 @@
 internal import AppKit
-@unsafe @preconcurrency internal import CoreFoundation
 internal import CustomDump
 internal import Processes
 internal import TestSupport
@@ -14,8 +13,7 @@ struct ElementSnapshotTests {
     private let reads = Recorded<[NSAccessibility.Attribute]>()
 
     @Test(arguments: [(false, "Draft"), (true, nil)] as [(Bool, String?)]) func textThatTurnsSecretDuringItsReadIsWithheld(turnsSecret: Bool, title: String?) async throws {
-        var calls = HostCalls.synthetic(process)
-        calls.copyAttributes = HostCalls.answering { [reads] names in
+        let calls = HostCalls.synthetic(process) { [reads] _, names in
             let isSecret = turnsSecret && !reads.elements.isEmpty
             reads.append(names)
             return names.map { name -> AnyObject in
@@ -60,8 +58,7 @@ struct ElementSnapshotTests {
 
     @Test func anElementThatChangedRoleRegainsTheAttributesItsOldRoleLeftOut() async throws {
         let roles = [NSAccessibility.Role.button, .textField, .textField]
-        var calls = HostCalls.synthetic(process)
-        calls.copyAttributes = HostCalls.answering { [reads] names in
+        let calls = HostCalls.synthetic(process) { [reads] _, names in
             let role = roles[reads.elements.count]
             reads.append(names)
             return names.map { name in (name == .role ? role.rawValue : "typed") as NSString }

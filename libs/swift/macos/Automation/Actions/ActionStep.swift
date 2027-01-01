@@ -32,6 +32,7 @@ public import WindowServer
         public static let standard = Self()
 
         public var replyLimit: Duration = .seconds(120)
+        public var clicksPerInterval = 4
         public var maximumCadence: Duration = .milliseconds(80)
         public var textStrokeSpacing: Duration = .milliseconds(1)
         public var dragStepPoints: Double = 24
@@ -163,7 +164,6 @@ extension ActionStep {
                 edge: fields.decode(forKey: .edge))
         }
 
-        var edges: Set<Edge> { edge.map { edge in [edge] } ?? Set(Edge.allCases) }
         var isSinglePress: Bool { edge == nil && count == 1 && hold == .zero }
     }
 
@@ -176,16 +176,9 @@ extension ActionStep {
         public static let center = Self.mouse(.center)
 
         public init?(rawValue: String) {
-            switch rawValue {
-            case "left": self = .left
-            case "right": self = .right
-            case "middle": self = .center
-            case "none": self = .hover
-            default:
-                switch Int(rawValue).flatMap(MouseButton.init(rawValue:)) {
-                case let button?: self = .mouse(button)
-                case nil: return nil
-                }
+            switch [Self.left, .right, .center, .hover].first(where: { $0.rawValue == rawValue }) ?? Int(rawValue).flatMap(MouseButton.init(rawValue:)).map(Self.mouse) {
+            case let button?: self = button
+            case nil: return nil
             }
         }
 
@@ -526,26 +519,24 @@ extension ActionStep {
 
     public static func key(
         _ key: Key, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into target: ElementReference? = nil, from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self { Self(.input(try Input<PointerTarget>(.key(key), modifiers: modifiers, pacing: pacing).checked()), on: target, from: route) }
+    ) throws(AutomationError) -> Self { try Input<PointerTarget>(.key(key), modifiers: modifiers, pacing: pacing).step(on: target, from: route) }
 
     public static func type(
         _ text: String, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into target: ElementReference? = nil, from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self { Self(.input(try Input<PointerTarget>(.text(text), modifiers: modifiers, pacing: pacing).checked()), on: target, from: route) }
+    ) throws(AutomationError) -> Self { try Input<PointerTarget>(.text(text), modifiers: modifiers, pacing: pacing).step(on: target, from: route) }
 
     public static func pointer(
         at target: PointerTarget, button: Button = .left, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once, windows: [CGWindowID] = [],
         from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self { Self(.input(try Input<PointerTarget>(button.contact, along: [target] + path, modifiers: modifiers, pacing: pacing).checked(), windows: windows), from: route) }
+    ) throws(AutomationError) -> Self { try Input<PointerTarget>(button.contact, along: [target] + path, modifiers: modifiers, pacing: pacing).step(windows: windows, from: route) }
 
     public static func scroll(
         by distance: SIMD2<Double>, at target: PointerTarget, unit: CGScrollEventUnit = .pixel, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once,
         windows: [CGWindowID] = [], from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self {
-        Self(.input(try Input<PointerTarget>(.wheel(by: distance, unit: unit), along: [target] + path, modifiers: modifiers, pacing: pacing).checked(), windows: windows), from: route)
-    }
+    ) throws(AutomationError) -> Self { try Input<PointerTarget>(.wheel(by: distance, unit: unit), along: [target] + path, modifiers: modifiers, pacing: pacing).step(windows: windows, from: route) }
 
     public static func hold(_ modifiers: Set<Modifier>, for duration: Duration) throws(AutomationError) -> Self {
-        Self(.input(try Input<PointerTarget>(.modifiers, modifiers: modifiers, pacing: Pacing(hold: duration)).checked()))
+        try Input<PointerTarget>(.modifiers, modifiers: modifiers, pacing: Pacing(hold: duration)).step()
     }
 }
 
@@ -561,11 +552,14 @@ extension ActionStep.TextRange {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep.Pacing {
-    fileprivate func requireDuration(within limit: Duration) throws(AutomationError) {
+    fileprivate func violations(outside allowed: ClosedRange<Duration>) -> [(key: ActionStep.Field, rule: ActionStep.Rule)] {
         let fields: [(ActionStep.Field, Duration)] = [(.hold, hold), (.every, every ?? .zero), (.jitter, jitter)]
-        let refused = fields.filter { $0.1 > limit }
-        try refused.first.map { first in AutomationError.invalidStep(field: first.0, rules: refused.map { field, value in .durationOutOfRange(field: field, value: value, allowed: .zero...limit) }) }?
-            .raise()
+        return fields.compactMap { key, value in allowed.contains(value) ? nil : (key, .durationOutOfRange(field: key, value: value, allowed: allowed)) }
+    }
+
+    fileprivate func requireDuration(within limit: Duration) throws(AutomationError) {
+        let refused = violations(outside: .zero...limit)
+        try refused.first.map { AutomationError.invalidStep(field: $0.key, rules: refused.map(\.rule)) }?.raise()
         let maximum = max(1, Int(exactly: (limit / .milliseconds(1)).rounded(.down)) ?? Int.max)
         try AutomationError.require(count <= maximum, .invalidStep(field: .count, rules: [.countOutOfRange(count, allowed: 1...maximum)]))
         let repeatSpan = every ?? .zero
@@ -576,20 +570,19 @@ extension ActionStep.Pacing {
 }
 
 extension Input<ActionStep.PointerTarget> {
-    fileprivate func checked() throws(AutomationError) -> Self {
+    fileprivate func step(on target: ElementReference? = nil, windows: [CGWindowID] = [], from route: InputRoute.Kind? = nil) throws(AutomationError) -> ActionStep {
         let shortcut = !modifiers.isDisjoint(with: [.command, .control])
         let keyed = pacing.edge != nil || pacing.hold > .zero || shortcut
         let typed: InputContact =
             switch contact {
             case .key(.code(Key.unmappedCode)): throw .invalidValue(.number(Double(Key.unmappedCode)))
-            case .text(let text) where keyed && text.count == 1: .key(pacing.edge == nil ? Key(Character(text)) : .character(Character(text)))
+            case .text(let text) where keyed && !text.isEmpty && text.dropFirst().isEmpty: .key(pacing.edge == nil ? Key(Character(text)) : .character(Character(text)))
             case .button, .hover, .wheel, .key, .text, .modifiers: contact
             }
         let durations = Duration.zero...Duration.milliseconds(Int.max)
-        let every = pacing.every ?? .zero
         let spacing = min(max(pacing.hold, .zero), durations.upperBound) + min(max(pacing.jitter, .zero), durations.upperBound)
-        let multi = (typed.text?.count ?? 0) > 1
-        let samples: [ActionStep.Sample] = path.compactMap { target in target.point }
+        let multi = keyed && typed.text?.isEmpty == false
+        let samples = path.compactMap { $0.point }
         let penned = samples.count(where: \.usesPen)
         let plane = Double(Int32.max)
         let reach: Double? =
@@ -601,27 +594,20 @@ extension Input<ActionStep.PointerTarget> {
         let isEndingScroll = isPixelLift && reach == 0 && contact.wheel?.by == .zero
         let offPlane = samples.contains { sample in !(-plane...plane).contains(sample.at.x) || !(-plane...plane).contains(sample.at.y) }
         let offPen = samples.contains { sample in !(0...1).contains(sample.pressure ?? 0) || !(-1...1).contains(sample.tilt?.x ?? 0) || !(-1...1).contains(sample.tilt?.y ?? 0) }
-        let timed: [(broken: Bool, key: ActionStep.Field, rule: ActionStep.Rule)] = [
-            (!durations.contains(pacing.hold), .hold, .durationOutOfRange(field: .hold, value: pacing.hold, allowed: durations)),
-            (!durations.contains(every), .every, .durationOutOfRange(field: .every, value: every, allowed: durations)),
-            (!durations.contains(pacing.jitter), .jitter, .durationOutOfRange(field: .jitter, value: pacing.jitter, allowed: durations)),
+        let violations: [(broken: Bool, key: ActionStep.Field, rule: ActionStep.Rule)] = [
             (pacing.count < 1, .count, .countOutOfRange(pacing.count, allowed: 1...Int.max)),
             ((pacing.every ?? spacing) < spacing, .every, .intervalShorterThanHoldAndJitter(every: pacing.every ?? spacing, minimum: spacing)),
-            (pacing.every == nil && pacing.jitter > .zero, .jitter, .jitterRequiresInterval(pacing.jitter))
-        ]
-        let written: [(broken: Bool, key: ActionStep.Field, rule: ActionStep.Rule)] = [
-            (typed == .text(""), .text, .emptyText), (multi && shortcut, .modifiers, .multiCharacterShortcutModifiers), (multi && pacing.edge != nil, .edge, .multiCharacterSingleEdge),
-            (multi && pacing.hold > .zero, .hold, .multiCharacterHold), (typed == .modifiers && modifiers.isEmpty, .modifiers, .emptyHoldModifiers)
-        ]
-        let pointed: [(broken: Bool, key: ActionStep.Field, rule: ActionStep.Rule)] = [
+            (pacing.every == nil && pacing.jitter > .zero, .jitter, .jitterRequiresInterval(pacing.jitter)), (typed.text?.isEmpty == true, .text, .emptyText),
+            (multi && shortcut, .modifiers, .multiCharacterShortcutModifiers), (multi && pacing.edge != nil, .edge, .multiCharacterSingleEdge),
+            (multi && pacing.hold > .zero, .hold, .multiCharacterHold), (typed == .modifiers && modifiers.isEmpty, .modifiers, .emptyHoldModifiers),
             (path.count > 1 && (reach != nil || pacing.count > 1), .path, .pathIncompatibleWithScrollOrRepeat(pointCount: path.count)), (offPlane, .pointer, .coordinatesOutOfRange(limit: Int32.max)),
             (!isEndingScroll && reach.map { !(1..<plane).contains($0) } == true, .by, .wheelDeltaOutOfRange(reach ?? 0, limit: Int32.max)),
             (penned > 0 && typed != .button(.left), .button, .penRequiresLeftButton), (penned > 0 && penned < path.count, .path, .incompletePenPath), (offPen, .pointer, .penMetricsOutOfRange)
         ]
-        let refused = (timed + written + pointed).filter(\.broken)
+        let refused = pacing.violations(outside: durations) + violations.compactMap { $0.broken ? (key: $0.key, rule: $0.rule) : nil }
         return switch refused.first {
         case let first?: throw .invalidStep(field: first.key, rules: refused.map(\.rule))
-        case nil: Self(typed, along: path, modifiers: modifiers, pacing: pacing)
+        case nil: ActionStep(.input(Self(typed, along: path, modifiers: modifiers, pacing: pacing), windows: windows), on: target, from: route)
         }
     }
 }

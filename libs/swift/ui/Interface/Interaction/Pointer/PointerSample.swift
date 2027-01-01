@@ -64,7 +64,7 @@ public struct PointerSample: Equatable, Sendable {
         case (true, _): return nil
         case (false, .inside(let location)):
             let event = NSApp.currentEvent
-            velocity = velocity.recording(location, at: .seconds(event?.timestamp ?? ProcessInfo.processInfo.systemUptime))
+            velocity = velocity.recording(location, at: .seconds(ProcessInfo.processInfo.systemUptime))
             let pressed = MouseButton.Mask(rawValue: NSEvent.pressedMouseButtons)
             let modifiers = EventModifiers(appKitFlags: NSEvent.modifierFlags)
             return PointerSample(location: location, velocity: velocity.velocity, modifiers: modifiers, pressedButtons: pressed, isInside: true, pen: event.flatMap { Contact.Pen($0, on: tablet) })
@@ -106,7 +106,10 @@ struct PointerSampling<Outline: Shape, Space: CoordinateSpaceProtocol>: ViewModi
     let space: Space
     let channel: SurfaceInteractionChannel?
     let isEnabled: Bool
-    var followsPress = true
+    let press: Contact.Rule?
+    var excluding: EventModifiers = .control
+    var dwell = HoverDwell.immediate
+    var onHover: (@MainActor (Bool) -> Void)? = nil
     var perform: @MainActor (PointerSample) -> Void = { _ in }
 
     @Environment(\.layoutDirection) private var direction
@@ -115,24 +118,30 @@ struct PointerSampling<Outline: Shape, Space: CoordinateSpaceProtocol>: ViewModi
     @State private var sampler = PointerSampler()
 
     func body(content: Content) -> some View {
-        content.modifier(HoverTracking(outline: outline, space: space, isEnabled: isEnabled) { place in sampler.hover(over: place).map(publish) }).modifier(
+        let tracks = enabled && isEnabled
+        let hover: @MainActor (Bool, Bool) -> Void = { _, inside in onHover?(inside) }
+        let sample: @MainActor (HoverPlace) -> Void = { place in sampler.hover(over: place).map(publish) }
+        content.modifier(
+            HoverIntent(outline: outline, space: space, target: true, dwell: { dwell }, isEnabled: isEnabled || onHover != nil, sample: isEnabled ? sample : nil, action: onHover == nil ? nil : hover)
+        ).modifier(
             ContactModifier(
-                rule: Contact.Rule(isCancelledByEscape: false), space: space, isEnabled: isEnabled && followsPress,
-                shouldBegin: { contact in !contact.modifiers.contains(.control) && contains(contact) },
+                rule: press ?? .init(), space: space, isEnabled: isEnabled && press != nil, shouldBegin: { contact in contact.modifiers.isDisjoint(with: excluding) && contains(contact) },
                 changed: { contact in sampler.follow(contact, isPressed: true, isInside: contains(contact)).map(publish) },
                 ended: { contact in sampler.follow(contact, isPressed: false, isInside: contact.map(contains) == true).map(publish) })
         ).background {
-            GeometryReader { proxy in
-                Color.clear.onChange(of: PointerSampler.Placement(frame: proxy.frame(in: space), size: proxy.size), initial: true) { _, place in
-                    sampler.place = place
-                    sampler.show(on: channel)
-                }
-            }.allowsHitTesting(false).accessibilityHidden(true)
-        }.onChange(of: enabled && isEnabled, initial: true) { _, active in sampler.tablet = active ? .observing() : nil }.onChange(of: channel.map(ObjectIdentifier.init)) { sampler.show(on: channel) }
-            .onDisappear {
-                sampler.tablet = nil
-                sampler.follow(nil, isPressed: false, isInside: false).map(publish)
-            }
+            tracks
+                ? GeometryReader { proxy in
+                    Color.clear.onChange(of: PointerSampler.Placement(frame: proxy.frame(in: space), size: proxy.size), initial: true) { _, place in
+                        sampler.place = place
+                        sampler.show(on: channel)
+                    }
+                }.allowsHitTesting(false).accessibilityHidden(true).onAppear { sampler.tablet = .observing() }.onDisappear(perform: leave) : nil
+        }.onChange(of: channel.map(ObjectIdentifier.init)) { sampler.show(on: channel) }
+    }
+
+    private func leave() {
+        sampler.tablet = nil
+        sampler.follow(nil, isPressed: false, isInside: false).map(publish)
     }
 
     private func publish(_ sample: PointerSample) { sampler.publish(sample, on: channel, perform: perform) }
@@ -159,16 +168,16 @@ extension EventModifiers {
         (.capsLock, .capsLock), (.shift, .shift), (.control, .control), (.option, .option), (.command, .command), (.numericPad, .numericPad)
     ]
 
-    public init(appKitFlags flags: NSEvent.ModifierFlags) { self = Self(Self.appKitMapping.compactMap { entry in flags.contains(entry.flag) ? entry.modifier : nil }) }
+    public init(appKitFlags flags: NSEvent.ModifierFlags) { self = Self(Self.appKitMapping.lazy.compactMap { entry in flags.contains(entry.flag) ? entry.modifier : nil }) }
 
     public init(_ modifiers: Set<Modifier>) { self.init(appKitFlags: NSEvent.ModifierFlags(CGEventFlags(modifiers))) }
 
-    public var modifiers: Set<Modifier> { Set(Modifier.allCases.filter { modifier in !isDisjoint(with: Self([modifier])) }) }
+    public var modifiers: Set<Modifier> { Set(Modifier.allCases.lazy.filter { modifier in !isDisjoint(with: Self([modifier])) }) }
 }
 
 extension View {
     public func onPointerSample(
         in shape: some Shape = Rectangle(), coordinateSpace: some CoordinateSpaceProtocol = .local, channel: SurfaceInteractionChannel? = nil, isEnabled: Bool = true,
-        perform: @escaping @MainActor (PointerSample) -> Void = { _ in }
-    ) -> some View { modifier(PointerSampling(outline: shape, space: coordinateSpace, channel: channel, isEnabled: isEnabled, perform: perform)) }
+        press: Contact.Rule? = .init(isCancelledByEscape: false), excluding modifiers: EventModifiers = .control, perform: @escaping @MainActor (PointerSample) -> Void = { _ in }
+    ) -> some View { modifier(PointerSampling(outline: shape, space: coordinateSpace, channel: channel, isEnabled: isEnabled, press: press, excluding: modifiers, perform: perform)) }
 }

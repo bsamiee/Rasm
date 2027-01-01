@@ -10,6 +10,7 @@ private struct ShaderSources {
     let manifests: [URL]
     let bases: [URL]
     let published: URL?
+    let seeds: [URL]
 
     init(_ module: NativeModule, in graph: NativeModules) throws(any Error) {
         self.module = module
@@ -17,35 +18,34 @@ private struct ShaderSources {
         let manifest = directory.appending(component: "CMakeLists.txt")
         let build = try graph.manifest(at: manifest)
         let physical = directory.resolvingSymlinksInPath()
-        let broad = physical.isSystem || graph.root.lies(in: physical) || graph.dependencies.contains { $0.directoryURL.lies(in: physical) }
+        let root = graph.root.resolvingSymlinksInPath()
+        let broad = physical.isSystem || root.lies(in: physical) || graph.dependencies.contains { $0.directoryURL.resolvingSymlinksInPath().lies(in: physical) }
         let tree =
             try broad
             ? (module.clang?.sourceFiles.filter { $0.type != .resource }.map(\.url) ?? []) + graph.scopedFiles(in: [module.headers], skippingHidden: true)
             : graph.files(in: directory, skippingHidden: true)
         let nested = tree.filter { $0.lastPathComponent == manifest.lastPathComponent && $0.filePath != manifest.filePath }
         let boundaries = build == nil ? [] : nested.map { $0.deletingLastPathComponent() }
-        let globs = (build?.calls ?? []).filter { $0.name == "file" && $0.arguments.first == "GLOB_RECURSE" }.flatMap(\.arguments).map(CMake.literal)
-        func resolve(_ path: String) -> URL { path.hasPrefix("/") ? URL(filePath: path, directoryHint: .notDirectory) : directory.appending(path: path, directoryHint: .notDirectory) }
-        let recursive = globs.filter { !$0.contains("$") && ($0 == "*.metal" || $0.hasSuffix("/*.metal")) }.map { resolve($0).deletingLastPathComponent() }
-        let listed = try (build?.paths() ?? []).filter { !$0.contains("$") }.map(resolve).filter { file in try file.isShaderInput && file.isSource }
+        let globs = (build?.arguments(for: "file") ?? []).filter { $0.first == "GLOB_RECURSE" }.flatMap { $0.dropFirst(2) }.map(CMake.literal)
+        let patterns = globs.filter { $0 == "*.metal" || $0.hasSuffix("/*.metal") }
+        let recursive = try build?.resolve(patterns, as: .notDirectory).map { $0.deletingLastPathComponent() } ?? []
+        let listed = try (build?.paths() ?? []).filter { file in try file.isShaderInput && file.isSource }
         let candidates = tree.filter(\.isShaderInput)
         files = candidates + listed
-        owned = candidates.filter { file in !boundaries.contains(where: file.lies(in:)) || file.pathExtension == "metal" && recursive.contains(where: file.lies(in:)) } + listed
+        owned = candidates.filter { file in !boundaries.contains(where: file.lies(in:)) || file.isShader && recursive.contains(where: file.lies(in:)) } + listed
         manifests = nested + module.maps + (build == nil ? [] : [manifest])
-        bases = (build?.paths(bases: true) ?? []).filter { !$0.contains("$") }.map(resolve)
-        published = build == nil || !physical.lies(in: graph.root) ? module.target?.shaderHeaders : nil
-    }
-
-    var seeds: [URL] {
+        bases = try build?.paths(bases: true) ?? []
+        published = build == nil || !physical.lies(in: root) ? module.target?.shaderHeaders : nil
         let excluded = Set(module.excluded.map { $0.resolvingSymlinksInPath() })
-        return owned.filter { $0.pathExtension == "h" }.map { $0.resolvingSymlinksInPath() }.filter { !excluded.contains($0) }
+        seeds = owned.filter { $0.pathExtension == "h" }.map { $0.resolvingSymlinksInPath() }.filter { !excluded.contains($0) }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension URL {
-    fileprivate var isShaderInput: Bool { isHeader || pathExtension == "metal" }
+    fileprivate var isShader: Bool { pathExtension == "metal" }
+    fileprivate var isShaderInput: Bool { isShader || isHeader }
 
     fileprivate var isSource: Bool {
         get throws(any Error) {
@@ -77,26 +77,29 @@ extension NativeModules {
         let declared = try target.sourceFiles.filter { file in
             try file.type != .resource && (file.type == .header || file.url.isShaderInput) && !outputs.contains(file.url.filePath) && file.url.isSource
         }.map(\.url)
-        let sources = (local + linked.flatMap(\.owned) + declared).filter { $0.pathExtension == "metal" }.ordered
+        let sources = (local + linked.flatMap(\.owned) + declared).filter(\.isShader).ordered
         let units = sources.distinct { $0.resolvingSymlinksInPath() }
-        let produced = generated.filter { $0.pathExtension == "metal" }
+        let kernels = (units + generated.filter(\.isShader)).ordered
         try Task.checkCancellation()
-        func build() throws(any Error) -> [Command] {
+        func compile() throws(any Error) -> [Command] {
             let client = context.package.directoryURL.resolvingSymlinksInPath()
             let direct = owners + inherited
             let indirect = direct.flatMap(\.recursiveTargetDependencies).filter { $0 is ClangSourceModuleTarget || $0 is SystemLibraryTarget }
-            let selected = (direct + indirect).distinct(by: \.id)
-            let native = try linked + selected.dropFirst(linked.count).map { try ShaderSources(module($0), in: self) }
+            let ownerIDs = Set(owners.map(\.id))
+            let additional = (inherited + indirect).distinct(by: \.id).filter { !ownerIDs.contains($0.id) }
+            let native = try linked + additional.map { try ShaderSources(module($0), in: self) }
             let modules = native.map(\.module)
             let published = native.compactMap(\.published)
-            let folders = try dependencies.map(\.metal).filter { try $0.kind != nil }
-            let shaders = declared.filter { $0.pathExtension == "metal" }
+            let providers = try dependencies.filter { try $0.metal.kind == .directory }
+            let folders = providers.map(\.metal)
+            let shaders = declared.filter(\.isShader)
             let parents = (shaders + declared).map { $0.deletingLastPathComponent() }.distinct(by: \.filePath)
             let localRoots = own + generated.map { $0.deletingLastPathComponent() } + parents
             let paths = modules.flatMap(\.search) + native.flatMap(\.bases)
             let shared = try [root].filter { try $0.resolvingSymlinksInPath().kind == .directory }
-            let selectedIDs = Set(selected.map(\.id))
-            let exposed = visible.filter { !selectedIDs.contains($0.id) }
+            let imports = providers.flatMap(\.native)
+            let support = Set((imports + imports.flatMap(\.recursiveTargetDependencies)).map(\.id)).subtracting(modules.compactMap { $0.target?.id })
+            let exposed = visible.filter { support.contains($0.id) }
             let search = paths + shared + exposed.compactMap(\.shaderHeaders)
             let headers = (published + search).distinct(by: \.filePath)
             let metal = (localRoots + published + folders + search).distinct(by: \.filePath)
@@ -125,13 +128,12 @@ extension NativeModules {
             let textureFiles = try files(in: textures, skippingHidden: true).ordered
             let map = textures.appending(component: "module.modulemap")
             let identity = map.resolvingSymlinksInPath().filePath
-            let entry = textureFiles.first { $0.resolvingSymlinksInPath().filePath == identity } ?? map
-            let moduleFiles = [entry] + textureFiles.filter { $0.resolvingSymlinksInPath().filePath != identity }
+            let moduleFiles = [map] + textureFiles.filter { $0.resolvingSymlinksInPath().filePath != identity }
             let nearby = try scopedFiles(in: folders + parents, skippingHidden: true).filter { $0.isShaderInput && !resources.contains($0.filePath) }
-            let textual = try includes(from: units, in: metal + system.filter { $0.flag == "-isystem" }.map(\.file), generated: generated)
+            let textual = try includes(from: units, in: metal, options: system, generated: generated)
             let omitted = Set((units + configuration).map { $0.resolvingSymlinksInPath() })
             let possible = (local + declared + nearby + candidates + textual).distinct(by: \.filePath).filter { !omitted.contains($0.resolvingSymlinksInPath()) }
-            let remaining = (possible + generated.filter { $0.pathExtension != "metal" }).ordered
+            let remaining = (possible + generated.filter { !$0.isShader }).ordered
             let settings = try [client.appending(path: ".config/xcode/xcode.xcconfig")].filter { try $0.isFile }
 
             // --- [COMMANDS]
@@ -140,7 +142,7 @@ extension NativeModules {
             let constant = context.pluginWorkDirectoryURL.appending(component: "ShaderInterface.swift")
             let library = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
             let command = [library.filePath, client.filePath, target.name, digest.script.filePath, digest.executable.filePath] + digest.arguments
-            let groups = [configuration, (units + produced).ordered, remaining, moduleFiles]
+            let groups = [configuration, kernels, remaining, moduleFiles]
             let common = Set(digest.inputs.map(\.filePath))
             let inputs = (configuration + sources + possible + [map] + textureFiles + settings).filter { !common.contains($0.filePath) }.inputs + generated + [compiler]
             let overrides = environment.filter { name, _ in
@@ -154,7 +156,7 @@ extension NativeModules {
                     environment: digest.environment.merging(overrides, uniquingKeysWith: { _, value in value }), inputFiles: (digest.inputs + inputs).distinct(by: \.filePath), outputFiles: [library])
             ]
         }
-        return try units.isEmpty && produced.isEmpty ? [] : build()
+        return try kernels.isEmpty ? [] : compile()
     }
 }
 

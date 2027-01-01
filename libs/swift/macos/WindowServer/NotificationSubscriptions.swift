@@ -38,7 +38,8 @@ final class NotificationSubscriptions: Sendable {
 
         private var observesMissionControl: Bool { subscribers?.values.contains(where: \.observesMissionControl) == true }
 
-        mutating func watch(adding windows: Set<CGWindowID>, replacing id: UUID?) -> Set<CGWindowID>? {
+        mutating func watch(adding windows: Set<CGWindowID>, replacing id: UUID?) throws(WindowServerError) -> Set<CGWindowID>? {
+            try WindowServerError.require(id.map { subscribers?[$0] != nil } ?? true, .notOpen)
             let wanted = subscribers.map { held in windows.union(held.lazy.filter { $0.key != id }.flatMap(\.value.windows)) }
             let next = wanted == submitted ? nil : wanted
             submitted = next == nil ? submitted : nil
@@ -83,9 +84,7 @@ final class NotificationSubscriptions: Sendable {
             let id = UUID()
             let (stream, events) = ThrowingStream<WindowServerEvent, WindowServerError>.makeStream()
             let stop = try connection.access { connection throws(WindowServerError) in
-                try transport.subscribeNotifications(
-                    kinds, connection, { [weak self] in self?.deliver(to: id) { [weak self] in .missionControlChanged(active: self?.readMissionControl() == true) } },
-                    { [weak self] event in self?.deliver(to: id) { event } })
+                try transport.subscribeNotifications(kinds, connection, { [weak self] in self?.deliver(to: id) }, { [weak self] event in self?.deliver(event, to: id) })
             }
             let subscriber = Subscriber(events: events, observesMissionControl: kinds.contains(.missionControlStateChanged), stop: stop, onDestroyed: onDestroyed, windows: windows)
             do throws(WindowServerError) {
@@ -106,7 +105,6 @@ final class NotificationSubscriptions: Sendable {
     func watch(_ windows: Set<CGWindowID>, for id: UUID) throws(WindowServerError) {
         let changes = watchedWindows(of: id) == windows ? nil : thread.runLoop
         try changes?.run { [self] () throws(WindowServerError) in
-            try state.withLock { held throws(WindowServerError) in try WindowServerError.require(held.subscribers?[id] != nil, .notOpen) }
             try submitWatch(adding: windows, replacing: id)
             try state.withLock { held throws(WindowServerError) in
                 try WindowServerError.require(held.subscribers?[id] != nil, .notOpen)
@@ -118,18 +116,22 @@ final class NotificationSubscriptions: Sendable {
     func watchedWindows(of id: UUID) -> Set<CGWindowID>? { state.withLock { held in held.submitted.flatMap { _ in held.subscribers?[id]?.windows } } }
 
     private func submitWatch(adding windows: Set<CGWindowID> = [], replacing id: UUID? = nil) throws(WindowServerError) {
-        let watch = state.withLock { $0.watch(adding: windows, replacing: id) }
-        try watch.map { wanted throws(WindowServerError) in
+        switch try state.withLock({ held throws(WindowServerError) in try held.watch(adding: windows, replacing: id) }) {
+        case nil: break
+        case let wanted?:
             try connection.access { id throws(WindowServerError) in try transport.requestWindowNotifications(wanted.sorted(), id) }
             state.withLock { $0.submitted = wanted }
         }
     }
 
-    private func deliver(to id: UUID, _ event: @escaping @Sendable () -> WindowServerEvent) {
+    private func deliver(_ event: WindowServerEvent? = nil, to id: UUID) {
         thread.runLoop.perform { [weak self] in
-            let isLive = self?.state.withLock { $0.subscribers?[id] != nil } == true
-            let decoded = isLive ? event() : nil
-            decoded.map { event in self?.state.withLock { $0.delivery(of: event, to: id) }?.send(event) }
+            switch self {
+            case let source? where event != nil || source.state.withLock({ $0.subscribers?[id] != nil }):
+                let delivery = event ?? .missionControlChanged(active: source.readMissionControl())
+                source.state.withLock { $0.delivery(of: delivery, to: id) }?.send(delivery)
+            default: break
+            }
         }
     }
 

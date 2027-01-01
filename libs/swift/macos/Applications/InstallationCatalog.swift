@@ -237,15 +237,8 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
         let found = try await Installation.read(candidates, reusing: retained, resolving: mappings, after: changes ?? [], watching: roots)
         mappings = found.mappings
         revision += 1
-        refreshes =
-            revision == 1
-            ? [:]
-            : Dictionary(
-                uniqueKeysWithValues: found.listing.installations.compactMap { copy -> (URL, UInt64)? in
-                    let url = copy.url
-                    return found.reused.contains(url) ? refreshes[url].map { (url, $0) } : (url, revision)
-                })
-        previous = Dictionary(uniqueKeysWithValues: found.listing.installations.map { ($0.url, $0) })
+        previous = Dictionary(uniqueKeysWithValues: found.listing.installations.lazy.map { ($0.url, $0) })
+        refreshes = revision == 1 ? [:] : previous.compactMapValues { copy in found.reused.contains(copy.url) ? refreshes[copy.url] : revision }
         let unreadable = [indexFailure, fileFailure].compactMap(\.self) + disk.compactMap(\.failure) + found.listing.unreadable
         let listing = Installation.Listing(installations: found.listing.installations, unreadable: unreadable, refreshes: refreshes)
         return name.map { name in listing.filter { installation in installation.isNamed(name) } } ?? listing

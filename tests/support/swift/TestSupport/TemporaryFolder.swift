@@ -1,3 +1,4 @@
+internal import Encoding
 internal import Files
 public import Foundation
 public import System
@@ -30,20 +31,20 @@ public struct TemporaryFolder: CaseResource {
         }
     }
 
+    static func watchParent(of url: URL) throws -> (changes: AsyncStream<FileDescriptor.Changes>, end: @Sendable () async -> Void) {
+        try OwnedFileDescriptor(FileDescriptor.open(url.deletingLastPathComponent().localPath, .readOnly, options: [.directory, .closeOnExec])).watch(.written)
+    }
+
     package static func waitForFile(at url: URL) async throws {
-        let directory = try FileDescriptor.open(url.deletingLastPathComponent().localPath, .readOnly, options: [.directory, .closeOnExec])
-        let watch = OwnedFileDescriptor(directory).watch(.written)
+        let watch = try watchParent(of: url)
         defer { await watch.end() }
         try await waitForFile(at: url, changes: watch.changes)
     }
 
     static func waitForFile(at url: URL, changes: sending some AsyncSequence) async throws {
-        let found = try await changes.first { _ in try url.status() != nil }
+        let found = try await changes.contains { _ in try url.status() != nil }
         try Task.checkCancellation()
-        switch found {
-        case .some: ()
-        case nil: throw Errno.noSuchFileOrDirectory
-        }
+        try Errno.require(found, .noSuchFileOrDirectory)
     }
 }
 

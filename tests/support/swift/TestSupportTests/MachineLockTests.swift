@@ -29,14 +29,15 @@ private func abandon(_ file: URL, epoch: String = "", sourceLocation: SourceLoca
 
     @Test func bothContendersEnterOnlyAfterTheOwnerLeaves() async throws {
         let turns = Recorded<Int>()
-        let contenders = try await lock.withLock(recover: refuse) {
-            defer { turns.append(0) }
-            return [1, 2].map { id in Task.immediate { [lock, refuse] in try await lock.withLock(recover: refuse) { turns.append(id) } } }
+        let contenders = [1, 2]
+        try await withThrowingDiscardingTaskGroup { group in
+            try await lock.withLock(recover: refuse) {
+                contenders.forEach { id in group.addImmediateTask { try await lock.withLock(recover: refuse) { turns.append(id) } } }
+                turns.append(0)
+            }
         }
-        let results = await [contenders[0].result, contenders[1].result]
-        try results.forEach { result in try result.get() }
         #expect(turns.elements.first == 0)
-        expectNoDifference(turns.elements.dropFirst().sorted(), [1, 2])
+        expectNoDifference(turns.elements.dropFirst().sorted(), contenders)
     }
 
     @Test func aHolderThatDiedMakesTheNextOneRecoverFirst() async throws {
@@ -61,10 +62,11 @@ private func abandon(_ file: URL, epoch: String = "", sourceLocation: SourceLoca
         }
         let requests = Recorded<String>()
         await #expect(throws: Refusal()) {
-            try await lock.withLock(recover: { holder in
-                requests.append(holder)
-                throw Refusal()
-            }, { Issue.record("The body ran after recovery failed") })
+            try await lock.withLock(
+                recover: { holder in
+                    requests.append(holder)
+                    throw Refusal()
+                }, { Issue.record("The body ran after recovery failed") })
         }
         try await lock.withLock(recover: requests.append) {}
         let first = try #require(requests.elements.first)

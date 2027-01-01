@@ -2,6 +2,7 @@ internal import Algorithms
 internal import AppKit
 private import Concurrency
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,7 +14,7 @@ public enum MarkdownMarks: Hashable, Sendable {
 }
 
 extension MarkdownMarks {
-    static func ranges(in line: String, at location: Int, runs: some Collection<MarkdownSourceRendering.Run>) -> RangeSet<Int> {
+    static func ranges(in line: String, at location: Int, runs: some Collection<SourceRendering.Run>) -> RangeSet<Int> {
         let end = location + line.trimmingSuffix(while: \.isNewline).utf16.count
         let start = min(end, location + (MarkdownLineOpening(line[...])?.length ?? 0))
         let covered = RangeSet(runs.map { run in run.range.lowerBound..<run.range.upperBound })
@@ -27,7 +28,7 @@ extension MarkdownMarks {
             })
     }
 
-    func apply(to line: NSMutableAttributedString, at range: NSRange, runs: some Collection<MarkdownSourceRendering.Run>, isRevealed: Bool, dimmed: NSColor) {
+    func apply(to line: NSMutableAttributedString, at range: NSRange, runs: some Collection<SourceRendering.Run>, isRevealed: Bool, dimmed: NSColor) {
         let marks = self == .shown ? RangeSet() : Self.ranges(in: line.string, at: range.location, runs: runs)
         marks.ranges.forEach { mark in
             let local = NSRange(mark).shifted(by: -range.location)
@@ -77,48 +78,27 @@ public struct MarkdownEditingConfiguration: Sendable {
     }
 }
 
-public struct MarkdownEditor: View {
-    private let title: LocalizedStringResource
-    private let session: EditorSession
-    private let configuration: MarkdownEditingConfiguration
-    private let prompt: LocalizedStringResource?
-    private let formattingBar: Visibility
-    private let commands: [RichTextCommand]
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct MarkdownEditor: View {
+    @Init(.public, label: "_") private let title: LocalizedStringResource
+    @Init(.public) private let session: EditorSession
+    @Init(.public, default: MarkdownEditingConfiguration.standard) private let configuration: MarkdownEditingConfiguration
+    @Init(.public) private let prompt: LocalizedStringResource?
+    @Init(.public, default: Visibility.automatic) private let formattingBar: Visibility
+    @Init(.public, default: RichTextCommand.markdown) private let commands: [RichTextCommand]
 
-    @FocusState private var isEditorFocused: Bool
-
-    @State private var formatting = MarkdownFormatting()
-
-    public init(
-        _ title: LocalizedStringResource, session: EditorSession, configuration: MarkdownEditingConfiguration = .standard, prompt: LocalizedStringResource? = nil,
-        formattingBar: Visibility = .automatic, commands: [RichTextCommand] = RichTextCommand.markdown
-    ) {
-        self.title = title
-        self.session = session
-        self.configuration = configuration
-        self.prompt = prompt
-        self.formattingBar = formattingBar
-        self.commands = Array(commands.filter(RichTextCommand.markdown.contains).uniqued())
-    }
+    @Init(.ignore) @State private var formatting = MarkdownFormatting()
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            RichTextCommandBar(commands: commands, visibility: formattingBar, isEditorFocused: isEditorFocused) {
+        EditorView(title: title, session: session, mode: .markdown(configuration), configuration: configuration.editor, prompt: prompt).modifier(
+            RichTextCommandBar(commands: commands.filter(RichTextCommand.markdown.contains), visibility: formattingBar, source: (session.document, configuration.editor.isEditable)) { commands in
                 formatting.active(commands, in: session, configuration: configuration)
             } apply: { command in
                 formatting.apply(command, to: session, configuration: configuration)
-            }.disabled(!configuration.editor.isEditable || session.document.hasActiveInput)
-            EditorView(title: title, session: session, mode: .markdown(configuration), configuration: configuration.editor, prompt: prompt).focused($isEditorFocused).environment(
-                \.editorBehavior.onCommandKey, formattingBar == .hidden && configuration.editor.isEditable ? receive : nil)
-        }.windowFocusScope()
-    }
-
-    private func receive(_ key: Character) -> Bool {
-        commands.first { command in command.shortcut?.key.character == key }.map { command in formatting.apply(command, to: session, configuration: configuration) } != nil
+            })
     }
 }
 
-struct MarkdownSourceRendering: Sendable {
+struct SourceRendering: Sendable {
     struct Run: Hashable, Sendable {
         var range: NSRange
         let intent: InlinePresentationIntent
@@ -194,8 +174,6 @@ extension CodeHighlighter {
         }
     }
 }
-
-extension Typography.Role { static func heading(_ level: Int) -> Self { [.title, .title2, .title3, .headline][min(max(1, level), 4) - 1] } }
 
 extension PresentationIntent.Kind {
     var tableColumn: Int? {

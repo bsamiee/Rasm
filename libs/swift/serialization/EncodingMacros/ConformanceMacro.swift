@@ -17,9 +17,9 @@ extension ConformanceMacro {
         in context: some MacroExpansionContext
     ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
         let described = try AnnotatedDeclaration<Target>(declaration, named: type, annotatedBy: attribute, in: context)
-        let requested = protocols.flatMap { $0.names("Codable", in: "Swift") ? [CodingDirection.encode.rawValue, CodingDirection.decode.rawValue] : [$0.source] }
+        let requested = protocols.flatMap { $0.names("Codable", in: "Swift") ? CodingDirection.allCases.map(\.rawValue) : [$0.source] }
         let parts = try conformances(of: described).map { conformance -> (type: String?, clause: GenericWhereClauseSyntax?, members: [DeclSyntax]) in
-            let members = conformance.members.filter { described.stated.isDisjoint(with: $0.witnesses) }
+            let members = described.stated.isEmpty ? conformance.members : conformance.members.filter { described.stated.isDisjoint(with: $0.witnesses) }
             let clause = members.isEmpty ? nil : described.requirements(of: conformance)
             let inherited = conformance.type.flatMap { name in requested.first { name.hasSuffix("::\($0)") || name == $0.replacing(".", with: "::") }.map { $0.contains(".") ? $0 : name } }
             return (inherited, clause, members)
@@ -46,16 +46,14 @@ struct Conformance {
     let members: [DeclSyntax]
 }
 
-enum CodingDirection: String {
+enum CodingDirection: String, CaseIterable {
     case encode = "Encodable"
     case decode = "Decodable"
+}
 
-    var witness: String {
-        switch self {
-        case .encode: "encode(to:Encoder)"
-        case .decode: "init(from:Decoder)"
-        }
-    }
+enum Witness: Hashable {
+    case coding(CodingDirection)
+    case property(String, isStatic: Bool)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,29 +62,22 @@ enum CodingDirection: String {
 
 extension AnnotatedDeclaration {
     func coding(
-        _ direction: CodingDirection, _ fields: [(type: TypeSyntax, requirement: String?)], keyedBy key: String, body: (_ coder: TokenSyntax, _ container: TokenSyntax) -> [String]
+        _ direction: CodingDirection, _ fields: [(type: TypeSyntax, requirement: String?)], keyedBy key: TypeSyntax?, body: (_ coder: TokenSyntax, _ container: TokenSyntax) -> [String]
     ) -> Conformance {
         let (coder, container) = (context.makeUniqueName(direction == .encode ? "encoder" : "decoder"), context.makeUniqueName("fields"))
-        let statements = body(coder, container).joined(separator: "\n")
-        let binding = statements.contains(container.text) ? "\(direction == .encode ? "var" : "let") \(container)" : "_"
-        let fieldsAccess = "\(binding) = \(direction == .decode ? "try " : "")\(coder).container(keyedBy: \(key).self)"
-        let member: DeclSyntax =
+        let statements = body(coder, container)
+        let (signature, binding, call) =
             switch direction {
-            case .encode:
-                """
-                \(raw: access)func encode(to \(coder): any Swift::Encoder) throws(any Swift::Error) {
-                \(raw: target.is(EnumDeclSyntax.self) && binding == "_" ? "" : fieldsAccess)
-                \(raw: statements)
-                }
-                """
-            case .decode:
-                """
-                \(raw: access)init(from \(coder): any Swift::Decoder) throws(any Swift::Error) {
-                \(raw: fieldsAccess)
-                \(raw: statements)
-                }
-                """
+            case .encode: ("func encode(to \(coder): any Swift::Encoder)", "var \(container)", "\(coder)")
+            case .decode: ("init(from \(coder): any Swift::Decoder)", "let \(container)", "try \(coder)")
             }
+        let accessFields = key.map { "\(statements.isEmpty ? "_" : binding) = \(call).container(keyedBy: \($0).self)" } ?? ""
+        let member: DeclSyntax = """
+            \(raw: access)\(raw: signature) throws(any Swift::Error) {
+            \(raw: accessFields)
+            \(raw: statements.joined(separator: "\n"))
+            }
+            """
         return Conformance(type: "Swift::\(direction.rawValue)", fields: fields, members: [member])
     }
 }
@@ -108,34 +99,44 @@ extension AnnotatedDeclaration where Target: WithGenericParametersSyntax {
 }
 
 extension DeclSyntax {
-    var witnesses: [String] {
+    var witnesses: [Witness] {
         switch self.as(DeclSyntaxEnum.self) {
-        case .functionDecl(let method): [method.modifiers.scope + method.name.unescaped + method.signature.witness + method.generics]
-        case .initializerDecl(let initializer): ["init\(initializer.optionalMark?.text ?? "")" + initializer.signature.witness + initializer.generics]
-        case .variableDecl(let variable): variable.bindings.flatMap { $0.pattern.tokens(viewMode: .sourceAccurate) }.map { variable.modifiers.scope + $0.unescaped }
-        default: []
+        case .functionDecl(let method)
+        where method.name.unescaped == "encode" && !method.modifiers.contains(anyOf: .static, .class, .mutating) && method.isConcrete && method.signature.accepts("to", "Encoder"):
+            return [.coding(.encode)]
+        case .initializerDecl(let initializer) where initializer.optionalMark == nil && initializer.isConcrete && initializer.signature.accepts("from", "Decoder"): return [.coding(.decode)]
+        case .variableDecl(let variable):
+            let isStatic = variable.modifiers.contains(anyOf: .static, .class)
+            return variable.bindings.flatMap { $0.pattern.tokens(viewMode: .sourceAccurate) }.compactMap { $0.identifier.map { .property($0.name, isStatic: isStatic) } }
+        default: return []
         }
     }
 }
 
-extension DeclModifierListSyntax { fileprivate var scope: String { contains(anyOf: .static, .class) ? "static " : contains(anyOf: .mutating) ? "mutating " : "" } }
-extension WithGenericParametersSyntax { fileprivate var generics: String { (genericParameterClause?.source ?? "") + (genericWhereClause?.source ?? "") } }
+extension WithGenericParametersSyntax { fileprivate var isConcrete: Bool { genericParameterClause == nil && genericWhereClause == nil } }
 
 extension FunctionSignatureSyntax {
-    fileprivate var witness: String {
-        let parameters = parameterClause.parameters.map { "\($0.firstName.unescaped):\($0.modifiers.source)\($0.type.unqualified)\($0.ellipsis?.text ?? "")" }
-        let result = returnClause?.type.unqualified ?? "Void"
-        let effect = effectSpecifiers?.asyncSpecifier?.text ?? ""
-        return "(\(parameters.joined()))" + effect + (result == "Void" || result == "()" ? "" : result)
+    fileprivate func accepts(_ label: String, _ type: String) -> Bool {
+        let parameter = parameterClause.parameters.first
+        return effectSpecifiers?.asyncSpecifier == nil && returnClause?.type.isSwift("Void") != false && parameterClause.parameters.count == 1 && parameter?.firstName.unescaped == label
+            && parameter?.modifiers.isEmpty == true && parameter?.ellipsis == nil && parameter?.type.isSwift(type) == true
     }
 }
 
 extension TypeSyntax {
-    fileprivate var unqualified: String {
+    var specialization: TypeSyntax? {
+        let clause = self.as(IdentifierTypeSyntax.self)?.genericArgumentClause ?? self.as(MemberTypeSyntax.self)?.genericArgumentClause
+        return clause?.arguments.count == 1 ? clause?.arguments.first?.argument.as(TypeSyntax.self) : nil
+    }
+
+    fileprivate func isSwift(_ name: String) -> Bool {
         switch self.as(TypeSyntaxEnum.self) {
-        case .tupleType(let tuple) where tuple.elements.count == 1: tuple.elements.first?.type.unqualified ?? source
-        case .someOrAnyType(let type) where type.someOrAnySpecifier.tokenKind == .keyword(.any): type.constraint.unqualified
-        default: String(source.trimmingPrefix("Swift::").trimmingPrefix("Swift."))
+        case .tupleType(let tuple) where tuple.elements.isEmpty: name == "Void"
+        case .tupleType(let tuple) where tuple.elements.count == 1: tuple.elements.first?.type.isSwift(name) == true
+        case .someOrAnyType(let type) where type.someOrAnySpecifier.tokenKind == .keyword(.any): type.constraint.isSwift(name)
+        case .identifierType(let type): type.name.unescaped == name && type.genericArgumentClause == nil && (type.moduleSelector?.moduleName.unescaped ?? "Swift") == "Swift"
+        case .memberType(let type): type.name.unescaped == name && type.genericArgumentClause == nil && type.baseType.source == "Swift"
+        default: false
         }
     }
 }

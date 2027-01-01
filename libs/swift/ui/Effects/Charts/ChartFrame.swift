@@ -112,17 +112,20 @@ extension ChartFrame {
         let drawing = EffectFrame(bounds: CGRect(origin: .zero, size: size), context: context, raster: raster)
         let pointer = ChartPointer(
             frame: self, area: drawing.bounds, place: place, reach: max(0, reach), renderer: renderer, context: context, pixelSize: drawing.pixelSize, ring: try renderer.offscreenRing())
-        func highest(below count: Int) async throws(RenderingError) -> ChartHit? {
+        func highest(in indices: Range<Int>) async throws(RenderingError) -> ChartHit? {
             try RenderingError.checkCancellation()
-            switch try await count > 0 ? layers[count - 1].hit(by: pointer) : nil {
-            case var hit?:
-                hit.layer = count - 1
-                return hit
-            case nil where count > 1: return try await highest(below: count - 1)
+            switch indices.last {
+            case let index?:
+                switch try await layers[index].hit(by: pointer) {
+                case var hit?:
+                    hit.layer = index
+                    return hit
+                case nil: return try await highest(in: indices.dropLast())
+                }
             case nil: return nil
             }
         }
-        return try await highest(below: layers.count)
+        return try await highest(in: layers.indices)
     }
 }
 

@@ -10,10 +10,10 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct PanelMenuTests {
+    private let menu = MenuTracking()
     private let rows = [UUID(), UUID(), UUID()]
 
     @Test func aLeaveThatArrivesAfterTheNextEnterKeepsTheNextRowLit() {
-        let menu = MenuTracking()
         menu.point(at: rows[0], isInside: true)
         menu.point(at: rows[1], isInside: true)
         menu.point(at: rows[0], isInside: false)
@@ -25,7 +25,6 @@ internal import Testing
     @Test(arguments: [(Int?.none, RovingDelta.down, 0), (nil, .up, 2), (0, .down, 1), (2, .down, 2), (1, .home, 0), (1, .end, 2)]) func theKeysGoOnFromTheRowUnderThePointer(
         pointed: Int?, key: RovingDelta, expected: Int
     ) {
-        let menu = MenuTracking()
         menu.show(rows)
         pointed.map { menu.point(at: rows[$0], isInside: true) }
         #expect(menu.step(key))
@@ -33,13 +32,11 @@ internal import Testing
     }
 
     @Test func aMenuWithoutCommandsLeavesTheKeysToOthers() {
-        let menu = MenuTracking()
         #expect(!menu.step(.down))
         #expect(!menu.choose(menu.highlighted))
     }
 
     @Test func aRowDisabledUnderThePointerCannotBeChosen() {
-        let menu = MenuTracking()
         menu.show(rows)
         menu.point(at: rows[1], isInside: true)
         menu.show([rows[0], rows[2]])
@@ -48,7 +45,6 @@ internal import Testing
     }
 
     @Test func aSecondClickWaitsUntilTheFirstCommandWasTaken() {
-        let menu = MenuTracking()
         menu.choose(rows[0])
         menu.choose(rows[1])
         #expect(menu.chosen == rows[0])
@@ -57,7 +53,7 @@ internal import Testing
         #expect(menu.chosen == rows[1])
     }
 
-    @Test func commandsAndOtherRowsShareOneColumnAndOneHeight() {
+    @Test static func commandsAndOtherRowsShareOneColumnAndOneHeight() {
         var frames: [String: CGRect] = [:]
         func label(_ name: String) -> some View {
             Color.clear.frame(width: 40, height: 16).onGeometryChange(for: CGRect.self) { geometry in

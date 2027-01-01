@@ -98,10 +98,10 @@ struct MenuBarTests {
         var changes = renderer.changes().makeAsyncIterator()
         expectNoDifference(renderer.image(height: nil, renderingMode: .template)?.size, CGSize(width: 10, height: 10))
         gauge.width = 30
-        _ = try #require(await changes.next())
+        try await changes.requireNext()
         expectNoDifference(renderer.image(height: nil, renderingMode: .template)?.size, CGSize(width: 30, height: 10))
         gauge.width = 12
-        _ = try #require(await changes.next())
+        try await changes.requireNext()
         expectNoDifference(renderer.image(height: nil, renderingMode: .template)?.size, CGSize(width: 12, height: 10))
     }
 

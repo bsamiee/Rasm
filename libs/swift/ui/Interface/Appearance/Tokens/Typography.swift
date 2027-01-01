@@ -54,29 +54,20 @@ public import SwiftUI
     }
 
     public enum Face: Codable, Hashable, Sendable {
-        private enum CodingKeys: String, CodingKey {
-            case system
-            case custom
-        }
-
-        private enum SystemCodingKeys: CodingKey {}
-
-        private enum CustomCodingKeys: String, CodingKey { case postScriptName }
-
         case system
         case custom(postScriptName: String)
 
         public init(from decoder: any Decoder) throws(any Error) {
-            try decoder.rejectUnknownKeys(CodingKeys.self)
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            try decoder.rejectUnknownKeys(Self.CodingKeys.self)
+            let fields = try decoder.container(keyedBy: Self.CodingKeys.self)
             switch fields.allKeys {
             case [.system]:
-                try fields.superDecoder(forKey: .system).rejectUnknownKeys(SystemCodingKeys.self)
+                try fields.superDecoder(forKey: .system).rejectUnknownKeys(Self.SystemCodingKeys.self)
                 self = .system
             case [.custom]:
                 let payload = try fields.superDecoder(forKey: .custom)
-                try payload.rejectUnknownKeys(CustomCodingKeys.self)
-                let custom = try payload.container(keyedBy: CustomCodingKeys.self)
+                try payload.rejectUnknownKeys(Self.CustomCodingKeys.self)
+                let custom = try payload.container(keyedBy: Self.CustomCodingKeys.self)
                 self = .custom(postScriptName: try custom.decode(String.self, forKey: .postScriptName))
             default: throw DecodingError.dataCorrupted(.init(codingPath: fields.codingPath, debugDescription: "Expected one font face."))
             }
@@ -110,21 +101,14 @@ public import SwiftUI
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Style: Codable, Hashable, Sendable {
-        private enum CodingKeys: String, CodingKey {
-            case face
-            case weight
-            case tracking
-            case lineHeight
-        }
-
         public var face: Face?
         public var weight: Weight?
         public var tracking: Double?
         public var lineHeight: AttributedString.LineHeight?
 
         public init(from decoder: any Decoder) throws(any Error) {
-            try decoder.rejectUnknownKeys(CodingKeys.self)
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            try decoder.rejectUnknownKeys(Self.CodingKeys.self)
+            let fields = try decoder.container(keyedBy: Self.CodingKeys.self)
             try self.init(
                 face: fields.decodeIfPresent(Face.self, forKey: .face), weight: fields.decodeIfPresent(Weight.self, forKey: .weight), tracking: fields.decodeIfPresent(Double.self, forKey: .tracking),
                 lineHeight: fields.decodeIfPresent(AttributedString.LineHeight.self, forKey: .lineHeight))

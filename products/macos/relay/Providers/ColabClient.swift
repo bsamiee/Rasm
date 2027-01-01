@@ -30,28 +30,8 @@ nonisolated struct ColabLogin: ProviderLogin {
     }
 }
 
-nonisolated struct ColabUsageReport: Sendable {
-    let balance: Double
-    let hourlyRate: Double
-    let activeAssignments: Int
-
-    static func parse(_ output: String) throws(AccountError) -> Self {
-        let balance = output.firstMatch(of: #/Current balance:\s+([0-9]+(?:\.[0-9]+)?)/#).flatMap { match in Double(match.output.1) }
-        let rate = output.firstMatch(of: #/Usage rate:\s+([0-9]+(?:\.[0-9]+)?)/#).flatMap { match in Double(match.output.1) }
-        let active = output.firstMatch(of: #/Active assignments:\s+([0-9]+)/#).flatMap { match in Int(match.output.1) }
-        return switch (balance, rate, active) {
-        case (let balance?, let rate?, let active?) where balance.isFinite && rate.isFinite: Self(balance: balance, hourlyRate: rate, activeAssignments: active)
-        default: throw AccountError.usageUnavailable(.colab)
-        }
-    }
-
-    func usage(observedAt: Date) -> AccountUsage { AccountUsage(observedAt: observedAt, balance: .init(remaining: balance, hourlyRate: hourlyRate, activeAssignments: activeAssignments)) }
-}
-
 @MemberwiseInit actor ColabClient: ProviderClient {
     nonisolated static let provider: Provider = .colab
-    private static let usageLimit: Duration = .seconds(30)
-    private static let signInLimit: Duration = .seconds(300)
     private static let scopes = ["openid", "https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/colaboratory"].joined(
         separator: ",")
 
@@ -59,12 +39,7 @@ nonisolated struct ColabUsageReport: Sendable {
     let locations: FileLocations
     let environment: [Subprocess.Environment.Key: String]
 
-    private func file(of store: LoginStore) -> URL {
-        switch store {
-        case .active: locations.colabActiveFile
-        case .saved(let id): locations.colabFile(id)
-        }
-    }
+    private func file(of store: LoginStore) -> URL { store.resolve(active: locations.colabActiveFile, saved: locations.colabFile) }
 
     // --- [STORES]
 
@@ -91,12 +66,10 @@ nonisolated struct ColabUsageReport: Sendable {
         try await folder.withTemporaryDirectory(prefix: "gcloud") { staging async throws(AccountError) in
             let configuration = try AccountError.catching { try staging.localPath.string }
             try await gcloud.run(
-                Arguments(["auth", "application-default", "login"] + account + ["--scopes=\(Self.scopes)"]), ["CLOUDSDK_CONFIG": configuration], in: staging, within: Self.signInLimit,
+                Arguments(["auth", "application-default", "login"] + account + ["--scopes=\(Self.scopes)"]), ["CLOUDSDK_CONFIG": configuration], in: staging, within: ProviderTool.signInLimit,
                 output: .discarded)
-            switch try AccountError.catching({ try staging.appending(path: "application_default_credentials.json").contents() }) {
-            case let data?: try await target.write(data)
-            case nil: throw AccountError.signInRequired(.colab, .missing)
-            }
+            let credentials = try AccountError.catching { try staging.appending(path: "application_default_credentials.json").contents() }
+            try await target.write(AccountError.require(credentials, or: .signInRequired(.colab, .missing)))
         }
     }
 
@@ -106,23 +79,30 @@ nonisolated struct ColabUsageReport: Sendable {
 
     func usage(of account: Account, in store: LoginStore) throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
         _ = try read(store).login(of: account, in: store)
-        let credentials = file(of: store)
-        return { () async throws(AccountError) in (account.identity, try await self.report(for: credentials)) }
-    }
-
-    private func report(for credentials: URL) async throws(AccountError) -> AccountUsage {
+        let login = try AccountError.catching { try file(of: store).localPath.string }
         let colab = ProviderTool(.colab, .name("colab"), environment: environment)
-        do throws(AccountError) {
-            let login = try AccountError.catching { try credentials.localPath.string }
-            let printed = try await colab.run(
-                ["--auth", "adc", "usage"], ["GOOGLE_APPLICATION_CREDENTIALS": login, "COLAB_CLI_PUBLIC_API": "true"], in: locations.home, within: Self.usageLimit,
-                output: .string(limit: Configuration.outputByteLimit))
-            return try ColabUsageReport.parse(printed).usage(observedAt: Date())
-        } catch {
-            switch error {
-            case .process(.exit(_, _, let standardError)) where standardError.contains("invalid_grant") || standardError.contains("RefreshError"): throw AccountError.signInRequired(.colab, .ended)
-            default: throw error
+        return { [home = locations.home] () async throws(AccountError) in
+            do throws(AccountError) {
+                let printed = try await colab.run(
+                    ["--auth", "adc", "usage"], ["GOOGLE_APPLICATION_CREDENTIALS": login, "COLAB_CLI_PUBLIC_API": "true"], in: home, output: .string(limit: Configuration.outputByteLimit))
+                return (account.identity, try AccountUsage(observedAt: .now, balance: .init(colab: printed)))
+            } catch .process(.exit(_, _, let standardError)) where !Task.isCancelled && (standardError.contains("invalid_grant") || standardError.contains("RefreshError")) {
+                throw AccountError.signInRequired(.colab, .ended)
             }
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+nonisolated extension AccountUsage.CreditBalance {
+    fileprivate init(colab output: String) throws(AccountError) {
+        let balance = output.firstMatch(of: #/Current balance:\s+([0-9]+(?:\.[0-9]+)?)/#).flatMap { Double($0.1) }
+        let rate = output.firstMatch(of: #/Usage rate:\s+([0-9]+(?:\.[0-9]+)?)/#).flatMap { Double($0.1) }
+        let active = output.firstMatch(of: #/Active assignments:\s+([0-9]+)/#).flatMap { Int($0.1) }
+        switch (balance, rate, active) {
+        case (let balance?, let rate?, let active?) where balance.isFinite && rate.isFinite: self.init(remaining: balance, hourlyRate: rate, activeAssignments: active)
+        default: throw AccountError.usageUnavailable(.colab)
         }
     }
 }

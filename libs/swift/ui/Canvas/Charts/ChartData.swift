@@ -8,6 +8,21 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct ChartBand: Plottable, Hashable, Sendable {
+    let index: Int
+
+    init(_ index: Int) { self.index = index }
+
+    init?(primitivePlottable: String) {
+        switch Int(primitivePlottable) {
+        case let index?: self.init(index)
+        case nil: return nil
+        }
+    }
+
+    var primitivePlottable: String { String(index) }
+}
+
 @MemberwiseInit(.public) public struct ChartSeries<Position: Plottable & Sendable>: Sendable {
     public struct Sample: Sendable {
         public let position: Position?
@@ -28,7 +43,7 @@ internal import SwiftUI
     @Init(label: "_") public let name: String
     public let samples: [Sample]
     @Init(default: nil) public let id: Int?
-    @Init(default: ChartSeriesStyle.standard) public let style: ChartSeriesStyle
+    @Init(.public) public private(set) var style: ChartSeriesStyle = .init()
 }
 
 extension ChartSeries.Sample: Equatable where Position: Equatable {}
@@ -100,7 +115,6 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
             occurrences.append(contentsOf: recorded.dropFirst().compacted())
             let added = first..<occurrences.count
             drawable.append(contentsOf: added.filter { occurrences[$0].value != nil })
-            positioned += added.count(where: { occurrences[$0].position != nil })
             return added
         }
     }
@@ -147,7 +161,7 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
     var isOrdered: Bool { series.allSatisfy(\.isMonotone) }
 
     var origin: Position.PrimitivePlottable? {
-        func far(_ key: Position.PrimitivePlottable?) -> Bool { (key as? any BinaryInteger).map { abs(Double($0)) >= 0x1p53 } ?? false }
+        func far(_ key: Position.PrimitivePlottable?) -> Bool { (key as? any BinaryInteger).map { abs(Double($0)) >= Double(1 << (Double.significandBitCount + 1)) } ?? false }
         return far(positions.first) || far(positions.last) ? anchor ?? positions.first : nil
     }
 
@@ -184,6 +198,7 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
         let added = series[index].record(samples)
         let item = series[index]
         let keyed = added.compactMap { ordinal in item.occurrences[ordinal].position.map { (position: $0, source: Reading(series: index, ordinal: ordinal)) } }
+        series[index].positioned += keyed.count
         supplied.append(contentsOf: keyed.lazy.map(\.position))
         Dictionary(grouping: keyed, by: \.position).forEach { position, entries in
             let place = readings[position].map { bucket in (bucket.last?.series ?? index) <= index ? bucket.endIndex : bucket.partitioningIndex { $0.series > index } } ?? 0
@@ -205,17 +220,20 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
 
     private mutating func arrange(after known: Int = 0) {
         let added = supplied[known...]
-        let start = Self.isCategorical ? positions.count : added.min().map { first in positions.partitioningIndex { $0 > first } } ?? positions.count
+        let ordered = Self.isCategorical ? Array(added) : added.sorted()
+        let start = Self.isCategorical ? positions.count : ordered.first.map { first in positions.partitioningIndex { $0 > first } } ?? positions.count
         let later = Array(positions[start...])
         positions.removeLast(later.count)
-        positions.append(contentsOf: Self.isCategorical ? Array(added) : (later + added).sorted())
-        let step = positions[max(0, start - 1)...].adjacentPairs().lazy.compactMap { former, next in Self.distance(from: former, to: next) }.min()
+        positions.append(contentsOf: later.isEmpty ? ordered : later.merged(with: ordered, by: <))
+        let step = positions[max(0, start - 1)...].lazy.adjacentPairs().compactMap { former, next in Self.distance(from: former, to: next) }.min()
         smallestStep = [smallestStep, step].compacted().min()
     }
 
     // --- [PROJECTION]
 
     func isBanded(on axis: Axis) -> Bool { axis == .vertical || Self.isCategorical }
+
+    func position(in band: ChartBand) -> Position.PrimitivePlottable? { supplied.indices.contains(band.index) ? supplied[band.index] : nil }
 
     func relative(to key: Position.PrimitivePlottable?) -> Self {
         var data = self
@@ -358,12 +376,14 @@ extension ChartData {
 
     func lineMarks(in visible: ClosedRange<Double>?, columns: Int, neighbors: Int = 1, marksExtremes: Bool = false) -> LineMarks {
         let parts = series.indices.map { index in segments(of: index, in: visible, columns: columns, neighbors: neighbors) }
-        let runs: [[Observation]] = parts.joined().enumerated().map { group, run in run.map { row in row.drawn(in: group) } }
+        let runs = parts.joined().enumerated()
         let gaps: [[Observation]] = zip(series, parts).flatMap { item, parts in parts.adjacentPairs().compactMap { earlier, later in item.bridge(from: earlier, to: later) } }
-        let bridges: [Observation] = gaps.enumerated().flatMap { index, ends in ends.map { row in row.drawn(in: runs.count + index) } }
+        let lines: [Observation] = runs.flatMap { group, run in run.count > 1 ? run.map { row in row.drawn(in: group) } : [] }
+        let count = parts.lazy.map(\.count).reduce(0, +)
+        let bridges: [Observation] = gaps.enumerated().flatMap { index, ends in ends.map { row in row.drawn(in: count + index) } }
         let notable: [Observation] = (marksExtremes ? [extremes?.min, extremes?.max] : []).compactMap(\.self).filter { row in visible?.contains(row.offset) != false }
-        let isolated: [Observation] = runs.filter { run in run.count == 1 }.flatMap(\.self)
-        return LineMarks(lines: runs.filter { run in run.count > 1 }.flatMap(\.self), bridges: bridges, points: (isolated + notable).uniqued(on: \.source))
+        let isolated: [Observation] = runs.compactMap { group, run in run.count == 1 ? run.first?.drawn(in: group) : nil }
+        return LineMarks(lines: lines, bridges: bridges, points: (isolated + notable).uniqued(on: \.source))
     }
 
     func overview(of index: Int, columns: Int) -> [Int] {
@@ -371,15 +391,15 @@ extension ChartData {
         let rows = rows(of: index, in: nil, neighbors: 0)
         let drawn = Self.thinned(rows, over: offsetRange, columns: columns, ordered: item.isMonotone).map { rows[$0].ordinal }
         let blanks = item.occurrences.indices.filter { item.occurrences[$0].position != nil && item.occurrences[$0].value == nil }
-        let breaks = drawn.adjacentPairs().compactMap { first, next -> Int? in
+        let breaks = drawn.adjacentPairs().lazy.compactMap { first, next -> Int? in
             let index = blanks.partitioningIndex { $0 > first }
             return index < blanks.count && blanks[index] < next ? blanks[index] : nil
         }
         let budget = 4 * (max(1, min(columns, item.occurrences.count)) + 1)
-        let gaps = blanks.count + drawn.count <= budget ? blanks : breaks
+        let gaps = blanks.count + drawn.count <= budget ? blanks : Array(breaks)
         let available = max(0, budget - drawn.count)
         let stride = 1 + max(0, gaps.count - 1) / max(1, available)
-        return (drawn + gaps.striding(by: stride).prefix(available)).sorted()
+        return drawn.merged(with: Array(gaps.striding(by: stride).prefix(available)), by: <)
     }
 
     private func segments(of index: Int, in visible: ClosedRange<Double>?, columns: Int, neighbors: Int) -> [[Observation]] {
@@ -465,7 +485,7 @@ extension ChartData {
         let radius = count > 1 ? width * fraction : width
         return (isBanded ? supplied : positions).flatMap { position in
             let rows = readings[position, default: []].compactMap { observation($0, inBands: isBanded) }
-            let levels = rows.reductions((above: 0.0, below: 0.0)) { held, row -> (above: Double, below: Double) in
+            let levels = rows.lazy.reductions((above: 0.0, below: 0.0)) { held, row -> (above: Double, below: Double) in
                 let tip = (row.value < 0 ? held.below : held.above) + row.value
                 return tip.isFinite ? (row.value < 0 ? (above: held.above, below: tip) : (above: tip, below: held.below)) : held
             }

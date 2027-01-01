@@ -3,40 +3,30 @@ public import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Synchronization
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-private final class Capture: Sendable {
-    private static let isReserved = Atomic(false)
-
-    init(_ descriptor: MTLCaptureDescriptor) throws(RenderingError) {
-        let refusal = NSError(domain: MTLCaptureErrorDomain, code: MTLCaptureError.alreadyCapturing.rawValue)
-        try RenderingError.require(!Self.isReserved.exchange(true, ordering: .acquiring), .captureFailed(refusal))
-        try Result { () throws(RenderingError) in try RenderingError.bridging(as: RenderingError.captureFailed) { try MTLCaptureManager.shared().startCapture(with: descriptor) } }.mapError { error in
-            Self.isReserved.store(false, ordering: .releasing)
-            return error
-        }.get()
-    }
-
-    func end() {
-        (MTLCaptureManager.shared().isCapturing ? MTLCaptureManager.shared() : nil)?.stopCapture()
-        Self.isReserved.store(false, ordering: .releasing)
-    }
-}
+private let captureReserved = Atomic(false)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MTLDevice { var isCaptured: Bool { String(describing: type(of: self)).hasPrefix("Capture") } }
-
 extension FrameRing {
     public func captured<Value>(to url: URL, _ body: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        try RenderingError.require(!captureReserved.exchange(true, ordering: .acquiring), .captureFailed(NSError(domain: MTLCaptureErrorDomain, code: MTLCaptureError.alreadyCapturing.rawValue)))
         let descriptor = MTLCaptureDescriptor()
         descriptor.captureObject = commandQueue
         descriptor.destination = .gpuTraceDocument
         descriptor.outputURL = url
-        let capture = try Capture(descriptor)
+        do throws(RenderingError) { try RenderingError.bridging(as: RenderingError.captureFailed) { try MTLCaptureManager.shared().startCapture(with: descriptor) } } catch {
+            captureReserved.store(false, ordering: .releasing)
+            throw error
+        }
         let outcome = await Result(catching: body)
         let retirement = Task { [self] () async -> Result<Void, RenderingError> in
-            defer { capture.end() }
+            defer {
+                let manager = MTLCaptureManager.shared()
+                (manager.isCapturing ? manager.stopCapture : nil)?()
+                captureReserved.store(false, ordering: .releasing)
+            }
             return await Result { () async throws(RenderingError) in try await waitForRetirement() }
         }
         try await drained()

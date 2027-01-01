@@ -60,14 +60,7 @@ public import SwiftUI
     private let escape: EventMonitor?
 
     init(in window: NSWindow, since timestamp: TimeInterval, cancelsOnEscape: Bool, cancel: @escaping @MainActor (Drag.Session.ReleaseReason) -> Bool) {
-        self.window = WindowObservation(
-            for: window,
-            onInterruption: { interruption in
-                switch interruption {
-                case .application: _ = cancel(.applicationResigned)
-                case .window, .visibility, .display: _ = cancel(.windowInvalidated)
-                }
-            })
+        self.window = WindowObservation(for: window, onInterruption: { _ = cancel($0 == .application ? .applicationResigned : .windowInvalidated) })
         escape = cancelsOnEscape ? EventMonitor.escape(in: window, since: timestamp, for: .contact) { _ in cancel(.escapeKey) } : nil
     }
 }
@@ -96,7 +89,7 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         var interruption: ContactInterruption?
         var proximity: AnyCancellable?
         var movement: UncoalescedMovement?
-        var hold: Task<Void, Never>?
+        var hold: Task<Void, any Error>?
         var edgeScroll: FramePacer?
         var latest: Reading
         var event: NSEvent
@@ -111,6 +104,10 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
             (self.start, latest, self.event, self.button) = (start, start, event, button)
             (window, number, clickCount) = (event.window, event.mouseNumber, event.clickCount)
         }
+
+        isolated deinit { hold?.cancel() }
+
+        var wake: SuspendingClock.Instant? { deadline > start.timestamp ? SuspendingClock().instant(atUptime: deadline) : nil }
 
         func owns(_ next: MouseButton, in event: NSEvent) -> Bool { next == button && event.timestamp >= latest.timestamp && event.continues(number) }
 
@@ -250,7 +247,7 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         let pen = Contact.Pen(event, on: tablet)
         let sensesPressure = pen != nil || (press?.hasStages ?? event.associatedEventsMask.contains(.pressure))
         let place: CGPoint? =
-            event.type == .tabletPoint ? event.cgEvent.flatMap { point in unsafe view?.window?.convertPoint(fromScreen: point.unflippedLocation) } ?? press?.latest.place : event.locationInWindow
+            event.type == .tabletPoint ? event.cgEvent.flatMap { point in press?.window?.convertPoint(fromScreen: point.unflippedLocation) } ?? press?.latest.place : event.locationInWindow
         let reading = place.map { place in
             Reading(
                 place: place, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags), pressure: sensesPressure ? min(max(CGFloat(event.pressure), 0), 1) : 1,
@@ -283,21 +280,15 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         }
         press?.interruption = event.window.map { window in ContactInterruption(in: window, since: event.timestamp, cancelsOnEscape: rule.isCancelledByEscape) { _ in interrupt() } }
         press?.proximity = reading?.pen.flatMap { pen in tablet?.onExit(of: pen.device) { _ = interrupt() } }
-        press?.hold = press.flatMap(wake)
-        reading.map { advance($0, on: .down, event: event) }
-    }
-
-    private func wake(for press: Press) -> Task<Void, Never>? {
-        let instant = press.deadline > press.start.timestamp ? SuspendingClock().instant(atUptime: press.deadline) : nil
-        return instant.map { instant in
-            Task { [weak self, weak press] in
-                let isRested = (try? await SuspendingClock().sleep(until: instant)) != nil
+        press?.hold = press?.wake.map { instant in
+            Task.queued(at: instant) { [weak self, weak press] in
                 switch press {
-                case let press? where isRested && self?.press === press && self?.state == .possible: self?.repeatReading(of: press, at: press.deadline)
+                case let press? where self?.press === press && self?.state == .possible: self?.repeatReading(of: press, at: press.deadline)
                 default: ()
                 }
             }
         }
+        reading.map { advance($0, on: .down, event: event) }
     }
 
     private func repeatReading(of press: Press, at timestamp: TimeInterval) {
@@ -355,7 +346,7 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
             default: ()
             }
         }
-        view.map { pacer.attach(to: $0) }
+        (view ?? press.scrolled).map { pacer.attach(to: $0) }
         return pacer
     }
 
@@ -412,8 +403,12 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
     private func project(_ reading: Reading) -> (location: CGPoint, local: CGPoint) {
         projected = reading.place
         defer { projected = nil }
-        let own = location(in: view)
-        return locate?() ?? (own, own)
+        switch locate {
+        case let locate?: return locate()
+        case nil:
+            let own = location(in: view)
+            return (own, own)
+        }
     }
 }
 
@@ -428,21 +423,20 @@ struct ContactModifier<Space: CoordinateSpaceProtocol>: ViewModifier {
     let changed: @MainActor (Contact) -> Void
     let ended: @MainActor (Contact?) -> Void
 
-    @State private var attachment = ContactAttachment()
+    @State fileprivate var attachment = ContactAttachment()
 
-    func body(content: Content) -> some View { content.gesture(ContactGesture(contact: self, attachment: attachment)).onDisappear { attachment.recognizer?.cancel() } }
+    func body(content: Content) -> some View { content.gesture(ContactGesture(contact: self)).onDisappear { attachment.recognizer?.cancel() } }
 }
 
 private struct ContactGesture<Space: CoordinateSpaceProtocol>: NSGestureRecognizerRepresentable {
     let contact: ContactModifier<Space>
-    let attachment: ContactAttachment
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.alignmentFeedback) private var alignmentFeedback
 
     func makeNSGestureRecognizer(context: Context) -> ContactRecognizer {
         let recognizer = ContactRecognizer(contact.rule, drag: contact.drag)
-        attachment.recognizer = recognizer
+        contact.attachment.recognizer = recognizer
         updateNSGestureRecognizer(recognizer, context: context)
         return recognizer
     }
@@ -451,13 +445,11 @@ private struct ContactGesture<Space: CoordinateSpaceProtocol>: NSGestureRecogniz
         let (isAllowed, converter) = (contact.isEnabled && isEnabled, context.converter)
         switch (recognizer.rule, recognizer.drag) {
         case (contact.rule, contact.drag) where isAllowed: ()
-        default: recognizer.cancel()
+        default:
+            recognizer.cancel()
+            (recognizer.rule, recognizer.drag) = (contact.rule, contact.drag)
         }
-        recognizer.rule = contact.rule
-        recognizer.drag = contact.drag
-        recognizer.shouldBegin = contact.shouldBegin
-        recognizer.changed = contact.changed
-        recognizer.ended = contact.ended
+        (recognizer.shouldBegin, recognizer.changed, recognizer.ended) = (contact.shouldBegin, contact.changed, contact.ended)
         recognizer.locate = { [space = contact.space] in (converter.location(in: space), converter.localLocation) }
         recognizer.alignmentFeedback = alignmentFeedback
         recognizer.tablet = isAllowed && !contact.rule.tools.isEmpty ? recognizer.tablet ?? .observing() : nil

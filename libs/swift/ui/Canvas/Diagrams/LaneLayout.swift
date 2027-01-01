@@ -32,12 +32,12 @@ public struct LaneLayout<ID: Hashable & Sendable>: Equatable, Sendable {
         mutating func row(_ id: ID, parents: [ID]) -> Row {
             let active = waiting.enumerated().compactMap { column, held in held.map { Lane(column: column, color: $0.color) } }
             let (passing, reached) = active.partitioned { waiting[$0.column]?.id == id }
-            let lane = reached.first ?? open(id) ?? Lane(column: limit, color: takeColor())
-            let ancestry = Array(parents.uniqued())
-            let heir = waiting.indices.contains(lane.column) ? ancestry.first : nil
+            let activeLane = reached.first ?? open(id)
+            let lane = activeLane ?? Lane(column: limit, color: takeColor())
+            let heir = activeLane.flatMap { _ in parents.first }
             reached.dropFirst().forEach { waiting[$0.column] = nil }
-            waiting.indices.filter { $0 == lane.column }.forEach { waiting[$0] = heir.map { (id: $0, color: lane.color) } }
-            let merged = ancestry.dropFirst(heir == nil ? 0 : 1).map { parent in waiting.firstIndex { $0?.id == parent }.map { Lane(column: $0, color: lane.color) } ?? open(parent) }
+            activeLane.map { lane in waiting[lane.column] = heir.map { (id: $0, color: lane.color) } }
+            let merged = parents.uniqued().dropFirst(heir == nil ? 0 : 1).map { parent in waiting.firstIndex { $0?.id == parent }.map { Lane(column: $0, color: lane.color) } ?? open(parent) }
             waiting.trimSuffix { $0 == nil }
             return Row(
                 lane: lane, isContinued: !reached.isEmpty, ending: Array(reached.dropFirst()), passing: passing, parents: (heir == nil ? [] : [lane]) + merged.compacted(),

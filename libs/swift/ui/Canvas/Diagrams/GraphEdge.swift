@@ -1,12 +1,12 @@
 public import CoreGraphics
-public import Foundation
+internal import Encoding
 internal import Interface
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GraphEdge<Label: View>: View {
-    @Environment(\.graphStyle) private var graphStyle
+    @Environment(\.graphStyle.edge) private var edgeStyle
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
@@ -23,13 +23,13 @@ public struct GraphEdge<Label: View>: View {
     private let requestedLineWidth: CGFloat?
     private let dash: [CGFloat]
     private let color: Color?
-    private var name: Text
+    private let name: Text
     private let action: (() -> Void)?
     private let label: Label
 
     public init(
         _ request: GraphRouteRequest, outcome: Result<GraphEdgeRoute, GraphRouteFailure>? = nil, transform: CGAffineTransform = .identity, isSelected: Bool = false, lineWidth: CGFloat? = nil,
-        dash: [CGFloat] = [], color: Color? = nil, accessibilityLabel: LocalizedStringResource? = nil, action: (() -> Void)? = nil, @ContentBuilder label: () -> Label = { EmptyView() }
+        dash: [CGFloat] = [], color: Color? = nil, accessibilityLabel: Text? = nil, action: (() -> Void)? = nil, @ContentBuilder label: () -> Label = { EmptyView() }
     ) {
         self.request = request
         self.outcome = outcome
@@ -38,27 +38,20 @@ public struct GraphEdge<Label: View>: View {
         requestedLineWidth = lineWidth
         self.dash = dash.visible
         self.color = color
-        name = accessibilityLabel.map(Text.init) ?? Text("Connection", bundle: .module)
+        name = accessibilityLabel ?? Text("Connection", bundle: .module)
         self.action = action
         self.label = label()
     }
 
     public var body: some View {
-        let request = request.styled(by: graphStyle.edge.routing)
+        let request = request.styled(by: edgeStyle.routing)
         switch (request.style, outcome) {
         case (.obstacleAware, nil): GraphRouteResolver(request: request) { outcome in drawing(outcome, of: request) }
         case (_, let outcome): drawing(outcome ?? request.preview(), of: request)
         }
     }
 
-    func named(_ name: Text?) -> Self {
-        var named = self
-        named.name = name ?? self.name
-        return named
-    }
-
     private func drawing(_ outcome: Result<GraphEdgeRoute, GraphRouteFailure>, of request: GraphRouteRequest) -> some View {
-        let edgeStyle = graphStyle.edge
         let (start, end) = (request.start, request.end)
         let drawn: (path: Path, anchor: CGPoint?, failure: GraphRouteFailure?) =
             switch outcome {
@@ -94,15 +87,15 @@ public struct GraphEdge<Label: View>: View {
 }
 
 private struct GraphRouteResolver<Content: View>: View {
-    @State private var cache = GraphRouteCache<Int>()
+    @State private var resolved: (request: GraphRouteRequest, outcome: Result<GraphEdgeRoute, GraphRouteFailure>)?
     let request: GraphRouteRequest
     let content: (Result<GraphEdgeRoute, GraphRouteFailure>) -> Content
 
     var body: some View {
-        content(cache.outcome(for: 0, request: request) ?? request.preview()).task(id: request) {
-            let requests = GraphRouteRequests([0: request])
-            let found = await cache.resolving(requests)
-            cache.add(Task.isCancelled ? .init() : found, for: requests)
+        let answer = resolved.flatMap { $0.request == request ? $0.outcome : nil }
+        content(answer ?? request.preview()).task(id: request) {
+            let found = answer == nil ? await request.resolving(previous: resolved?.outcome.success) : nil
+            (Task.isCancelled ? nil : found).map { resolved = (request, $0) }
         }
     }
 }

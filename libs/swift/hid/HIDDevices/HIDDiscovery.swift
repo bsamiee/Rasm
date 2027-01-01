@@ -150,7 +150,10 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
                 state.changes = discarding ? [] : state.changes
                 return (state.stop.take(), exchange(&state.present, with: [:]), state.signal.take())
             }
-            present.values.forEach { connection(for: $0)?.stop(.closed) }
+            present.values.forEach { presence in
+                let connection = registry.state.withLock { $0.openings[presence.attachment.key.service] }
+                connection.flatMap { $0.attachment.id == presence.attachment.id ? $0 : nil }?.stop(.closed)
+            }
             signal?.resolve()
             stop?()
         }
@@ -163,22 +166,7 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
             }
         }
 
-        fileprivate func read() -> Reader<Change, any Error>.Read {
-            state.withLock { state in
-                switch (state.changes.popFirst(), state.revision) {
-                case (let change?, _): return .ready(.success(change))
-                case (nil, nil): return .ready(state.failure.take().map(Result.failure) ?? .success(nil))
-                case (nil, .some):
-                    let signal = Deferred<Void, Never>()
-                    state.signal = signal
-                    return .waiting(signal)
-                }
-            }
-        }
-
-        private func connection(for presence: Presence?) -> HIDConnection? {
-            presence.flatMap { presence in registry.state.withLock { $0.openings[presence.attachment.key.service] }.flatMap { $0.attachment.id == presence.attachment.id ? $0 : nil } }
-        }
+        fileprivate func read() -> Reader<Change, any Error>.Read { state.withLock { .init(&$0.changes, ended: $0.revision == nil, failure: &$0.failure, signal: &$0.signal) } }
     }
 
     let watch: Watch
@@ -203,7 +191,7 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
                     case .deviceMatched(let reference):
                         watch.match(.device(reference), deviceID: reference.deviceID) { [manager] connection async throws(DeviceError) in
                             defer { extendLifetime(manager) }
-                            return try await connection.open(reference)
+                            return try await DeviceError.require(HIDDeviceClient(deviceReference: reference), or: .openFailed).opened(for: connection)
                         }
                     case .deviceRemoved(let reference): watch.remove(deviceID: reference.deviceID)
                     @unknown default: watch.finish(DeviceError.inputLost)

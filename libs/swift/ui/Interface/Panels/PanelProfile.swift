@@ -41,6 +41,7 @@ public import SwiftUI
     public var prefersMouseMovedEvents: Bool = true
     public var chrome: PanelChromeConfiguration = .init()
     public var motionPolicy: Motion.Policy = .system
+    public var transition: SurfaceTransitionConfiguration?
     public var renderThrottleHz: Int?
     public var dismissal: PanelDismissalPolicy = .init()
     public var allowsPinning: Bool = false
@@ -167,20 +168,23 @@ public enum KeyFocus: Hashable, Sendable {
     case whenShown
 }
 
-public enum PanelSizing: Equatable, Sendable {
-    case fitted
-    case tallest
+@MemberwiseInit(.public) public struct PanelSizing: Equatable, Sendable {
+    public static let fitted = Self()
+    public static let tallest = Self(keepsTallestHeight: true)
+
+    public var keepsTallestHeight: Bool = false
+    public var allowedReversals: Int = 4
+    public var reversalInterval: Duration = .seconds(1)
 }
 
-public enum NotchPresentation: Equatable, Sendable {
-    case expanded
-    case onHover(HoverDwell = .asymmetric)
-    case onClick
+@MemberwiseInit(.public) public struct NotchPresentation: Equatable, Sendable {
+    public static let expanded = Self(staysOpen: true)
+    public static let onClick = Self()
+    public static func onHover(_ dwell: HoverDwell = .asymmetric) -> Self { Self(dwell: dwell) }
 
-    var dwell: HoverDwell? {
-        switch self {
-        case .onHover(let dwell): dwell
-        case .expanded, .onClick: nil
-        }
-    }
+    public var staysOpen: Bool = false
+    public var dwell: HoverDwell? = nil
+    public var hoverSlop: CGFloat = 12
+    public var pressDelay: Duration = .milliseconds(400)
+    public var swipeDistance: CGFloat? = 30
 }

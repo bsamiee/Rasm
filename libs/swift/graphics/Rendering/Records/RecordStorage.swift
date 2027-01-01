@@ -21,8 +21,8 @@ public struct RecordStorage<Record>: Sendable {
 
     public let layout: RecordLayout
 
-    @unsafe public init(generated declaration: StaticString) where Record: BitwiseCopyable {
-        let text = unsafe Data(bytes: declaration.utf8Start, count: declaration.utf8CodeUnitCount)
+    @unsafe public init(generated declaration: String) where Record: BitwiseCopyable {
+        let text = Data(declaration.utf8)
         let name = String(describing: Record.self)
         let (size, stride, alignment) = (MemoryLayout<Record>.size, MemoryLayout<Record>.stride, MemoryLayout<Record>.alignment)
         let measured = Result { () throws(RenderingError) -> RecordLayout in try RecordDeclaration.layout(reading: text, as: name, size: size, stride: stride, alignment: alignment) }
@@ -87,6 +87,7 @@ private struct RecordDeclaration: Decodable {
         let when: Alternative?
 
         var isSingle: Bool { dimensions == nil && reserved != true && lanes == nil }
+        var lane: RecordLayout.Field? { scalar.flatMap { RecordLayout.Field.listed[$0] } }
     }
 
     let root: String
@@ -134,8 +135,9 @@ private struct RecordDeclaration: Decodable {
                 let invalid = RenderingError.refused(.init(.unfit, at: path, stating: "\(path) needs an unsigned count of a fixed array"))
                 return (name: count.name, place: try place(of: count, or: invalid), stride: try RenderingError.require(member.strides?.first, or: invalid))
             }
-            let optionalStride = member.unused == true ? member.strides?.last ?? member.size : nil
-            return RecordLayout.Member(name: member.name, offset: member.offset, layout: layout, condition: condition, countedBy: counted, optionalStride: optionalStride)
+            let independent = member.unused == true && condition != nil && !record.fields.contains { other in other.offset == member.offset && other.name != member.name }
+            let optional = member.unused == true ? (stride: member.strides?.last ?? member.size, required: independent ? condition : nil) : nil
+            return RecordLayout.Member(name: member.name, offset: member.offset, layout: layout, condition: independent ? nil : condition, countedBy: counted, optional: optional)
         }
         return try RecordLayout(checking: members, size: record.size, stride: record.stride, alignment: record.alignment)
     }
@@ -172,7 +174,7 @@ private struct RecordDeclaration: Decodable {
         let count = try member("count")
         let offset = try member("offset")
         let scalar = [first, count, offset].allSatisfy(\.isSingle)
-        let words = count.scalar == "uint32" && offset.scalar == "uint32"
+        let words = count.lane?.number == .uint32 && offset.lane?.number == .uint32
         try RenderingError.require(first.pointer == 1 && scalar && words, .unfit, at: first.type, stating: "A list needs a row pointer, count and offset")
         return .init(first: first.offset, count: count.offset, offset: offset.offset, row: try layout(of: first.type, within: open).described(by: records[first.type]?.parameters ?? []))
     }
@@ -180,21 +182,9 @@ private struct RecordDeclaration: Decodable {
     private func number(_ member: Member, size: Int) throws(RenderingError) -> RecordLayout {
         let lanes = member.lanes ?? 1
         let (scalar, width): (RecordLayout.Scalar, Int) =
-            switch (member.role, member.scalar) {
-            case (.gpu?, "uint64"): (.allocation, MemoryLayout<MTLResourceID>.size)
-            case (nil, "float16"): (.real, MemoryLayout<Float16>.size)
-            case (nil, "float32"): (.real, MemoryLayout<Float>.size)
-            case (nil, "float64"): (.real, MemoryLayout<Double>.size)
-            case (nil, "bool"): (.integer(0...1), MemoryLayout<Bool>.size)
-            case (nil, "int8"): (.whole(Int8.self), MemoryLayout<Int8>.size)
-            case (nil, "int16"): (.whole(Int16.self), MemoryLayout<Int16>.size)
-            case (nil, "int32"): (.whole(Int32.self), MemoryLayout<Int32>.size)
-            case (nil, "int64"): (.whole(Int64.self), MemoryLayout<Int64>.size)
-            case (nil, "uint8"): (.whole(UInt8.self), MemoryLayout<UInt8>.size)
-            case (nil, "uint16"): (.whole(UInt16.self), MemoryLayout<UInt16>.size)
-            case (nil, "uint32"): (.whole(UInt32.self), MemoryLayout<UInt32>.size)
-            case (nil, "uint64"): (.whole(UInt64.self), MemoryLayout<UInt64>.size)
-            case (nil, "opaque"): (.opaque, size)
+            switch (member.role, member.lane) {
+            case (.gpu?, let lane?) where lane.scalar == .whole(UInt64.self): (.allocation, MemoryLayout<MTLResourceID>.size)
+            case (nil, let lane?): (lane.scalar, lane.scalar == .opaque ? size : lane.length)
             default: throw .refused(.init(.unknown, at: member.name, stating: "No representation is declared for \(member.name)"))
             }
         let packed = Int128(lanes) * Int128(width)
@@ -207,6 +197,17 @@ private struct RecordDeclaration: Decodable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MEASUREMENTS]
+
+extension RecordLayout.Field {
+    static let listed: [String: Self] = {
+        func lane<Value>(_ type: Value.Type) -> Self { RecordLayout(measuring: type).fields[0] }
+        return [
+            "float16": lane(Float16.self), "float32": lane(Float.self), "float64": lane(Double.self), "bool": lane(Bool.self), "opaque": Self(length: 0, scalar: .opaque), "int8": lane(Int8.self),
+            "int16": lane(Int16.self), "int32": lane(Int32.self), "int64": lane(Int64.self), "uint8": lane(UInt8.self), "uint16": lane(UInt16.self), "uint32": lane(UInt32.self),
+            "uint64": lane(UInt64.self)
+        ]
+    }()
+}
 
 extension RecordLayout {
     public init<Element: BitwiseCopyable>(of type: Element.Type) { self.init(measuring: type) }

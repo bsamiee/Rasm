@@ -12,38 +12,12 @@ internal import Testing
 
 @testable internal import Effects
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-enum CrowdedDrawing: String, CaseIterable, Codable {
-    case points, colors, spells, lenses, drives
-
-    var limit: Int {
-        switch self {
-        case .points: Int(effect_background_most_points)
-        case .colors: Int(effect_background_most_colors)
-        case .spells: Int(shading_weather_most_spells)
-        case .lenses: Int(effect_loupe_most_lenses)
-        case .drives: 4
-        }
-    }
-
-    func refusals(holding count: Int) -> [RenderingError.Refusal] {
-        let frame = EffectFrame(size: CGSize(width: 100, height: 100))
-        return switch self {
-        case .points: PointGradient(points: Array(repeating: .init(position: .zero, color: .stated(.red)), count: count)).refusals(in: frame)
-        case .colors: Backdrop(effect_background_studio.sweep, colors: Array(repeating: .stated(.red), count: count)).refusals(in: frame)
-        case .spells: Storm(Array(repeating: .shower, count: count)).refusals
-        case .lenses: PixelLoupe(lenses: Array(repeating: .init(center: .fixed(.center), zoom: 4), count: count)).refusals(in: frame)
-        case .drives: PlayedVideo(drives: Array(repeating: .value(0), count: count)).refusals(in: frame)
-        }
-    }
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectBudgetTests {
+    private let frame = EffectFrame(size: .square(100))
+
     @Test func aParticleOutlineOwnsItsWholeStepAndRemovingItClearsTheProgram() throws {
-        let frame = EffectFrame(size: CGSize(width: 100, height: 100))
         var population = Population.rectangles()
         population.sprite.crowding = 1
         let outlined = try population.draw(in: frame).placed(as: effect_population_layer.self, in: frame)
@@ -77,20 +51,18 @@ struct EffectBudgetTests {
     }
 
     @Test func aCountOfACallerStaysWithinWhatEachPixelHasTimeToRead() throws {
-        let frame = EffectFrame(size: CGSize(width: 100, height: 100))
         let waves = AuthoredRecord(Warp.Waves(count: .max, cyclesPerSecond: 1).record(at: 0))
         let gradient = PointGradient(points: Array(repeating: .init(position: .zero, color: .stated(.red)), count: 5_000))
         let points = try gradient.draw(in: frame).placed(as: effect_background_points.self, in: frame)
         try #require(waves.bytes.count == MemoryLayout<imaging_warp_waves>.stride)
         #expect(waves.stated(as: imaging_warp_waves.self).count == 64)
         #expect(points.head.points == 256)
-        #expect(points.payload.count == 256 * MemoryLayout<effect_background_point>.stride)
+        #expect(points.payload.count == Int(points.head.points) * MemoryLayout<effect_background_point>.stride)
         let reads = [1, 16_384].map { side in EffectFrame(size: CGSize(width: side, height: side)).reads() }
         expectNoDifference(reads, [256, 8])
     }
 
     @Test func spotlightAndStylesKeepEveryRegionOrRefuseTheOutline() throws {
-        let frame = EffectFrame(size: CGSize(width: 100, height: 100))
         let limit = Int(effect_layer_most_regions)
         let regions = (0..<limit).map { index in effect_layer_region(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
         let light = Spotlight(outline: .joined(regions, flow: 0)).draw(in: frame)
@@ -106,12 +78,21 @@ struct EffectBudgetTests {
         refused.forEach { draw in #expect(draw.refusals.contains { refusal in refusal.place == "outline.figures" }) }
     }
 
+    enum CrowdedDrawing: String, CaseIterable, Codable { case points, colors, spells, lenses, drives }
+
     @Test(arguments: CrowdedDrawing.allCases) func workPastALimitIsRefusedByNameInPlaceOfCutShort(drawing: CrowdedDrawing) {
-        let limit = drawing.limit
-        expectNoDifference(drawing.refusals(holding: limit).map(\.description), [])
-        let refusals = drawing.refusals(holding: limit + 1)
+        let (limit, refused): (Int, (Int) -> [RenderingError.Refusal]) =
+            switch drawing {
+            case .points: (Int(effect_background_most_points), { PointGradient(points: Array(repeating: .init(position: .zero, color: .stated(.red)), count: $0)).refusals(in: frame) })
+            case .colors: (Int(effect_background_most_colors), { Backdrop(effect_background_studio.sweep, colors: Array(repeating: .stated(.red), count: $0)).refusals(in: frame) })
+            case .spells: (Int(shading_weather_most_spells), { Storm(Array(repeating: .shower, count: $0)).refusals })
+            case .lenses: (Int(effect_loupe_most_lenses), { PixelLoupe(lenses: Array(repeating: .init(center: .fixed(.center), zoom: 4), count: $0)).refusals(in: frame) })
+            case .drives: ((imaging_video_drive.first.rawValue...imaging_video_drive.fourth.rawValue).count, { PlayedVideo(drives: Array(repeating: .value(0), count: $0)).refusals(in: frame) })
+            }
+        expectNoDifference(refused(limit), [])
+        let refusals = refused(limit + 1)
         expectNoDifference(refusals.map(\.reason), [.outside(0...Double(limit))])
-        expectNoDifference(refusals.map(\.place), ["\(drawing)"])
+        expectNoDifference(refusals.map(\.place), [drawing.rawValue])
         expectNoDifference(refusals.map(\.value), [Double(limit + 1)])
     }
 

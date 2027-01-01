@@ -1,4 +1,3 @@
-internal import CasePathsCore
 internal import Concurrency
 internal import Darwin
 internal import Dispatch
@@ -9,30 +8,26 @@ internal import MemberwiseInit
 internal import NIOCore
 internal import NIOFoundationEssentialsCompat
 internal import NIOPosix
-public import Subprocess
+internal import Subprocess
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.private) public struct Transport: Sendable {
+@MemberwiseInit(.internal) public struct Transport: Sendable {
     public static let standardStreams = Self { peer async throws(JSONRPCError) in
         try await JSONRPCError.catching {
             let input = try ChunkReader(input: FileDescriptor.standardInput.duplicate(minimum: STDERR_FILENO + 1))
             defer { await input.close() }
             let output = try StreamOutput(FileDescriptor.standardOutput.duplicate(minimum: STDERR_FILENO + 1))
             defer { await output.close() }
-            try await peer.run(from: input.chunks, to: output)
+            try await peer.run(from: input.chunks.map(ByteBuffer.init(data:)), write: output.write)
         }
     }
 
     @Init(default: nil) let socket: URL?
     let open: @Sendable (Peer) async throws(JSONRPCError) -> Void
 
-    public static func socket(_ url: URL) -> Self { Self(socket: url) { peer async throws(JSONRPCError) in try await NIOAsyncChannel<ByteBuffer, ByteBuffer>.connect(to: url).open(peer) } }
-
-    public static func process(
-        _ configuration: Configuration, exitGrace: Duration = .seconds(5), errorLimit: Int = 4 << 10, standardError report: @escaping @Sendable (_ line: String) -> Void = { _ in }
-    ) -> Self { Self(open: ChildProcess(configuration: configuration, exitGrace: exitGrace, errorLimit: max(1, errorLimit), report: report).run) }
+    public static func socket(_ url: URL) -> Self { Self(socket: url) { peer async throws(JSONRPCError) in try await NIOAsyncChannel<ByteBuffer, Never>.connect(to: url).open(peer) } }
 
     public static func messages(_ messages: some AsyncSequence<Data, some Error> & Sendable, write: @escaping @Sendable (_ message: Data) async throws(any Error) -> Void) -> Self {
         Self { peer async throws(JSONRPCError) in try await peer.run(messages.map { message throws(any Error) in try peer.wire.admitted(message) }, write: write) }
@@ -61,11 +56,7 @@ struct StreamOutput: Sendable {
             let completed = done ? written : nil
             completed?.resolve(with: error == 0 ? .success(()) : .failure(Errno(rawValue: error)))
         }
-        let result = await withTaskCancellationHandler {
-            await written.wait()
-        } onCancel: {
-            channel.close(flags: .stop)
-        }
+        let result = await withTaskCancellationHandler(operation: { await written.wait() }, onCancel: { channel.close(flags: .stop) })
         try result.mapError { code in code == .canceled && Task.isCancelled ? JSONRPCError.cancelled : .system(code) }.get()
     }
 
@@ -88,20 +79,20 @@ struct Wire: Sendable {
         try JSONRPCError.require(message.isEmpty || message.count <= maxMessageBytes, .overflow(limit: maxMessageBytes))
         return message
     }
-
-    func messages(in bytes: some AsyncSequence<ByteBuffer, some Error> & Sendable) -> some AsyncSequence<Data, any Error> & Sendable {
-        bytes.decode(using: FrameDecoder(dialect.framing, limit: maxMessageBytes)).compactMap { message throws(any Error) -> Data? in
-            try Task.checkCancellation()
-            return dialect.framing == .lines && message.readableBytes == 0 ? nil : Data(buffer: message)
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Peer {
-    func run(from input: ThrowingStream<Data, Errno>, to output: StreamOutput, processIdentifier: ProcessIdentifier? = nil) async throws(JSONRPCError) {
-        try await run(wire.messages(in: input.map(ByteBuffer.init(data:))), processIdentifier: processIdentifier) { [wire] message in try await output.write(wire.dialect.framing.framed(message)) }
+    func run(
+        from bytes: some AsyncSequence<ByteBuffer, some Error> & Sendable, processIdentifier: ProcessIdentifier? = nil, write: @escaping @Sendable (ByteBuffer) async throws(any Error) -> Void
+    ) async throws(JSONRPCError) {
+        let framing = wire.dialect.framing
+        let messages = bytes.decode(using: FrameDecoder(framing, limit: wire.maxMessageBytes)).compactMap { @Sendable message throws(any Error) -> Data? in
+            try Task.checkCancellation()
+            return framing == .lines && message.readableBytes == 0 ? nil : Data(buffer: message)
+        }
+        try await run(messages, processIdentifier: processIdentifier) { message in try await write(framing.framed(message)) }
     }
 }
 
@@ -113,20 +104,16 @@ extension URL {
     }
 }
 
-extension NIOAsyncChannel<ByteBuffer, ByteBuffer> {
+extension NIOAsyncChannel<ByteBuffer, Never> {
     func open(_ peer: Peer) async throws(JSONRPCError) {
         try await JSONRPCError.catching {
-            try await executeThenClose { bytes, _ in
+            try await executeThenClose { bytes in
                 channel.closeFuture.whenComplete { [departure = peer.departure] _ in departure.resolve() }
                 return await Result { () async throws(JSONRPCError) in
-                    try await peer.run(peer.wire.messages(in: bytes)) { [channel, framing = peer.wire.dialect.framing, departure = peer.departure] message in
-                        let written: EventLoopFuture<Void> = channel.writeAndFlush(framing.framed(message))
+                    try await peer.run(from: bytes) { [channel, departure = peer.departure] frame in
+                        let written: EventLoopFuture<Void> = channel.writeAndFlush(frame)
                         written.whenFailure { error in departure.resolve(with: .failure(JSONRPCError(error))) }
-                        try await withTaskCancellationHandler {
-                            try await written.get()
-                        } onCancel: {
-                            channel.close(promise: nil)
-                        }
+                        try await withTaskCancellationHandler(operation: { try await written.get() }, onCancel: { channel.close(promise: nil) })
                     }
                 }
             }.get()
@@ -146,10 +133,10 @@ extension NIOAsyncChannel<ByteBuffer, ByteBuffer> {
                 }
             } onCancel: {
                 opening.resolve(with: .failure(.cancelled))
-                opening.result?[case: \.success]?.close(promise: nil)
+                opening.result?.success?.close(promise: nil)
             }
         } catch {
-            _ = try? await opening.result?[case: \.success]?.closeFuture.get()
+            _ = try? await opening.result?.success?.closeFuture.get()
             try JSONRPCError.checkCancellation()
             throw JSONRPCError(connecting: url, error)
         }

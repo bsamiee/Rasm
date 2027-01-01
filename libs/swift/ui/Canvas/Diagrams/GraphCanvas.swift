@@ -67,14 +67,15 @@ public struct GraphCanvas<
     private let connections: GraphConnections<PortID, PortKind, EdgeID>
     private let limits: CanvasLimits
     private let requestedFit: CanvasFit?
-    private let showsOverview: Bool
+    private let overview: Alignment?
+    private let marqueeModifiers: EventModifiers
     private let nodeLabel: (GraphNodeSpec<NodeID, PortID, PortKind>) -> Text
     private let nodeContent: (GraphNodeSpec<NodeID, PortID, PortKind>, GraphNodeState, Bool) -> NodeContent
     private let background: (CanvasViewport) -> Background
 
     public init(
         model: Binding<GraphModel<NodeID, PortID, EdgeID, PortKind>>, viewport: Binding<CanvasViewport>, connections: GraphConnections<PortID, PortKind, EdgeID>, limits: CanvasLimits = .unlimited,
-        fit: CanvasFit? = nil, showsOverview: Bool = false, nodeLabel: @escaping (GraphNodeSpec<NodeID, PortID, PortKind>) -> Text,
+        fit: CanvasFit? = nil, overview: Alignment? = nil, marqueeModifiers: EventModifiers = .shift, nodeLabel: @escaping (GraphNodeSpec<NodeID, PortID, PortKind>) -> Text,
         @ContentBuilder background: @escaping (CanvasViewport) -> Background = { CanvasGrid(viewport: $0) },
         @ContentBuilder nodeContent: @escaping (GraphNodeSpec<NodeID, PortID, PortKind>, GraphNodeState, _ isReadable: Bool) -> NodeContent
     ) {
@@ -83,7 +84,8 @@ public struct GraphCanvas<
         self.connections = connections
         self.limits = limits
         requestedFit = fit
-        self.showsOverview = showsOverview
+        self.overview = overview
+        self.marqueeModifiers = marqueeModifiers
         self.nodeLabel = nodeLabel
         self.nodeContent = nodeContent
         self.background = background
@@ -99,38 +101,45 @@ public struct GraphCanvas<
         let (settled, contentBounds) = arrangement.routes(of: model, edgeStyle: routing)
         let extent = CanvasExtent(content: contentBounds, limits: limits, fit: requestedFit ?? CanvasFit(margin: theme.spacing.lg, followsContent: false))
         let drag = moving.holding.flatMap { isCurrent($0) ? $0 : nil }
-        let wire = wiring.holding.flatMap { isCurrent($0.source) ? $0 : nil }
+        let wire = wiring.holding.flatMap { isCurrent($0) ? $0 : nil }
         let origins = drag?.origins ?? [:]
         let requests = origins.isEmpty ? settled : model.routeRequests(settled, moving: origins, edgeStyle: routing)
 
-        ZStack(alignment: .bottomTrailing) {
-            commands(
-                on: InfiniteCanvas(
-                    viewport: $viewport, within: extent, subject: { point in model.nodeIndex.entries(containing: point).last { entry in model.visibleNode(entry.id) != nil }?.bounds },
-                    onSelection: { _ in clear() }
-                ) { region in
-                    backdrops(in: region, moving: origins)
-                    edges(in: region, requests: requests)
-                    wire.map { draft($0, at: region.scale) }
-                    cards(in: region, moving: origins, wire: wire)
-                    guides(of: drag, at: region.scale)
-                    explanation(of: wire)
-                } background: { live in
-                    background(live)
-                    Color.clear.contentShape(.interaction, Rectangle()).marqueeSelection(
-                        selection: Binding(get: { model.selection }, set: { model.setSelection($0) }),
-                        intersections: { marquee in projection.viewport.map { model.nodes(touching: marquee, in: $0) } ?? [] }, coordinateSpace: .canvasViewport,
-                        minimumDistance: canvasStyle.panDragMinimumDistance, shouldBegin: startsMarquee)
-                }.hosted(by: CanvasHost(projection: projection, focus: $focus, reservedKeys: model.selection.isEmpty ? [] : KeyEquivalent.arrows, reservedModifiers: .shift))
-            ).onChange(of: requests, initial: true) { routes.update(requests) }.task(id: requests.atRest) { await routes.settle(requests) }.task(id: requests) { await routes.follow(requests) }
-
-            showsOverview ? GraphOverview(layers: arrangement.map(of: model), viewport: $viewport, within: extent).environment(\.canvasProjection, projection).padding(theme.spacing.sm) : nil
+        commands(
+            on: InfiniteCanvas(
+                viewport: $viewport, within: extent, subject: { point in model.nodeIndex.entries(containing: point).last { entry in model.visibleNode(entry.id) != nil }?.bounds },
+                onSelection: { _ in clear() }
+            ) { region in
+                backdrops(in: region, moving: origins)
+                edges(in: region, requests: requests)
+                wire.map { draft($0, at: region.scale) }
+                cards(in: region, moving: origins, wire: wire)
+                guides(of: drag, at: region.scale)
+                explanation(of: wire)
+            } background: { live in
+                background(live)
+                Color.clear.contentShape(.interaction, Rectangle()).marqueeSelection(
+                    selection: Binding(get: { model.selection }, set: { model.setSelection($0) }),
+                    intersections: { marquee in projection.viewport.map { model.nodes(touching: marquee, in: $0) } ?? [] }, coordinateSpace: .canvasViewport,
+                    minimumDistance: canvasStyle.resolvedPanDrag.minimumDistance, isEnabled: !marqueeModifiers.isEmpty, shouldBegin: startsMarquee)
+            }.hosted(by: CanvasHost(projection: projection, focus: $focus, reservedKeys: model.selection.isEmpty ? [] : KeyEquivalent.arrows, reservedModifiers: marqueeModifiers))
+        ).onChange(of: requests, initial: true) { routes.update(requests) }.task(id: requests.atRest) { await routes.settle(requests) }.task(id: requests) { await routes.follow(requests) }.overlay(
+            alignment: overview ?? .bottomTrailing
+        ) {
+            overview.map { _ in
+                GraphOverview(layers: arrangement.map(of: model), viewport: $viewport, within: extent).environment(\.canvasProjection, projection).padding(
+                    graphStyle.overview.padding ?? theme.spacing.sm)
+            }
         }.onChange(of: drag == nil && wire?.pointer == nil ? nil : projection.viewport) {
             moving = moving.updated { drag in placed(drag, at: drag.pointer, feelsAlignment: false) }
             wiring = wiring.updated { wire in reaching(wire, to: wire.pointer) }
         }.onChange(of: ObjectIdentifier(model.revision)) {
             moving = moving.updated { drag in isCurrent(drag) ? drag : nil }
-            wiring = wiring.updated { wire in reaching(wire, to: wire.pointer) }
+            wiring =
+                switch wiring {
+                case .holding(let pending) where pending.pointer == nil: isCurrent(pending) ? wiring : .idle
+                default: wiring.updated { wire in reaching(wire, to: wire.pointer) }
+                }
         }.onChange(of: drag?.placement.origin) { _, origin in alignment.displayed = origin }.onChange(of: focus) { document.endNudge() }.onChange(of: model.selection) { document.endNudge() }.onChange(
             of: isEnabled
         ) {
@@ -165,9 +174,7 @@ public struct GraphCanvas<
         return ForEach(shown) { spec in
             let frame = spec.frame(moving: origins)
             node(spec, at: frame, in: region, isReadable: isReadable)
-            ForEach(spec.ports.filter { port in isReadable || port.id == model.focusedPortID || port == wire?.source.port }) { port in
-                socket(port, of: spec, at: frame, wire: wire, isReadable: isReadable)
-            }
+            ForEach(spec.ports.filter { port in isShown(port.id, readable: isReadable, wire: wire) }) { port in socket(port, of: spec, at: frame, wire: wire, isReadable: isReadable) }
         }
     }
 
@@ -220,7 +227,7 @@ public struct GraphCanvas<
         let source = wire.pointer.flatMap { _ in model.portPlacements[wire.source.port.id] }
         let target = wire.target.flatMap { model.portPlacements[$0.port.id] }
         return source.map { source in
-            let request = GraphRouteRequest(from: source, to: target ?? GraphPortGeometry(center: wire.end, edge: .leading), style: connections.draftStyle, edgeStyle: graphStyle.edge)
+            let request = GraphRouteRequest(from: source, to: target ?? GraphPortGeometry(center: wire.end, edge: source.edge.opposite), style: connections.draftStyle, edgeStyle: graphStyle.edge)
             return placed(request, outcome: request.preview(), at: scale, isSelected: true)
         }
     }
@@ -230,7 +237,7 @@ public struct GraphCanvas<
     ) -> some View {
         let envelope = (outcome.success?.boundingBox ?? request.extent).insetBy(dx: -edgeReach / scale, dy: -edgeReach / scale)
         let local = CGAffineTransform(translationX: -envelope.minX, y: -envelope.minY).concatenating(CGAffineTransform(scaleX: scale, y: scale))
-        return GraphEdge(request, outcome: outcome, transform: local, isSelected: isSelected, action: action).named(name).canvasPlacement(.bounds(envelope))
+        return GraphEdge(request, outcome: outcome, transform: local, isSelected: isSelected, accessibilityLabel: name, action: action).canvasPlacement(.bounds(envelope))
     }
 
     private func label(of port: PortID, on node: NodeID) -> Text {
@@ -251,12 +258,9 @@ public struct GraphCanvas<
                 case nil: ()
                 }
             }
-        }.environment(\.alignmentFeedback, nil).pointerDrag(
-            Drag.Configuration(minimumDistance: graphStyle.node.dragMinimumDistance), coordinateSpace: .canvasViewport, onClick: { press in select(spec.id, modifiers: press.modifiers) },
-            onTransition: { transition in handleNodeDrag(spec.id, transition) }
-        ).onTapGesture(count: 1, coordinateSpace: .local, inputKinds: .directTouch) { _ in select(spec.id) }.environment(\.alignmentFeedback, alignment.filter).accessibilityRotorEntry(
-            id: spec.id, in: rotor
-        ).canvasPlacement(.bounds(frame))
+        }.environment(\.alignmentFeedback, nil).graphDrag(
+            graphStyle.node.drag, in: .canvasViewport, selecting: canvasStyle.selectionInputKinds, activate: { select(spec.id, modifiers: $0) }, move: { handleNodeDrag(spec.id, $0) }
+        ).environment(\.alignmentFeedback, alignment.filter).accessibilityRotorEntry(id: spec.id, in: rotor).canvasPlacement(.bounds(frame))
     }
 
     private func socket(_ port: GraphPort<PortID, PortKind>, of spec: GraphNodeSpec<NodeID, PortID, PortKind>, at frame: CGRect, wire: Wire?, isReadable: Bool) -> some View {
@@ -293,19 +297,21 @@ public struct GraphCanvas<
     private func endpoint(of port: PortID) -> Endpoint? { model.visibleOwner(of: port).flatMap { owner in model.port(for: port).map { Endpoint(owner: owner, port: $0) } } }
 
     private func isCurrent(_ endpoint: Endpoint) -> Bool { self.endpoint(of: endpoint.port.id) == endpoint }
+    private func isCurrent(_ wire: Wire) -> Bool { isCurrent(wire.source) && wire.target.map(isCurrent) != false }
     private func isCurrent(_ drag: NodeDrag) -> Bool { model.visibleNode(drag.node.id) == drag.node && drag.frames.allSatisfy { id, frame in model.visibleNode(id)?.frame == frame } }
 
-    private func isShown(_ port: PortID) -> Bool {
-        projection.viewport.map { $0.scale >= graphStyle.node.readableZoomThreshold } == true || model.focusedPortID == port || wiring.holding?.source.port.id == port
-    }
+    private func isShown(_ port: PortID, readable: Bool, wire: Wire?) -> Bool { readable || model.focusedPortID == port || wire?.source.port.id == port }
+
+    private func isShown(_ port: PortID) -> Bool { isShown(port, readable: projection.viewport.map { $0.scale >= graphStyle.node.readableZoomThreshold } == true, wire: wiring.holding) }
 
     private func startsMarquee(_ contact: Contact) -> Bool {
-        projection.viewport.map { viewport in
-            let place = contact.start.applying(viewport.viewportToWorld)
-            let isOnNode = model.nodeIndex.entries(containing: place).contains { entry in model.visibleNode(entry.id) != nil }
-            let isOnPort = !model.portIndex.matches(within: graphStyle.port.hitRadius / viewport.scale, of: place) { model.visibleOwner(of: $0.id) != nil && isShown($0.id) }.isEmpty
-            return contact.modifiers.contains(.shift) && !isOnNode && !isOnPort
-        } == true
+        !contact.modifiers.isDisjoint(with: marqueeModifiers)
+            && projection.viewport.map { viewport in
+                let place = contact.start.applying(viewport.viewportToWorld)
+                let isOnNode = model.nodeIndex.entries(containing: place).contains { entry in model.visibleNode(entry.id) != nil }
+                let isOnPort = !model.portIndex.matches(within: graphStyle.port.hitRadius / viewport.scale, of: place) { model.visibleOwner(of: $0.id) != nil && isShown($0.id) }.isEmpty
+                return !isOnNode && !isOnPort
+            } == true
     }
 
     private func select(_ id: NodeID, modifiers: EventModifiers = []) {
@@ -315,7 +321,7 @@ public struct GraphCanvas<
 
     private func handleNodeDrag(_ id: NodeID, _ transition: Drag.Transition) {
         let feels = transition.sample?.receivedAlignmentInput == true
-        let (next, landed) = moving.receiving(transition) { sample in
+        func begin(_ sample: Drag.Sample) -> NodeDrag? {
             projection.viewport.flatMap { viewport in
                 model.visibleNode(id).flatMap { node in
                     let members = model.selection.contains(id) ? model.selection : [id]
@@ -325,9 +331,12 @@ public struct GraphCanvas<
                     return placed(started, at: sample.location, feelsAlignment: feels)
                 }
             }
-        } follow: { drag, sample in
-            sample.location == drag.pointer ? drag : placed(drag, at: sample.location, feelsAlignment: feels)
         }
+        let (next, landed): (CanvasHold<NodeDrag>, NodeDrag?) =
+            switch moving {
+            case .holding(let active) where active.node.id != id: (moving, nil)
+            default: moving.receiving(transition, start: begin) { drag, sample in sample.location == drag.pointer ? drag : placed(drag, at: sample.location, feelsAlignment: feels) }
+            }
         moving = next
         switch landed {
         case let drag? where isCurrent(drag):
@@ -354,23 +363,23 @@ public struct GraphCanvas<
     }
 
     private func handleWire(from source: Endpoint, _ transition: Drag.Transition) {
-        let isArmed = wiring.holding.map { $0.pointer == nil } == true
-        let held: CanvasHold<Wire> = isArmed && transition.phase == .active ? .idle : wiring
-        let (next, landed) = held.receiving(transition) { sample in
-            reaching(Wire(source: source), to: sample.location)
-        } follow: { wire, sample in
-            reaching(wire, to: sample.location)
+        let held: CanvasHold<Wire>
+        switch wiring {
+        case .holding(let wire) where wire.pointer == nil && transition.phase == .active: held = .idle
+        case .holding(let wire) where wire.pointer == nil || wire.source != source: return
+        default: held = wiring
         }
-        (wiring, refusal) = (isArmed && transition.phase != .active ? wiring : next, nil)
-        switch (landed?.target, landed?.reason) {
-        case (let target?, _): connect(source, to: target)
-        case (nil, let reason?): refuse(reason, at: landed?.end)
-        case (nil, nil): ()
+        let (next, landed) = held.receiving(transition, start: { reaching(Wire(source: source), to: $0.location) }, follow: { wire, sample in reaching(wire, to: sample.location) })
+        (wiring, refusal) = (next, nil)
+        switch (landed?.source, landed?.target, landed?.reason) {
+        case (let start?, let target?, _): connect(start, to: target)
+        case (_, nil, let reason?): refuse(reason, at: landed?.end)
+        default: ()
         }
     }
 
     private func reaching(_ wire: Wire, to pointer: CGPoint?) -> Wire? {
-        let displayed = isCurrent(wire.source) && wire.target.map(isCurrent) != false ? projection.viewport : nil
+        let displayed = isCurrent(wire) ? projection.viewport : nil
         return displayed.map { viewport in
             pointer.map { pointer in
                 let (port, style) = (wire.source.port.id, graphStyle.port)
@@ -381,14 +390,18 @@ public struct GraphCanvas<
         }
     }
 
-    private func activate(_ endpoint: Endpoint) {
-        let armed = wiring.holding.flatMap { isCurrent($0.source) ? $0.source : nil }
-        focus = .canvas
-        focus(port: endpoint.port.id)
-        (wiring, refusal) = (armed == nil ? .holding(Wire(source: endpoint)) : .idle, nil)
-        switch armed {
-        case let source? where source != endpoint: connect(source, to: endpoint)
-        case .some, nil: announce(endpoint)
+    private func activate(_ requested: Endpoint) {
+        switch (wiring.holding?.pointer, endpoint(of: requested.port.id)) {
+        case (nil, let target?) where target == requested:
+            let armed = wiring.holding.flatMap { isCurrent($0.source) ? $0.source : nil }
+            focus = .canvas
+            focus(port: target.port.id)
+            (wiring, refusal) = (armed == nil ? .holding(Wire(source: target)) : .idle, nil)
+            switch armed {
+            case let source? where source != target: connect(source, to: target)
+            case .some, nil: announce(target)
+            }
+        default: ()
         }
     }
 
@@ -508,7 +521,7 @@ public struct GraphCanvas<
 }
 
 @MemberwiseInit(.public) public struct GraphConnections<PortID: Hashable & Sendable, PortKind: Hashable & Sendable, EdgeID: Hashable & Sendable>: Sendable {
-    public var policy: GraphConnectionPolicy<PortKind> = .standard
+    public var policy: GraphConnectionPolicy<PortKind> = .init()
     public var draftStyle: GraphEdgeStyle = .bezier()
     public var style: @MainActor (_ source: PortID, _ target: PortID) -> GraphEdgeStyle = { _, _ in .obstacleAware() }
     public var makeEdgeID: @MainActor (_ source: PortID, _ target: PortID) -> EdgeID

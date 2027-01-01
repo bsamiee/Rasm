@@ -18,6 +18,12 @@ public import SwiftUI
     public var placeholderSymbol: String = "person.fill"
     public var initialsDesign: Font.Design = .rounded
     public var fallbackLength: Int = 2
+    public var presence: [Presence: StatusStyle] = [:]
+
+    public subscript(_ state: Presence) -> StatusStyle {
+        get { presence[state] ?? state.style }
+        set { presence[state] = newValue }
+    }
 }
 
 public enum Presence: String, CaseIterable, Codable, Sendable {
@@ -26,12 +32,12 @@ public enum Presence: String, CaseIterable, Codable, Sendable {
     case busy
     case offline
 
-    fileprivate var traits: (role: SolvedColorScheme.Role, symbol: String, label: LocalizedStringResource) {
+    fileprivate var style: StatusStyle {
         switch self {
-        case .online: (.success, "circle.fill", LocalizedStringResource.online)
-        case .away: (.warning, "clock.fill", LocalizedStringResource.away)
-        case .busy: (.destructive, "minus.circle.fill", LocalizedStringResource.busy)
-        case .offline: (.muted, "circle", LocalizedStringResource.offline)
+        case .online: StatusStyle(role: .success, symbol: .init("circle.fill"), label: .online)
+        case .away: StatusStyle(role: .warning, symbol: .init("clock.fill"), label: .away)
+        case .busy: StatusStyle(role: .destructive, symbol: .init("minus.circle.fill"), label: .busy)
+        case .offline: StatusStyle(role: .muted, symbol: .init("circle"), label: .offline)
         }
     }
 }
@@ -82,6 +88,7 @@ public struct Avatar<Artwork: View>: View {
     public var body: some View {
         let theme = sizing.theme
         let metrics = theme.avatar
+        let presence = presence.map { metrics[$0] }
         let size = sizing.diameter(diameter)
         let tint = tint ?? derivedTint
         let ink = theme.colors.foreground(theme.colors.primary, on: tint)
@@ -98,20 +105,19 @@ public struct Avatar<Artwork: View>: View {
                 ).foregroundStyle(ink)
             }
         }.frame(width: size, height: size).clipShape(shape).hairlineBorder(theme.colors.borderSubtle, in: shape).overlay(alignment: metrics.presenceAnchor.alignment) {
-            presence.map { presence in
-                let traits = presence.traits
+            presence.map { traits in
                 let symbol = differentiateWithoutColor ? traits.symbol : nil
                 let dot = min(size, max(hairline, (size * metrics.presenceIndicatorScale).rounded(toPixel: pixelLength)))
                 return ZStack {
                     Circle().fill(theme.colors.surface)
                     switch symbol {
-                    case let symbol?: Image(systemName: symbol).font(.system(size: max(hairline, dot - 2 * hairline))).accessibilityHidden(true)
+                    case let symbol?: symbol.resolved.image.font(.system(size: max(hairline, dot - 2 * hairline))).accessibilityHidden(true)
                     case nil: Circle().inset(by: hairline)
                     }
                 }.foregroundStyle(theme.colors.foreground(theme.colors[traits.role], on: theme.colors.surface, requirement: .ui)).frame(width: dot, height: dot)
             }
         }.accessibilityElement(children: .ignore).accessibilityLabel(name.isEmpty ? Text(.avatar) : Text(verbatim: name)).accessibilityValue(
-            presence.map { presence in Text(presence.traits.label) } ?? Text(verbatim: ""), isEnabled: presence != nil)
+            presence.map { Text($0.label) } ?? Text(verbatim: ""), isEnabled: presence != nil)
     }
 }
 
@@ -192,7 +198,9 @@ private struct AvatarSizing: DynamicProperty {
     @Environment(\.controlSize) private var controlSize
     @Environment(\.fontResolutionContext) private var fontContext
 
-    func diameter(_ explicit: CGFloat?) -> CGFloat {
+    func diameter(_ explicit: CGFloat?) -> CGFloat { explicit?.positiveFinite ?? inherited?.positiveFinite ?? naturalDiameter }
+
+    private var naturalDiameter: CGFloat {
         let spacing = theme.spacing
         let metrics: (role: Typography.Role, padding: CGFloat) =
             switch controlSize {
@@ -203,7 +211,7 @@ private struct AvatarSizing: DynamicProperty {
             case .regular, _: (.body, spacing.sm)
             }
         let size = theme.typography.font(for: metrics.role).resolve(in: fontContext).pointSize
-        return explicit?.positiveFinite ?? inherited?.positiveFinite ?? (size + 2 * metrics.padding).positiveFinite ?? size
+        return (size + 2 * metrics.padding).positiveFinite ?? size
     }
 }
 

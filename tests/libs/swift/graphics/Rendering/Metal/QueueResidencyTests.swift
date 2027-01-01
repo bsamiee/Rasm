@@ -27,10 +27,18 @@ extension QueueResidency {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct QueueResidencyTests {
+    private let device: any MTLDevice
+    private let residency: QueueResidency
+
+    init() throws {
+        let gpu = try GPU.current
+        device = gpu.device
+        residency = try QueueResidency(queue: gpu.queue)
+    }
 
     // --- [ROOTS]
 
-    @Test func aFrameHoldsATextureAndItsViewsOnceAndTileMemoryNever() throws {
+    @Test static func aFrameHoldsATextureAndItsViewsOnceAndTileMemoryNever() throws {
         let device = try GPU.current.device
         let texture = try device.output(.rgba8, 16, 16)
         let view = try #require(texture.makeTextureView(pixelFormat: .rgba8Unorm_srgb))
@@ -44,7 +52,7 @@ extension QueueResidency {
         #expect(Set(retentions.resources.map(ObjectIdentifier.init)) == Set([nested, view, texture, tile].map(ObjectIdentifier.init)))
     }
 
-    @Test func aViewOfASparseVolumeHoldsItsRootAndTheHeapOfItsPages() async throws {
+    @Test static func aViewOfASparseVolumeHoldsItsRootAndTheHeapOfItsPages() async throws {
         let descriptor = MTLTextureDescriptor()
         (descriptor.textureType, descriptor.pixelFormat, descriptor.storageMode, descriptor.usage) = (.type3D, .r32Float, .private, [.shaderRead, .pixelFormatView])
         (descriptor.width, descriptor.height, descriptor.depth, descriptor.placementSparsePageSize) = (64, 64, 64, .size16)
@@ -60,14 +68,9 @@ extension QueueResidency {
             (root, pages) = (volume, heap)
             return try await ring.submit { graph in graph.retain(nested) }
         }
-        let ticket = try await ring.commandQueue.held(by: #require(ring.device.makeSharedEvent())) {
+        let ticket = try await ring.commandQueue.held {
             let ticket = try await submitted()
-            let executor = ManualExecutor()
-            let reader = Task(executorPreference: executor) { try await ticket.completion() }
-            executor.runUntilIdle()
-            reader.cancel()
-            executor.release()
-            await #expect(throws: RenderingError.cancelled) { try await reader.value }
+            await ticket.cancelReader()
             #expect(root != nil)
             #expect(pages != nil)
             #expect(ring.inFlightCount == 1)
@@ -80,9 +83,7 @@ extension QueueResidency {
     // --- [OWNERS]
 
     @Test func memoryTwoOwnersRegisteredLeavesWithTheLastOfThem() throws {
-        let queue = try GPU.current.queue
-        let residency = try QueueResidency(device: queue.device, queue: queue)
-        let shared = try queue.device.buffer(of: UInt8.self, count: 1)
+        let shared = try device.buffer(of: UInt8.self, count: 1)
         let owners = [NSObject(), NSObject()]
         owners.forEach { owner in residency.updatePersistent(adding: [shared], owner: ObjectIdentifier(owner)) }
         let left = owners.map { owner in
@@ -94,37 +95,34 @@ extension QueueResidency {
 
     // --- [SUBMISSIONS]
 
-    @Test func workPastTheMemoryLimitIsRefusedAndLeavesNothingBehind() throws {
+    @Test static func workPastTheMemoryLimitIsRefusedAndLeavesNothingBehind() throws {
         let queue = try GPU.current.queue
-        let device = queue.device
-        func memory(_ mebibytes: Int) throws -> any MTLBuffer { try device.buffer(of: UInt8.self, count: mebibytes << 20) }
+        func memory(_ mebibytes: Int) throws -> any MTLBuffer { try queue.device.buffer(of: UInt8.self, count: mebibytes << 20) }
         let (owned, sent, next, unheld) = (try memory(1), try memory(2), try memory(3), try memory(16))
-        let bytes = { (buffers: [any MTLBuffer]) in buffers.reduce(0) { total, buffer in total + buffer.allocatedSize } }
+        func bytes(_ buffers: [any MTLBuffer]) -> Int { buffers.reduce(0) { total, buffer in total + buffer.allocatedSize } }
         let limit = bytes([owned, sent, next]) - 1
-        let residency = try QueueResidency(device: device, queue: queue, configuration: .init(memoryLimit: limit))
+        let residency = try QueueResidency(queue: queue, configuration: .init(memoryLimit: limit))
+        let exceeded = RenderingError.unmet(.workingSet(bytes: limit + 1, limit: limit))
         try residency.registerPersistent([owned])
         let first = try residency.hold(SubmissionRetentions(allocations: [sent]))
-        #expect(throws: RenderingError.unmet(.workingSet(bytes: limit + 1, limit: limit))) { try residency.hold(SubmissionRetentions(allocations: [next])) }
+        #expect(throws: exceeded) { try residency.hold(SubmissionRetentions(allocations: [next])) }
         let again = try residency.hold(SubmissionRetentions(allocations: [owned, sent]))
         (0..<2).forEach { _ in residency.release(first) }
-        #expect(throws: RenderingError.unmet(.workingSet(bytes: limit + 1, limit: limit)), "Memory a later submission reads was given up") {
-            try residency.hold(SubmissionRetentions(allocations: [next]))
-        }
+        #expect(throws: exceeded, "Memory a later submission reads was given up") { try residency.hold(SubmissionRetentions(allocations: [next])) }
         residency.release(again)
         let last = try residency.hold(SubmissionRetentions(allocations: [next]))
+        defer { residency.release(last) }
         #expect(last.allAllocations.map(ObjectIdentifier.init) == [ObjectIdentifier(next)])
         let alone = [owned, sent, next, unheld]
         #expect(throws: RenderingError.unmet(.capacity(bytes(alone), limit: limit)), "Memory no submission can free was waited for") { try residency.hold(SubmissionRetentions(allocations: alone)) }
-        withExtendedLifetime(unheld) { #expect(device.currentAllocatedSize > limit, "The device allocated too little for the limit to be read") }
+        withExtendedLifetime(unheld) { #expect(queue.device.currentAllocatedSize > limit, "The device allocated too little for the limit to be read") }
     }
 
     // --- [ATTACHED_SETS]
 
     @Test func aFullQueueGivesUpTheSetUsedLongestAgo() throws {
-        let queue = try GPU.current.queue
-        let residency = try QueueResidency(device: queue.device, queue: queue)
         let places = residency.freePlaces
-        let sets = try queue.device.residencySets(places + 1)
+        let sets = try device.residencySets(places + 1)
         try sets.dropLast().forEach { set in try residency.attachSet(set) }
         try residency.attachSet(sets[0])
         try residency.attachSet(sets[places])
@@ -132,17 +130,14 @@ extension QueueResidency {
     }
 
     @Test func aQueueFullOfPinnedSetsRefusesAnother() throws {
-        let queue = try GPU.current.queue
-        let residency = try QueueResidency(device: queue.device, queue: queue)
-        let sets = try queue.device.residencySets(residency.freePlaces + 1)
+        let sets = try device.residencySets(residency.freePlaces + 1)
         try sets.dropLast().forEach { set in try residency.attachSet(set, evictable: false) }
-        #expect(throws: RenderingError.unmet(.capacity(33, limit: 32))) { try residency.attachSet(sets[sets.count - 1]) }
+        let limit = QueueResidency.maximumQueueResidencySets
+        #expect(throws: RenderingError.unmet(.capacity(limit + 1, limit: limit))) { try residency.attachSet(sets[sets.count - 1]) }
     }
 
     @Test func aSetLeavesTheQueueOnceItsOwnerIsGone() throws {
-        let queue = try GPU.current.queue
-        let residency = try QueueResidency(device: queue.device, queue: queue)
-        let sets = try queue.device.residencySets(3)
+        let sets = try device.residencySets(3)
         let owner = NSObject()
         try residency.attachSet(sets[0], owner: owner, evictable: false)
         do {
@@ -154,12 +149,10 @@ extension QueueResidency {
     }
 
     @MainActor @Test func aLayerTakesOnePlaceUntilItIsDetached() throws {
-        let queue = try GPU.current.queue
-        let residency = try QueueResidency(device: queue.device, queue: queue)
         CATransaction.begin()
         defer { CATransaction.commit() }
         let layer = CAMetalLayer()
-        layer.device = queue.device
+        layer.device = device
         let places = residency.freePlaces
         try residency.attachLayer(layer)
         try residency.attachLayer(layer)

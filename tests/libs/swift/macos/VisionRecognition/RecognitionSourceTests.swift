@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CoreGraphics
 internal import CoreVideo
 internal import CustomDump
@@ -18,27 +19,17 @@ private let failures: [(error: any Error, isCancelled: Bool)] = [
     (VisionError.invalidImage("empty"), false), (NSError(domain: "com.example", code: VNErrorCode.requestCancelled.rawValue), false)
 ]
 
-private let spots: [(region: NormalizedRect, corners: [CGPoint], quad: [CGPoint]?)] = [
-    (
-        NormalizedRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), [CGPoint(x: 0.1, y: 0.6), CGPoint(x: 0.3, y: 0.6), CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.3, y: 0.2)],
-        [CGPoint(x: 240, y: 270), CGPoint(x: 320, y: 270), CGPoint(x: 240, y: 390), CGPoint(x: 320, y: 390)]
-    ),
-    (
-        NormalizedRect(x: 0.25, y: 0.375, width: 0.5, height: 0.5), [CGPoint(x: 0.1, y: 0.6), CGPoint(x: 0.3, y: 0.6), CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.3, y: 0.2)],
-        [CGPoint(x: 240, y: 195), CGPoint(x: 320, y: 195), CGPoint(x: 240, y: 315), CGPoint(x: 320, y: 315)]
-    ),
-    (
-        NormalizedRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), [CGPoint(x: 0.125, y: 0.75), CGPoint(x: 0.75, y: 0.875), CGPoint(x: 0.25, y: 0.125), CGPoint(x: 1.625, y: 0.25)],
-        [CGPoint(x: 250, y: 225), CGPoint(x: 500, y: 187.5), CGPoint(x: 300, y: 412.5), CGPoint(x: 850, y: 375)]
-    ), (NormalizedRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), [CGPoint(x: 0.125, y: 0.75), CGPoint(x: 0.75, y: 0.875), CGPoint(x: 0.25, y: 0.125), CGPoint(x: CGFloat.nan, y: 0.25)], nil)
-]
-
-private func isCancellation(_ error: RecognitionError) -> Bool {
-    switch error {
-    case .cancelled: true
-    case .decodeFailed, .vision: false
-    }
-}
+private let spots: [(region: NormalizedRect, box: RectangleObservation, quad: [CGPoint]?)] = {
+    let region = NormalizedRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+    let box = RectangleObservation(topLeft: .init(x: 0.1, y: 0.6), topRight: .init(x: 0.3, y: 0.6), bottomRight: .init(x: 0.3, y: 0.2), bottomLeft: .init(x: 0.1, y: 0.2))
+    let skewed = RectangleObservation(topLeft: .init(x: 0.125, y: 0.75), topRight: .init(x: 0.75, y: 0.875), bottomRight: .init(x: 1.625, y: 0.25), bottomLeft: .init(x: 0.25, y: 0.125))
+    let invalid = RectangleObservation(topLeft: skewed.topLeft, topRight: skewed.topRight, bottomRight: .init(x: .nan, y: 0.25), bottomLeft: skewed.bottomLeft)
+    return [
+        (region, box, [.init(x: 240, y: 270), .init(x: 320, y: 270), .init(x: 240, y: 390), .init(x: 320, y: 390)]),
+        (.init(x: 0.25, y: 0.375, width: 0.5, height: 0.5), box, [.init(x: 240, y: 195), .init(x: 320, y: 195), .init(x: 240, y: 315), .init(x: 320, y: 315)]),
+        (region, skewed, [.init(x: 250, y: 225), .init(x: 500, y: 187.5), .init(x: 300, y: 412.5), .init(x: 850, y: 375)]), (region, invalid, nil)
+    ]
+}()
 
 private func thousandths(_ point: CGPoint) -> CGPoint {
     let (x, y): (CGFloat, CGFloat) = ((point.x * 1_000).rounded(), (point.y * 1_000).rounded())
@@ -89,28 +80,25 @@ private func thousandths(_ point: CGPoint) -> CGPoint {
         var pixels: CVReadOnlyPixelBuffer? = try CVReadOnlyPixelBuffer(CVMutablePixelBuffer(.init(pixelFormatType: format, size: .init(width: 16, height: 32))))
         weak let held = pixels
         let (calls, suspend) = Call<CGSize, Void>.held()
-        let responder = Task {
-            let call = try #require(await calls.first { _ in true })
+        func respond() async throws {
+            let call = try await calls.requireFirst()
             expectNoDifference(call.input, CGSize(width: 32, height: 16))
             call.answer()
         }
-        defer { responder.cancel() }
+        async let response: Void = respond()
         try await RecognitionSource.pixels(#require(pixels.take())).withImage(orientation: .right) { _, size, applied in
             try await suspend(size)
             #expect(held != nil)
             expectNoDifference(applied, .right)
         }
-        try await responder.value
+        try await response
         #expect(held == nil)
     }
 
     @Test(.temporaryFolder) func aMissingFileAndUnreadableBytesFailApart() async throws {
         func status(of source: RecognitionSource) async throws -> CGImageSourceStatus? {
             let refusal = try await #require(throws: RecognitionError.self) { try await source.withImage(orientation: nil) { _, _, _ in } }
-            return switch refusal {
-            case .decodeFailed(let status): status
-            case .cancelled, .vision: throw refusal
-            }
+            return try #require(refusal[case: \.decodeFailed])
         }
         let missing = try await status(of: .file(TemporaryFolder.current.url.appending(component: "missing.heic")))
         expectNoDifference(missing, nil)
@@ -121,7 +109,7 @@ private func thousandths(_ point: CGPoint) -> CGPoint {
     // --- [FAILURES]
 
     @Test(arguments: failures) func onlyVisionsOwnCancellationIsACancellation(error: any Error, isCancelled: Bool) {
-        expectNoDifference(isCancellation(RecognitionError(classifying: error)), isCancelled)
+        expectNoDifference(RecognitionError(classifying: error).is(\.cancelled), isCancelled)
     }
 
     @Test(arguments: [0, 1]) func cancellationBeforeOrDuringRecognitionDiscardsTheAnswer(expectedCalls: Int) async throws {
@@ -140,7 +128,7 @@ private func thousandths(_ point: CGPoint) -> CGPoint {
                     }
                 }.value
             }
-            #expect(isCancellation(refusal), "\(refusal)")
+            #expect(refusal.is(\.cancelled), "\(refusal)")
         }
     }
 
@@ -154,14 +142,12 @@ private func thousandths(_ point: CGPoint) -> CGPoint {
                 return try await output.lines()
             }.value
         }
-        #expect(isCancellation(refusal), "\(refusal)")
+        #expect(refusal.is(\.cancelled), "\(refusal)")
     }
 
     // --- [COORDINATES]
 
-    @Test(arguments: spots) func aBoxInsideARegionLandsInTheWholePictureFromItsUpperLeft(region: NormalizedRect, corners: [CGPoint], quad: [CGPoint]?) {
-        let points = corners.map { corner in NormalizedPoint(x: corner.x, y: corner.y) }
-        let box = RectangleObservation(topLeft: points[0], topRight: points[1], bottomRight: points[3], bottomLeft: points[2])
+    @Test(arguments: spots) func aBoxInsideARegionLandsInTheWholePictureFromItsUpperLeft(region: NormalizedRect, box: RectangleObservation, quad: [CGPoint]?) {
         let placed = ImageSpace(size: CGSize(width: 800, height: 600), region: region).quad(box)
         let found = placed.map { quad in [quad.upperLeft, quad.upperRight, quad.lowerLeft, quad.lowerRight].map(thousandths) }
         expectNoDifference(found, quad)

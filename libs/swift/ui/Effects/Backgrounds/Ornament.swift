@@ -9,7 +9,6 @@ internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
-internal import Synchronization
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,17 +26,11 @@ internal import simd
         }
 
         public init(_ look: field_ornament, _ members: FieldMember<field_ornament>...) {
-            let supplied = Set(
-                members.compactMap { member -> Int? in
-                    switch member.part.content {
-                    case .rows where member.part.row == nil: member.part.offset
-                    default: nil
-                    }
-                })
+            let supplied = unsafe members.map(\.part).supplied
             func listed<Rows: FieldRows>(_ path: KeyPath<field_ornament, Rows>) -> FieldMember<field_ornament>? where Rows.Row: BitwiseCopyable {
-                let replaced = MemoryLayout<field_ornament>.place(of: path).map(supplied.contains) ?? false
+                let replaced = unsafe MemoryLayout<field_ornament>.place(of: path).map(supplied.contains) == true
                 let presets = unsafe field_ornament.presets.lazy.map { preset in unsafe preset.value[keyPath: path] }
-                return unsafe replaced ? nil : look[keyPath: path].preset(in: presets).map { rows in .rows(rows, at: path) }
+                return unsafe replaced ? nil : look[keyPath: path].preset(in: presets).map { rows in unsafe .rows(rows, at: path) }
             }
             let lists = unsafe [listed(\.design.corners), listed(\.design.tiles), listed(\.design.joins), listed(\.design.arcs), listed(\.design.choices)]
             unsafe field = Field(AuthoredRecord(look, lists.compactMap(\.self) + members))
@@ -87,10 +80,15 @@ internal import simd
     public var authoredColors: [EffectColor] { [ground, active, upper, lower] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        switch Result(catching: { () throws(RenderingError) in try drawn(pattern.rows, in: frame) }) {
-        case .success(let draw): draw
-        case .failure(let error): EffectDraw.unchanged.refused(by: error)
-        }
+        do throws(RenderingError) {
+            let rows = try frame.budget.caches.patterns.value(forKey: pattern) { () throws(RenderingError) in
+                let made = unsafe pattern.field.made(by: field_ornament_made)
+                return try RenderingError.require(
+                    made.flatMap { rows in rows.count >= MemoryLayout<shading_ornament_rows>.size ? rows : nil },
+                    or: .refused(.init(.unfit, at: "pattern", stating: "No bands or pieces follow from this design")))
+            }
+            return try drawn(rows, in: frame)
+        } catch { return EffectDraw.unchanged.refused(by: error) }
     }
 
     private func drawn(_ rows: Data, in frame: EffectFrame) throws(RenderingError) -> EffectDraw {
@@ -99,7 +97,7 @@ internal import simd
         let determinant = tile.a * tile.d - tile.b * tile.c
         try RenderingError.require(determinant.isFinite && determinant != 0, .invalid, at: "transform", stating: "The tile transform must be invertible")
         let laid = tile.inverted()
-        let header = unsafe rows.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_ornament_rows.self) }
+        let header = unsafe rows.bytes.unsafeLoadUnaligned(as: shading_ornament_rows.self)
         let (near, repeats) = try header.nearest(SIMD2(laid.tx, laid.ty))
         var strap = pattern.strap
         strap.phase += Float(frame.context.cycle(beadsPerSecond))
@@ -111,27 +109,6 @@ internal import simd
         return EffectDraw(
             record, members: lit.members(at: \.resting, reach: .element), payload: RecordRows(bytes: rows), palette: authoredColors.map { color in color.resolved(in: frame.context) },
             refusals: unsafe isPulsing ? field_touches.refusals(of: decay, at: \.decay) : [])
-    }
-}
-
-// --- [ROWS]
-
-extension Ornament.Pattern {
-    private static let made = Mutex(BoundedCache<Self, Data>(capacity: 64, costLimit: 16 << 20) { _, rows in (cost: rows.count, pinned: false) })
-
-    fileprivate var rows: Data {
-        get throws(RenderingError) {
-            let rows = try Self.made.withLock { cache throws(RenderingError) in
-                try cache.resolve(forKey: self) { () throws(RenderingError) in
-                    let rows = unsafe field.made(by: field_ornament_made)
-                    return try RenderingError.require(
-                        rows.flatMap { rows in rows.count >= MemoryLayout<shading_ornament_rows>.size ? rows : nil },
-                        or: .refused(.init(.unfit, at: "pattern", stating: "No bands or pieces follow from this design")))
-                }
-            }
-            extendLifetime(rows.displaced)
-            return rows.value
-        }
     }
 }
 
@@ -155,7 +132,7 @@ extension Ornament {
     }
 
     private func rings(in frame: EffectFrame, sized side: Float) -> Following {
-        let extent = SIMD2(Float(frame.bounds.width), Float(frame.bounds.height))
+        let extent = frame.bounds.size.extent
         let touches = live(in: frame).map { pulse in
             let place = pulse.origin * extent
             return field_touch(place: .init(x: place.x, y: place.y, z: 0), began: Float(pulse.time - frame.context.time), ended: .infinity, strength: pulse.strength)
@@ -168,8 +145,8 @@ extension Ornament {
 
     private func window(of pulse: Pulse, in frame: EffectFrame) -> Range<Double>? {
         let origin = SIMD2(Double(pulse.origin.x), Double(pulse.origin.y))
-        let farthest = SIMD2(max(abs(origin.x), abs(1 - origin.x)) * Double(frame.bounds.width), max(abs(origin.y), abs(1 - origin.y)) * Double(frame.bounds.height))
-        let tiles = (farthest * farthest).sum().squareRoot() / max(frame.points(size), 1) + 2
+        let farthest = simd_max(abs(origin), abs(1 - origin)) * SIMD2(Double(frame.bounds.width), Double(frame.bounds.height))
+        let tiles = simd_length(farthest) / max(frame.points(size), 1) + 2
         let tail = Double(pulseDecay) * log(max(1, Double(pulse.strength) * 256))
         let end = pulse.time + tiles / Double(max(tilesPerSecond, 0.0001)) + Double(rise) + tail
         return origin.x.isFinite && origin.y.isFinite && pulse.strength.isFinite && pulse.strength > 0 && pulse.time.isFinite && end.isFinite && end > pulse.time ? pulse.time..<end : nil

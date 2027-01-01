@@ -71,11 +71,11 @@ public struct Outline<Item: Identifiable> where Item.ID: Sendable {
     }
 
     func sections(of rows: [Row], titled title: (Item) -> LocalizedStringResource?) -> [(title: LocalizedStringResource?, rows: ArraySlice<Row>)] {
-        func rootTitle(of row: Row) -> LocalizedStringResource? {
-            let root = ancestors(of: row.id).reduce(row.id) { _, ancestor in ancestor }
-            return entries[root].flatMap { title($0.item) }
+        let boundaries = rows.indices.filter { rows[$0].depth == 0 }
+        return boundaries.chunked(on: { title(rows[$0].item) }).compactMap { title, group in
+            let end = boundaries[group.endIndex...].first ?? rows.endIndex
+            return group.first.map { (title, rows[$0..<end]) }
         }
-        return rows.chunked { previous, next in next.depth > 0 || title(next.item) == rootTitle(of: previous) }.map { rows in (rows.first.flatMap { title($0.item) }, rows) }
     }
 
     // --- [NAVIGATION]

@@ -62,7 +62,7 @@ enum CanvasWheelMode: Equatable, Sendable {
             let delta = sample.points(lineSize: policy.panPointsPerLine)
             return viewport.translated(by: CGSize(width: delta.dx, height: delta.dy))
         case (.zoom(let anchor), true) where !sample.timing.isMomentum:
-            let delta = sample.unit == .points ? sample.delta.dy : sample.delta.dy * policy.zoomPointsPerLine
+            let delta = sample.points(lineSize: CGSize(width: 0, height: policy.zoomPointsPerLine)).dy
             let direction = policy.zoomDirection == .physical && sample.isDirectionInvertedFromDevice ? -delta : delta
             let multiplier = exp(direction / policy.zoomDistance)
             let scale = multiplier == 0 ? viewport.scaleRange.lowerBound : viewport.scale * multiplier
@@ -118,9 +118,11 @@ struct CanvasNavigator {
     }
 
     private func moving(to target: CanvasViewport, with next: CanvasMotion? = nil) -> Self {
-        let departing = motion?.dragging?.source
         var moved = self
-        moved.displaced.formUnion(departing.flatMap { $0 == next?.dragging?.source ? nil : [$0] } ?? [])
+        switch motion?.dragging?.source {
+        case let source? where source != next?.dragging?.source: moved.displaced.insert(source)
+        case .some, nil: ()
+        }
         (moved.viewport, moved.motion) = (target, next)
         return moved
     }
@@ -146,14 +148,15 @@ struct CanvasNavigator {
 
     func finishing(_ input: CanvasGesture) -> Self? {
         switch motion?.dragging {
-        case let drag? where drag.source == input.source:
-            let isOwned = drag.origin == viewport && !navigation.isEmpty
+        case let drag? where drag.source != input.source: return nil
+        case let drag? where drag.origin == viewport && !navigation.isEmpty:
             let final = drag.tracking(input, within: extent)
-            let launch = isOwned && spring != nil ? final.launch(on: input, within: style.touchReleaseWindow) : nil
+            let launch = spring != nil ? final.launch(on: input, within: style.touchReleaseWindow) : nil
             let coast = launch.flatMap { launch in CanvasInertia(from: final.preview, velocity: launch.velocity, within: extent, style: style).map { (course: $0, since: launch.time) } }
             let applied = shown(coast == nil ? final.preview.constrained(to: extent.region) : final.preview, by: input.source)
-            return moving(to: isOwned ? applied : viewport, with: coast.map { .flying(CanvasFlight(course: .coast($0.course), since: $0.since, applied: applied)) })
-        case .some, nil: return nil
+            return moving(to: applied, with: coast.map { .flying(CanvasFlight(course: .coast($0.course), since: $0.since, applied: applied)) })
+        case .some: return moving(to: viewport)
+        case nil: return nil
         }
     }
 
@@ -207,9 +210,7 @@ struct CanvasNavigator {
     }
 
     func target(for action: CanvasZoomAction, at anchor: CGPoint? = nil) -> CanvasViewport? {
-        let current = viewport.destination ?? live
-        let target = action.applying(to: current, within: extent, step: style.zoomStepFactor, anchor: anchor)
-        return action.isAvailable(in: navigation) && target != current ? target : nil
+        action.target(from: viewport.destination ?? live, within: extent, step: style.zoomStepFactor, navigation: navigation, anchor: anchor)
     }
 
     func zooming(_ action: CanvasZoomAction?, at anchor: CGPoint? = nil) -> Self? { action.flatMap { target(for: $0, at: anchor) }.map { flying(to: $0) } }
@@ -231,16 +232,19 @@ struct CanvasNavigator {
     private var following: Self? { viewport.destination.map { flying(to: $0.constrained(to: extent.region)) } }
 
     var advancing: Self? {
-        motion?.flying.map { flight in
+        switch motion?.flying {
+        case let flight? where spring != nil && flight.applied == viewport:
             let (position, isUnderway) = flight.reading(at: time)
             let next =
                 switch flight.course {
                 case .coast: snapped(isUnderway ? position : position.constrained(to: extent.region))
                 case .glide(let glide): isUnderway ? position.constrained(to: extent.region).flying(to: glide.target) : position
                 }
+            return moving(to: next, with: isUnderway ? .flying(CanvasFlight(course: flight.course, since: flight.since, applied: next)) : nil)
+        case .some:
             let released = moving(to: viewport)
-            let advanced = moving(to: next, with: isUnderway ? .flying(CanvasFlight(course: flight.course, since: flight.since, applied: next)) : nil)
-            return spring != nil && flight.applied == viewport ? advanced : released.following ?? released
+            return released.following ?? released
+        case nil: return nil
         }
     }
 

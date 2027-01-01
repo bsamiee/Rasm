@@ -32,8 +32,8 @@ public struct CurveCalibration: Sendable {
         public var ratio: ClosedRange<Double>?
         public var knee: ClosedRange<Double>?
         public var rollOff: ClosedRange<Double>?
-        public var linear: ClosedRange<Double> = 0...32_767
-        public var power: ClosedRange<Double> = 0...32_767
+        public var linear: ClosedRange<Double> = 0...Double(Int16.max)
+        public var power: ClosedRange<Double> = 0...Double(Int16.max)
         public var kneeSeparation: Double = 1
         public var rollOffSeparation: Double = 1
     }
@@ -74,7 +74,7 @@ public struct CurveCalibration: Sendable {
         let correction = try transfer.correction(over: sensor.reportRate.map { rate in 1 / rate })
         try self.init(
             .proportional(transfer.input(for: 1, correction: correction) / countSpeed, countSpeed: countSpeed), from: countSpeed,
-            scale: PointerError.require(sensor.gain(pointsPerCount: PointerTransfer.pointRate / transfer.resolution), or: .missingDensity), limits: limits)
+            scale: PointerError.require(sensor.gain(pointsPerCount: transfer.pointsPerCount), or: .missingDensity), limits: limits)
     }
 
     public init(scroll sensor: PointerCalibration, through transfer: WheelTransfer, pointsPerLine: Double, slow: Double? = nil, limits: Limits = Limits()) throws(PointerError) {
@@ -136,7 +136,7 @@ public struct CurveCalibration: Sendable {
 
     private func samples(at speed: Double) -> [(input: Double, share: Double)] {
         switch input {
-        case .proportional(_, let countSpeed?): PointerTransfer.wholeReports(speed / countSpeed).map { count, share in (standard(count * countSpeed), share) }
+        case .proportional(_, let countSpeed?): PointerTransfer.wholeReports(speed / countSpeed) { count in standard(count * countSpeed) }.samples
         case .proportional(_, nil), .notches: [(standard(speed), 1)]
         }
     }

@@ -10,14 +10,17 @@ public struct CommandEntity: AppEntity {
     public static let defaultQuery = CommandEntityQuery()
 
     public let id: String
-    public let title: LocalizedStringResource
-    public let subtitle: LocalizedStringResource?
-    public let systemImage: String?
+    public let displayRepresentation: DisplayRepresentation
 
-    public init(_ command: Command) { (id, title, subtitle, systemImage) = (command.id.rawValue, command.title, command.subtitle, command.systemImage) }
-
-    public var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: title, subtitle: subtitle, image: systemImage.map { symbol in DisplayRepresentation.Image(systemName: symbol) })
+    public init(_ command: Command) {
+        id = command.id.rawValue
+        let image: DisplayRepresentation.Image? =
+            switch (command.icon, command.icon?.placeholder) {
+            case (.file(let url, .preview, _)?, _): .init(url: url)
+            case (_, .symbol(let symbol)?): .init(systemName: symbol.name)
+            default: nil
+            }
+        displayRepresentation = DisplayRepresentation(title: command.title, subtitle: command.subtitle, image: image)
     }
 }
 
@@ -61,8 +64,8 @@ public struct RunCommandIntent: AppIntent {
 
     @MainActor public func perform() async throws(any Error) -> some IntentResult {
         let id = Command.ID(rawValue: command.id)
-        let ran = try await CommandCenter.front.first { $0.id == id }?.perform()
-        let outcome: Result<Void, InterfaceError> = ran == true ? .success(()) : .failure(.unavailableCommand(id))
+        let performed = try await CommandCenter.front.first(where: { $0.id == id })?.perform()
+        let outcome: Result<Void, InterfaceError> = performed == true ? .success(()) : .failure(.unavailableCommand(id))
         try outcome.get()
         return .result()
     }

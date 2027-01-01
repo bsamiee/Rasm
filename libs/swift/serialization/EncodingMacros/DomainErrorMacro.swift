@@ -30,7 +30,7 @@ extension AnnotatedDeclaration<EnumDeclSyntax> {
         let cases = members.cases
         let aggregate = cases.first { $0.name.unescaped == "aggregate" && $0.parameters.count == 1 && $0.parameters.allSatisfy(isErrorList) }
         let arms = cases.map { entry -> String in
-            let name = entry.name.unescaped.debugDescription
+            let name = StringLiteralExprSyntax(content: entry.name.unescaped)
             return entry.arm(in: context) { values in
                 let list = values.joined(separator: ", ")
                 let payload = entry == aggregate ? "aggregating: \(list)" : "[\(list)]"
@@ -45,7 +45,8 @@ extension AnnotatedDeclaration<EnumDeclSyntax> {
         let parameters: [String] =
             target.genericParameterClause?.parameters.map { parameter in (parameter.specifier?.tokenKind == .keyword(.each) ? "repeateach" : "") + parameter.name.unescaped } ?? []
         let owners = ["Self", name, "\(name)<\(parameters.joined(separator: ","))>"]
-        let type = parameter.type.source
-        return parameter.label == nil && owners.contains { owner in type == "[\(owner)]" || type == "Array<\(owner)>" || type == "Swift.Array<\(owner)>" || type == "Swift::Array<\(owner)>" }
+        let type = parameter.type
+        let element = type.as(ArrayTypeSyntax.self)?.element ?? (type.names("Array", in: "Swift") ? type.specialization : nil)
+        return parameter.label == nil && element.map { owners.contains($0.source) } == true
     }
 }

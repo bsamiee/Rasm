@@ -33,7 +33,7 @@ public struct ParameterizedAttribute<Input: Sendable, Value: Sendable>: Sendable
         decoding decode: @escaping @Sendable (AttributeValue<Element>) -> Value?
     ) {
         self.init(
-            name, call: call, encoding: { input, element throws(AccessibilityError) in try element.client.resolveHandles(in: encode(input)).accessibility.required(or: .init(.illegalArgument)) },
+            name, call: call, encoding: { input, element throws(AccessibilityError) in try element.client.resolveHandles(in: encode(input)).encoded() },
             decoding: { value, element throws(AccessibilityError) in try decode(element.client.bind(AttributeValue.observe(value).requiredValue())).required() })
     }
 

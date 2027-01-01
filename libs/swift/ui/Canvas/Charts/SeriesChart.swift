@@ -105,11 +105,12 @@ public import SwiftUI
         let visible = length != nil && plot.origin == data.origin ? plot.visible : nil
         let cached = picture?.input
         let reusable =
-            cached?.plot == plot && cached?.visible == visible && cached?.scale == displayScale && cached?.drawing.style == style && cached?.drawing.settings == chartStyle && cached?.data == data
+            cached?.plot == plot && cached?.visible == visible && cached?.scale == displayScale && cached?.drawing.style == style && cached?.drawing.settings == chartStyle.marks
+            && cached?.data == data
         let marks = marks(of: data, in: visible, size: plot.size, scale: displayScale, reusing: reusable ? cached?.drawing.rows : nil)
         let bounds = domains?.held ?? bounds(of: marks, on: data, length: length)
         let readings = SeriesReadings(data, text: text, style: style, visible: plot.frames?.interval(on: style.positionAxis), direction: direction, rows: marks.rows)
-        let margin = length == nil ? max(0, chartStyle.symbolSize, chartStyle.lineWidth) : 0
+        let margin = length == nil ? chartStyle.marks.margin : 0
         let input =
             isDrawable(marks.rows)
             ? plot.frame.map { frame in
@@ -138,7 +139,7 @@ public import SwiftUI
     }
 
     private func marks(of data: ChartData<Position>, in visible: ClosedRange<Double>?, size: CGSize, scale: CGFloat, reusing cached: SeriesMarks<Position>.Slice? = nil) -> SeriesMarks<Position> {
-        let settings = chartStyle
+        let settings = chartStyle.marks
         let columns = settings.columns(for: data.series.count, across: size.width * scale)
         let rows = cached ?? SeriesMarks<Position>.Slice(data, style: style, visible: visible, columns: columns, size: size, filling: settings.barFillRatio, symbolSize: settings.symbolSize)
         return SeriesMarks(data, text: text, series: seriesTitle, style: style, guides: guides, rows: rows, differentiatesWithoutColor: differentiates, chartStyle: settings, theme: theme)
@@ -150,7 +151,7 @@ public import SwiftUI
 
     private func speech(of data: ChartData<Position>, within bounds: ChartDomains.Bounds) -> ChartSpeech {
         data.speech(
-            as: text, style: style, columns: chartStyle.columns(for: data.series.count, across: nil), range: style.positionAxis == .vertical ? bounds.x : bounds.y, description: description,
+            as: text, style: style, columns: chartStyle.marks.columns(for: data.series.count, across: nil), range: style.positionAxis == .vertical ? bounds.x : bounds.y, description: description,
             direction: direction)
     }
 
@@ -167,19 +168,21 @@ public import SwiftUI
             }
         let ends = [observed, positions.span].compactMap(\.self).flatMap { [$0.lowerBound, $0.upperBound] } + places.filter { !$0.isLevel }.map(\.place)
         let extremes = marks.rows.span.map { [$0.lowerBound, $0.upperBound] } ?? [data.extremes?.min.value, data.extremes?.max.value].compactMap(\.self)
-        let up = (places.filter(\.isLevel).map(\.place) + (startsAtZero ? [0] : []) + extremes).extent
+        let levels = [values.span?.lowerBound, values.span?.upperBound, startsAtZero ? 0 : nil].compactMap(\.self)
+        let up = (places.filter(\.isLevel).map(\.place) + levels + extremes).extent
         let across = isBanded ? -0.5...(Double(data.supplied.count) - 0.5) : ends.extent ?? 0...1
         let limits = isBanded ? nil : domains?.limits
-        let position = (limits?.fitted(data.positions.compactMap(data.offset(of:)), on: .horizontal, suggesting: across) ?? across).widened
-        let value = (valueDomain ?? limits?.fitted(data.samples(in: nil).map(\.value), on: .vertical, suggesting: up) ?? up ?? 0...1).widened
+        let offsets = data.positions.lazy.compactMap(data.offset(of:))
+        let ordinates = data.series.lazy.flatMap { $0.occurrences.lazy.compactMap(\.value) }
+        let position = (limits?.fitted(offsets, on: .horizontal, suggesting: across) ?? across).widened
+        let value = (valueDomain ?? limits?.fitted(ordinates, on: .vertical, suggesting: up) ?? up ?? 0...1).widened
         let isLevel = style.positionAxis == .vertical
         return ChartDomains.Bounds(x: isLevel ? value : position, y: isLevel ? position : value, length: length, leading: length.map { _ in leading(on: data) })
     }
 
     private func domained(_ chart: some View, of data: ChartData<Position>, within bounds: ChartDomains.Bounds) -> some View {
         let isLevel = style.positionAxis == .vertical
-        let settings = chartStyle
-        let range = PlotDimensionScaleRange.plotDimension(padding: bounds.length == nil ? max(0, settings.symbolSize, settings.lineWidth) / 2 : 0)
+        let range = PlotDimensionScaleRange.plotDimension(padding: bounds.length == nil ? chartStyle.marks.margin / 2 : 0)
         let isInferred = style.usesNativeStack && valueDomain == nil
         return positioned(leveled(chart, within: isInferred ? nil : isLevel ? bounds.x : bounds.y, over: range), of: data, within: isLevel ? bounds.y : bounds.x, over: range)
     }
@@ -195,8 +198,9 @@ public import SwiftUI
 
     @ContentBuilder private func positioned(_ chart: some View, of data: ChartData<Position>, within domain: ClosedRange<Double>, over range: PlotDimensionScaleRange) -> some View {
         switch (style.positionAxis, ChartData<Position>.isCategorical, ChartData<Position>.isDated) {
-        case (.vertical, _, _): chart.chartYScale(domain: Array(data.supplied.reversed()), range: range, type: .category)
-        case (.horizontal, true, _): chart.chartXScale(domain: data.supplied.elements, range: range, type: .category)
+        case (.vertical, false, _): chart.chartYScale(domain: data.supplied.indices.reversed().map(ChartBand.init), range: range)
+        case (.vertical, true, _): chart.chartYScale(domain: Array(data.supplied.reversed()), range: range)
+        case (.horizontal, true, _): chart.chartXScale(domain: data.supplied.elements, range: range)
         case (.horizontal, false, true):
             chart.chartXScale(domain: Date(timeIntervalSinceReferenceDate: domain.lowerBound)...Date(timeIntervalSinceReferenceDate: domain.upperBound), range: range, type: .date)
         case (.horizontal, false, false): chart.chartXScale(domain: domain, range: range, type: .linear)
@@ -208,7 +212,7 @@ public import SwiftUI
     private func isDrawable(_ rows: SeriesMarks<Position>.Slice) -> Bool {
         switch style {
         case .bars: !style.usesNativeStack
-        case .points: rows.points.count > max(0, chartStyle.maximumVisibleMarks ?? chartStyle.defaultMarkBudget)
+        case .points: rows.points.count > max(0, chartStyle.marks.maximumVisibleMarks ?? chartStyle.marks.defaultMarkBudget)
         case .line: data.isOrdered
         }
     }
@@ -253,7 +257,7 @@ public import SwiftUI
             frames.map { frames in
                 Plot(
                     frames: frames, mapping: domains.map { _ in ChartDomains.Mapping(proxy, in: frames) }, bounds: domains == nil ? nil : bounds, frame: frame(of: data, in: frames, on: proxy),
-                    origin: data.origin, visible: [frames.visible.minX, frames.visible.maxX].compactMap { x in data.offset(atX: x, in: proxy) }.extent)
+                    origin: data.origin, visible: bounds.length.flatMap { _ in [frames.visible.minX, frames.visible.maxX].compactMap { x in data.offset(atX: x, in: proxy) }.extent })
             } ?? Plot()
         return Color.clear.onChange(of: measured, initial: true) {
             plot = measured
@@ -264,8 +268,9 @@ public import SwiftUI
     private func frame(of data: ChartData<Position>, in frames: ChartPlotFrames, on proxy: ChartProxy) -> ChartFrame? {
         let (axis, shown) = (style.positionAxis, frames.visible)
         let (across, up) = ([shown.minX, shown.maxX], [shown.maxY, shown.minY])
-        let band = data.supplied.first.flatMap { key in data.band(for: key, on: axis, direction: direction, in: proxy) }
-        func place(_ point: CGFloat) -> Double? { data.isBanded(on: axis) ? band.map { center, edge in Double((point - center) / (2 * (edge - center))) } : data.offset(atX: point, in: proxy) }
+        let isBanded = data.isBanded(on: axis)
+        let band = isBanded ? data.supplied.first.flatMap { key in data.band(for: key, on: axis, direction: direction, in: proxy) } : nil
+        func place(_ point: CGFloat) -> Double? { isBanded ? band.map { center, edge in Double((point - center) / (2 * (edge - center))) } : data.offset(atX: point, in: proxy) }
         func scale(_ extent: [CGFloat], _ value: (CGFloat) -> Double?) -> ChartAxis? {
             let ends = extent.compactMap(value)
             let center = value((extent[0] + extent[1]) / 2)
@@ -289,7 +294,7 @@ public import SwiftUI
         let (ids, plot, shown) = (data.series.map(\.id), frames.plot, frames.visible.insetBy(dx: -margin, dy: -margin))
         let colors = palette.chartColors(for: ids, overrides: data.statedColors)
         func printed() -> some View {
-            domained(Chart { marks.content(.printed) }, of: data, within: bounds).chartForegroundStyleScale(domain: ids, range: colors, type: .category).chartXAxis(.hidden).chartYAxis(.hidden)
+            domained(Chart { marks.content(.printed) }, of: data, within: bounds).chartForegroundStyleScale(domain: ids.map(ChartBand.init), range: colors).chartXAxis(.hidden).chartYAxis(.hidden)
                 .chartLegend(.hidden).frame(width: plot.width, height: plot.height).position(x: plot.width / 2 - shown.minX, y: plot.height / 2 - shown.minY).frame(
                     width: shown.width, height: shown.height
                 ).clipped()
@@ -374,17 +379,21 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
     public func position(at point: CGPoint, in proxy: ChartProxy) -> Position.PrimitivePlottable? {
         let axis = style.positionAxis
         let along = axis == .vertical ? point.y : point.x
-        return data.isBanded(on: axis)
-            ? proxy.value(at: along, on: axis, as: Position.PrimitivePlottable.self).flatMap { key in
-                positions.contains(key) && proxy.interval(of: key, on: axis)?.contains(along) == true && coordinate(of: key, in: proxy) != nil ? key : nil
-            } : data.offset(atX: along, in: proxy).flatMap { place in data.nearest(to: place) { key in coordinate(of: key, in: proxy).map { abs(Double($0 - along)) } } }
+        func hit(_ key: Position.PrimitivePlottable) -> Position.PrimitivePlottable? {
+            data.interval(of: key, on: axis, in: proxy)?.contains(along) == true && coordinate(of: key, in: proxy) != nil ? key : nil
+        }
+        return switch (axis, ChartData<Position>.isCategorical) {
+        case (.horizontal, false): data.offset(atX: along, in: proxy).flatMap { place in data.nearest(to: place) { key in coordinate(of: key, in: proxy).map { abs(Double($0 - along)) } } }
+        case (.vertical, false): proxy.value(atY: along, as: ChartBand.self).flatMap(data.position(in:)).flatMap(hit)
+        case (_, true): proxy.value(at: along, on: axis, as: Position.PrimitivePlottable.self).flatMap(hit)
+        }
     }
 
     public func coordinate(of position: Position.PrimitivePlottable, in proxy: ChartProxy) -> CGFloat? {
         let axis = style.positionAxis
         let bars = style.usesNativeStack ? nil : segments[position]
         let spans = bars?.compactMap { bar in data.interval(of: bar, on: axis, direction: direction, in: proxy) }.filter { span in visible?.overlaps(span) != false }
-        let mark = data.isBanded(on: axis) ? proxy.interval(of: position, on: axis) : data.coordinate(of: position, in: proxy).flatMap { place in place.isFinite ? place...place : nil }
+        let mark = data.isBanded(on: axis) ? data.interval(of: position, on: axis, in: proxy) : data.coordinate(of: position, in: proxy).flatMap { place in place.isFinite ? place...place : nil }
         let edges: [CGFloat] = (spans ?? [mark].compactMap(\.self)).flatMap { span in [span.lowerBound, span.upperBound] }
         let window: ClosedRange<CGFloat> = visible ?? -CGFloat.infinity...CGFloat.infinity
         return (edges.allSatisfy(\.isFinite) ? edges.extent : nil).flatMap { ends -> CGFloat? in
@@ -412,7 +421,7 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
             data.readings[position, default: []].compactMap { source in
                 let item = data.series[source.series]
                 return item.occurrences[source.ordinal].value.flatMap { proxy.position(forY: $0) }.flatMap { coordinate in
-                    proxy.foregroundStyle(for: item.id).map { style in (coordinate: coordinate, style: style) }
+                    proxy.foregroundStyle(for: ChartBand(item.id)).map { style in (coordinate: coordinate, style: style) }
                 }
             }
         }
@@ -433,15 +442,17 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
     func value(_ value: Double) -> String { values.text?(value, locale) ?? value.formatted(.number.locale(locale)) }
 
     func position(_ position: Position.PrimitivePlottable) -> String {
-        let index = domain.firstIndex(of: position) ?? domain.partitioningIndex { $0 >= position }
-        let neighbors = domain[max(0, index - 1)..<min(domain.count, index + 2)].filter { $0 != position }
-        let format = (position as? Date).map { dateFormat(for: $0, beside: neighbors.compactMap { $0 as? Date }) }
-        func named(_ key: Position.PrimitivePlottable) -> String {
-            let stated = positions.text.flatMap { text in Position(primitivePlottable: key).map { text($0, locale) } }
-            return stated ?? format.flatMap { format in (key as? Date).map(format.format) } ?? number(key)
+        func stated(_ key: Position.PrimitivePlottable) -> String? { positions.text.flatMap { text in Position(primitivePlottable: key).map { text($0, locale) } } }
+        switch position {
+        case let date as Date:
+            let index = domain.firstIndex(of: position) ?? domain.partitioningIndex { $0 >= position }
+            let neighbors = domain[max(0, index - 1)..<min(domain.count, index + 2)].filter { $0 != position }
+            let format = dateFormat(for: date, beside: neighbors.compactMap { $0 as? Date })
+            func named(_ key: Position.PrimitivePlottable) -> String { stated(key) ?? (key as? Date).map(format.format) ?? number(key) }
+            let name = named(position)
+            return neighbors.contains { named($0) == name } ? ChartSpeech.numbered(name, at: supplied?.firstIndex(of: position) ?? index, in: locale) : name
+        default: return stated(position) ?? number(position)
         }
-        let name = named(position)
-        return format != nil && neighbors.contains { named($0) == name } ? ChartSpeech.numbered(name, at: supplied?.firstIndex(of: position) ?? index, in: locale) : name
     }
 
     func heading(_ position: Position.PrimitivePlottable) -> String {
@@ -487,7 +498,7 @@ extension ChartData {
 
     fileprivate func interval(of bar: SeriesMarks<Position>.Mark, on axis: Axis, direction: LayoutDirection, in proxy: ChartProxy) -> ClosedRange<CGFloat>? {
         let band = isBanded(on: axis) ? band(for: bar.observation.position, on: axis, direction: direction, in: proxy) : nil
-        let ends = [bar.start, bar.end].compactMap { edge -> CGFloat? in
+        let ends = [bar.across.lowerBound, bar.across.upperBound].compactMap { edge -> CGFloat? in
             isBanded(on: axis)
                 ? band.map { center, trailing in center + 2 * (trailing - center) * CGFloat(edge - bar.observation.offset) }
                 : Self.isDated ? proxy.position(forX: Date(timeIntervalSinceReferenceDate: edge)) : proxy.position(forX: edge)
@@ -495,11 +506,17 @@ extension ChartData {
         return ends.count == 2 ? ends.extent : nil
     }
 
+    fileprivate func interval(of key: Position.PrimitivePlottable, on axis: Axis, in proxy: ChartProxy) -> ClosedRange<CGFloat>? {
+        supplied.firstIndex(of: key).flatMap { index in Self.isCategorical ? proxy.interval(of: key, on: axis) : proxy.positionRange(forY: ChartBand(index)) }
+    }
+
     fileprivate func band(for key: Position.PrimitivePlottable, on axis: Axis, direction: LayoutDirection, in proxy: ChartProxy) -> (center: CGFloat, edge: CGFloat)? {
-        switch (supplied.firstIndex(of: key), proxy.interval(of: key, on: axis), proxy.coordinate(of: key, on: axis)) {
+        func coordinate(at index: Int) -> CGFloat? { Self.isCategorical ? proxy.coordinate(of: supplied[index], on: axis) : proxy.position(forY: ChartBand(index)) }
+        let index = supplied.firstIndex(of: key)
+        switch (index, interval(of: key, on: axis, in: proxy), index.flatMap(coordinate(at:))) {
         case (let index?, let span?, let center?) where span.lowerBound < span.upperBound && center.isFinite:
-            let neighbor = index + 1 < supplied.count ? (key: supplied[index + 1], follows: true) : index > 0 ? (key: supplied[index - 1], follows: false) : nil
-            let ascends: Bool? = neighbor.map { neighbor in proxy.coordinate(of: neighbor.key, on: axis).map { ($0 > center) == neighbor.follows } } ?? (axis == .vertical || direction == .leftToRight)
+            let neighbor = index + 1 < supplied.count ? index + 1 : index > 0 ? index - 1 : nil
+            let ascends: Bool? = neighbor.map { neighbor in coordinate(at: neighbor).map { ($0 > center) == (neighbor > index) } } ?? (axis == .vertical || direction == .leftToRight)
             return ascends.map { (center, $0 ? span.upperBound : span.lowerBound) }
         default: return nil
         }

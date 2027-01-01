@@ -57,7 +57,10 @@ internal import MemberwiseInit
 
         public var phase: NSEvent.Phase { isMomentum ? momentum : direct }
         public var isMomentum: Bool { !momentum.isEmpty }
-        public var startsSequence: Bool { stage == .impulse || stage == .gesture(.began) }
+        public var startsSequence: Bool {
+            let stage = stage
+            return stage == .impulse || stage == .gesture(.began)
+        }
 
         public var stage: Stage {
             switch (GesturePhase(phase), phase) {
@@ -67,8 +70,6 @@ internal import MemberwiseInit
             case (nil, _): .ignored
             }
         }
-
-        var hasChanged: Bool { phase.contains(.changed) }
     }
 
     @MemberwiseInit(.private) public struct Quartz: Equatable, Sendable {

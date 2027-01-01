@@ -58,9 +58,9 @@ public struct ViewportPlane: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension packed_float3 {
-    func unit() throws(RenderingError) -> Self {
+    func unit(allowingZero: Bool = false) throws(RenderingError) -> Self {
         let way = SIMD3<Float>(self)
-        let unit = simd_normalize(way / simd_reduce_max(simd_abs(way)))
+        let unit = allowingZero && way == .zero ? way : simd_normalize(way / simd_reduce_max(simd_abs(way)))
         try RenderingError.require(unit.isFinite, .parameters)
         return Self(unit)
     }

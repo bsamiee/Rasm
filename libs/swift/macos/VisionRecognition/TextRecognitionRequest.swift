@@ -16,10 +16,10 @@ extension TextRecognitionRequest {
 
     @discardableResult mutating func preferLanguages(_ languages: [Locale.Language], among supported: [Locale.Language], detectingLanguage: Bool? = nil) -> [Locale.Language] {
         let current = languagePreference
-        let matches = languages.map { language in (language: language, match: language.bestMatch(among: supported)) }
-        let matched = Array(matches.compactMap(\.match).uniqued())
+        let matches = languages.map { $0.bestMatch(among: supported) }
+        let matched = Array(matches.compacted().uniqued())
         languagePreference = (matched.isEmpty ? current.languages : matched, detectingLanguage ?? current.detectsLanguage)
-        return matches.compactMap { $0.match == nil ? $0.language : nil }
+        return zip(languages, matches).compactMap { language, match in match == nil ? language : nil }
     }
 }
 

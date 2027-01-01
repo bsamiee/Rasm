@@ -26,7 +26,7 @@ internal import Synchronization
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            record = try DesignParts.of(decoder.userInfo).record(fields.decode(forKey: .record), as: effect_volume.self)
+            record = try unsafe fields.record(.record, as: effect_volume.self)
         }
     }
 
@@ -209,9 +209,9 @@ internal import Synchronization
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { [.clock, sources.drivers, bodies.drivers, [numbers, around, look.record].drivers, lamps.flatMap(\.pictures).drivers] }
+    public var drivers: EffectDriver { [.clock, sources.drivers, bodies.drivers, [numbers, around, look.record].drivers, lamps.pictures.drivers] }
 
-    public var authoredColors: [EffectColor] { sources.authoredColors + bodies.authoredColors + [numbers, around, look.record].authoredColors + lamps.flatMap(\.pictures).authoredColors }
+    public var authoredColors: [EffectColor] { sources.authoredColors + bodies.authoredColors + [numbers, around, look.record].authoredColors + lamps.pictures.authoredColors }
 
     private var numbers: AuthoredRecord {
         var falling = fluid
@@ -230,15 +230,10 @@ internal import Synchronization
             clock: clock)
     }
 
-    private var records: [AuthoredRecord] { records(of: sources, bodies) }
-
-    private func records(of sources: [SimulationRow<simulation_fluid_source>], _ bodies: [SimulationRow<simulation_body>]) -> [AuthoredRecord] {
-        let rows: [[AuthoredRecord]] = [sources.map(\.record), bodies.map(\.record), [numbers, around]]
-        return Array(rows.joined())
-    }
-
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
-        unsafe records.flatMap(\.refusals) + RecordRows(levels).refusals + simulation_fluid_scene.refusals(of: elevation, at: \.elevation) + simulation_fluid_scene.refusals(of: renewal, at: \.renewal)
+        let records = sources.map(\.record) + bodies.map(\.record) + [numbers, around]
+        return unsafe records.flatMap(\.refusals) + RecordRows(levels).refusals + simulation_fluid_scene.refusals(of: elevation, at: \.elevation)
+            + simulation_fluid_scene.refusals(of: renewal, at: \.renewal)
     }
 
     public static func == (left: Self, right: Self) -> Bool {
@@ -269,19 +264,14 @@ internal import Synchronization
             domain: flown.grid.domain, seconds: flown.played.time, temperature: flown.design.volume(of: .temperature).volume.offset,
             density: step > 0 ? flown.design.volume(of: .pressure).volume.scale * Float(step) : air.density, step: step, heat: flown.design.volume(of: .heat).volume.scale)
         let grids = try (0..<simulation_fluid_role.measures.rawValue).map { index throws(RenderingError) -> (any MTLTexture)? in
-            switch simulation_fluid_role(rawValue: index) {
-            case let role?:
-                switch flown.stream.states(of: role, at: flown.last.index).current?.texture {
-                case let current?:
-                    let source = try role == .air || role == .walls || role == .picture ? current : flown.texture(role, into: &graph)
-                    let descriptor = MTLTextureDescriptor.volume(source.pixelFormat, of: SIMD3(source.width, source.height, source.depth))
-                    descriptor.textureType = source.textureType
-                    let target = try source.device.texture(descriptor)
-                    try graph.encode(.copy(from: source, to: target))
-                    return target
-                case nil: return nil
-                }
-            case nil: return nil
+            let held = simulation_fluid_role(rawValue: index).flatMap { role in flown.stream.states(of: role, at: flown.last.index).current?.texture.map { texture in (role, texture) } }
+            return try held.map { role, current throws(RenderingError) in
+                let source = try role == .air || role == .walls || role == .picture ? current : flown.texture(role, into: &graph)
+                let descriptor = MTLTextureDescriptor.volume(source.pixelFormat, of: SIMD3(source.width, source.height, source.depth))
+                descriptor.textureType = source.textureType
+                let target = try source.device.texture(descriptor)
+                try graph.encode(.copy(from: source, to: target))
+                return target
             }
         }
         return Recording(Snapshot(record: record, textures: grids), in: &graph)
@@ -332,12 +322,15 @@ internal import Synchronization
         ]
         try RenderingError.require(none: counts.compactMap { count in RenderingError.Refusal.count(count.value, within: count.limits, at: count.name) })
         let (size, extent) = (grid.size, SIMD2(grid.size.x, grid.size.y))
-        let (sources, bodies) = (sources.map { source in source.laid(over: size) }, bodies.map { body in body.laid(over: size) })
-        let framed = records(of: sources, bodies).framed(over: extent)
+        let fed = sources.map { source in source.laid(over: size).entry }
+        let obstacles = bodies.map { body in body.laid(over: size).entry }
+        let rows: [[(type: UInt32, record: AuthoredRecord)]] = [[(0, setup.numbers)], [(0, setup.around)], fed, obstacles]
+        let framed = (fed.map(\.record) + obstacles.map(\.record) + [setup.numbers, setup.around]).framed(over: extent)
         let content = try textures.content(for: framed, in: frame, into: &graph)
+        let across = SIMD2(grid.cells.x, grid.cells.y)
+        let sides = (across &* refinement).replacing(with: 1, where: across .== 1)
         func design(laying prepared: [Field: Field] = [:]) throws(RenderingError) -> FluidDesign {
-            let rows: [[(type: UInt32, record: AuthoredRecord)]] = [[(type: 0, record: setup.numbers)], [(type: 0, record: setup.around)], sources.map(\.entry), bodies.map(\.entry)]
-            return try FluidDesign(lists: try FieldLists(stating: rows, under: FieldConditions(extent: extent, prepared: prepared)), setup: setup, domain: grid.domain, cells: grid.cells)
+            try FluidDesign(lists: FieldLists(stating: rows, under: FieldConditions(extent: extent, prepared: prepared)), setup: setup, domain: grid.domain, cells: grid.cells)
         }
         let steady = try design()
         let played = try playback.at(frame.context.time)
@@ -354,8 +347,6 @@ internal import Synchronization
             step: { state, step, graph throws(RenderingError) in
                 let shown = frame.context.looped(step)
                 state.designs.keep(steady.at(shown), at: step.index, in: &graph)
-                let across = SIMD2(grid.cells.x, grid.cells.y)
-                let sides = (across &* refinement).replacing(with: 1, where: across .== 1)
                 let laid = try graph.lay(framed, cells: sides, over: extent, at: step, showing: content, of: textures, in: frame)
                 let moving = try laid.isEmpty ? steady : design(laying: laid)
                 var design = moving.at(shown)
@@ -452,18 +443,17 @@ private struct FluidDesign: @unsafe RecordOverRows, Sendable {
             let tracked = setup.quantities.reduce(UInt32.zero) { bits, quantity in bits | 1 << quantity.rawValue }
             let scene = unsafe simulation_fluid_scene(
                 fluid: numbers.rows[0].fluid, fuel: numbers.rows[0].fuel, air: around.rows[0], tracked: tracked, passing: 0,
-                sources: simulation_fluid_source_rows(first: arena.list(fed.rows).map { first in unsafe UnsafePointer(first) }, count: UInt32(fed.rows.count), offset: 0),
-                bodies: simulation_body_rows(first: arena.list(standing.rows).map { first in unsafe UnsafePointer(first) }, count: UInt32(standing.rows.count), offset: 0),
-                follows: simulation_fields(
-                    fields: nodes.fields.first, field_count: nodes.fields.count, controls: arena.list(controls).map { first in unsafe UnsafePointer(first) }, control_count: controls.count),
-                levels: shading_weather_level_rows(first: arena.list(setup.levels).map { first in unsafe UnsafePointer(first) }, count: UInt32(setup.levels.count), offset: 0),
-                elevation: setup.elevation, renewal: setup.renewal, vapor: setup.vapor, mixture: setup.mixture)
+                sources: simulation_fluid_source_rows(first: arena.buffer(fed.rows), count: UInt32(fed.rows.count), offset: 0),
+                bodies: simulation_body_rows(first: arena.buffer(standing.rows), count: UInt32(standing.rows.count), offset: 0),
+                follows: simulation_fields(fields: nodes.fields.first, field_count: nodes.fields.count, controls: arena.buffer(controls), control_count: controls.count),
+                levels: shading_weather_level_rows(first: arena.buffer(setup.levels), count: UInt32(setup.levels.count), offset: 0), elevation: setup.elevation, renewal: setup.renewal,
+                vapor: setup.vapor, mixture: setup.mixture)
             return withExtendedLifetime(arena) {
                 withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(
                         scene: scene, domain: domain, cells: (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)), refinement: UInt32(setup.refinement), steps: UInt32(setup.steps),
                         parts: UInt32(setup.parts), cycles: UInt32(setup.cycles), even: setup.isEven ? 1 : 0, scheme: setup.scheme, time: moment.time - moment.seconds, interval: moment.seconds,
-                        sleep: setup.sleep, awake: arena.list(awake).map { first in unsafe UnsafePointer(first) })
+                        sleep: setup.sleep, awake: arena.buffer(awake))
                     return withUnsafePointer(to: step) { step in unsafe read(step, nodes) }
                 }
             }
@@ -473,7 +463,7 @@ private struct FluidDesign: @unsafe RecordOverRows, Sendable {
     @unsafe private static func entries<Record: BitwiseCopyable>(
         _ list: (first: UnsafePointer<field_node>?, count: Int), as _: Record.Type, at place: Int, from start: Int = 0
     ) -> (rows: [Record], controls: [field_control]) {
-        let nodes = unsafe Array(UnsafeBufferPointer(start: list.first, count: list.count))
+        let nodes = unsafe UnsafeBufferPointer(start: list.first, count: list.count)
         let rows = unsafe nodes.map { node in unsafe node.record.loadUnaligned(as: Record.self) }
         let controls = unsafe nodes.enumerated().flatMap { index, node in
             unsafe UnsafeBufferPointer(start: node.controls, count: Int(node.control_count)).map { control in

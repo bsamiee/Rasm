@@ -7,7 +7,6 @@ internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
-internal import IdentifiedCollections
 internal import Processes
 internal import System
 internal import WindowServer
@@ -266,9 +265,9 @@ extension ActionStep.Execution {
         switch (input.contact, input.path.first) {
         case (.wheel(let by, let mode), .element(let reference)): (distance, unit, target, reached) = try await (by, mode, session.actionElement(reference), nil)
         case (.wheel(let by, let mode), .point(let point)):
-            let hit = try await landing(holding: point, among: windows)
-            switch hit?.element {
-            case let element?: (distance, unit, target, reached) = (by, mode, element, hit)
+            reached = try await landing(holding: point, among: windows)
+            switch reached?.element {
+            case let element?: (distance, unit, target) = (by, mode, element)
             case nil: return nil
             }
         default: return nil
@@ -362,9 +361,11 @@ extension ElementSnapshot {
 extension Element {
     fileprivate func performIfSupported(_ action: NSAccessibility.Action, recording attempts: inout [ActionStep.StepOutcome.Attempt]) async throws(AutomationError) -> Bool? {
         do throws(AccessibilityError) {
-            let offered = try await supports(action) ? self.action(action) : nil
-            try AccessibilityError.checkCancellation()
-            return (try await offered?.callAsFunction()).map { true }
+            return try await access(priority: .high, call: .action) { raw throws(AccessibilityError) in
+                let answer = try raw.performIfOffered(action)
+                try answer?.check(call: .action)
+                return answer.map { _ in true }
+            }
         } catch where error.cause == .unansweredMayHaveRun || error.cause == .cancelled { throw AutomationError(error) } catch {
             attempts.append(.accessibility(AutomationError(error)))
             return false
@@ -373,6 +374,12 @@ extension Element {
 }
 
 extension AXUIElement {
+    func performIfOffered(_ action: NSAccessibility.Action) throws(AccessibilityError) -> AXError? {
+        let offered = try actions().contains(action)
+        try AccessibilityError.checkCancellation()
+        return try offered ? performAction(action) : nil
+    }
+
     func scroll(to goal: Double) throws(AccessibilityError) -> Double? {
         try set(.value, to: .real(value: goal))
         return try value(.value)?.number

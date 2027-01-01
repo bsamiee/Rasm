@@ -1,5 +1,4 @@
 internal import Concurrency
-private import DequeModule
 internal import Dispatch
 internal import Encoding
 internal import IOKit
@@ -61,29 +60,9 @@ extension MultitouchDevice {
     final class Delivery: Sendable {
         private struct Intake: Sendable {
             let makeReceiver: @Sendable () -> @Sendable (Frame?) -> Void
-            var receipts: Deque<(@Sendable () -> Void)?> = []
-            var head = 0
-            var draining = true
+            var receipts = SerialQueue<@Sendable () -> Void>(suspended: true)
 
-            mutating func reserve() -> (Int, @Sendable () -> @Sendable (Frame?) -> Void) {
-                defer { receipts.append(nil) }
-                return (head &+ receipts.count, makeReceiver)
-            }
-
-            mutating func complete(_ position: Int, with receipt: @escaping @Sendable () -> Void) { receipts[position &- head] = receipt }
-
-            mutating func next(_ owning: inout Bool) -> (@Sendable () -> Void)? {
-                switch receipts.first {
-                case let receipt?? where owning || !draining:
-                    receipts.removeFirst()
-                    head &+= 1
-                    (owning, draining) = (true, true)
-                    return receipt
-                default:
-                    draining = draining && !owning
-                    return nil
-                }
-            }
+            mutating func reserve() -> (Int, @Sendable () -> @Sendable (Frame?) -> Void) { (receipts.reserve(), makeReceiver) }
         }
 
         fileprivate let id: UInt64
@@ -100,15 +79,18 @@ extension MultitouchDevice {
             defer { callbacks.leave() }
             switch intake.withLock({ $0?.reserve() }) {
             case (let position, let makeReceiver)?:
-                let receiver = makeReceiver()
+                let receive = makeReceiver()
                 let frame = copy(id)
-                intake.withLock { $0?.complete(position) { receiver(frame) } }
-                drain(owning: false)
+                drain((position, { receive(frame) }))
             case nil: break
             }
         }
 
-        fileprivate func drain(owning: Bool) { sequence(state: owning) { [self] owns in intake.withLock { $0?.next(&owns) } }.forEach { receipt in receipt() } }
+        fileprivate func drain(_ arrival: (Int, @Sendable () -> Void)? = nil) {
+            var owns = arrival == nil
+            var pending = arrival
+            while let deliver = intake.withLock({ $0?.receipts.next(&owns, completing: pending.take()) }) { deliver() }
+        }
 
         fileprivate func close() {
             transition(to: .closing(self))
@@ -186,7 +168,7 @@ extension MultitouchDevice {
         }.get()
         switch stream.start() {
         case KERN_SUCCESS:
-            delivery.drain(owning: true)
+            delivery.drain()
             return Subscription(stream)
         case let status:
             stream.retire()

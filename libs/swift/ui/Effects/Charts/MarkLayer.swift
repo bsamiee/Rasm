@@ -60,7 +60,7 @@ extension MarkLayer {
             ? nil
             : rows.hit(since: earlier, progress: progress, by: pointer) { [atlas] point in
                 let (shape, center) = (shapes[point.shape % shapes.count], SIMD2<Float>(geometry.point(across: point.shares.x, up: point.shares.y)))
-                let isHidden = counted?.givesWay(to: SIMD2<Float>(geometry.values(right: center.x, down: center.y))) == true
+                let isHidden = counted?.givesWay?(SIMD2<Float>(geometry.values(right: center.x, down: center.y))) == true
                 return isHidden
                     ? nil
                     : shape.ink > 0
@@ -167,32 +167,32 @@ extension ChartRows {
                 MarkPosition.between(prior?(row), now?(row), progress: progress).flatMap { point in away(point).map { (point.hit, $0) } }
             }
         }
-        return found.compactMap(\.self).min { one, other in (one.away, -one.sample.row) < (other.away, -other.sample.row) }?.sample
+        return found.compacted().min { one, other in (one.away, -one.sample.row) < (other.away, -other.sample.row) }?.sample
     }
 
     private func marks(by pointer: ChartPointer, follow: chart_follow?, isClipped: Bool) async throws(RenderingError) -> @Sendable (Int) -> MarkPosition? {
         let (range, geometry, origin, isMark) = (range, pointer.geometry, pointer.frame.origin, follow == nil)
         let place = try await reader(by: pointer)
-        let (opacity, radius, turn) = (try await opacity.reader(by: pointer), try await radius.reader(by: pointer), try await turn.reader(by: pointer))
-        let (figure, measure) = (try await shape.reader(using: pointer.ring), try await color.column.reader(using: pointer.ring))
+        let (opacity, measure) = (try await opacity.reader(by: pointer), try await color.column.reader(using: pointer.ring))
+        let mark = try await isMark ? (radius: radius.reader(by: pointer), turn: turn.reader(by: pointer), shape: shape.reader(using: pointer.ring)) : nil
         let isMeasured = color.column.count != nil
-        let alpha = alpha(by: pointer, follow: follow, measure: measure)
+        let alpha = alpha(by: pointer, follow: follow)
         return { row in
             place(row, origin).flatMap { low, high in
                 let shares = geometry.shares(from: SIMD2<Float>(low), to: SIMD2<Float>(high), clipped: isClipped)
                 let raw = origin == .zero ? (low, high) : place(row, .zero) ?? (low + origin, high + origin)
-                let (first, last, angle) = (pointwiseMin(raw.0, raw.1), pointwiseMax(raw.0, raw.1), turn(row)?.x ?? 0)
-                let look = SIMD4(isMark ? radius(row)?.x ?? 0 : 1, angle, opacity(row)?.x ?? 0, alpha(row, Float(high.y - low.y)))
-                let hit = ChartHit(row: range.lowerBound + row, across: first.x...last.x, up: first.y...last.y, value: isMeasured ? measure(row, 0) : nil, turn: isMark ? .radians(Double(angle)) : nil)
-                return shares.x.isFinite && shares.y.isFinite && shares.z.isFinite && shares.w.isFinite
-                    ? MarkPosition(shares: shares, look: look, shape: Int(exactly: max(figure(row, 0) ?? 0, 0).rounded(.towardZero)) ?? 0, hit: hit) : nil
+                let (first, last) = (pointwiseMin(raw.0, raw.1), pointwiseMax(raw.0, raw.1))
+                let (angle, value) = (mark?.turn(row)?.x ?? 0, measure(row, 0))
+                let look = SIMD4(mark.map { $0.radius(row)?.x ?? 0 } ?? 1, angle, opacity(row)?.x ?? 0, alpha(value, Float(high.y - low.y)))
+                let hit = ChartHit(row: range.lowerBound + row, across: first.x...last.x, up: first.y...last.y, value: isMeasured ? value : nil, turn: isMark ? .radians(Double(angle)) : nil)
+                return shares.isFinite ? MarkPosition(shares: shares, look: look, shape: Int(exactly: max(mark?.shape(row, 0) ?? 0, 0).rounded(.towardZero)) ?? 0, hit: hit) : nil
             }
         }
     }
 
-    private func alpha(by pointer: ChartPointer, follow: chart_follow?, measure: @escaping @Sendable (Int, Double) -> Double?) -> @Sendable (_ row: Int, _ rise: Float) -> Float {
+    private func alpha(by pointer: ChartPointer, follow: chart_follow?) -> @Sendable (_ value: Double?, _ rise: Float) -> Float {
         let (geometry, scale) = (pointer.geometry, color.scale)
-        func constant(_ axis: shading_value_scale, _ share: Float) -> @Sendable (Int, Float) -> Float {
+        func constant(_ axis: shading_value_scale, _ share: Float) -> @Sendable (Double?, Float) -> Float {
             let alpha = scale.map { scale in scale.answer(in: pointer.context, from: axis)(share)?.w ?? 0 } ?? 1
             return { _, _ in alpha }
         }
@@ -200,12 +200,12 @@ extension ChartRows {
         switch follow {
         case .across?: return constant(geometry.across, shares.x)
         case .up?: return constant(geometry.up, shares.y)
-        case .rise?:
+        case .rise?, .row?, nil:
             let answer = scale?.answer(in: pointer.context)
-            return { _, rise in answer.map { answer in answer(rise)?.w ?? 0 } ?? rise }
-        case .row?, nil:
-            let answer = scale?.answer(in: pointer.context)
-            return { row, _ in measure(row, 0).map { value in answer.map { answer in answer(Float(value))?.w ?? 0 } ?? Float(value) } ?? 0 }
+            return { value, rise in
+                let input = follow == .rise ? rise : value.map { Float($0) }
+                return input.map { input in answer.map { $0(input)?.w ?? 0 } ?? input } ?? 0
+            }
         }
     }
 }

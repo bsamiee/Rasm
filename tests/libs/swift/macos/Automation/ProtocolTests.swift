@@ -579,11 +579,11 @@ struct ProtocolTests {
         var frames = replies.makeAsyncIterator()
         request.yield(Data(subscribe.utf8))
         try await [sessions, .array(ordered)].async.forEach { result in
-            let chunk = try #require(await frames.next(isolation: #isolation))
+            let chunk = try await frames.requireNext()
             expectNoDifference(try decoder.decode(JSONValue.self, from: chunk), .object(["jsonrpc": .string("2.0"), "id": .string("sub-1"), "chunk": .bool(true), "result": result]))
             request.yield(Data(acknowledge.utf8))
         }
-        let completion = try #require(await frames.next(isolation: #isolation))
+        let completion = try await frames.requireNext()
         expectNoDifference(try decoder.decode(JSONValue.self, from: completion), .object(["jsonrpc": .string("2.0"), "id": .string("sub-1"), "result": .null]))
         request.finish()
         try await serving

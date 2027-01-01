@@ -38,7 +38,7 @@ targets.wheel.sources      = { "." = "rasm/solvers" }
 archives      = ["rasm-simulation"]
 configuration = "xcode"
 exports       = ["simulation_", "scheduling_placement_heap"]
-headers       = ["graphics/simulation", "graphics/effects", "graphics/shading"]
+headers       = ["graphics/simulation", "graphics/effects", "graphics/shading", "graphics/scheduling/placement.h"]
 platforms     = ["darwin-arm64"]
 projects      = ["rasm-simulation"]
 

@@ -1,4 +1,5 @@
 public import Color
+internal import Containers
 internal import Darwin
 public import ImagingLayout
 public import ParametersLayout
@@ -94,27 +95,17 @@ extension shading_transfer {
     public static let sRGB = power(2.4, offset: 0.055)
 
     public static func power(_ exponent: Float, offset: Float = 0, below: shading_transfer_below = .mirrored) -> Self {
-        var curve = Self()
-        (curve.law, curve.below, curve.exponent, curve.offset) = (.power, below, .init(SIMD3(repeating: exponent)), .init(SIMD3(repeating: offset)))
-        return curve
+        linear.with { curve in (curve.law, curve.below, curve.exponent, curve.offset) = (.power, below, .init(SIMD3(repeating: exponent)), .init(SIMD3(repeating: offset))) }
     }
 
     public static func logarithmic(_ logarithm: shading_log_curve, below: shading_transfer_below = .continued) -> Self {
-        var curve = Self()
-        (curve.law, curve.below, curve.logarithm) = (.logarithmic, below, logarithm)
-        return curve
+        linear.with { curve in (curve.law, curve.below, curve.logarithm) = (.logarithmic, below, logarithm) }
     }
 
-    public static func pq(_ range: shading_dynamic_range = .standard) -> Self {
-        var curve = Self()
-        (curve.law, curve.range) = (.pq, range)
-        return curve
-    }
+    public static func pq(_ range: shading_dynamic_range = .standard) -> Self { linear.with { curve in (curve.law, curve.range) = (.pq, range) } }
 
-    public static func hlg(_ range: shading_dynamic_range = .standard, black: Float = 0) -> Self {
-        var curve = Self()
-        (curve.law, curve.range, curve.black, curve.luminance) = (.hlg, range, black, .init(Gamut.rec2020.luminanceWeights))
-        return curve
+    public static func hlg(_ range: shading_dynamic_range = .standard, black: Float = 0, luminance: SIMD3<Float> = Gamut.rec2020.luminanceWeights) -> Self {
+        linear.with { curve in (curve.law, curve.range, curve.black, curve.luminance) = (.hlg, range, black, .init(luminance)) }
     }
 }
 
@@ -125,17 +116,36 @@ extension imaging_difference_settings {
 }
 
 extension imaging_overlay {
-    public static let contours = Self(
-        field: .init(), above: .init(), below: .init(), hatch: .init(), scale: .init(), alpha: .premultiplied, measure: .light, light: .init(rgb: .luminance), reference: 0.18, detail: 0, origin: 0,
-        spacing: 1, origin_width: 3, line_width: 1.5, above_opacity: 1, below_opacity: 1, kept_from: .infinity, saturation: 1, dim: 1, hatched_from: .infinity, hatched_span: 0, hatch_opacity: 0,
-        hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0, hatch_wave: Self.hatch(pitch: 8), scale_low: 0, scale_high: 0, scale_opacity: 0)
+    public static func contours(
+        of measure: imaging_measure = .light, reference: Float = 0.18, origin: Float = 0, spacing: Float = 1, width: Float = 1.5, originWidth: Float? = nil, opacity: Float = 1,
+        aboveOpacity: Float? = nil, detail: Bool = false, alpha: shading_color_alpha = .premultiplied, light: SIMD3<Float> = Gamut.sRGB.luminanceWeights
+    ) -> Self {
+        Self(
+            field: .init(), above: .init(), below: .init(), hatch: .init(), scale: .init(), alpha: alpha, measure: measure, light: .init(light), reference: reference, detail: detail ? 1 : 0,
+            origin: origin, spacing: spacing, origin_width: originWidth ?? 2 * width, line_width: width, above_opacity: aboveOpacity ?? opacity, below_opacity: opacity, kept_from: .infinity,
+            saturation: 1, dim: 1, hatched_from: .infinity, hatched_span: 0, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0, hatch_wave: Self.hatch(), scale_low: 0, scale_high: 0,
+            scale_opacity: 0)
+    }
 
-    public static let isolation: Self = {
-        var overlay = contours
-        (overlay.measure, overlay.reference, overlay.origin, overlay.spacing, overlay.origin_width, overlay.line_width) = (.red, 0, 0.5, 0, 1.5, 0)
-        (overlay.above_opacity, overlay.kept_from, overlay.saturation, overlay.dim, overlay.hatched_from) = (0, 0.5, 0, 0.5, 0.5)
-        return overlay
-    }()
+    public static func isolation(of measure: imaging_measure = .red, at level: Float = 0.5, width: Float = 1.5, opacity: Float = 1, saturation: Float = 0, dim: Float = 0.5) -> Self {
+        contours(of: measure, reference: 0, origin: level, spacing: 0, width: 0, originWidth: width, opacity: opacity, aboveOpacity: 0).with { drawn in
+            (drawn.kept_from, drawn.hatched_from, drawn.saturation, drawn.dim) = (level, level, saturation, dim)
+        }
+    }
 
-    public static func hatch(pitch: Float, turn: Float = 0) -> SIMD2<Float> { SIMD2(cos(turn) - sin(turn), cos(turn) + sin(turn)) / pitch }
+    public static func hatch(pitch: Float = 8, turn: Float = 0) -> SIMD2<Float> {
+        let (x, y) = (cos(turn), sin(turn))
+        return SIMD2(x - y, x + y) / pitch
+    }
+
+    public consuming func hatched(from level: Float? = nil, span: Float = 0, opacity: Float = 1, wave: SIMD2<Float>? = nil, duty: Float? = nil, phase: Float = 0, filter: Float = 0) -> Self {
+        (hatched_from, hatched_span, hatch_opacity) = (level ?? origin, span, opacity)
+        (hatch_wave, hatch_duty, hatch_phase, hatch_filter) = (wave ?? hatch_wave, duty ?? hatch_duty, phase, filter)
+        return self
+    }
+
+    public consuming func scaled(from low: Float, to high: Float, opacity: Float = 1) -> Self {
+        (scale_low, scale_high, scale_opacity) = (low, high, opacity)
+        return self
+    }
 }

@@ -61,11 +61,10 @@ extension SwiftUI.Color {
 
 // --- [CONVERSIONS]
 
+extension SwiftUI.Color.ResolvedHDR { package var linearRGB: SIMD3<Float> { SIMD3(linearRed, linearGreen, linearBlue) } }
+
 extension PerceptualColor {
-    public init(resolved: SwiftUI.Color.ResolvedHDR) {
-        let rgb = SIMD3(resolved.linearRed, resolved.linearGreen, resolved.linearBlue)
-        self.init(gamut: .sRGB, linear: SIMD3(rgb), alpha: Double(resolved.opacity), headroom: resolved.headroom.map(Double.init))
-    }
+    public init(resolved: SwiftUI.Color.ResolvedHDR) { self.init(gamut: .sRGB, linear: SIMD3(resolved.linearRGB), alpha: Double(resolved.opacity), headroom: resolved.headroom.map(Double.init)) }
 
     public var resolved: SwiftUI.Color.ResolvedHDR {
         let rgba = linearRGBA(.sRGB)

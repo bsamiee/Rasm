@@ -6,34 +6,32 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct TokenField<Token: Hashable>: View {
-    private let title: LocalizedStringResource
+    fileprivate let title: LocalizedStringResource
 
-    @Binding private var tokens: [Token]
+    @Binding fileprivate var tokens: [Token]
 
-    private let prompt: LocalizedStringResource?
-    private let separators: CharacterSet
-    private let list: TokenList<Token>
-    private let suggestions: (String) -> [Token]
+    fileprivate let prompt: LocalizedStringResource?
+    fileprivate let separators: CharacterSet
+    fileprivate let list: TokenList<Token>
+    fileprivate let suggestions: (String) -> [Token]
 
-    @State private var refusal: TokenList<Token>.Refusal?
+    @State fileprivate var refusal: TokenList<Token>.Refusal?
 
     public init(
-        _ title: LocalizedStringResource, tokens: Binding<[Token]>, prompt: LocalizedStringResource? = nil, limit: Int? = nil, separators: CharacterSet = CharacterSet(charactersIn: ",\n"),
-        label: @escaping (Token) -> String, parse: @escaping (String) -> Token?, suggestions: @escaping (String) -> [Token] = { _ in [] }
+        _ title: LocalizedStringResource, tokens: Binding<[Token]>, prompt: LocalizedStringResource? = nil, limit: Int? = nil, separators: CharacterSet? = nil, label: @escaping (Token) -> String,
+        parse: @escaping (String) -> Token?, suggestions: @escaping (String) -> [Token] = { _ in [] }
     ) {
-        (self.title, _tokens, self.prompt, self.separators, self.suggestions) = (title, tokens, prompt, separators, suggestions)
-        list = TokenList(limit: limit, label: label, parse: parse)
+        (self.title, _tokens, self.prompt, self.suggestions) = (title, tokens, prompt, suggestions)
+        self.separators = separators ?? NSTokenField.defaultTokenizingCharacterSet.union(.newlines)
+        list = TokenList(limit: max(0, limit ?? .max), label: label, parse: parse)
     }
 
-    public var body: some View {
-        TokenFieldHost(title: title, tokens: $tokens, prompt: prompt, separators: separators, list: list, suggestions: suggestions, refusal: $refusal).fieldFrame().fieldValidation(
-            refusal.map { .warning($0.message) } ?? .valid)
-    }
+    public var body: some View { TokenFieldHost(input: self, tokens: tokens).fieldFrame().fieldValidation(refusal.map { .warning($0.message) } ?? .valid) }
 }
 
 extension TokenField where Token == String {
     public init(
-        _ title: LocalizedStringResource, tokens: Binding<[String]>, prompt: LocalizedStringResource? = nil, limit: Int? = nil, separators: CharacterSet = CharacterSet(charactersIn: ",\n"),
+        _ title: LocalizedStringResource, tokens: Binding<[String]>, prompt: LocalizedStringResource? = nil, limit: Int? = nil, separators: CharacterSet? = nil,
         suggestions: @escaping (String) -> [String] = { _ in [] }
     ) { self.init(title, tokens: tokens, prompt: prompt, limit: limit, separators: separators, label: \.self, parse: { text in text.isEmpty ? nil : text }, suggestions: suggestions) }
 }
@@ -55,9 +53,7 @@ struct TokenList<Token: Hashable> {
         }
     }
 
-    static var mark: Unicode.Scalar { "\u{FFFC}" }
-
-    let limit: Int?
+    let limit: Int
     let label: (Token) -> String
     let parse: (String) -> Token?
 
@@ -76,7 +72,7 @@ struct TokenList<Token: Hashable> {
             switch candidate as? Entry {
             case nil: state.refusal = .unreadable(title(of: candidate) ?? "")
             case let entry? where state.known.contains(entry.token): state.refusal = .repeated(label(entry.token))
-            case .some where state.known.count >= limit ?? .max: state.refusal = .full(state.known.count)
+            case .some where state.known.count >= limit: state.refusal = .full(limit)
             case let entry?:
                 state.entries.append(entry)
                 state.known.insert(entry.token)
@@ -86,23 +82,23 @@ struct TokenList<Token: Hashable> {
     }
 
     func finished(_ entries: [Any], in text: String) -> [Any] {
-        let marks = text.unicodeScalars.map { scalar in scalar == Self.mark }.chunked { left, right in !left && !right }
+        let marks = text.utf16.lazy.map { Int($0) == NSTextAttachment.character }.chunked { left, right in !left && !right }
         return zip(entries, marks).compactMap { entry, mark in mark.first == true ? entry : nil }
     }
 }
 
 private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSTokenFieldDelegate {
-        var host: TokenFieldHost
+        var host: TokenField<Token>
         private var shown: [Token]?
         private var replaced: Token?
 
-        init(_ host: TokenFieldHost) { self.host = host }
+        init(_ host: TokenField<Token>) { self.host = host }
 
         private var kept: [Token] { (shown ?? []).filter { token in token != replaced } }
 
         func show(_ tokens: [Token], in field: NSTokenField) {
-            let entries = tokens == shown ? nil : tokens.map { token in TokenList<Token>.Entry(token: token) }
+            let entries = tokens == shown || (field.currentEditor() as? NSTextView)?.hasMarkedText() == true ? nil : tokens.map(TokenList<Token>.Entry.init(token:))
             entries.map { entries in
                 (shown, replaced) = (tokens, nil)
                 field.objectValue = entries
@@ -110,10 +106,13 @@ private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
         }
 
         func controlTextDidChange(_ notification: Notification) {
-            (notification.object as? NSTokenField).map { field in
-                let text = field.currentEditor()?.string ?? ""
-                host.$refusal.commit(text.unicodeScalars.allSatisfy { scalar in scalar == TokenList<Token>.mark } ? host.refusal : nil)
+            let field = notification.object as? NSTokenField
+            switch (field, field?.currentEditor() as? NSTextView) {
+            case (let field?, let editor?) where !editor.hasMarkedText():
+                let text = editor.string
+                host.$refusal.commit(text.utf16.allSatisfy { Int($0) == NSTextAttachment.character } ? host.refusal : nil)
                 store(host.list.finished(field.objectValue as? [Any] ?? [], in: text), from: field)
+            default: break
             }
         }
 
@@ -142,7 +141,7 @@ private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
         func tokenField(_: NSTokenField, completionsForSubstring text: String, indexOfToken _: Int, indexOfSelectedItem selected: UnsafeMutablePointer<Int>?) -> [Any]? {
             unsafe selected?.pointee = -1
             let shown = Set(kept)
-            let candidates = shown.count < host.list.limit ?? .max ? host.suggestions(text) : []
+            let candidates = shown.count < host.list.limit ? host.suggestions(text) : []
             return candidates.lazy.filter { !shown.contains($0) }.uniqued().map(host.list.label)
         }
 
@@ -156,27 +155,19 @@ private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
         }
 
         private func store(_ entries: [Any], from field: NSTokenField) {
-            let tokens = host.list.admitting(entries).entries.map(\.token)
+            let tokens = shown == host.tokens ? host.list.admitting(entries).entries.map(\.token) : nil
             replaced = nil
-            host.$tokens.commit(tokens)
-            shown = tokens.count == entries.count ? tokens : nil
+            tokens.map(host.$tokens.commit)
+            shown = tokens?.count == entries.count ? tokens : nil
             show(host.tokens, in: field)
             field.invalidateIntrinsicContentSize()
         }
     }
 
-    let title: LocalizedStringResource
+    let input: TokenField<Token>
+    let tokens: [Token]
 
-    @Binding var tokens: [Token]
-
-    let prompt: LocalizedStringResource?
-    let separators: CharacterSet
-    let list: TokenList<Token>
-    let suggestions: (String) -> [Token]
-
-    @Binding var refusal: TokenList<Token>.Refusal?
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeCoordinator() -> Coordinator { Coordinator(input) }
 
     func makeNSView(context: Context) -> NSTokenField {
         let field = NSTokenField()
@@ -191,12 +182,12 @@ private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
 
     func updateNSView(_ field: NSTokenField, context: Context) {
         let environment = context.environment
-        context.coordinator.host = self
+        context.coordinator.host = input
         field.isEnabled = environment.isEnabled
         field.font = (environment.font ?? environment.theme.typography.body).resolve(in: environment.fontResolutionContext).ctFont as NSFont
-        field.placeholderString = prompt?.resolved(in: environment.locale)
-        field.tokenizingCharacterSet = separators
-        field.setAccessibilityLabel(title.resolved(in: environment.locale))
+        field.placeholderString = input.prompt?.resolved(in: environment.locale)
+        field.tokenizingCharacterSet = input.separators
+        field.setAccessibilityLabel(input.title.resolved(in: environment.locale))
         context.coordinator.show(tokens, in: field)
     }
 

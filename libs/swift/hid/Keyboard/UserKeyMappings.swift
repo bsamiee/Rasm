@@ -95,7 +95,7 @@ public enum UserKeyMappings: Hashable, Sendable {
 
     static func destinations(of sources: Set<HIDUsage>, in entries: [NSDictionary]) throws(KeyboardError) -> [HIDUsage: [HIDUsage]] {
         let rows = Dictionary(grouping: entries, by: \.mappingSource)
-        let found = try sources.map { source throws(KeyboardError) in
+        let found = try Set(sources.lazy.map(\.canonical)).map { source throws(KeyboardError) in
             try (
                 source,
                 rows[source.mapping, default: []].map { entry throws(KeyboardError) in
@@ -108,7 +108,7 @@ public enum UserKeyMappings: Hashable, Sendable {
 
     static func entries(_ entries: [NSDictionary], applying changes: [HIDUsage: Change]) throws(KeyboardError) -> (edited: [NSDictionary], previous: [HIDUsage: [HIDUsage]]) {
         let current = try destinations(of: Set(changes.keys), in: entries)
-        let ordered = try changes.map { source, change throws(KeyboardError) in (key: try source.mapping, source: source, change: change) }.sorted { first, second in first.key < second.key }
+        let ordered = try changes.map { source, change throws(KeyboardError) in (key: try source.mapping, source: source.canonical, change: change) }.sorted { first, second in first.key < second.key }
         let repeated = ordered.adjacentPairs().first { first, second in first.key == second.key }?.0
         let refused = ordered.first { _, source, change in change.expected.map { expected in expected.map(\.canonical) != current[source, default: []] } ?? false }
         try KeyboardError.require(repeated == nil && refused == nil, .mappingConflict((repeated ?? refused)?.source))
@@ -118,7 +118,7 @@ public enum UserKeyMappings: Hashable, Sendable {
         let replacements = try edited.flatMap { key, _, change in change.replacement.map { destination in (key, destination) } }.map { key, destination throws(KeyboardError) in
             [kIOHIDKeyboardModifierMappingSrcKey: key, kIOHIDKeyboardModifierMappingDstKey: try destination.mapping] as NSDictionary
         }
-        return (kept + replacements, changes.mapKeyedValues { source, _ in current[source, default: []] })
+        return (kept + replacements, Dictionary(uniqueKeysWithValues: ordered.map { _, source, _ in (source, current[source, default: []]) }))
     }
 
     private static func expect(_ expected: [NSDictionary]?, _ observed: [NSDictionary]?) throws(KeyboardError) {

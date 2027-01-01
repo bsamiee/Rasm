@@ -5,6 +5,18 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+@MemberwiseInit(.public) public struct StatusStyle: Hashable, Sendable {
+    public var role: SolvedColorScheme.Role
+    public var symbol: SystemSymbol
+    public var label: LocalizedStringResource
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(role)
+        hasher.combine(symbol)
+        hasher.combine(label.key)
+    }
+}
+
 public enum BadgeAppearance: Hashable, CaseIterable, Sendable {
     case subtle
     case filled
@@ -57,7 +69,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
             leading
             title.accessibilityLabel(label).accessibilityValue(accessibilityStatus ?? Text(verbatim: ""), isEnabled: accessibilityStatus != nil).accessibilityAddTraits(isSelected ? .isSelected : [])
             trailing
-            onRemove.map { remove in IconButton(removeLabel, systemImage: removalSymbol, action: remove).fontWeight(.semibold).imageScale(.small) }
+            onRemove.map { remove in IconButton(removeLabel, icon: .system(removalSymbol), action: remove).fontWeight(.semibold).imageScale(.small) }
         }.accessibilityElement(children: hasAccessories ? .contain : .combine)
     }
 }
@@ -127,7 +139,12 @@ private struct BadgeSurface<Content: View>: View {
         let shape = theme.surfaceShape(badgeMetrics.corners)
         let color = tint ?? colors[tone]
         let preferred = tint ?? colors[tone == .secondary ? .primary : tone]
-        let (symbol, wash, _) = tone.status
+        let wash: SolvedColorScheme.Role =
+            switch tone {
+            case .accent: .highlight
+            case .destructive: .destructiveSurface
+            default: .disabledSurface
+            }
         let metrics = badgeMetrics.resolvedInsets(for: controlSize, spacing: spacing)
         let mark = max(pixelLength, (fonts.opticalCapHeight(for: metrics.role, in: fontContext) * badgeMetrics.statusDotCapHeightScale).rounded(toPixel: pixelLength))
         let style: (fill: AdaptiveColor?, glass: SurfaceStyle.Tier?, ink: AdaptiveColor, border: AdaptiveColor, drawsBorder: Bool) =
@@ -141,8 +158,8 @@ private struct BadgeSurface<Content: View>: View {
         let markInk = colors.foreground(markColor, on: style.fill, requirement: .ui)
 
         HStack(spacing: spacing.xs) {
-            switch (showsStatusDot, differentiateWithoutColor ? symbol : nil) {
-            case (_, let symbol?): Image(systemName: symbol).foregroundStyle(markInk).accessibilityHidden(true)
+            switch (showsStatusDot, differentiateWithoutColor ? theme.statusSymbols[tone] : nil) {
+            case (_, let symbol?): Glyph(symbol).foregroundStyle(markInk)
             case (true, nil): Circle().fill(markInk).frame(width: mark, height: mark).accessibilityHidden(true)
             case (false, nil): EmptyView()
             }
@@ -157,19 +174,6 @@ private struct BadgeSurface<Content: View>: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SolvedColorScheme.Role {
-    var status: (symbol: String?, wash: Self, label: LocalizedStringResource?) {
-        switch self {
-        case .accent: (nil, .highlight, nil)
-        case .info: ("info.circle.fill", .disabledSurface, .information)
-        case .success: ("checkmark.circle.fill", .disabledSurface, .success)
-        case .warning: ("exclamationmark.triangle.fill", .disabledSurface, .warning)
-        case .destructive: ("xmark.octagon.fill", .destructiveSurface, .error)
-        default: (nil, .disabledSurface, nil)
-        }
-    }
-}
 
 extension ToggleStyle where Self == BadgeToggleStyle {
     public static func badge(_ appearance: BadgeAppearance = .subtle, tone: SolvedColorScheme.Role = .accent, tint: AdaptiveColor? = nil) -> Self {

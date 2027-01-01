@@ -1,6 +1,5 @@
 public import EffectsLayout
 internal import Encoding
-internal import Foundation
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 public import Rendering
@@ -10,7 +9,10 @@ public import ShadingLayout
 
 @safe public struct Clouds: Codable, Sendable {
     @safe public struct Deck: Codable, Sendable {
-        private enum CodingKeys: CodingKey { case form, path, inks, glow, members, cells, isGeographic }
+        private enum CodingKeys: String, CodingKey {
+            case stated = "form"
+            case path, inks, glow, members, cells, isGeographic
+        }
 
         private var stated: AuthoredRecord
 
@@ -23,7 +25,7 @@ public import ShadingLayout
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            stated = try DesignParts.of(decoder.userInfo).record(fields.decode(forKey: .form), as: effect_cloud_deck.self)
+            stated = try unsafe fields.record(.stated, as: effect_cloud_deck.self)
             path = try fields.decode(forKey: .path, default: path)
             inks = try fields.decode(forKey: .inks, default: inks)
             glow = try fields.decode(forKey: .glow, default: glow)
@@ -57,51 +59,36 @@ public import ShadingLayout
             let (inks, glow) = unsafe (take(\.inks), take(\.glow))
             return unsafe (AuthoredRecord(deck), inks, glow)
         }
-
-        public func encode(to encoder: any Encoder) throws(any Error) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(stated, forKey: .form)
-            try fields.encode(path, forKey: .path)
-            try fields.encode(inks, forKey: .inks)
-            try fields.encode(glow, forKey: .glow)
-            try unsafe fields.encode(members, forKey: .members)
-            try fields.encode(cells, forKey: .cells)
-            try fields.encode(isGeographic, forKey: .isGeographic)
-        }
     }
 
-    private enum CodingKeys: CodingKey { case drawing, decks, textures, lamps }
+    private enum CodingKeys: String, CodingKey {
+        case stated = "drawing"
+        case decks, textures, lamps, samplesPerSecond
+    }
 
     private var stated = unsafe AuthoredRecord(effect_cloud_drawing.live)
 
     public var decks: [Deck]
     public var textures: [FieldPicture] = []
     public var lamps: [shading_light] = []
+    public var samplesPerSecond: Double?
 
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         decks = try fields.decode(forKey: .decks)
-        let parts = DesignParts.of(decoder.userInfo)
-        stated = try fields.decodeIfPresent(JSONValue.self, forKey: .drawing).map { drawing throws(RenderingError) in try parts.record(drawing, as: effect_cloud_drawing.self) } ?? stated
+        stated = try fields.contains(.stated) && !fields.decodeNil(forKey: .stated) ? unsafe fields.record(.stated, as: effect_cloud_drawing.self) : stated
         textures = try fields.decode(forKey: .textures, default: textures)
         lamps = try fields.decode(forKey: .lamps, default: lamps)
+        samplesPerSecond = try fields.decodeIfPresent(Double.self, forKey: .samplesPerSecond)
     }
 
-    @safe public init(_ decks: [Deck], drawn drawing: effect_cloud_drawing = unsafe .live, reading textures: [FieldPicture] = []) {
-        unsafe (self.decks, stated, self.textures) = (decks, AuthoredRecord(drawing), textures)
+    @safe public init(_ decks: [Deck], drawn drawing: effect_cloud_drawing = unsafe .live, reading textures: [FieldPicture] = [], samplesPerSecond: Double? = nil) {
+        unsafe (self.decks, stated, self.textures, self.samplesPerSecond) = (decks, AuthoredRecord(drawing), textures, samplesPerSecond)
     }
 
     @safe public var drawing: effect_cloud_drawing {
         get { unsafe stated.stated() }
         set { stated = unsafe AuthoredRecord(newValue) }
-    }
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(stated, forKey: .drawing)
-        try fields.encode(decks, forKey: .decks)
-        try fields.encode(textures, forKey: .textures)
-        try fields.encode(lamps, forKey: .lamps)
     }
 }
 
@@ -132,17 +119,17 @@ extension Clouds {
     }
 
     @unsafe func record(_ rows: [SkyTextures.Followed?], at time: Double, after interval: Double, in arena: RecordArena) -> effect_cloud_drawing {
-        let records = unsafe decks.map { deck in unsafe deck.record(in: arena) }
+        let records = unsafe decks.lazy.map { deck in unsafe deck.record(in: arena) }
         let follows = unsafe zip(decks, rows).map { deck, row in
             unsafe effect_cloud_following(
                 fields: row.map { row in unsafe UnsafeRawPointer(arena.copy(row.record.chain)) }, pictures: row?.first ?? 0, moving: row?.record.isMoving == true ? 1 : 0,
                 cells: UInt32(clamping: deck.cells), geographic: deck.isGeographic ? 1 : 0)
         }
-        let steps = Int64(exactly: (240 * time).rounded()) ?? 0
+        let steps = Int64(exactly: ((samplesPerSecond ?? 240) * time).rounded()) ?? 0
         var stated = drawing
-        unsafe (stated.decks, stated.following) = (UnsafePointer(arena.list(records)), UnsafePointer(arena.list(follows)))
+        unsafe (stated.decks, stated.following) = (arena.buffer(records), arena.buffer(follows))
         unsafe (stated.count, stated.frame, stated.interval) = (UInt32(decks.count), stated.frame &+ UInt32(truncatingIfNeeded: steps), Float(interval))
-        unsafe (stated.lamps, stated.lamp_count) = (UnsafePointer(arena.list(lamps)), UInt32(lamps.count))
+        unsafe (stated.lamps, stated.lamp_count) = (arena.buffer(lamps), UInt32(lamps.count))
         return unsafe stated.held
     }
 }
@@ -176,11 +163,11 @@ extension Clouds.Deck: @unsafe FieldFollower {
     }
 
     @unsafe fileprivate func record(in arena: RecordArena) -> effect_cloud_deck {
-        func rows(_ inks: [effect_cloud_ink]) -> effect_cloud_ink_rows { unsafe effect_cloud_ink_rows(first: UnsafePointer(arena.list(inks)), count: UInt32(inks.count), offset: 0) }
+        func rows(_ inks: [effect_cloud_ink]) -> effect_cloud_ink_rows { unsafe effect_cloud_ink_rows(first: arena.buffer(inks), count: UInt32(inks.count), offset: 0) }
         var record = form
         unsafe (record.paint.inks, record.paint.glow) = (rows(inks), rows(glow))
         switch unsafe record.body {
-        case .streaks: unsafe record.streaks.path = effect_cloud_station_rows(first: UnsafePointer(arena.list(path)), count: UInt32(path.count), offset: 0)
+        case .streaks: unsafe record.streaks.path = effect_cloud_station_rows(first: arena.buffer(path), count: UInt32(path.count), offset: 0)
         case .updrafts, .sheet, .volume, .noise: break
         }
         return unsafe record.held

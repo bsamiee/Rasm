@@ -10,6 +10,9 @@ public import SwiftUI
 
     public var maxWidth: CGFloat = 680
     public var contentLimit: CGFloat? = 0.5
+    public var contentPadding: CGFloat? = nil
+    public var rowSpacing: CGFloat? = nil
+    public var dividerColor: SolvedColorScheme.Role = .borderSubtle
     public var sectionSurface: SurfaceStyle.Tier? = .opaque(.raisedSurface)
     public var corners: CornerRadii.Tier = .card
     public var heading: Typography.Role = .headline
@@ -24,12 +27,13 @@ public struct ReadableFormStyle: FormStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         let resolvedMaxWidth = maxWidth?.positiveFinite ?? formMetrics.maxWidth.positiveFinite ?? ReadableFormMetrics.standard.maxWidth
-        let (card, padding) = (theme.surfaceShape(formMetrics.corners), theme.spacing.contentPadding)
+        let (card, padding) = (theme.surfaceShape(formMetrics.corners), formMetrics.contentPadding?.nonnegativeFinite ?? theme.spacing.contentPadding)
+        let insets = EdgeInsets(top: padding, leading: padding, bottom: padding, trailing: padding)
         let form = VStack(alignment: .leading, spacing: theme.spacing.section) {
             ForEach(sections: configuration.content) { section in
                 VStack(alignment: .leading, spacing: theme.spacing.xs) {
                     section.header.textRole(formMetrics.heading).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader)
-                    DividedStack(insets: EdgeInsets(top: padding, leading: padding, bottom: padding, trailing: padding)) { section.content }.clipShape(card).surface(
+                    DividedStack(spacing: formMetrics.rowSpacing, insets: insets, dividerColor: formMetrics.dividerColor) { section.content }.clipShape(card).surface(
                         formMetrics.sectionSurface, in: card)
                     section.footer.textRole(formMetrics.footnote).foregroundStyle(theme.colors.secondary)
                 }

@@ -1,6 +1,5 @@
 internal import Algorithms
 public import CoreGraphics
-internal import Darwin
 public import Encoding
 public import Pointer
 
@@ -167,11 +166,12 @@ public struct TouchRecognizer: Sendable {
         let anchor: Shape
         let startedAt: Duration
         var last: (centroid: CGPoint, timestamp: Duration)
-        var frames = 1
+        var remainingFrames: Int
         var axis: Axis?
         var accepted: Event?
 
-        init(_ contacts: [MultitouchContact], at time: Duration) {
+        init(_ contacts: [MultitouchContact], at time: Duration, stabilityFrames: Int) {
+            remainingFrames = stabilityFrames - 1
             anchor = Shape(contacts)
             startedAt = time
             last = (anchor.centroid, time)
@@ -182,12 +182,12 @@ public struct TouchRecognizer: Sendable {
             let translation = CGVector(dx: shape.centroid.x - anchor.centroid.x, dy: shape.centroid.y - anchor.centroid.y)
             let distance: Double = hypot(translation.dx, translation.dy)
             let scale = anchor.span > configuration.minimumSpanEpsilon ? shape.span / anchor.span : 1
-            let rotation = anchor.angle.flatMap { origin in shape.angle.map { angle in atan2(sin(angle - origin), cos(angle - origin)) } }
+            let rotation = anchor.angle.flatMap { origin in shape.angle.map { angle in (angle - origin).remainder(dividingBy: 2 * .pi) } }
             let dominant: Axis = abs(translation.dx) >= abs(translation.dy) ? .horizontal : .vertical
             var next = self
             next.last = (shape.centroid, frame.timestamp)
-            next.frames = frames < configuration.requiredStabilityFrames ? frames + 1 : frames
-            let isStable = next.frames >= configuration.requiredStabilityFrames
+            next.remainingFrames = max(0, remainingFrames - 1)
+            let isStable = next.remainingFrames == 0
             next.axis = axis ?? (isStable && distance >= configuration.axisLockThreshold ? dominant : nil)
             let elapsed = max(configuration.minimumElapsed, frame.timestamp - last.timestamp) / .seconds(1)
             let vector = CGVector(dx: (shape.centroid.x - last.centroid.x) / elapsed, dy: (shape.centroid.y - last.centroid.y) / elapsed)
@@ -254,12 +254,14 @@ public struct TouchRecognizer: Sendable {
         case let previous? where order <= previous: return nil
         default: lastFrame = order
         }
-        let raw = frame.contacts.keyed(by: \.identity)
-        let isAmbiguous = raw.count != frame.contacts.count || !frame.contacts.allSatisfy(\.state.isKnown)
-        let readings: [MultitouchContact.Identity: Finger] =
-            isAmbiguous
-            ? [:] : raw.compactMapKeyedValues { identity, contact in contact.state.isTouching ? Finger(contact, at: frame.timestamp, after: fingers[identity], configuration: configuration) : nil }
-        let selected = readings.compactMap { identity, finger in finger.isSelected ? raw[identity] : nil }.sorted { first, second in first.identity < second.identity }
+        let ordered = frame.contacts.sorted { first, second in first.identity < second.identity }
+        let isAmbiguous = !ordered.allSatisfy(\.state.isKnown) || ordered.adjacentPairs().contains { first, second in first.identity == second.identity }
+        let touching = (isAmbiguous ? [] : ordered).lazy.filter(\.state.isTouching)
+        let readings = Dictionary(
+            uniqueKeysWithValues: touching.map { [fingers, configuration] contact in
+                (contact.identity, Finger(contact, at: frame.timestamp, after: fingers[contact.identity], configuration: configuration))
+            })
+        let selected = Array(touching.filter { readings[$0.identity]?.isSelected == true })
         let hasLost = contacts.contains { readings[$0.identity]?.wasSelected == nil }
         let isReselected = readings.values.contains { finger in finger.wasSelected.map { $0 != finger.isSelected } ?? false }
         let isSteady = !hasLost && !isReselected && selected.count == contacts.count
@@ -275,7 +277,7 @@ public struct TouchRecognizer: Sendable {
             case (_, let event?): (rest, event.ending(.ended(readings.isEmpty ? .lifted : .contactCountChanged(to: selected.count)), at: frame))
             case (.rejected, _) where isSteady: (.rejected, nil)
             case _ where selected.isEmpty || !configuration.supportedFingerCounts.contains(selected.count): (.idle, nil)
-            case (_, nil): (allowsStart(selected) ? .tracking(Track(selected, at: frame.timestamp)) : .rejected, nil)
+            case (_, nil): (allowsStart(selected) ? .tracking(Track(selected, at: frame.timestamp, stabilityFrames: configuration.requiredStabilityFrames)) : .rejected, nil)
             }
         (fingers, contacts, phase) = (readings, selected, next)
         return event

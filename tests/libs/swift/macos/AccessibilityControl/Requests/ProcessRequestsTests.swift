@@ -36,7 +36,7 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
         let (current, previous, host) = (ProcessInstance(pid: 501, started: 100), ProcessInstance(pid: 501, started: 99), ProcessInstance(pid: 502, started: 100))
         let hostedRaw = ProcessRequests(pid: 503).application
         var calls = HostCalls.synthetic(current, host)
-        calls.processes = { element in element == hostedRaw ? (502, 501) : (501, 501) }
+        calls.processes = { element in (element == hostedRaw ? host.pid : current.pid, current.pid) }
         let (peer, client) = (AccessibilityClient(clock: HeldClock.stopped, calls: calls), AccessibilityClient(clock: HeldClock.stopped, calls: calls))
         defer {
             await peer.finish()
@@ -141,7 +141,7 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
                     return 7
                 }
             }
-            let timer = try #require(await pauses.first { _ in true })
+            let timer = try await pauses.requireFirst()
             #expect(timer.input == .milliseconds(80))
             timer.answer()
             await #expect(throws: AccessibilityError.system(.timedOut)) { try await expiring.value }
@@ -245,8 +245,7 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
 
     @Test func aBatchReadsEachDistinctRequestOnceAndAnswersEveryPosition() async throws {
         let reads = Recorded<[NSAccessibility.Attribute]>()
-        var calls = HostCalls.synthetic(process)
-        calls.copyAttributes = HostCalls.answering { names in
+        let calls = HostCalls.synthetic(process) { _, names in
             reads.append(names)
             return names.map { name in name.rawValue as NSString }
         }
@@ -264,8 +263,7 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
     @Test func aBatchSpendsTheTimeItsBindingTook() async throws {
         let clock = HeldClock.stopped
         let timeouts = Recorded<Float>()
-        var calls = HostCalls.synthetic(process)
-        calls.copyAttributes = HostCalls.answering { names in names.map { name in name.rawValue as NSString } }
+        var calls = HostCalls.synthetic(process) { _, names in names.map { name in name.rawValue as NSString } }
         calls.setTimeout = { _, seconds in
             timeouts.append(seconds)
             return .success
@@ -278,7 +276,7 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
         clock.advance(by: .milliseconds(80))
         let limits = [Duration.milliseconds(80), .milliseconds(100)].map { limit in (Result<Element, AccessibilityError>.success(element.withMessagingTimeout(limit)), request) }
         let answers = await client.snapshots(binding: limits, maxConcurrent: 1, startingAt: asked)
-        expectNoDifference(answers.map { answer in answer.map(\.values).mapError(\.cause) }, [.failure(.system(.timedOut)), .success([.role: .text(value: "AXRole")])])
+        expectNoDifference(answers.map { answer in answer.map(\.values).mapError(\.cause) }, [.failure(.system(.timedOut)), .success([.role: .text(value: NSAccessibility.Attribute.role.rawValue)])])
         expectNoDifference(timeouts.elements, [0.02, 0])
     }
 

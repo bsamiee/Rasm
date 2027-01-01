@@ -2,7 +2,6 @@ internal import Darwin
 public import Effects
 internal import ParametersLayout
 internal import ShadingLayout
-internal import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -13,13 +12,11 @@ extension ColorScale {
         let turns: Float = cycles.isNaN ? 12 : min(max(cycles, 1), Float(field_rows_limit / 16))
         let fade: Float = softness.isNaN ? 0.12 : min(max(softness, 0), 0.25)
         let last = Int(2 * turns)
-        let stops = (-last...last).reversed().flatMap { edge -> [Stop] in
-            let middle = Float(edge) / 2
-            let sides: [(phase: Float, stripe: Int)] = [(middle + fade, edge), (middle - fade, edge - 1)]
-            return sides.map { side in
-                let height: Float = min(max(side.phase / turns, -1), 1)
-                return Stop(share: acos(height) / .pi, color: side.stripe.isMultiple(of: 2) ? dark : light)
-            }
+        let stops = (0..<(2 * (2 * last + 1))).map { index in
+            let (edge, leading) = (last - index / 2, index.isMultiple(of: 2))
+            let phase = Float(edge) / 2 + (leading ? fade : -fade)
+            let height: Float = min(max(phase / turns, -1), 1)
+            return Stop(share: acos(height) / .pi, color: edge.isMultiple(of: 2) == leading ? dark : light)
         }
         return Self(scale: shading_value_scale(from: 0, to: .pi), stops: stops, blend: .linear)
     }

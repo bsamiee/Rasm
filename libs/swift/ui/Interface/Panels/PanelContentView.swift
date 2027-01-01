@@ -28,6 +28,7 @@ public import SwiftUI
     public static let headless = Self(offscreen: .detached)
 
     public var offscreen: WindowState? = nil
+    public var pointerLocation: (@MainActor () -> CGPoint)? = nil
     public var uptime: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     public var makeWindow: @MainActor (PanelProfile) -> SurfacePanelWindow = { SurfacePanelWindow(contentRect: .zero, styleMask: $0.styleMask, backing: .buffered, defer: false) }
     public var bindSpace: @MainActor (SurfacePanelWindow) -> Void = { _ in }
@@ -51,9 +52,17 @@ struct PanelControls {
     let dismissal: DismissPanelAction
 }
 
+struct PanelLayout: Equatable {
+    let direction: LayoutDirection
+    let statusItemMargin: CGFloat
+    let fallbackSize: CGSize
+    let notch: SurfaceStyle.Notch
+    let spacing: CGFloat
+}
+
 @MainActor @Observable final class PanelContentBox<Content: View> {
     let standing: Content?
-    let transition: SurfaceTransitionConfiguration?
+    private let transitionOverride: SurfaceTransitionConfiguration?
     var shown: Content?
     var scope: WindowScope?
     var notch: NotchBehavior?
@@ -66,10 +75,18 @@ struct PanelControls {
     var profile: PanelProfile
 
     init(content: Content?, theme: Theme, profile: PanelProfile, transition: SurfaceTransitionConfiguration?) {
-        (standing, self.theme, self.profile, self.transition) = (content, theme, profile, transition)
+        (standing, self.theme, self.profile, transitionOverride) = (content, theme, profile, transition)
     }
 
+    var transition: SurfaceTransitionConfiguration? { transitionOverride ?? profile.transition }
     var panelTheme: Theme { scope?.theme ?? theme }
+
+    func layout(in direction: LayoutDirection) -> PanelLayout {
+        let theme = panelTheme
+        return PanelLayout(
+            direction: direction, statusItemMargin: theme.panels.statusItemMargin, fallbackSize: theme.panels.fallbackSize, notch: theme.surface.notch,
+            spacing: theme.surface.notch.spacing ?? theme.spacing.sm)
+    }
 
     func chrome(reduceTransparency: Bool) -> (resolved: PanelChromeConfiguration, native: PanelChromeConfiguration?) {
         let theme = panelTheme
@@ -84,20 +101,21 @@ struct PanelRootView<Content: View>: View {
     let sleepGate: SurfaceSleepGate
     let windowObserver: WindowObserver
     let onChromeChange: @MainActor (PanelChromeConfiguration, _ isNative: Bool) -> Void
-    let onDirectionChange: @MainActor () -> Void
+    let onLayoutChange: @MainActor () -> Void
     let onEditingRegionChange: @MainActor (CGRect?) -> Void
 
     var body: some View {
         let takesKey = box.profile.keyFocus == .whenShown
-        let hosted = WindowRoot(overlays: overlays) { fitted }.frame(maxHeight: box.profile.sizing == .tallest ? .infinity : nil, alignment: .top).backgroundPreferenceValue(EditingRegionKey.self) {
-            region in
+        let hosted = WindowRoot(overlays: overlays) { fitted }.frame(maxHeight: box.profile.sizing.keepsTallestHeight ? .infinity : nil, alignment: .top).backgroundPreferenceValue(
+            EditingRegionKey.self
+        ) { region in
             Color.clear.onGeometryChange(for: CGRect?.self) { proxy in
                 region.map { proxy[$0] }
             } action: { frame in
                 onEditingRegionChange(frame)
             }
         }
-        let themed = hosted.modifier(PanelChrome(box: box, report: onChromeChange, directionChanged: onDirectionChange)).motionPolicy(box.profile.motionPolicy).environment(\.theme, box.panelTheme)
+        let themed = hosted.modifier(PanelChrome(box: box, report: onChromeChange, layoutChanged: onLayoutChange)).motionPolicy(box.profile.motionPolicy).environment(\.theme, box.panelTheme)
             .environment(\.surfaceGround, .unknown)
         let observed = themed.transformEnvironment(\.appearsActive) { isActive in isActive = isActive || !takesKey }.environment(\.renderActivity, sleepGate.activity).environment(
             \.windowObserver, windowObserver)
@@ -129,7 +147,7 @@ private struct PanelChrome<Hosted: View>: ViewModifier {
 
     let box: PanelContentBox<Hosted>
     let report: @MainActor (PanelChromeConfiguration, _ isNative: Bool) -> Void
-    let directionChanged: @MainActor () -> Void
+    let layoutChanged: @MainActor () -> Void
 
     func body(content: Content) -> some View {
         let direction = environment.layoutDirection
@@ -145,7 +163,7 @@ private struct PanelChrome<Hosted: View>: ViewModifier {
             SurfaceModifier(backing: .chrome(chrome, isNative: reading.isNative), outline: outline, elevation: nil))
         return surface.contentShape(shape).gesture(WindowDragGesture(), isEnabled: isPinnable).allowsWindowActivationEvents(isPinnable ? true : nil).containerShape(shape).environment(
             \.containerCornerRadii, radii
-        ).onChange(of: direction) { directionChanged() }.onChange(of: reading, initial: true) { _, next in report(next.chrome, next.isNative) }
+        ).onChange(of: box.layout(in: direction)) { layoutChanged() }.onChange(of: reading, initial: true) { _, next in report(next.chrome, next.isNative) }
     }
 }
 
@@ -232,8 +250,7 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
 
     // --- [POINTER]
 
-    func admitsPointer(where admits: (CGPoint, CGRect) -> Bool) -> Bool {
-        let point = NSEvent.mouseLocation
+    func admitsPointer(at point: CGPoint, where admits: (CGPoint, CGRect) -> Bool) -> Bool {
         let local = hosting.topLeftPoint(hosting.convert(window.convertPoint(fromScreen: point), from: nil))
         return window.frame.contains(point) && admits(local, CGRect(origin: .zero, size: hosting.bounds.size))
     }
@@ -363,7 +380,9 @@ final class PanelShell: NSView {
     }
 
     private func updateOutline() {
-        glass.map { glass in
+        switch glass {
+        case nil: ()
+        case let glass?:
             let corners = corners?.resolved(in: .leftToRight) ?? RectangleCornerRadii()
             let radius = min(corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing)
             CATransaction.withoutActions {

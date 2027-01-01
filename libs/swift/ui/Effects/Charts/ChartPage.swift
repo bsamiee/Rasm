@@ -41,11 +41,20 @@ extension ChartLayer {
     public var turn: Angle? = nil
 }
 
+extension ChartHit {
+    init?(item: Int = 0, row: Int, across: Double?, up: Double?) {
+        switch (across, up) {
+        case (let x?, let y?): self.init(item: item, row: row, across: x...x, up: y...y, value: y)
+        default: return nil
+        }
+    }
+}
+
 public struct ChartPointer: Sendable {
-    public let frame: ChartFrame
+    public private(set) var frame: ChartFrame
     public let area: CGRect
     public let place: CGPoint
-    public let reach: Double
+    public private(set) var reach: Double
     public let renderer: Renderer
     public let context: EffectContext
     public let pixelSize: CGSize
@@ -54,8 +63,9 @@ public struct ChartPointer: Sendable {
     public var values: SIMD2<Double> { frame.values(at: place, in: area) }
     public var geometry: chart_frame { frame.record(in: area) }
 
-    func holding(_ frame: ChartFrame, reach: Double? = nil) -> Self {
-        Self(frame: frame, area: area, place: place, reach: reach ?? self.reach, renderer: renderer, context: context, pixelSize: pixelSize, ring: ring)
+    consuming func holding(_ frame: ChartFrame, reach: Double? = nil) -> Self {
+        (self.frame, self.reach) = (frame, reach ?? self.reach)
+        return self
     }
 }
 
@@ -77,13 +87,12 @@ extension ChartPointer {
             let reads = [read(.zero, of: target, into: found)] + [source.map { cell, picture in read(cell, of: picture, into: found, slot: 1) }].compactMap(\.self)
             try graph.encode([Pass.render(into: target, load: .clear, label: "Chart.Pick")] + draw(page, &graph) + reads, label: "Chart.Pick")
         }
-        let ink = unsafe found.contents().load(as: SIMD4<Float>.self)
-        return ink.w > 0 ? source.map { _ in unsafe found.contents().load(fromByteOffset: MemoryLayout<SIMD4<Float>>.stride, as: SIMD4<Float>.self) } ?? ink : nil
+        return try unsafe found.withRows(of: SIMD4<Float>.self) { rows in rows[0].w > 0 ? rows[rows.count - 1] : nil }
     }
 
     func texel(at cell: SIMD2<UInt32>, of picture: any MTLTexture) async throws(RenderingError) -> SIMD4<Float> {
         let found = try await filled(1, of: SIMD4<Float>.self) { found, graph throws(RenderingError) in try graph.encode([read(cell, of: picture, into: found)], label: "Chart.Cell") }
-        return unsafe found.contents().load(as: SIMD4<Float>.self)
+        return try unsafe found.withRows(of: SIMD4<Float>.self) { $0[0] }
     }
 
     func filled<Row: BitwiseCopyable>(_ count: Int, of _: Row.Type, _ fill: (any MTLBuffer, inout PassGraph) throws(RenderingError) -> Void) async throws(RenderingError) -> any MTLBuffer {
@@ -98,6 +107,22 @@ extension ChartPointer {
         let stride = MemoryLayout<SIMD4<Float>>.stride
         return EffectLibrary.pass(
             "chart_cell_read", textures: [picture], buffers: [.buffer(found, offset: slot * stride, length: stride), .value(cell)], grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
+    }
+}
+
+extension PassGraph {
+    mutating func chartBuffers<Role: Hashable, Output>(
+        label: String, size: @escaping (Role) -> Int, _ assemble: ((Role) throws(RenderingError) -> any MTLBuffer) throws(RenderingError) -> Output
+    ) throws(RenderingError) -> (output: Output, writing: [Role: Pass.Plan.Resource]) {
+        var writing: [Role: Pass.Plan.Resource] = [:]
+        let output = try assemble { role throws(RenderingError) in
+            let bytes = size(role)
+            try RenderingError.require(bytes > 0 && bytes <= commandQueue.device.maxBufferLength, .parameters)
+            let made = try buffer(of: UInt8.self, count: bytes, label: label)
+            writing[role] = .buffer(made)
+            return made
+        }
+        return (output, writing)
     }
 }
 
@@ -116,16 +141,14 @@ public struct ChartPage: Sendable {
 
     var points: SIMD2<Int> { SIMD2(Int(area.width.rounded(.up)), Int(area.height.rounded(.up))) }
 
-    func holding(_ frame: ChartFrame) -> Self {
-        var page = self
-        page.frame = frame
-        return page
+    consuming func holding(_ frame: ChartFrame) -> Self {
+        self.frame = frame
+        return self
     }
 
-    func instance(_ index: Int) -> Self {
-        var page = self
-        page.session = session.instance(index)
-        return page
+    consuming func instance(_ index: Int) -> Self {
+        session = session.instance(index)
+        return self
     }
 }
 
