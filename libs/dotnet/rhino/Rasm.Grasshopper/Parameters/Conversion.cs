@@ -19,6 +19,8 @@ namespace Rasm.Grasshopper.Parameters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Conversion(Merit Merit, string Explanation) {
+    private static readonly object s_registration = ConversionServer._registrationLock;
+
     public abstract Type Source { get; }
     public abstract Type Target { get; }
 
@@ -26,7 +28,14 @@ public abstract record Conversion(Merit Merit, string Explanation) {
     internal abstract Conversion Opened { get; }
 
     internal abstract Conversion After<TFirst>() where TFirst : notnull;
-    internal abstract Fin<LanguageExt.Unit> Register();
+    private protected abstract ConversionAction Action { get; }
+
+    internal Fin<LanguageExt.Unit> Register() {
+        ConversionAction action = Action;
+        lock (s_registration)
+            return Fault.Unless(ConversionServer._methods.TryAdd(Route, action) || ConversionServer._methods.TryUpdate(Route, action, comparisonValue: null),
+                RhinoReason.Declined, (Route, Merit)).Map(static _ => ignore(Interlocked.Exchange(ref ConversionServer._mostRecent.source, value: null)));
+    }
 
     // --- [BRANCHES]
 
@@ -66,12 +75,7 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, string Explanatio
         => new Conversion<TFirst, TTarget>(Merit, Explanation, first => ConversionServer.ConvertTQ(first, out TSource? source, out _, out string failure) && source is not null
             ? Convert(source) : Fault.Of(RhinoReason.Mismatched, (typeof(TFirst), typeof(TSource)), inner: Error.New(failure)));
 
-    internal override Fin<LanguageExt.Unit> Register() {
-        ConversionAction<TSource, TTarget> action = new(Source, Target, Merit, Explanation, Converted);
-        lock (ConversionServer._registrationLock)
-            return Fault.Unless(ConversionServer._methods.TryAdd(Route, action) || ConversionServer._methods.TryUpdate(Route, action, null),
-                RhinoReason.Declined, (Route, Merit)).Map(static _ => ignore(Interlocked.Exchange(ref ConversionServer._mostRecent.source, null)));
-    }
+    private protected override ConversionAction Action => new ConversionAction<TSource, TTarget>(Source, Target, Merit, Explanation, Converted);
 
     private void Converted(TSource source, out TTarget target) => target = Convert(source).IfFail(TTarget (error) => throw Refused(error));
 

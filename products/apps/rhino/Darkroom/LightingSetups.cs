@@ -42,7 +42,7 @@ internal static class LightingSetups {
             Stock = LightingSetup.Named.Map(static look => new PresetEntry<LightingSetup>(IdOf(look), look.Title, look.Value)).Strict(),
         };
 
-    internal static CommandDefinition Command { get; } = new("DarkroomReference", static run => GradeCommands.Worked(run, "Command.Reference",
+    internal static IO<Unit> Command(CommandRun run) => GradeCommands.Worked(run, "Command.Reference",
         ("Picture", Standing(run, static (command, name, lighting) => new OutputExport.Reference(name, lighting).Run(command.Document))),
         ("FromPhotograph", from file in GradeCommands.Filed(run.Document, FileChoice.Open, "Reference.Photograph", "Reference.Photograph", [.. PictureFile.Extensions])
                            from picture in PictureFile.Read(file.To())
@@ -65,7 +65,7 @@ internal static class LightingSetups {
         ("Delete", Choosing(run, static (command, setup) => {
             string said = Said("Undo.Reference.Deleted", setup.Name);
             return Saved.Delete(Some(command.Document), setup, Some(said)) >> Notice.Tell(said);
-        })))) { Refusal = GradeCommands.Refused };
+        })));
 
     // --- [STORAGE]
 

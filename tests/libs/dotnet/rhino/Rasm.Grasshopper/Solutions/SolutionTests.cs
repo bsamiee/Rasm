@@ -209,8 +209,8 @@ public sealed class SolutionTests {
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task ComparingARevisionWithANewInletReportsOnlyTheChangedOutputSite()
-        => RhinoHost.RunAsync((
+    public Task ComparingARevisionWithANewInletReportsOnlyTheChangedOutputSite() {
+        return RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeEmpty<double>(), Garden.TreeFromList([3d, 5d]))
             let gross = new Listen { UserName = "total", ClusterInput = true }
             let net = new Shout { UserName = "net", ClusterOutput = true }
@@ -222,24 +222,13 @@ public sealed class SolutionTests {
                 DocumentEdit.Connect(graph.Component.Parameters.Output(0), net))
             let values = Map<string, ITree>((gross.UserName, Garden.TreeFromList([53d, 71d])), (cost.UserName, Garden.TreeFromList([3d, 11d])))
             from changes in graph.Document.WithEvaluation(before =>
-                from revised in graph.Document.Edit(("Expose", "Costs"),
+                graph.Document.Edit(("Expose", "Costs"),
                     DocumentEdit.Place(cost, new PointF(0, 140)),
                     DocumentEdit.Connect(cost, graph.Component.Parameters.Input(1)))
-                from compared in graph.Document.WithEvaluation(after =>
-                    from missing in before.Compare(after, values.Remove(cost.UserName)).Try().Run().As()
-                    from unknown in before.Compare(after, values.Add(net.UserName, Garden.TreeFromList([1d]))).Try().Run().As()
-                    from checkedNames in IO.lift(() => {
-                        Assert.Equal(cost.UserName, Expect.FailedReason(missing, RhinoReason.Missing).Subject);
-                        Assert.Equal(net.UserName, Expect.FailedReason(unknown, RhinoReason.Missing).Subject);
-                    })
-                    from changed in before.Compare(after, values)
-                    from reversed in after.Compare(before, values.SetItem(cost.UserName, Garden.TreeFromList([13d, 5d])))
-                    from equal in before.Compare(after, values.SetItem(cost.UserName, Garden.TreeFromList([3d, 5d])))
-                    select (Forward: changed, Reverse: reversed, Equal: equal))
-                select compared)
+                .Bind(_ => graph.Document.WithEvaluation(after => Compare(before, after, values, cost.UserName, net.UserName))))
             from observed in IO.lift(() => {
-                Assert.Empty(changes.Equal.Keys);
-                Assert.Equal(net.UserName, Assert.Single(changes.Forward.Keys));
+                Assert.Empty(changes.Equal.Keys.ToSeq());
+                Assert.Equal(net.UserName, Assert.Single(changes.Forward.Keys.ToSeq()));
                 OutputDifference change = changes.Forward[net.UserName];
                 ITree original = Assert.Single(change.Before.ToSeq());
                 ITree revised = Assert.Single(change.After.ToSeq());
@@ -248,13 +237,27 @@ public sealed class SolutionTests {
                 Assert.Equal(original.Paths, revised.Paths);
                 Grasshopper2.Data.Path path = Assert.Single(original.Paths.Forwards);
                 Assert.Equal(new Site(path, 1), Assert.Single(change.Sites));
-                Assert.Equal(net.UserName, Assert.Single(changes.Reverse.Keys));
+                Assert.Equal(net.UserName, Assert.Single(changes.Reverse.Keys.ToSeq()));
                 OutputDifference reverse = changes.Reverse[net.UserName];
                 Assert.Equal([40d, 66d], Assert.Single(reverse.Before.ToSeq()).AllItems.Cast<double>());
                 Assert.Equal([50d, 66d], Assert.Single(reverse.After.ToSeq()).AllItems.Cast<double>());
                 Assert.Equal(new Site(path, 0), Assert.Single(reverse.Sites));
             })
             select unit).Bracket());
+
+        static IO<(Map<string, OutputDifference> Forward, Map<string, OutputDifference> Reverse, Map<string, OutputDifference> Equal)> Compare(
+            DocumentEvaluation before, DocumentEvaluation after, Map<string, ITree> values, string cost, string net)
+            => from missing in before.Compare(after, values.Remove(cost)).Try().Run().As()
+               from unknown in before.Compare(after, values.Add(net, Garden.TreeFromList([1d]))).Try().Run().As()
+               from checkedNames in IO.lift(() => {
+                   Assert.Equal(cost, Expect.FailedReason(missing, RhinoReason.Missing).Subject);
+                   Assert.Equal(net, Expect.FailedReason(unknown, RhinoReason.Missing).Subject);
+               })
+               from changed in before.Compare(after, values)
+               from reversed in after.Compare(before, values.SetItem(cost, Garden.TreeFromList([13d, 5d])))
+               from equal in before.Compare(after, values.SetItem(cost, Garden.TreeFromList([3d, 5d])))
+               select (changed, reversed, equal);
+    }
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]

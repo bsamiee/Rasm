@@ -247,7 +247,12 @@ internal sealed class BodyLayout {
     internal MotionType Motions => Responders.Fold(MotionType.None, static (types, responder) =>
         responder is INestedNavigation target ? types | target.MotionTypes : types);
 
-    internal Option<IResponsive> ResponderAt(PointF point) => Hit(point).Bind(static hit => hit.Face.Responder);
+    private Option<IResponsive> ResponderAt(PointF point) => Hit(point).Bind(static hit => hit.Face.Responder);
+
+    internal Option<(INestedNavigation Target, object State)> Begin(PointF from, MotionType motion)
+        => ResponderAt(from).Bind(responder => responder is INestedNavigation target && target.MotionTypes.HasFlag(motion) && target.MotionBoundary.Contains(from)
+            && (motion is MotionType.Pan ? target.BeginPan(from, out object held) : target.BeginZoom(from, out held))
+                ? Some((target, held)) : None);
 
     private Option<Responses> Inside(PointF point) => ResponderAt(point).Map(static held => held.Responder);
 
@@ -348,22 +353,17 @@ internal sealed class BodyLayout {
 }
 
 internal interface IBodyAttributes : IAttributes, IResponsive, IResizableAttributes, ICursorAwareAttributes, INestedNavigation {
-    BodyLayout Body { get; }
+    public BodyLayout Body { get; }
     SizeF IResizableAttributes.Size { get => Body.Size; set => _ = Body.Resize(value); }
     MotionType INestedNavigation.MotionTypes => Body.Motions;
     RectangleF INestedNavigation.MotionBoundary => Body.Bounds;
 
-    bool INestedNavigation.BeginPan(PointF from, out object state) => Begin(from, MotionType.Pan, out state);
-    bool INestedNavigation.BeginZoom(PointF from, out object state) => Begin(from, MotionType.Zoom, out state);
+    bool INestedNavigation.BeginPan(PointF from, out object state) => Started(Body.Begin(from, MotionType.Pan), out state);
+    bool INestedNavigation.BeginZoom(PointF from, out object state) => Started(Body.Begin(from, MotionType.Zoom), out state);
 
-    private bool Begin(PointF from, MotionType motion, out object state) {
-        if (Body.ResponderAt(from).Case is INestedNavigation target && (target.MotionTypes & motion) != MotionType.None && target.MotionBoundary.Contains(from)
-            && (motion == MotionType.Pan ? target.BeginPan(from, out object held) : target.BeginZoom(from, out held))) {
-            state = (target, held);
-            return true;
-        }
-        state = unit;
-        return false;
+    private static bool Started(Option<(INestedNavigation Target, object State)> begun, out object state) {
+        (bool active, state) = begun.Match<(bool, object)>(static pair => (true, pair), static () => (false, unit));
+        return active;
     }
 
     bool INestedNavigation.ContinuePan(PointF from, float dx, float dy, object state)

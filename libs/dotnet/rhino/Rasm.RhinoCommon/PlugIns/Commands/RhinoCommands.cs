@@ -109,11 +109,11 @@ public static class RhinoCommands {
                 => current.Swap(next).Answer.Iter(answer => ignore(done.TrySetResult(answer)));
 
             return (from observed in CommandObservation.Dispatch.Choose(row => Conversions.Present(row.DocumentSerialNumber == serial, row))
-                        .Subscribe(row => Advance(held => held.Read(row, script.Text)))
+                        .Subscribe(row => Advance(held => held.Read(row, script.Text, macro.Entry)))
                     from ended in Ended.In(open).Subscribe(row => Advance(held => held.End(row)))
                     from closed in DocumentEvents.Closing.In(open).Subscribe(_ => ignore(done.TrySetResult(Fault.Of(RhinoReason.Unavailable, serial))))
                     from submitted in Calls.Script(open, script.Text, echo, display)
-                    from received in done.Task.IsCompleted ? IO.liftAsync(environment => done.Task.WaitAsync(environment.Token)) : Session.Waited<Fin<Result>>(done.Task.WaitAsync)
+                    from received in done.Task.IsCompleted ? IO.liftAsync(environment => done.Task.WaitAsync(environment.Token)) : Session.Waited(done.Task.WaitAsync)
                     from answer in IO.lift(received)
                     select answer).Bracket();
         }
@@ -123,9 +123,10 @@ public static class RhinoCommands {
         internal Invocation End(CommandEvent row) => Running != Some(row.CommandId) ? this
             : Remaining.IsEmpty || row.CommandResult is not Result.Success ? Finished(row.CommandResult) : this with { Running = None };
 
-        internal Invocation Read(CommandObservation row, string text) => row.Value switch {
+        internal Invocation Read(CommandObservation row, string text, MacroEntry entry) => row.Value switch {
             CommandLineScriptStateChangedEventArgs { State: CommandLineScriptState.Queued } queued
-                when Script.IsNone && queued.Text.AsSpan().Trim().SequenceEqual(text.AsSpan().Trim()) => this with { Script = Conversions.Present(row.ScriptSerialNumber) },
+                when Script.IsNone && queued.Text.AsSpan().Trim().SequenceEqual(text.AsSpan(entry == MacroEntry.Cancelling ? entry.Prefix.Length : 0).Trim()) =>
+                this with { Script = Conversions.Present(row.ScriptSerialNumber) },
             _ when Script.IsNone => this,
             GetPromptedEventArgs { ScriptInputAvailable: false, WaitDuration: 0 } when Running == Some(row.CommandId) =>
                 Finished(Fault.Of(RhinoReason.Unfinished, row.CommandEnglishName)),

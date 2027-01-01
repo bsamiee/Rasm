@@ -48,7 +48,7 @@ public class ContentRowsBenchmarks : OperationBenchmark<Seq<(Guid Id, (string Na
                          from current in s_materials.Read(doc)
                          from matched in IO.lift(() => DigestValidator.Require(nameof(Read), rows.Count == Materials && actual.Count == rows.Count && actual == current
                              && actual.Zip(rows).ForAll(pair => pair.First.Id == pair.Second.Id && (Change is ListChange.RenameOne && pair.First.Id == id
-                                 ? pair.First.Row.Name is "Brick" or "Clay" && pair.First.Row.Name != prior
+                                 ? pair.First.Row.Name is "Brick" or "Clay" && !string.Equals(pair.First.Row.Name, prior, StringComparison.Ordinal)
                                  : pair.First.Row == pair.Second.Row && pair.First.Row.Name.StartsWith("Brick", StringComparison.Ordinal)))))
                          select unit
             from prepared in verify

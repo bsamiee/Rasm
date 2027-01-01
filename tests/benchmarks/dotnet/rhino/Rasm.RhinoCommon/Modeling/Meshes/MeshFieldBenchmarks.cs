@@ -63,13 +63,12 @@ public class ImplicitMeshBenchmarks : GeometryBenchmark<Shapes<Mesh>> {
             + DScalar3<double>.Sin(point.Y) * DScalar3<double>.Cos(point.Z)
             + DScalar3<double>.Sin(point.Z) * DScalar3<double>.Cos(point.X));
         Point3d corner = new(Span / 2d, Span / 2d, Span / 2d);
-        Work = new ImplicitMesh(Resolution) { Within = Some(new BoundingBox(-corner, corner)) }.Run(ModelGrid.Model, field);
-        using Shapes<Mesh> probe = Run(Work, Cancellation);
-        _expectedCounts = Counts(probe);
+        PrepareWork(new ImplicitMesh(Resolution) { Within = Some(new BoundingBox(-corner, corner)) }.Run(ModelGrid.Model, field),
+            probe => _expectedCounts = Counts(probe), Cancellation);
     }
 
     [Benchmark]
-    public Shapes<Mesh> Isosurface() => Measure(Cancellation);
+    public Shapes<Mesh> Isosurface() => MeasureStandalone();
 
     private (int Vertices, int Faces) Counts(Shapes<Mesh> result) {
         DigestValidator.Require(nameof(Isosurface), result.Values is [var mesh] && mesh.IsValid && mesh.Faces.Count > 0

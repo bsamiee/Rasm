@@ -174,7 +174,7 @@ internal static class DesignGraph {
         };
 
     private static NodeGraph Graphed(Snapshot<StudioState> snapshot, MaterialDesign design) {
-        Bound<PlotPlane> seen = Held<PlotPlane>(nameof(GraphView.Seen), static view => view.Seen, static (view, plane) => view with { Seen = plane }).In(snapshot);
+        Bound<PlotPlane> seen = Held(nameof(GraphView.Seen), static view => view.Seen, static (view, plane) => view with { Seen = plane }).In(snapshot);
         return new NodeGraph(Scoped.In(snapshot), new Interaction.Navigate(seen) { Natural = Vector2.One }) {
             Height = new Sizing.Fixed(new StyleLength(360f)), Width = Sizing.Fill, StaysWhileHeld = true,
             Layout = s_layout,

@@ -274,7 +274,7 @@ public static class Session {
             .Bind(static ambient => ambient?.Close ?? Closed(static _ => true)).Uninterrupted;
 
     internal static IO<Unit> Closed(Func<SessionRegistration, bool> matches) {
-        return IO.liftAsync(() => Task.WhenAll<Fin<Unit>>(Closing()
+        return IO.liftAsync(() => Task.WhenAll(Closing()
                 .Map(static closing => (closing.Registration, Task: closing.Task.Value)).Strict()
                 .Filter(static closing => !IsExecuting(closing.Registration))
                 .Select(static closing => closing.Task.JoinAsync(CancellationToken.None))))

@@ -251,8 +251,9 @@ auto pieces_of(std::span<const Work> works, double limit, const scheduling_comma
     const auto append = [&](const Work& work) {
         const auto cost = work.cost();
         const auto unmeasured = [&] {
-            return failure(Cause::unsupported, work.kernel.empty() ? "a pass has never run on this device. Prepare the work or run it once before recording"
-                                                                  : std::format("'{}' has no measurement on this device. Prepare or run the operation first", work.kernel));
+            return failure(Cause::unsupported,
+                work.kernel.empty() ? "a pass has never run on this device. Prepare the work or run it once before recording"
+                                    : std::format("'{}' has no measurement on this device. Prepare or run the operation first", work.kernel));
         };
         const auto divide = [&](this const auto& self, simd_ulong3 first, simd_ulong3 part) -> void {
             const auto amount = work.amount(part);
@@ -651,7 +652,9 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
             const auto seconds = pieces[index].seconds.value_or(0.0);
             const bool full = commands.next != nullptr && index > first && commands.seconds + seconds > limit;
             return require(!full, [&] { return send(index).and_then([&] { return renew(lending, into); }); }).transform([&] { commands.seconds += seconds; });
-        }).and_then([&] { return require(drawn_into || commands.next != nullptr || commands.seconds <= limit, exceeds); }).and_then([&] { return send(pieces.size()); });
+        }).and_then([&] {
+              return require(drawn_into || commands.next != nullptr || commands.seconds <= limit, exceeds);
+          }).and_then([&] { return send(pieces.size()); });
     };
     const auto compiled = [&](const std::vector<Kernel>& kernels) {
         const auto begin = [&] {

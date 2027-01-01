@@ -39,12 +39,12 @@ internal sealed partial class NameField {
 internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
     public static OutputCapture Default { get; } = new([OutputTarget.Png], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
 
-    public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
-        from queue in ViewList.Read(run.Document)
-        from capture in (Prompt.Edit(Wording.Write(LocalText.Culture, "Files.Targets"), new OutputEdit(queue.Output, 0), static edit => edit.Capture)
-            with { Properties = OutputEdit.Properties, Rows = [.. OutputEdit.Commands(run.Document)] }).Ask(run.Document)
-        from written in ViewList.Of(run.Document).Write(new Commit<ViewList>(nameof(ViewList.Output), held => held with { Output = capture }))
-        select written);
+    internal static IO<Unit> Command(CommandRun run)
+        => from queue in ViewList.Read(run.Document)
+           from capture in (Prompt.Edit(Wording.Write(LocalText.Culture, "Files.Targets"), new OutputEdit(queue.Output, 0), static edit => edit.Capture)
+               with { Properties = OutputEdit.Properties, Rows = [.. OutputEdit.Commands(run.Document)] }).Ask(run.Document)
+           from written in ViewList.Of(run.Document).Write(new Commit<ViewList>(nameof(ViewList.Output), held => held with { Output = capture }))
+           select written;
 
     public Seq<OutputTarget> Targets { get; init => field = Identified(value); } = Identified(Targets);
     public Seq<NameField> Naming { get; init; } = [NameField.View];

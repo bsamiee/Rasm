@@ -171,7 +171,8 @@ public sealed record StrokeRequest(UnitsNet.Length Width) : Request<BrushStroke>
             IO<Unit> keyed = HeldKeys.Pressed.Choose(HeldBrush.Factor).Within(factor => Apply(brush => brush.Resized(factor))
                 .Bind(brush => Resized(Quantities.From(brush.Width, units.Length))) >> IO.lift(doc.Views.Redraw).OnMainThread);
             PointRequest request = (Point.Faces.IsSome ? Point : Point.OnFaces(static _ => true)) with {
-                OnMouseUp = true, Guide = new Guide { Permits = GuidePermits.None, Cursor = CursorStyle.CrossHair, SnapsToCurves = false },
+                OnMouseUp = true,
+                Guide = new Guide { Permits = GuidePermits.None, Cursor = CursorStyle.CrossHair, SnapsToCurves = false },
             };
             return (sampled >> keyed).Asking(_ => request
                 .OnMouseDown(_ => Apply(static brush => brush.Pressed()).Map(unit))

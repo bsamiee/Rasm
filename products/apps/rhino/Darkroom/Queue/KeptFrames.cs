@@ -6,6 +6,7 @@ using Darkroom.Cameras;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
+using Rasm.Editing;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
@@ -328,15 +329,17 @@ internal static class RenderPreview {
                select unit)
            select unit;
 
-    internal static IO<Unit> Repair(RhinoDoc doc, QueuedRender entry, KeptGeneration source, RenderRegion.Share area, Option<Guid> run)
-        => from camera in CameraNavigation.Stop(doc)
-           from settings in QueueSettings.Read
-           from matching in IO.lift(Fault.Unless(source.Entry == entry.Id, RhinoReason.Mismatched, (entry.Id, source)))
-           from started in Preview(
-               from found in KeptFrames.Find(doc, source, KeptSize.Print)
+    internal static IO<Unit> Repair(RhinoDoc doc, QueuedRender entry, KeptGeneration source, RenderRegion.Share area, Option<Guid> run) {
+        return from camera in CameraNavigation.Stop(doc)
+               from settings in QueueSettings.Read
+               from matching in IO.lift(Fault.Unless(source.Entry == entry.Id, RhinoReason.Mismatched, (entry.Id, source)))
+               from started in Preview(Patch(settings))
+               select unit;
+
+        IO<Unit> Patch(QueueSettings settings)
+            => from found in KeptFrames.Find(doc, source, KeptSize.Print)
                from prior in use(IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, source))))
-               from region in RenderSettingsSource.Read(doc, settings => use(() => settings.SafeFrame)
-                   .Bind(safe => IO.lift(area.Of(prior.Camera.Pixels, safe))).Bracket())
+               from region in RenderSettingsSource.Read(doc, static render => render.SafeFrame, safe => area.Of(prior.Camera.Pixels, safe))
                from cropped in IO.lift(prior.Camera.Cropped(region))
                let tile = entry with {
                    View = RenderView.Active,
@@ -360,8 +363,8 @@ internal static class RenderPreview {
                let share = (double)region.Width * region.Height / ((double)prior.Extent.Width * prior.Extent.Height)
                from said in Notice.Tell(Wording.Write(LocalText.Culture, "Pill.Repaired",
                    ("share", LocalText.Culture.Figure(share, "P0"))))
-               select unit)
-           select unit;
+               select unit;
+    }
 
     internal static IO<Unit> Use(RhinoDoc doc, KeptGeneration source, Option<Guid> run)
         => KeptFrames.Restore(source).Bind(restored => ShowPrint(doc, restored, replaced: Some(source), run: run)) >> ViewRendering.Signal;

@@ -99,7 +99,7 @@
         <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute">
             <_Parameter1>$([System.Guid]::Parse($([MSBuild]::StableStringHash('$(AssemblyName)', 'Sha256').Substring(0, 32))))</_Parameter1>
         </AssemblyAttribute>
-        <Compile Include="$(MSBuildThisFileDirectory)RhinoPlatform.cs;$(MSBuildThisFileDirectory)ModelGrid.cs" LinkBase="Host" />
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoPlatform.cs" LinkBase="Host" />
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
         <Using Include="Rasm.RhinoCommon.Host;Rasm.Testing" />

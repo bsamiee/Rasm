@@ -183,7 +183,7 @@ internal closed record OutputTarget {
             : included.Find(static layer => layer is LayerKey.Beauty) || included.Head;
 
     internal Seq<LayerKey> UnavailableGuides(Seq<RenderChannel> channels)
-        => SupportsLayers ? Guides(s_standard).Filter(key => !Omitted.Contains(key) && Supplies(key).Exists(channel => !channels.Contains(channel))) : [];
+        => SupportsLayers ? Guides(s_standard).Filter(key => !Omitted.Contains(key) && Supplies(key).Exists(channel => !channels.Exists(held => held == channel))) : [];
 
     public long EstimatedBytes(PixelExtent extent, EffectChain stack, Option<Seq<RenderChannel>> channels = default) {
         int color = (this is Layered or Flat { Alpha: true } or Exr { Alpha: true } ? 4 : 3) * BitDepth.Bits;
@@ -191,10 +191,10 @@ internal closed record OutputTarget {
         int bits = this switch {
             Exr { HasLayers: true } => layers.Sum(layer => layer switch {
                 LayerKey.Beauty => color,
-                LayerKey.Raw or LayerKey.Matte => 4 * BitDepth.Bits,
+                LayerKey.Raw or LayerKey.Matte or LayerKey.Channel { Source.Wireframe: true } => ExrChannels.Rgba.Names.Count * BitDepth.Bits,
                 LayerKey.Position => 3 * OutputDepth.Float32.Bits,
-                LayerKey.Channel { Source: RenderChannel.Standard source } => source.PixelBytes / sizeof(float)
-                    * (source.Wireframe || source.Channel is RenderWindow.StandardChannels.AlbedoRGB ? BitDepth : OutputDepth.Float32).Bits,
+                LayerKey.Channel { Source: RenderChannel.Standard source } => source.Components.Count
+                    * (source.Channel is RenderWindow.StandardChannels.AlbedoRGB ? BitDepth : OutputDepth.Float32).Bits,
                 LayerKey.Channel or LayerKey.InverseDepth => OutputDepth.Float32.Bits,
                 LayerKey.Stage or LayerKey.Effect => color,
             }),

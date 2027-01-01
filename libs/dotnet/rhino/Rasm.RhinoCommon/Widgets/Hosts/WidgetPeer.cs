@@ -247,7 +247,7 @@ internal sealed unsafe class WidgetPeer<TState>(WidgetHost.Mount<TState> mountin
 
     internal override Fin<rhino_status> Pictured(rhino_picture_request asked, rhino_picture_frame* shown)
         => Volatile.Read(ref _closing) || _nativeDefinition != asked.definition ? rhino_status.declined
-            : _mount.Value.Shown.Bind(frame => frame.List.Picture(asked.primitive)).Match<Fin<rhino_status>>(
+            : _mount.Value.Shown.Bind(frame => frame.List.Picture(asked.primitive)).Match(
                 Some: picture => Session.Run(mounting.Cameras.Answered(picture, asked)).Map(answer => answer.Match(
                     Some: found => {
                         *shown = found.Picture.Lowered(found.Depth);

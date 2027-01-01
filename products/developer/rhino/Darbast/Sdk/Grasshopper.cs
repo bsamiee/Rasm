@@ -1,4 +1,6 @@
+#if RHINO_SHELL
 using System;
+#endif
 using System.Reflection;
 using Grasshopper2.Framework;
 using Grasshopper2.UI.Icon;

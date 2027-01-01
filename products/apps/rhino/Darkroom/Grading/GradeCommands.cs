@@ -47,6 +47,8 @@ internal static class GradeCommands {
     }
 
     public static Seq<CommandDefinition> All { get; } = [
+        new("DarkroomPicture", static run => run.Edit(Wording.Write(LocalText.Culture, "Command.Picture"),
+            Workspace.Of(run.Document), static _ => [], Overlays.Commands)) { Refusal = Refused },
         new("DarkroomEffect", static run => Worked(run, "Command.Effect",
             ("Add", from kind in Chosen(run.Document, "Command.Which", EffectCatalog.Standard.Kinds, static kind => kind.Name)
                     from stack in DocumentGrade.WorkedStack(run.Document)

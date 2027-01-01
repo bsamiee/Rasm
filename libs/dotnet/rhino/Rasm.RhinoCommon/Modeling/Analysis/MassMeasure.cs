@@ -58,7 +58,7 @@ public sealed record MassMeasure<T> where T : MassProperties {
             var geometry => IO.pure(geometry),
         }
                 let instances = subject.Placements.Map(xform => (Placement: xform, Reuse: xform.IsIdentity ||
-                    SecondMoments == ProductMoments && (!SecondMoments || FirstMoments) && _supports(xform))).Strict()
+                    (SecondMoments == ProductMoments && (!SecondMoments || FirstMoments) && _supports(xform)))).Strict()
                 from original in instances.Find(static row => row.Reuse).Traverse(_ => Scopes.Acquired(Measured(source))).As()
                 from parts in instances.IsEmpty ? Measured(source).Map(static part => Seq(part))
                     : Scopes.Transfer(instances.Map(row => original.Filter(_ => row.Reuse).Match(
@@ -88,12 +88,12 @@ public static class MassMeasure {
             => part.HasFirstMoments ? Some((part.WorldCoordinatesFirstMoments, part.WorldCoordinatesFirstMomentsError)) : None;
 
         public Option<(Vector3d Value, Vector3d Error)> SecondMoments(bool centroid = false)
-            => !part.HasSecondMoments || centroid && !part.HasCentroid ? None : centroid
+            => !part.HasSecondMoments || (centroid && !part.HasCentroid) ? None : centroid
                 ? Some((part.CentroidCoordinatesSecondMoments, part.CentroidCoordinatesSecondMomentsError))
                 : Some((part.WorldCoordinatesSecondMoments, part.WorldCoordinatesSecondMomentsError));
 
         public Option<(Vector3d Value, Vector3d Error)> ProductMoments(bool centroid = false)
-            => !part.HasProductMoments || centroid && !part.HasCentroid ? None : centroid
+            => !part.HasProductMoments || (centroid && !part.HasCentroid) ? None : centroid
                 ? Some((part.CentroidCoordinatesProductMoments, part.CentroidCoordinatesProductMomentsError))
                 : Some((part.WorldCoordinatesProductMoments, part.WorldCoordinatesProductMomentsError));
 

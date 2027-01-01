@@ -17,9 +17,8 @@ public readonly union DefinitionSource(FilePath, Stream, Archive, SessionEntry, 
 
         public override bool Find(Node baseNode, IReadOnlyList<Node> potentialMatches, out int matchingIndex) {
             _ = _objects.Find(baseNode, potentialMatches, out matchingIndex);
-            if (matchingIndex >= 0) {
+            if (matchingIndex >= 0)
                 matched?.Invoke(baseNode, potentialMatches[matchingIndex]);
-            }
             return true;
         }
     }
@@ -36,14 +35,14 @@ public readonly union DefinitionSource(FilePath, Stream, Archive, SessionEntry, 
 
     private static GrasshopperIO.DataBase.Differences ComparedValues(Node first, Node second) {
         static bool SamePath(GrasshopperIO.AbsRelPaths? a, GrasshopperIO.AbsRelPaths? b)
-            => ReferenceEquals(a, b) || a is not null && b is not null && a.HasAbsolute == b.HasAbsolute && a.HasRelative == b.HasRelative && a.Equals(b);
+            => ReferenceEquals(a, b) || (a is not null && b is not null && a.HasAbsolute == b.HasAbsolute && a.HasRelative == b.HasRelative && a.Equals(b));
 
         static bool Equal(Value left, Value right)
             => (left.RawData, right.RawData) switch {
                 (System.Numerics.Complex a, System.Numerics.Complex b) => a.Equals(b),
                 (GrasshopperIO.AbsRelPaths a, GrasshopperIO.AbsRelPaths b) => SamePath(a, b),
                 (GrasshopperIO.AbsRelPaths[] a, GrasshopperIO.AbsRelPaths[] b) => a.Length == b.Length && a.Zip(b).All(static pair => SamePath(pair.First, pair.Second)),
-                _ => Value.AreIndentical(left, right),
+                _ => left.Equals(right),
             };
 
         ImmutableArray<GrasshopperIO.DataBase.Difference>.Builder values = ImmutableArray.CreateBuilder<GrasshopperIO.DataBase.Difference>();
@@ -59,5 +58,4 @@ public readonly union DefinitionSource(FilePath, Stream, Archive, SessionEntry, 
         GrasshopperIO.DataBase.Differences structure = Node.FindDifferences(first, second, EqualityLevel.ItemNames, new InstanceMatcher(Matched));
         return values.Count is 0 ? structure : new([.. values, .. Enum.GetValues<DifferenceType>().SelectMany(structure.Iterate)]);
     }
-
 }

@@ -37,7 +37,7 @@ public sealed record GrasshopperTheme(string Name) {
         static held => when(IO.lift(static () => RhinoDoc.ActiveDoc is not null), IO.lift(() => ignore(Defaults.UserDefault = held.ValueUnsafe()))).As());
 
     internal static HostEvent<Unit> AppearanceChanged { get; } = new(nameof(AppearanceChanged),
-        deliver => IO.lift(static () => ignore(CurrentCanvasSkin())).OnMainThread >> (
+        static deliver => IO.lift(static () => ignore(CurrentCanvasSkin())).OnMainThread >> (
             HostEvent.Of(static handler => SkinServer.CurrentChanged += handler, static handler => SkinServer.CurrentChanged -= handler)
             + HostEvent.Of(static handler => Layout.LayoutConstantsChanged += handler, static handler => Layout.LayoutConstantsChanged -= handler)
             + GrasshopperSettings.CanvasDarkModeChanged.Signal() + GrasshopperSettings.SandBoxChanged.Signal()

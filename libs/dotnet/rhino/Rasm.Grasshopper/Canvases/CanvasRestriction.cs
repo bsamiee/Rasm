@@ -46,7 +46,7 @@ internal static class CanvasRestriction {
     internal static bool TryDelete(Canvas canvas, KeyEventArgs args) {
         CanvasActions actions = canvas.AllowedActions;
         if (args.Handled || args.Key is not (Keys.Delete or Keys.Backspace)
-            || actions.AllowDeleteObject && actions.AllowDeleteWire && actions.DeleteWireFilter is null) return false;
+            || (actions.AllowDeleteObject && actions.AllowDeleteWire && actions.DeleteWireFilter is null)) return false;
         args.Handled = true;
         return Delete(canvas, args.KeyData).Return(anything: true);
     }
@@ -64,8 +64,8 @@ internal static class CanvasRestriction {
             ? Response.Handled
             : Response.Ignored;
         return Scopes.Acquired(IO.lift(() => canvas.PushFocus(guard)), _ => IO.lift(() => canvas.PopFocus(guard)).OnMainThread)
-            >> Scopes.Released(IO.lift(() => Hover(null)).OnMainThread)
-            >> HostEvent.Of<MouseEventArgs>(handler => canvas.MouseLeave += handler, handler => canvas.MouseLeave -= handler).Subscribe(_ => Hover(null))
+            >> Scopes.Released(IO.lift(() => Hover(args: null)).OnMainThread)
+            >> HostEvent.Of<MouseEventArgs>(handler => canvas.MouseLeave += handler, handler => canvas.MouseLeave -= handler).Subscribe(_ => Hover(args: null))
             >> HostEvent.Of<MouseEventArgs>(handler => canvas.MouseMove += handler, handler => canvas.MouseMove -= handler).Subscribe(Hover);
 
         void Hover(MouseEventArgs? args) {

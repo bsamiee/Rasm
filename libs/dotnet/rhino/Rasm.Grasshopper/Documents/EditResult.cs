@@ -81,15 +81,11 @@ public sealed record EditResult(Seq<IDocumentObject> Placed, Option<Node> Node) 
             (Seq<Error> failures, _) = Seq(added, Try.lift(() => replaced.Iter(history.Remove)).Run(), Try.lift(() => Responded(document, actions, modified: true)).Run(),
                 document.State is DocumentState.Active or DocumentState.Inactive ? Try.lift(() => Fault.Unless(
                     document.File.AutoSave(reason) is not AutoSaveResult.Failure, RhinoReason.Unwritable, (document.Identity, reason))).Run() : unit).Partition();
-            int change = document.Modifications;
-            IO<Unit> resume = IO.lift(() => Fault.Unless(node is not null && history.FirstRedo == node, RhinoReason.Mismatched, document.Identity)
-                .Map(_ => {
-                    history.Redo();
-                    change = document.Modifications;
-                    return unit;
-                })).OnMainThread;
-            IO<bool> rewind = IO.lift(() => node is { } committed && history.FirstUndo == committed && ReferenceEquals(committed.Record, record)
-                && document.Modifications == change).Bind(current => current
+            Atom<int> change = Atom(document.Modifications);
+            IO<Unit> resume = (IO.lift(() => Fault.Unless(node is not null && history.FirstRedo == node, RhinoReason.Mismatched, document.Identity))
+                >> IO.lift(history.Redo) >> change.SwapIO(_ => document.Modifications).Map(unit)).OnMainThread;
+            IO<bool> rewind = change.ValueIO.Bind(serial => node is { } committed && history.FirstUndo == committed && ReferenceEquals(committed.Record, record)
+                && document.Modifications == serial
                     ? Scopes.Restoring(IO.lift(history.Undo), resume).Map(_ => history.FirstRedo == node)
                     : IO.pure(value: false)).OnMainThread;
             return new EditResult(Conversions.Rows(placed.Distinct().Map(document.Objects.Find)), Optional(node)) {

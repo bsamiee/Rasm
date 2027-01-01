@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns.Commands;
@@ -84,7 +85,8 @@ public sealed partial record FieldText {
             from registered in Scopes.Acquired(fields.SwapIO(rows => rows.TryAdd(key, write))
                     .Bind(rows => IO.lift(rows.Find(key).Filter(existing => ReferenceEquals(existing, write)).ToFin(Fault.Of(RhinoReason.Taken, key)))),
                 _ => fields.SwapIO(rows => rows.Remove(key)).Map(unit))
-            from followed in (changed.IfNone(() => DocumentEvents.ModelChanged(doc)) + RhinoCommands.Ended.In(doc).Signal()
+            let changes = changed.IfNone(() => DocumentEvents.ModelChanged(doc) + (doc.IsHeadless ? Commits.Closing(doc) : HostEvent.Empty<Unit>()))
+            from followed in (changes + RhinoCommands.Ended.In(doc).Signal()
                     + DocumentEvents.UserTextChanged.In(doc).Choose(args => Conversions.Present(key.Equals(args.Key, StringComparison.OrdinalIgnoreCase), unit)))
                 .Signal(perTurn: true).Within(_ => registered)
             from written in registered

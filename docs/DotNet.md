@@ -94,7 +94,7 @@ Shells and workloads:
 - `nx upgrade rasm` updates each manifest in `.config/dotnet/workloads.json` to the newest release in its feature band
 - Restores install the workloads their projects state as `NxWorkload`, once per checkout, SDK and pin, and Forge maintenance removes older packs
 - `NxWorkload` accepts feed names from `NuGet.config` or URLs in `Sources`. Workload installation uses the declared order
-- AppKit and Metal hosts take the platform and `Microsoft.macOS` package versions from the workload and the deployment target from `xcode.xcconfig`
+- The macOS workload sets the target platform version and `MicrosoftmacOSPackageVersion` for AppKit and Metal hosts. `Directory.Packages.props` uses that version for `Microsoft.macOS`, and `xcode.xcconfig` sets the deployment target
 
 Nix and NuGet ownership:
 - Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`)
@@ -106,14 +106,14 @@ Nix and NuGet ownership:
 - Nix SDK is read-only, and `dotnet workload` writes into `DOTNET_CLI_HOME` for each feature band holding a `userlocal` marker
 - Test and benchmark tasks run without `DOTNET_CLI_HOME`, so the SDK reads user-local workloads from `.dotnet` in their temporary `HOME`
 - `@rasm/nx-dotnet` links installed packs and manifests into that folder and copies the install state selecting manifest versions
-- `MacOSHost.props` installs `macos` from nuget.org, the daily SDK feed and the feed for its `net11.0` pack
+- `MacOSHost.props` lists nuget.org, the daily SDK feed and `macios` for the `macos` workload. The manifest also requires a .NET 11 SDK pack from `macios`
 - macOS test and benchmark hosts run on CoreCLR and keep complete assemblies for discovery by reflection
 - Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members
 - `ClangSharp.Rewrites.sed` corrects what the generator writes: C bodies it translates wrong, constants of unnamed enums as `int`, functions of a set without `LibraryPath`, annotations of the header
 - Attributes meant for Swift expand to nothing for the generator, which refuses each it does not know. Add another beside `swift_name` in `ClangSharp.targets`
-- Each binding set writes `<Set>.inputs` from the resolved path of each tool, its arguments, interface headers and digest entry
-- Generators read `<Set>.inputs`, and a change to it regenerates the set
-- Editors generate native bindings and records under `$(IntermediateOutputPath)design-time/` so a build can replace its own outputs independently
+- Each binding set records its tools, arguments, interface headers and digest entry in `<Set>.inputs`. A change to that file regenerates the set
+- `records/listing.inputs` tracks the listing tools and input files. The listing also depends on the digests declared by its project
+- Editors look for generators in `.cache/listing-tools/bin` first and write bindings and records under `$(IntermediateOutputPath)design-time/` so a build can replace its own outputs independently
 
 ## [03]-[MANIFESTS]
 
@@ -214,7 +214,6 @@ Catalog rules (`Directory.Packages.props`):
 - NuGet matches each package ID to an exact name, then the longest matching prefix, then `*`. The fallback source is nuget.org
 - Source `dotnet12` is Microsoft's daily feed. It and nuget.org both map `Microsoft.*` and `System.*`, as Rhino's runtime line restores releases
 - Source `local` maps RhinoCommon, Grasshopper, Grasshopper2, and LanguageExt.Core to `NUGET_LOCAL_SOURCE`
-- Source `dotnet12` supplies the macOS workload manifest. The `macios` build feed supplies the .NET 11 SDK, reference and runtime packs that manifest selects
 - Flake output `nuget-local` joins both feeds
 - Shells link that tree at `.cache/nuget-local`, and `RestoreFallbackFolders` reads its expanded packages in place, inside a shell or out
 - Checkouts without the link (the Windows guest, test workspaces) read the tree `NUGET_FALLBACK_PACKAGES` names
@@ -336,7 +335,7 @@ Inference rules:
 - Nx schedules project references before their consumers, and builds and publishes set `BuildProjectReferences=false`
 - Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
 - Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
-- Suites and benchmarks on macOS output their app bundle alone, with its signing stamps, as a build signs no file whose stamp stands
+- Nx caches each macOS test or benchmark bundle with its signing stamps. `DotNetRuntimeVersion` separates builds that use different native runtimes
 - Other intermediates and NuGet's assets file stay in the checkout that wrote them
 - `build` runs one project directly, and the projects of one command as one generated solution in one MSBuild run, each after its dependencies
 - That solution states the configuration and platform of each project a run reaches, with `Build` off for projects outside it

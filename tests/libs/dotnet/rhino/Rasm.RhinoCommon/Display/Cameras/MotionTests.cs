@@ -180,6 +180,7 @@ public sealed class MotionTests(Fixtures fixtures) {
             Assert.True(floor.IsValid);
             Assert.True(roof.IsValid);
         }
+
         RhinoHost.PointsClose(new Point3d(4, 0, expected), raised.At(0.5).ThrowIfFail(), s_close.Absolute);
     }
 

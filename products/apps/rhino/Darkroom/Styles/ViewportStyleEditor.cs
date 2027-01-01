@@ -319,7 +319,7 @@ internal static class ViewportStyleEditor {
 
     // --- [COMMANDS]
 
-    internal static CommandDefinition Command { get; } = new("DarkroomViewportStyle", static run => {
+    internal static IO<Unit> Command(CommandRun run) {
         RhinoDoc doc = run.Document;
         return GradeCommands.Worked(run, "Command.Style",
             ("Set", Offered(doc, static (workspace, styles, choice) => styles.Apply(workspace, choice))),
@@ -340,7 +340,7 @@ internal static class ViewportStyleEditor {
                                 select removed),
             ("Import", ViewportComparison.Imported(doc).Map(static _ => unit)),
             ("Export", Offered(doc, static (workspace, _, choice) => ViewportComparison.Export(workspace.Document, choice))));
-    }) { Refusal = GradeCommands.Refused };
+    }
 
     private static IO<Unit> Offered(RhinoDoc doc, Func<Workspace, ViewportComparison, ViewportStyleChoice, IO<Unit>> act)
         => from workspace in Workspace.Read(doc)

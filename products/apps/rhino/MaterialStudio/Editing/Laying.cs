@@ -90,7 +90,7 @@ internal sealed record Laying {
     // --- [DRAWS]
 
     private static Seq<MaterialSeed> Draws(MaterialSeed seed, HashMap<MaterialSeed, MaterialSeed> steps)
-        => toSeq(LanguageExt.List.unfold(seed, held => steps.Find(held)).Take(steps.Count + 1));
+        => toSeq(LanguageExt.List.unfold(seed, steps.Find).Take(steps.Count + 1));
 
     private static (int At, int Of) Position(StudioState state)
         => (from wall in state.Laid

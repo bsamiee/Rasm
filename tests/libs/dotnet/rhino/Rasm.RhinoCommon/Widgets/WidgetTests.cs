@@ -32,7 +32,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
 
     private static WidgetSource<T>.State Overlaid<T>(RhinoDoc doc, StateSource<T> source) where T : notnull => new(source, new WidgetHost.Overlay { Document = Some(doc) });
 
-    private static IO<(WidgetState<T> Initial, HostEvent<WidgetState<T>> Changed)> States<T>(WidgetSource<T>.State source, TimeProvider? clock = null) where T : notnull
+    private static IO<(WidgetState<T> Initial, HostEvent<WidgetState<T>> Changed)> States<T>(WidgetSource<T>.State source, TimeProvider clock) where T : notnull
         => from current in atomIO(Option<WidgetState<T>>.None)
            from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty)) { Clock = clock }.Show(source)
            select (Assert.Single(current.Value.ToSeq()), HostEvent.Of(current).Choose(static state => state));
@@ -40,7 +40,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
     private static IO<BoundingBox> Bounds(RhinoDoc doc, WidgetPart part) => new WidgetDefinition<Unit>(_ => part).Show(doc, StateSource.Held(unit)).Bind(static shown => shown.Bounds);
 
     private static IO<WidgetState<(uint Id, int Value)>> UniqueItem(RhinoDoc doc, StateSource<Seq<(uint Id, int Value)>> source)
-        => States(Overlaid(doc, source)).Map(static states =>
+        => States(Overlaid(doc, source), TimeProvider.System).Map(static states =>
             Assert.Single(states.Initial.Each(identity, static (_, rows) => rows, static item => new Key.Ordinal(item.Id))));
 
     // --- [EDITS]

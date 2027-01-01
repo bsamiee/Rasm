@@ -40,12 +40,12 @@ public abstract record Shapes : IDisposable {
             select result).BracketFail();
 
     internal static Unit Released<T>(IEnumerable<IDisposable> owned, Fin<T> result) where T : IDisposable
-        => Calls.Disposed(toSeq(owned.Except<IDisposable>(result.Match<IEnumerable<IDisposable>>(
+        => Calls.Disposed(toSeq(owned.Except<IDisposable>(result.Match(
             Succ: static made => made is Shapes shapes ? shapes.Owned : [made], Fail: static _ => []), ReferenceEqualityComparer.Instance)));
 
     internal Fin<T> Transferred<T>(string operation, Func<Fin<T>> next) where T : IDisposable
         => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, operation)).Bind(owned => {
-            Fin<T> result = Try.lift<T>(next).Run();
+            Fin<T> result = Try.lift(next).Run();
             return Released(owned.AsEnumerable(), result).Return(result);
         });
 

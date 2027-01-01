@@ -370,8 +370,8 @@ public static class Annotations {
         AnnotationDisplay drawn = display.Text.IsEmpty || !display.Text.ForAll(static point => point.IsValid)
             ? display with { Text = leader.GetTextPoint2d(style, scale) is { IsValid: true } at && leader.Plane.IsValid ? [leader.Plane.PointAt(at.X, at.Y)] : [] }
             : display;
-        return native.Match<Fin<AnnotationDisplay>>(
-            Some: row => row.Curve.Match<Fin<AnnotationDisplay>>(
+        return native.Match(
+            Some: row => row.Curve.Match(
                 Some: held => Calls.Validated<NurbsCurve>(held, leader.AnnotationType).Map(owned => {
                     if (!owned.TryGetPolyline(out Polyline line)) return drawn with { Spline = Some(owned) };
                     using (owned) return Segments(line);
@@ -380,7 +380,7 @@ public static class Annotations {
             None: () => (leader.IsPropertyOverridden(DimensionStyle.Field.LeaderCurveType) ? leader.LeaderCurveStyle : style.LeaderCurveType) switch {
                 DimensionStyle.LeaderCurveStyle.None => drawn,
                 DimensionStyle.LeaderCurveStyle.Spline when leader.Curve is { } cached => drawn with { Spline = Some(new NurbsCurve(cached)) },
-                DimensionStyle.LeaderCurveStyle.Spline or DimensionStyle.LeaderCurveStyle.Polyline => Segments(new Polyline(leader.Points3D)),
+                DimensionStyle.LeaderCurveStyle.Spline or DimensionStyle.LeaderCurveStyle.Polyline => Segments([with(leader.Points3D)]),
             });
 
         AnnotationDisplay Segments(Polyline line) => drawn with { Lines = Conversions.Rows(line.GetSegments()).Filter(static segment => segment.IsValid).Strict() + drawn.Lines };

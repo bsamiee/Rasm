@@ -188,16 +188,16 @@ public sealed class RenderFrame : IRenderedFrame {
 
     private static Fin<Unit> Filled(RenderWindow window, RenderChannel.Standard channel, Rectangle region, Span2D<float> pixels) {
         int lanes = channel.PixelBytes / sizeof(float);
-        bool packed = pixels.Width == (long)region.Width * lanes;
+        bool packed = !channel.Wireframe && pixels.Width == (long)region.Width * lanes;
         if (lanes is not (1 or 3 or 4) || pixels.Height != region.Height || (!packed && pixels.Width != 4L * region.Width))
             return Fault.Of(RhinoReason.Mismatched, (channel, region, pixels.Width, pixels.Height));
         using SpanOwner<float> buffer = packed ? SpanOwner<float>.Empty : SpanOwner<float>.Allocate(checked(region.Width * region.Height * lanes));
         Span2D<float> samples = packed ? pixels : buffer.Span.AsSpan2D(region.Height, region.Width * lanes);
         Fin<Unit> read = NativeWindow(window)
             ? channel.CopyTo(window, region, samples)
-            : Copied(Opened(window, channel.Channel, opened => RenderChannel.Exact(opened, region)), samples);
+            : Copied(Opened(window, channel.Channel, opened => RenderChannel.Stored(opened, region)), samples);
         for (int row = 0; read.IsSucc && !packed && row < region.Height; row++)
-            RenderChannel.Widen(samples.GetRowSpan(row).AsSpan2D(region.Width, lanes), pixels.GetRowSpan(row).AsSpan2D(region.Width, 4));
+            RenderChannel.Widen(samples.GetRowSpan(row), pixels.GetRowSpan(row), channel.Wireframe);
         return read;
     }
 
@@ -211,10 +211,12 @@ public sealed class RenderFrame : IRenderedFrame {
     public IO<Memory2D<byte>> Read(RenderChannel.Custom channel, Option<Rectangle> region = default)
         => Use(window => RenderRegion.Within(window.Size(), region).Bind(area => channel.Read<byte>(window, area)), native: true);
 
-    public IO<Unit> Write(RenderWindow.StandardChannels channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
-        => Use(window => NativeWindow(window)
-            ? new RenderChannel.Standard(channel).Write(window, region, pixels)
+    public IO<Unit> Write(RenderWindow.StandardChannels channel, Rectangle region, ReadOnlyMemory2D<float> pixels) {
+        RenderChannel.Standard standard = new(channel);
+        return Use(window => NativeWindow(window) && !standard.Wireframe
+            ? standard.Write(window, region, pixels)
             : Opened(window, channel, opened => RenderChannel.Written(opened, region, pixels)));
+    }
 
     public IO<Unit> Write(RenderChannel.Custom channel, Rectangle region, ReadOnlyMemory2D<byte> pixels)
         => Use(window => channel.Write(window, region, pixels), native: true);

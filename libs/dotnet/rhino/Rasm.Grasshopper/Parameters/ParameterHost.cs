@@ -68,7 +68,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     // --- [COLLECTION]
 
-    public override ITree PersistentDataWeak { get => base.PersistentDataWeak; set => base.PersistentDataWeak = DeclaredAssistant<T>.Held(value); }
+    public override ITree PersistentDataWeak { get => base.PersistentDataWeak; set => base.PersistentDataWeak = DeclaredAssistant<T>.Held(this, value); }
     public override IPresets? PresetsWeak => this.LosesPresetsInCluster ? null : base.PresetsWeak;
 
     protected override SolutionData CollectFromSources(Solution solution, CallStack stack, Guid[] inputs)
@@ -115,14 +115,14 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     protected override IPear? PickOneItem()
         => (s_definition.Picking.Map(static picking => picking.One) || TypeDefinition.Declared<T>().Bind(static type => type.Pick)
                 .Map(pick => IO.lift(() => pick(toSeq(PersistentData.NonNullPears).Head)).Flatten()))
-            .Match<IPear?>(Some: static one => Picked(one), None: () => Standard(static source => source.PickOneItem(), base.PickOneItem));
+            .Match(Some: static one => Picked(one), None: () => Standard(static source => source.PickOneItem(), base.PickOneItem));
 
     protected override ITree? PickManyItems()
-        => s_definition.Picking.Match<ITree?>(Some: static picking => Picked(picking.Items), None: () => Standard(static source => source.PickManyItems(), base.PickManyItems));
+        => s_definition.Picking.Match(Some: static picking => Picked(picking.Items), None: () => Standard(static source => source.PickManyItems(), base.PickManyItems));
 
     private TResult? Standard<TResult>(Func<AbstractParameter, TResult?> pick, Func<TResult?> text) where TResult : class
         => TypeAssistant is not { ZupportsRoundTripping: true } && RhinoDoc.ActiveDoc is { RuntimeSerialNumber: var serial }
-            && ObjectProxies.TryEmit<Parameter<T>>(PortCodec<T>.StandardId) is { } source and not IDeclaredParameter
+            && ObjectProxies.TryEmit<Parameter<T>>(PortCodec.StandardId(typeof(T))) is { } source and not IDeclaredParameter
             ? Optional(pick(source)).Filter(_ => RhinoDoc.ActiveDoc?.RuntimeSerialNumber == serial).ValueUnsafe()
             : text();
 
@@ -258,7 +258,7 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     public Guid CustomIoId => s_definition.Id;
     public override Guid PinTypeId => s_definition.Id;
     public T Fallback => s_definition.Fallback;
-    public override ITree PersistentDataWeak { get => base.PersistentDataWeak; set => base.PersistentDataWeak = DeclaredAssistant<T>.Held(value); }
+    public override ITree PersistentDataWeak { get => base.PersistentDataWeak; set => base.PersistentDataWeak = DeclaredAssistant<T>.Held(this, value); }
     public override IPresets? PresetsWeak => this.LosesPresetsInCluster ? null : base.PresetsWeak;
 
     protected override IIcon IconInternal

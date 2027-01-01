@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
+using Rasm.Traversals;
 using Rhino.Collections;
 using Rhino.DocObjects;
 
@@ -141,8 +142,9 @@ internal static class ArchGeometry {
 
         IO<Curve> Hung() {
             IO<Curve> level = new Catenary.Through(arch.Up, arch.Top).Single(conditions, (arch.At(ArchProfile.Foot), arch.At(-ArchProfile.Foot)));
-            return line.Slope is 0d ? level : Scopes.Transfer(level, curve =>
-                Calls.Accepted(() => curve.Transform(Transform.Shear(frame, frame.XAxis + line.Slope * frame.YAxis, frame.YAxis, frame.ZAxis))).Map(_ => curve));
+            return line.Slope is 0d ? level : level.Using(
+                Step.Transformed<Curve>(Transform.Shear(frame, frame.XAxis + line.Slope * frame.YAxis, frame.YAxis, frame.ZAxis)).Run,
+                static (curve, result) => result.Exists(next => ReferenceEquals(curve, next)) ? unitIO : IO.lift(curve.Dispose));
         }
     }
 

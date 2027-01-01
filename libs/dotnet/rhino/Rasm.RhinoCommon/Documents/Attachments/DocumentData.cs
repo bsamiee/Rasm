@@ -62,12 +62,12 @@ public abstract record DocumentData {
             select unit).Uninterrupted;
 
     private static IO<Unit> Opened(RhinoDoc doc, Guid plugIn, FileReadOptions options, ArchivableDictionary root, string name, Option<DocumentData> known)
-        => IO.lift(() => known.Match(Some: row => row.Reads(options), None: () => ReadsDocument(options))).Bind(eligible => when(eligible,
+        => when(IO.lift(() => known.Match(Some: row => row.Reads(options), None: () => ReadsDocument(options))),
                 from stored in IO.lift(() => root.Required<ArchivableDictionary>(name))
-                from restore in IO.lift(() => known.Match<Fin<Option<IO<Unit>>>>(Some: row => row.Restored(doc, stored), None: static () => Option<IO<Unit>>.None))
+                from restore in IO.lift(Fin<Option<IO<Unit>>> () => known.Match(Some: row => row.Restored(doc, stored), None: static () => Option<IO<Unit>>.None))
                 from restored in restore.IfNone(unitIO)
                 from kept in Kept(doc, plugIn).SwapIO(held => restore.IsSome ? held.Remove(name) : held.AddOrUpdate(name, stored))
-                select unit).As())
+                select unit).As()
             .MapFail(error => RhinoResults.NotCancelled(error) ? Fault.Of(RhinoReason.Unreadable, name, inner: error) : error);
 }
 

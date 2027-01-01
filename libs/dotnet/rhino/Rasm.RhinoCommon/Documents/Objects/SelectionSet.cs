@@ -54,7 +54,7 @@ public sealed record SelectionSet(
     public static IO<SelectionSet> LastChanged(RhinoDoc doc) => History(() => doc.Objects.GetLastChanged());
 
     private static IO<SelectionSet> History(Func<ObjRef[]> read)
-        => Scopes.Acquired(Calls.Many<ObjRef>(read, minimum: 0)).Bind(Of).Bracket().OnMainThread;
+        => Scopes.Acquired(Calls.Many(read, minimum: 0)).Bind(Of).Bracket().OnMainThread;
 
     public static IO<SelectionSet> Of(Seq<ObjRef> references)
         => IO.lift(() => Calls.Each(references, static (row, index) => row.Object() switch {

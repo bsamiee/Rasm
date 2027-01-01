@@ -320,7 +320,7 @@ internal static class SceneLighting {
                                     select unit))
         with { Shown = static workspace => CanEdit(workspace) && Sample(workspace).IsSome };
 
-    internal static CommandDefinition Command => new("DarkroomLight", static run => {
+    internal static IO<Unit> Command(CommandRun run) {
         RhinoDoc doc = run.Document;
         Seq<(string Verb, IO<Unit> Work)> verbs = [
             .. Additions(doc, LightingSetups.Offered(doc)).Map(group => (group.Verb, group.Offered.Bind(rows => rows.Exists(static row => row.Sided)
@@ -334,7 +334,7 @@ internal static class SceneLighting {
             ("Select", Found(doc)),
         ];
         return GradeCommands.Worked(run, "Command.Light", verbs.Map(row => (row.Verb, Picking(doc, row.Work))).Strict());
-    }) { Style = Rhino.Commands.Style.ScriptRunner, Refusal = GradeCommands.Refused };
+    }
 
     private static Option<(Line Ray, DocumentStamp Stamp, LengthUnit Unit)> Sample(Workspace workspace)
         => from frame in workspace.Picture.Frame

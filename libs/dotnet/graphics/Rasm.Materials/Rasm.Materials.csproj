@@ -5,6 +5,7 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Find, design, compare and form procedural materials made of stages, and read and write their maps as EXR, MaterialX, glTF, USD and packed texture sets</Description>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
         <InterfaceLibrary>rasm-materials-processor</InterfaceLibrary>
         <IsRidAgnostic>false</IsRidAgnostic>
         <MetalLibrary>rasm-materials</MetalLibrary>
@@ -18,6 +19,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
+        <None Update="$(PackageReadmeFile)" Pack="true" PackagePath="" />
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="K4os.Compression.LZ4" />

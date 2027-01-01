@@ -39,6 +39,7 @@
 
     <ItemGroup Label="Rhino Plug-Ins" Condition="'$(PlugInId)' != ''">
         <PackageReference Update="Grasshopper2;RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="analyzers;build;buildTransitive;contentfiles" />
+        <Using Include="System" Exclude="@(Using)" />
         <Using Include="RhinoEntry.Declaration&lt;$(PlugInDefinition)&gt;" Static="true" Condition="'$(TargetExt)' != '.gha'" />
         <Using Include="RhinoEntry.Components&lt;$(GrasshopperDefinition)&gt;" Static="true" Condition="'$(GrasshopperDefinition)' != ''" />
         <_EntryPoint Include="$(MSBuildThisFileDirectory)PlugIn.cs" Condition="'$(TargetExt)' != '.gha'" />
@@ -53,6 +54,7 @@
         <None Update="layouts/**/*.rhw" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <EmbeddedResource Include="messages/*.json" Exclude="@(EmbeddedResource)" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
         <AssemblyMetadata Include="Body" Value="$(TargetName).dll" />
+        <AssemblyMetadata Include="RhinoPlugInDefinition" Value="$(PlugInDefinition)" Condition="'$(TargetExt)' != '.gha'" />
         <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute">
             <_Parameter1>$(PlugInId)</_Parameter1>
         </AssemblyAttribute>

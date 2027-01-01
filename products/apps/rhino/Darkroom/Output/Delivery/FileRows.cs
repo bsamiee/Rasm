@@ -51,14 +51,18 @@ internal sealed class FileProgress<T>(DeliveryReading delivery, Seq<T> files) wh
         => failure.Map<Progress>(static error => new Progress.Failed(error))
             || Conversions.Present<Progress>(Writing, new Progress.Running(Some((Done: (long)Written.Count, Total: (long)files.Count))));
 
-    internal Seq<Command<TItem>> Actions<TItem>(Workspace workspace, DeliveryPlan plan, Option<Error> failure, Option<T> selected = default) where TItem : notnull
-        => failure.Bind(error => FileRows.Recovery<TItem>(workspace, error)).ToSeq()
-            + (selected || Written.Head).Filter(static file => file.Receipt.IsSome
-                && file is not PlannedFile.Auxiliary { Export: OutputExport.Lut }).Map(file => (Command<TItem>)Row.Run<TItem>(
-                Wording.Write(LocalText.Culture, "Files.Open"), _ => file is PlannedFile.Auxiliary { Export: OutputExport.Proof }
-                    ? FileViewer.Open(file.Destination) : OutputProof.Open(workspace, plan, file))).ToSeq()
+    internal Seq<Command<TItem>> Actions<TItem>(Workspace workspace, DeliveryPlan plan, Option<Error> failure, Option<T> selected = default) where TItem : notnull {
+        return failure.Bind(error => FileRows.Recovery<TItem>(workspace, error)).ToSeq()
+            + (selected || Written.Head).Bind(Open).ToSeq()
             + Conversions.Present<Command<TItem>>(!Written.IsEmpty, Row.Run<TItem>(Wording.Write(LocalText.Culture, "Files.ShowInFinder"),
                 _ => FileViewer.Reveal(Written.Map(static file => file.Destination)))).ToSeq();
+
+        Option<Command<TItem>> Open(PlannedFile file)
+            => file.Receipt.IsSome && file is not PlannedFile.Auxiliary { Export: OutputExport.Lut }
+                ? Row.Run<TItem>(Wording.Write(LocalText.Culture, "Files.Open"), _ => file is PlannedFile.Auxiliary { Export: OutputExport.Proof }
+                    ? FileViewer.Open(file.Destination) : OutputProof.Open(workspace, plan, file))
+                : None;
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

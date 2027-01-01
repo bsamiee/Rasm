@@ -116,7 +116,7 @@ public sealed class DocumentEdit {
         => key.Print(value).Map(text => Custom(objects, key.Name, values => values.Set(key.Name, text), Effects.ExpireSolution, Gesture(gesture), key.Replaceable));
 
     private static DocumentEdit Custom(ObjectQuery objects, string key, Action<KeyedValues> write, Effects response, Guid gesture, Func<KeyedValues, Fin<Unit>>? allowed = null)
-        => Each(objects, (member, actions) => (allowed?.Invoke(member.CustomValues) ?? Fin.Succ(unit))
+        => Each(objects, (member, actions) => (allowed?.Invoke(member.CustomValues) ?? unit)
             .Bind(_ => Recorded(actions, () => write(member.CustomValues), new GestureAction(new CustomValueAction(member, key, response), gesture))));
 
     // --- [ARRANGEMENT]
@@ -169,7 +169,7 @@ public sealed class DocumentEdit {
                 RhinoReason.Declined, found)
             let ordered = links.Map(link => document.Objects.Find(link.Id)).ToArray()
             let chain = new Grasshopper2.Components.Standard.Chain(first.Id, links[^1].Id, ordered)
-            from complete in Fault.Unless(chain.Links.Count() == ordered.Length, RhinoReason.Declined, found)
+            from complete in Fault.Unless(chain.InnerDocument.Objects.Count == ordered.Length, RhinoReason.Declined, found)
             from placed in Placed(document, chain, ordered.Select(static link => link.Attributes.Bounds).Aggregate(RectangleF.Union).Center, actions)
             from inputs in Transferred(document, chain, ordered[0], Side.Input, actions)
             from outputs in Transferred(document, chain, ordered[^1], Side.Output, actions)
@@ -431,6 +431,12 @@ public sealed class DocumentEdit {
     private static IO<HashMap<Guid, Guid>> Merged(Document document, DefinitionSource content, PointF point, PasteBehaviour connections, ActionList actions) {
         IO<HashMap<Guid, Guid>> Transfer(Document merged) => IO.lift(() => {
             ObjectList source = merged.Objects;
+            Fin<Unit> Move(IDocumentObject member)
+                => Fault.Unless(source.Remove(member), RhinoReason.Declined, member.InstanceId).Bind(_ => {
+                    member.Document = null;
+                    return Added(document, member, actions);
+                });
+
             Seq<IDocumentObject> members = toSeq(source.Forwards).Strict();
             HashMap<Guid, Guid> mapping = toHashMap(source.ChangeAllIds().Select(static pair => (pair.Key, pair.Value)));
             toSeq(source.ForwardsOfT<Listen>()).Filter(Relationship.Local).Iter(listen => mapping.Find(listen.ShoutId)
@@ -440,10 +446,7 @@ public sealed class DocumentEdit {
             PointF offset = point - source.AttributeBounds.Center;
             toSeq(source.Attributes).Iter(attributes => attributes.Move(offset.X, offset.Y));
             return Fault.Unless(!members.IsEmpty, RhinoReason.Declined, document.Identity)
-                .Bind(_ => members.FoldM(unit, (_, member) => Fault.Unless(source.Remove(member), RhinoReason.Declined, member.InstanceId).Bind(_ => {
-                    member.Document = null;
-                    return Added(document, member, actions);
-                })).As()).Map(_ => {
+                .Bind(_ => members.FoldM(unit, (_, member) => Move(member)).As()).Map(_ => {
                     members.Bind(static member => toSeq(member.EntireFamily.OfType<IParameter>())).Iter(parameter => {
                         document.Objects.RepairInputs(parameter, connections.HasFlag(PasteBehaviour.ReinstateInputs), actions);
                         document.Objects.RepairOutputs(parameter, connections.HasFlag(PasteBehaviour.ReinstateOutputs), actions);
@@ -532,10 +535,12 @@ public sealed class DocumentEdit {
             ? Grasshopper2.Components.Standard.Chain.ObjectInputs : Grasshopper2.Components.Standard.Chain.ObjectOutputs;
         IParameter[] originals = ports(end);
         IParameter[] replacements = ports(chain);
-        toSeq(ports(chain.InnerDocument.Objects.Find(end.InstanceId))).Iter(port => (side is Side.Input ? port.Inputs : port.Outputs).Mimic([]));
-        return Fault.Unless(originals.Length == replacements.Length, RhinoReason.Mismatched, (end.InstanceId, side))
-            .Bind(_ => toSeq(originals.Zip(replacements)).FoldM(unit, (_, pair) =>
-                Peers(document, pair.First, side).Bind(peers => Transferred(peers, pair.First, pair.Second, side, actions))).As());
+        return from copy in Conversions.Required(chain.InnerDocument.Objects.Find(end.InstanceId), subject: end.InstanceId)
+               from matched in Fault.Unless(originals.Length == replacements.Length, RhinoReason.Mismatched, (end.InstanceId, side))
+               let cleared = toSeq(ports(copy)).Iter(port => (side is Side.Input ? port.Inputs : port.Outputs).Mimic([]))
+               from moved in toSeq(originals.Zip(replacements)).FoldM(unit, (_, pair) =>
+                   Peers(document, pair.First, side).Bind(peers => Transferred(peers, pair.First, pair.Second, side, actions))).As()
+               select unit;
     }
 
     // --- [SIDES]

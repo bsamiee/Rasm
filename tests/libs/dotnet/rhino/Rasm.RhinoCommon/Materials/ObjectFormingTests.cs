@@ -37,7 +37,7 @@ public sealed class ObjectFormingTests(Fixtures fixtures) {
             from after in Worn(doc, walls)
             from undone in Calls.Accepted(doc.Undo)
             from back in Worn(doc, walls)
-            select (assigned.Id, Assert.Single(formed).Id, release, remaining, Seq(after, back)), RhinoProcess.Native);
+            select (assigned.Id, Assert.Single(formed).Id, release, remaining, Seq(after, back)), Host.RhinoProcess.Native);
 
         Assert.Equal(((1, 0), 0), (released, left));
         Assert.Equal<Seq<Guid>>([[shared, shared], [own, shared]], worn);

@@ -36,7 +36,8 @@ enum {
     imaging_warp_constant_followed MEANING("True where numbers of the chain follow fields"),
     imaging_warp_constant_filter MEANING("The filter used to reconstruct every source plane"),
     imaging_warp_constant_sequence MEANING("True where a delay may lead to another frame"),
-    imaging_warp_constant_softened MEANING("True where a softened picture accompanies the first plane")
+    imaging_warp_constant_softened MEANING("True where a softened picture accompanies the first plane"),
+    imaging_warp_constant_exposure MEANING("True where an exposure follows more than one moment")
 };
 
 CONSTANT packed_float4x4 imaging_warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, -1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 1.0F}}};

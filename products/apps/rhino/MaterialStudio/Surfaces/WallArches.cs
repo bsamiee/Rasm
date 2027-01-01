@@ -81,7 +81,7 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
         Seq<MasonryUnit> whole = stones.Filter(stone => !stone.Kind.Is(UnitKind.Key) && placesInRing[stone.Address.Place].All(static unit => unit.IsFullSize(Fit))).Strict();
         Seq<(double Bend, double Thick)> measured = (whole.IsEmpty ? stones : whole).Bind(Measured).Strict();
         (double crown, double slope) = measured.Exists(row => double.Abs(row.Bend - measured[0].Bend) > Closed)
-            ? SimpleRegression.Fit(measured) : (measured.Average(static row => row.Thick), 0d);
+            ? SimpleRegression.Fit(measured) : (measured.AsEnumerable().Average(static row => row.Thick), 0d);
         return (new LayoutRing {
             Crown = Some(UnitsNet.Length.FromMeters(crown + beside)), Springing = Some(UnitsNet.Length.FromMeters(crown + slope + beside)),
             Mortar = stones[0].Kind.Is(UnitKind.Mortar),

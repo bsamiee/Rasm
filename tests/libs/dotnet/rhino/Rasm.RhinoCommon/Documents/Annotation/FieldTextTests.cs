@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Events;
@@ -56,7 +57,7 @@ public sealed class FieldTextTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AFollowedNameStaysRightThroughARenameItsUndoAndItsRedo() {
-        string[] shown = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+        (int back, int forward, string[] shown) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from wall in Layers.Table.Put(doc, "Brick", [])
             let id = wall.Id
             from note in FieldText.Follow(doc, "wall-material", held => Optional(held.Layers.FindId(id)).Map(static layer => layer.Name))
@@ -64,12 +65,13 @@ public sealed class FieldTextTests(Fixtures fixtures) {
             from first in read
             from renamed in Layers.Table.Put(doc, id, [Step.Set(static (Layer layer) => layer.Name, "Stone")])
             from second in read
-            from undone in IO.lift(() => Assert.True(doc.Undo()))
+            from undone in UndoRecords.Move(doc, -1)
             from third in read
-            from redone in IO.lift(() => Assert.True(doc.Redo()))
+            from redone in UndoRecords.Move(doc, 1)
             from fourth in read
-            select new[] { first, second, third, fourth })));
+            select (undone, redone, new[] { first, second, third, fourth }))));
 
+        Assert.Equal((-1, 1), (back, forward));
         Assert.Equal(["Brick", "Stone", "Brick", "Stone"], shown);
     }
 

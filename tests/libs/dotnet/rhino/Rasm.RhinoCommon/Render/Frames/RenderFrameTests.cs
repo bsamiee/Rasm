@@ -42,23 +42,23 @@ public sealed class RenderFrameTests(Fixtures fixtures) {
             select (exact, widened));
 
         Assert.Equal([3f, 5f, 7f, 11f, 13f, 17f], packed);
-        Assert.Equal(new float[,] { { 5, 5, 5, 1, 7, 7, 7, 1 }, { 13, 13, 13, 1, 17, 17, 17, 1 } }, pixels.ToArray());
+        Assert.Equal((2, 8), (pixels.Height, pixels.Width));
+        Assert.Equal([5, 5, 5, 1, 7, 7, 7, 1], pixels.Span.GetRowSpan(0));
+        Assert.Equal([13, 13, 13, 1, 17, 17, 17, 1], pixels.Span.GetRowSpan(1));
     }
 
     [Fact]
     public async Task AnRgbReadPacksOrExpandsTheSameTileWithoutTouchingTheAdjacentSamples() {
         Rectangle area = new(3, 2, 1, 2);
-        float[,] colors = { { 1, 0.5f, 0, 0.75f }, { 0.25f, 0, 1, 0.5f } };
+        ReadOnlyMemory2D<float> colors = new([1, 0.5f, 0, 0.75f, 0.25f, 0, 1, 0.5f], area.Height, 4);
         float[] packed = [.. Enumerable.Repeat(-1f, area.Width * area.Height * 3 + 2)];
-        float[] expanded = [.. Enumerable.Repeat(-1f, colors.Length + 2)];
+        float[] expanded = [.. Enumerable.Repeat(-1f, colors.Width * colors.Height + 2)];
         await InWindowAsync((frame, _) =>
-            from written in frame.Write(RenderWindow.StandardChannels.RGBA, area, colors)
-            from read in frame.Read(RenderWindow.StandardChannels.RGB, area, fill => {
+            frame.Write(RenderWindow.StandardChannels.RGBA, area, colors) >> frame.Read(RenderWindow.StandardChannels.RGB, area, fill => {
                 fill(packed.AsSpan()[1..^1]);
                 fill(expanded.AsSpan()[1..^1]);
                 return unit;
-            })
-            select read);
+            }));
 
         Assert.Equal([-1f, 1, 0.5f, 0, 0.25f, 0, 1, -1], packed);
         Assert.Equal([-1f, 1, 0.5f, 0, 1, 0.25f, 0, 1, 1, -1], expanded);
@@ -74,7 +74,7 @@ public sealed class RenderFrameTests(Fixtures fixtures) {
         Atom<Option<Action<Span<float>>>> captured = Atom(Option<Action<Span<float>>>.None);
         (Fin<Unit> failure, Memory2D<float> live) = await InWindowAsync((frame, _) =>
             from added in frame.Add(s_depth)
-            from written in frame.Write(s_depth.Channel, area, new float[,] { { 7 } })
+            from written in frame.Write(s_depth.Channel, area, new ReadOnlyMemory2D<float>([7], area.Height, area.Width))
             from readBack in frame.Read(s_depth.Channel, area, copy => {
                 captured.Swap(_ => Some(copy));
                 return interrupted ? throw stopped : copy;
@@ -110,7 +110,7 @@ public sealed class RenderFrameTests(Fixtures fixtures) {
     public async Task ReopeningACustomChannelWithAnotherPixelSizePreservesItsContentsAndRefusesTheChange() {
         RenderChannel.Custom ids = new(Guid.NewGuid(), nameof(ids), sizeof(ushort));
         Rectangle area = new(3, 2, 2, 2);
-        byte[,] expected = { { 1, 3, 5, 7 }, { 11, 13, 17, 19 } };
+        ReadOnlyMemory2D<byte> expected = new([1, 3, 5, 7, 11, 13, 17, 19], area.Height, area.Width * sizeof(ushort));
         (Fin<Unit> resized, FrameChannels channels, Memory2D<byte> bytes) = await InWindowAsync((frame, _) =>
             from added in frame.Add(ids)
             from written in frame.Write(ids, area, expected)
@@ -122,7 +122,9 @@ public sealed class RenderFrameTests(Fixtures fixtures) {
 
         Expect.FailedReason(resized, RhinoReason.Mismatched);
         Assert.True(channels.Holds(ids));
-        Assert.Equal(expected, bytes.ToArray());
+        Assert.Equal((expected.Height, expected.Width), (bytes.Height, bytes.Width));
+        Assert.Equal(expected.Span.GetRowSpan(0), bytes.Span.GetRowSpan(0));
+        Assert.Equal(expected.Span.GetRowSpan(1), bytes.Span.GetRowSpan(1));
     }
 
     [Fact]

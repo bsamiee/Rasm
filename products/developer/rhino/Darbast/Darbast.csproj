@@ -6,6 +6,7 @@
         <Version>0.1.0</Version>
         <Description>MSBuild SDK for Rhino 9 and Grasshopper 2 plug-ins: isolated AssemblyLoadContext shells, themed SVG icons, toolbar (.rui) generation, and Yak manifests</Description>
         <PackageTags>rhino;rhinocommon;grasshopper;grasshopper2;msbuild;sdk;yak;rui</PackageTags>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
 
         <OutputType>Exe</OutputType>
         <RollForward>Major</RollForward>
@@ -25,6 +26,7 @@
 
     <ItemGroup>
         <Compile Include="Sdk/AssemblyMetadata.cs" />
+        <None Update="$(PackageReadmeFile)" Pack="true" PackagePath="" />
         <None Include="Sdk/**" Pack="true" PackagePath="Sdk/%(RecursiveDir)%(Filename)%(Extension)" />
         <None Include="$(TargetPath);$(ProjectRuntimeConfigFilePath)" Pack="true" PackagePath="tools/" />
     </ItemGroup>

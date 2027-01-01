@@ -14,6 +14,7 @@
 
 #import <AppKit/NSDocument.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSUndoManager.h>
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_message.hpp>
@@ -97,7 +98,7 @@ auto check_layer(CRhinoEventWatcher& watcher, CRhinoDoc& doc) -> void {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Posted modified changes keep each viewed transition separate from headless edits", test::Headless_document::tags) {
-    const auto viewed = test::open_viewed_document();
+    const auto viewed = test::open_viewed_document(NSProcessInfo.processInfo.environment);
     REQUIRE(viewed);
     REQUIRE(test::drain_main_queue());
     REQUIRE(viewed->IsAvailable());

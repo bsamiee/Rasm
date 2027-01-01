@@ -45,7 +45,7 @@ public class BakeBenchmarks : RhinoBenchmark {
     public Seq<Guid> Update() {
         BakeCase fixture = DigestValidator.Required(_case);
         Revision revision = ReferenceEquals(_last?.Revision, fixture.Shifted) ? fixture.Initial : fixture.Shifted;
-        Seq<Guid> ids = Run(revision.Write);
+        Seq<Guid> ids = RunScoped(revision.Write);
         _last = (revision, ids);
         return ids;
     }
@@ -71,7 +71,7 @@ public class BakeBenchmarks : RhinoBenchmark {
     [IterationCleanup]
     public void Cleanup()
         => _ = IsActive && _last is { } latest
-            ? Run(Validated(DigestValidator.Required(_case), latest.Revision, latest.Ids)) : unit;
+            ? RunScoped(Validated(DigestValidator.Required(_case), latest.Revision, latest.Ids)) : unit;
 
     [GlobalCleanup]
     public void Close() => CloseSession();

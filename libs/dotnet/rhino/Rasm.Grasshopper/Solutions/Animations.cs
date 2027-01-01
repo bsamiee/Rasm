@@ -68,16 +68,16 @@ public sealed class AnimationEvaluation {
                let states = toMap(distinct.Map(static key => (key.Index, key.State)))
                let last = timeline.FrameCount - 1
                from original in Current(target, binding)
-               from start in Conversions.Required(states.Find(0) || Optional(original.Start), subject: binding.ObjectId)
-               from end in Conversions.Required(states.Find(last) || Optional(original.End), subject: binding.ObjectId)
+               from start in Conversions.Required(states.Find(0) || original.Start, subject: binding.ObjectId)
+               from end in Conversions.Required(states.Find(last) || original.End, subject: binding.ObjectId)
                let held = states.TryAdd(0, start).TryAdd(last, end).Map(static state => GrasshopperIO.IO.Duplicate(state))
                from compatible in Fault.Unless(target is not IDeclaredHost || held.Values.All(static state => WidgetPose.Held(state).IsSome),
                    RhinoReason.Mismatched, binding.ObjectId)
                select new Track(target, GrasshopperIO.IO.Duplicate(original.State), held);
 
-        private static Fin<(IObjectState State, IObjectState? Start, IObjectState? End)> Current(IAnimatableObject target, AnimationBinding binding)
+        private static Fin<(IObjectState State, Option<IObjectState> Start, Option<IObjectState> End)> Current(IAnimatableObject target, AnimationBinding binding)
             => Conversions.Required(target.GetCurrentState(out IObjectState? low, out IObjectState? high), subject: binding.ObjectId)
-                .Map(state => (state, binding.Start ?? low, binding.End ?? high));
+                .Map(state => (state, Optional(binding.Start ?? low), Optional(binding.End ?? high)));
 
         internal void Apply(AnimationFrame frame) {
             (int last, IObjectState end) = (States.FindSuccessor(frame.Index) || States.Max).ValueUnsafe();
@@ -142,12 +142,12 @@ public sealed class AnimationEvaluation {
     // --- [PLAYBACK]
 
     public IO<Unit> Scrub(ChannelReader<int> requests, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> present)
-        => requests.ReadAllAsync().FoldWhileM(unit, (_, index) => {
+        => cancelToken.Bind(token => requests.ReadAllAsync(token).FoldWhileM(unit, (_, index) => {
             int target = toSeq(LanguageExt.List.unfold(requests.CanCount ? requests.Count : 0,
                 remaining => remaining > 0 && requests.TryRead(out int item) ? Some((item, remaining - 1)) : None)).Last.IfNone(index);
             return Sample(target, (frame, graph, report) => Latest(requests, frame,
                 IO.lift(report.Valid()).Bind(valid => present(frame, graph, valid)))).Map(Next.Loop<Unit, Unit>);
-        }, static done => done);
+        }, static done => done));
 
     private IO<Unit> Latest(ChannelReader<int> requests, AnimationFrame frame, IO<Unit> present)
         => IO.liftVAsync(async scope => {

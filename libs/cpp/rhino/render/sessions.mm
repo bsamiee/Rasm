@@ -389,16 +389,8 @@ extern "C" rhino_status rhino_render_window_save(rhino_uuid session, const rhino
 namespace {
 
 auto pixel_order(const ON_UUID& channel) -> ComponentOrder {
-    const auto among = [&channel](const auto&... ids) { return ((channel == ids) || ...); };
-    return among(IRhRdkRenderWindow::chanRGBA,
-               IRhRdkRenderWindow::chanWireframeRGBA,
-               IRhRdkRenderWindow::chanWireframePointsRGBA,
-               IRhRdkRenderWindow::chanWireframeIsocurvesRGBA,
-               IRhRdkRenderWindow::chanWireframeCurvesRGBA,
-               IRhRdkRenderWindow::chanWireframeAnnotationsRGBA)
-               ? ComponentOrder::RGBA
-           : among(IRhRdkRenderWindow::chanRGB, IRhRdkRenderWindow::chanAlbedoRGB, IRhRdkRenderWindow::chanNormalXYZ) ? ComponentOrder::RGB
-                                                                                                                      : ComponentOrder::Irrelevant;
+    const bool rgb = channel == IRhRdkRenderWindow::chanRGB || channel == IRhRdkRenderWindow::chanAlbedoRGB || channel == IRhRdkRenderWindow::chanNormalXYZ;
+    return channel == IRhRdkRenderWindow::chanRGBA ? ComponentOrder::RGBA : rgb ? ComponentOrder::RGB : ComponentOrder::Irrelevant;
 }
 
 auto transfer_pixels(One_of<IRhRdkRenderWindow::IChannelEx> auto& channel, const rhino_pixels& block, std::optional<values::Pixel_buffer> decoded = std::nullopt)

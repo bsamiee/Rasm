@@ -128,9 +128,11 @@ public sealed class Layers : CurrentTable<Layer> {
                 if (UnsafeNativeMethods.ON_Object_FirstUserData(Native.NonConstPointer(copy)) != item) UnsafeNativeMethods.ON_Object_Delete(item);
                 return Fault.Of(RhinoReason.Declined, source.Id);
             }
+
             if (isolated.HasPerViewportSettings(Guid.Empty)) return take(Some(isolated));
             isolated.UserData.Purge();
         }
+
         return Fault.Of(RhinoReason.Missing, source.Id);
     }
 

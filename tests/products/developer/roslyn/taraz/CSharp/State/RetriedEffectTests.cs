@@ -223,6 +223,43 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
         """);
 
     [Fact]
+    public Task OnlyTheWinningAsyncFactoryRunsWhenTheCacheEntryIsReadAfterInsertion()
+        => VerifyAnalyzerAsync(
+            """
+        using System;
+        using System.Collections.Concurrent;
+        using System.IO;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Microsoft.VisualStudio.Threading;
+
+        internal static class Cache {
+            private static Task<MemoryStream> Open(CancellationToken token) => Task.Run(static () => new MemoryStream(), token);
+
+            internal static Task<MemoryStream> Winner(ConcurrentDictionary<int, AsyncLazy<MemoryStream>> entries, int key, CancellationToken token) =>
+                entries.GetOrAdd(key, static (_, cancel) => new AsyncLazy<MemoryStream>(() => Open(cancel), joinableTaskFactory: null), token).GetValueAsync(token);
+
+            internal static Task<MemoryStream> Started(ConcurrentDictionary<int, Task<MemoryStream>> entries, int key) =>
+                entries.GetOrAdd(key, {|TNET0305:static _ => new AsyncLazy<MemoryStream>(() => Open(default), null).GetValueAsync()|});
+
+            internal static MemoryStream Read(ConcurrentDictionary<int, MemoryStream> entries, int key) =>
+                entries.GetOrAdd(key, {|TNET0305:static _ => {
+                    AsyncLazy<MemoryStream> entry = new(() => Open(default), null);
+                    return entry.GetValue();
+                }|});
+
+            internal static Other.AsyncLazy<MemoryStream> Eager(ConcurrentDictionary<int, Other.AsyncLazy<MemoryStream>> entries, int key) =>
+                entries.GetOrAdd(key, {|TNET0305:static _ => new Other.AsyncLazy<MemoryStream>(() => Open(default))|});
+        }
+
+        namespace Other {
+            internal sealed class AsyncLazy<T>(Func<Task<T>> factory) {
+                internal Task<T> Value { get; } = factory();
+            }
+        }
+        """);
+
+    [Fact]
     public Task AConstructorFillingTheCollectionItsOwnInitializerCreatesRepeatsNothingShared()
         => VerifyAnalyzerAsync(
             """

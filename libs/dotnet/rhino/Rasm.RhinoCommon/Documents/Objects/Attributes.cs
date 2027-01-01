@@ -317,9 +317,8 @@ public static class AttributeSteps {
         static HashSet<Guid> Hidden(ObjectAttributes attributes) => toHashSet(attributes.GetHideInDetailOverrides());
         bool Holds(ObjectAttributes attributes) => Hidden(attributes) == wanted;
         return Step.Write<ObjectAttributes>(staged => IO.lift(() => {
-            HashSet<Guid> current = Hidden(staged);
-            _ = (current - wanted).Iter(id => _ = staged.RemoveHideInDetailOverride(id));
-            _ = (wanted - current).Iter(id => _ = staged.AddHideInDetailOverride(id));
+            _ = (Hidden(staged) - wanted).Iter(id => _ = staged.RemoveHideInDetailOverride(id));
+            _ = (wanted - Hidden(staged)).Iter(id => _ = staged.AddHideInDetailOverride(id));
             return Fault.Unless(Holds(staged), RhinoReason.Declined, wanted);
         })) with { Holds = Holds };
     }

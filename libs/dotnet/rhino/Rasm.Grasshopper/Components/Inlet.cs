@@ -387,7 +387,7 @@ file sealed class OptionPorts(Slot slot) : TypeShapeVisitor, IShapeReader<Inlet>
 
     public override object? VisitConstructor<T, TArgumentState>(IConstructorShape<T, TArgumentState> constructorShape, object? state = null)
         => constructorShape.Parameters switch {
-            [] => Listed(constructorShape.DeclaringType, constructorShape.GetDefaultConstructor(), static (ref T value) => value),
+            [] => Listed(constructorShape.DeclaringType, constructorShape.GetDefaultConstructor(), static (ref value) => value),
             var parameters when parameters.All(static parameter => parameter.Kind is ParameterKind.MemberInitializer || !parameter.IsRequired || parameter.HasDefaultValue)
                 => Listed(constructorShape.DeclaringType, constructorShape.GetArgumentStateConstructor(), constructorShape.GetParameterizedConstructor().Invoke, parameters, static buffer => buffer.Return()),
             _ => null,

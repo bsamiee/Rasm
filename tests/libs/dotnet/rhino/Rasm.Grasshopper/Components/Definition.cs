@@ -28,9 +28,8 @@ internal static class Definition {
            select (document, component);
 
     internal static IO<Seq<T>> Solved<T>((Document Document, Component Component) graph) where T : notnull
-        => from report in graph.Document.Solve(SolutionMode.Headless)
-           from values in IO.lift(() => report.Valid().Map(_ => toSeq(Output<T>(graph.Component).AllItems).Strict())).OnMainThread
-           select values;
+        => graph.Document.Solve(SolutionMode.Headless).Bind(report =>
+            IO.lift(() => report.Valid().Map(_ => toSeq(Output<T>(graph.Component).AllItems).Strict())).OnMainThread);
 
     internal static IO<(Seq<T> Edited, Seq<T> Original, Seq<T> Replayed)> Replayed<T>((Document Document, Component Component) graph) where T : notnull
         => from edited in Solved<T>(graph)

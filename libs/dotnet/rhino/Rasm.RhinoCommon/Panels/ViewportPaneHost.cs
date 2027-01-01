@@ -10,7 +10,6 @@ using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.Input;
-using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Skia.AppKit;
 using Rasm.Skia.Hosting;

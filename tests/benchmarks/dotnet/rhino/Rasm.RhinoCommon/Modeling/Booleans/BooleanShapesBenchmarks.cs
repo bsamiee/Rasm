@@ -42,7 +42,7 @@ public class BooleanShapesBenchmarks : RhinoBenchmark {
     [Benchmark]
     public BooleanShapes<Brep> Updated() {
         _place = 1 - _place;
-        return _cut = Run(DigestValidator.Required(_cut).Updated(ModelGrid.Model, _joints[_place]));
+        return _cut = RunScoped(DigestValidator.Required(_cut).Updated(ModelGrid.Model, _joints[_place]));
     }
 
     private static Brep Slab(double center) => Brep.CreateFromBox(new BoundingBox(center - Joint / 2d, -Joint, -Joint, center + Joint / 2d, Width + Joint, Height + Joint));

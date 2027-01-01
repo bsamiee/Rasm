@@ -18,6 +18,7 @@
 constant uint warp_filter [[function_constant(imaging_warp_constant_filter)]];
 constant bool warp_sequence [[function_constant(imaging_warp_constant_sequence)]];
 constant bool warp_softened [[function_constant(imaging_warp_constant_softened)]];
+constant bool warp_exposure [[function_constant(imaging_warp_constant_exposure)]];
 constant uint warp_contents [[function_constant(imaging_warp_constant_contents)]];
 constant uint warp_kinds [[function_constant(imaging_warp_constant_kinds)]];
 constant bool warp_followed [[function_constant(imaging_warp_constant_followed)]];
@@ -90,9 +91,11 @@ struct Table_host {
             const Field_site site(Surface_location{float3(at * scale, 0.0F), float3(pixel.x * scale, 0.0F, 0.0F), float3(0.0F, pixel.y * scale, 0.0F)}, time);
             return fields_answered<imaging_warp_most_answers>(chain, shared_fields(), site, textures);
         };
-        return warp_followed && offset != 0U ? followed() : Field_answers<imaging_warp_most_answers>{};
+        return warp_followed && offset != 0U ? by_reference<true>(followed) : Field_answers<imaging_warp_most_answers>{};
     }
 };
+
+[[gnu::always_inline]] static inline auto warp_map_kinds(const thread Table_host&) -> uint { return warp_kinds; }
 
 struct Chains {
     const device uchar* buffer;
@@ -116,7 +119,7 @@ struct Chains {
     auto first() const -> const device uchar* { return step_after<imaging_warp_sampling>(buffer); }
 
     auto chain(const device uchar* const moment, const float seconds) const -> Warp_chain<Table_host> {
-        return {moment + sizeof(parameter_step), next_record(moment), extent, stated.period(extent), {extent, pixel}, stated.time + seconds, warp_kinds, posed};
+        return {moment + sizeof(parameter_step), next_record(moment), extent, stated.period(extent), {extent, pixel}, stated.time + seconds, posed};
     }
 
     [[gnu::always_inline]] auto walk(const device uchar* const moment, const uint index, const float2 start, const float share) const -> Warp_walk<5> {
@@ -160,9 +163,9 @@ auto content_of(const uint plane) -> imaging_warp_content { return static_cast<i
     const uint center = warp_middle(sampling, start / extent);
     const Warp_walk<5> walk = chains.walk(warp_moment_at(chains.first(), center), center, start, sampling.share);
     const Warp_place middle = warp_place(walk.sites, sampling.period(extent));
-    const Warp_path path = warp_path(sampling, chains.first(), start, extent, float2(1.0F), middle, [&](const device uchar* const moment, const float seconds) __attribute__((always_inline)) {
-        return chains.chain(moment, seconds).traced(start, [&](const float2) { return sampling.share; });
-    });
+    const auto traced = [&](const device uchar* const moment, const float seconds)
+                            __attribute__((noinline)) { return warp_exposure ? chains.chain(moment, seconds).traced(start, [&](const float2) { return sampling.share; }) : walk.sites[0]; };
+    const Warp_path path = by_reference<true>([&]() __attribute__((always_inline)) { return warp_path(sampling, chains.first(), start, extent, float2(1.0F), middle, traced); });
     const float frosted = metal::saturate(metal::abs(sampling.share));
     const auto exact = [&] {
         const float coverage = path.gathered([](const float2, const float, const metal::float2x2) { return float4(0.0F); }).covered;

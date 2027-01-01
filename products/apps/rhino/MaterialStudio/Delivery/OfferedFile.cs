@@ -76,7 +76,7 @@ internal sealed record OfferedFile(MaterialFinish Finish, Option<MaterialFormat>
             Removable = false,
             Identity = Some<Func<OfferedFile, Key>>(static file => file.Key),
             Face = (state, file) => file.Shown(state.Bench.Delivery.Losses.Find(file.Key)) with { Actions = [Row.Run<OfferedFile>(action, held => MaterialFiles.Save(state, held))] },
-            Activated = Some<Func<StudioState, OfferedFile, IO<Unit>>>(MaterialFiles.Save),
+            Activated = Some(MaterialFiles.Save),
             Viewed = Some<Func<StudioState, HashSet<Key>, IO<Unit>>>((state, _) => Weigh(state, Offered(state))),
         };
 

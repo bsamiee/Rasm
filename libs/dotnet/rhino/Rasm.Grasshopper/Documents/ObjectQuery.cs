@@ -81,13 +81,18 @@ public readonly union ObjectQuery(IDocumentObject, Seq<IDocumentObject>, Seq<Gui
             null => [],
         };
 
-    internal Fin<Seq<IDocumentObject>> Resolved(Document document)
-        => this switch {
+    internal Fin<Seq<IDocumentObject>> Resolved(Document document) {
+        Fin<Seq<IDocumentObject>> Members(Seq<IDocumentObject> members)
+            => toSeq(members.DistinctBy(static member => member.InstanceId)).Traverse(member => DocumentEdit.Member(document, member).Map(_ => member)).As();
+
+        return this switch {
             IDocumentObject member => DocumentEdit.Member(document, member).Map(_ => Seq(member)),
+            Seq<IDocumentObject> members => Members(members),
             Seq<Guid> ids => ids.Distinct().Traverse(id => Conversions.Required(document.Objects.Find(id), subject: id)).As(),
-            _ => toSeq((this is Seq<IDocumentObject> members ? members : Find(document)).DistinctBy(static member => member.InstanceId))
-                .Traverse(member => DocumentEdit.Member(document, member).Map(_ => member)).As(),
+            Func<Document, Seq<IDocumentObject>> search => Members(search(document).Strict()),
+            null => Seq<IDocumentObject>(),
         };
+    }
 
     public IO<int> Select(Document document, SelectionMode mode) {
         ObjectQuery query = this;

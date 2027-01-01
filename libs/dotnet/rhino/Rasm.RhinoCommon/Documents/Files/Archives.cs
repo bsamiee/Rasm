@@ -84,10 +84,8 @@ file sealed class ArchiveInterpreter(IO<Instant> now, ArchiveAddress address, Fi
 
     // --- [CLEANUP]
 
-    public override async ValueTask DisposeAsync() {
-        await Access(when(IO.lift(() => _changed), Archives.Write(_model, address.Path, mode: mode)).As().Ensuring(IO.lift(_model.Dispose)))
+    public override async ValueTask DisposeAsync() => await Access(when(IO.lift(() => _changed), Archives.Write(_model, address.Path, mode: mode)).As().Ensuring(IO.lift(_model.Dispose)))
             .Ensuring(IO.lift(_access.Dispose)).Ensuring(IO.liftVAsync(() => base.DisposeAsync().ToUnit())).RunAsync().ConfigureAwait(false);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

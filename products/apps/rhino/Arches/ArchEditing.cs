@@ -228,8 +228,8 @@ internal static class ArchEditing {
                from attributes in Scopes.Acquired(Scopes.Transfer(stones.Map(index => Numbered(source, index + 1, size, next => rows[index].Describe(next, volume)))))
                from moved in when(stones.Count > 1, Calls.Accepted(() => body.Transform(Transform.PlaneToPlane(forms[stones[0]].Frame, Plane.WorldXY)))).As()
                select stones.Count is 1 ? Left<GeometryPair, InstanceSeries>(new GeometryPair(body, attributes[0]))
-                   : Right<GeometryPair, InstanceSeries>(new InstanceSeries(forms[stones[0]].Definition, body, source.LayerIndex,
-                       stones.Zip(attributes, (index, data) => (Seq(Transform.PlaneToPlane(Plane.WorldXY, forms[index].Frame)), data)).Strict())))).Map(static results => results.PartitionSequence())
+                   : new InstanceSeries(forms[stones[0]].Definition, body, source.LayerIndex,
+                       stones.Zip(attributes, (index, data) => (Seq(Transform.PlaneToPlane(Plane.WorldXY, forms[index].Frame)), data)).Strict()))).Map(static results => results.PartitionSequence())
            select new CutStones(original.Members, LocalText.Of("Stones of {0}", profile).Local, pieces.Lefts, pieces.Rights,
                rows.Map(static stone => stone.Unit.Placed(0d, stone.Bay.Length) with { Depth = stone.Through.Length }).Strict());
 
@@ -257,7 +257,7 @@ internal static class ArchEditing {
 [Guid("19621927-ab9e-4357-9166-f36fd8b9a14e")]
 internal static class ArchPanel {
     internal static PanelDefinition<ArchState> Definition { get; } = new(
-        new Interface<ArchState>(new Tool<ArchState>(nameof(Arches), new Group<ArchState>(ArchEditing.Fields), new Group<ArchState> {
+        static () => new Interface<ArchState>(new Tool<ArchState>(nameof(Arches), new Group<ArchState>(ArchEditing.Fields), new Group<ArchState> {
             Name = "Order depths",
             Content = static (snapshot, _) => snapshot.Targets.Head.Bind(static state => state.Arch.Ring).ToSeq()
                 .Bind(static ring => ring.Orders.Map(static Row<ArchState> (_, index) => Row.Of(ArchParameters.OrderDepth(index)))),

@@ -41,7 +41,7 @@ public readonly ref struct PixelView {
         => new(area.Size, Stride, Format, Bytes.Slice((BottomUp ? Size.Height - area.Bottom : area.Y) * Stride + area.X * Format.Bytes,
             (area.Height - 1) * Stride + area.Width * Format.Bytes), BottomUp, new System.Drawing.Point(Origin.X + area.X, Origin.Y + area.Y));
 
-    public unsafe Memory2D<byte> Alpha() {
+    public Memory2D<byte> Alpha() {
         byte[] alpha = GC.AllocateUninitializedArray<byte>(Size.Width * Size.Height);
         fixed (byte* data = Bytes)
         fixed (byte* destination = alpha)
@@ -52,7 +52,7 @@ public readonly ref struct PixelView {
     public DisplayImage.Pixels Copy()
         => new(Bytes.ToArray(), Size) { Format = Format, RowBytes = Stride, BottomUp = BottomUp };
 
-    public unsafe Fin<Bitmap> ToBitmap() {
+    public Fin<Bitmap> ToBitmap() {
         fixed (byte* data = Bytes)
             return Filled((nint)data, Size, Stride, Format.Layout, BottomUp);
 
@@ -64,7 +64,7 @@ public readonly ref struct PixelView {
                 }));
     }
 
-    public unsafe Fin<Unit> Write(Bitmap picture, System.Drawing.Point at) {
+    public Fin<Unit> Write(Bitmap picture, System.Drawing.Point at) {
         fixed (byte* data = Bytes)
             return Convert((nint)data, Size, Stride, Format.Layout, BottomUp, picture, at);
     }

@@ -214,11 +214,25 @@ public sealed record CircularArc {
 
     // --- [CROSSINGS]
 
-    public Seq<(double First, double Second, Complex Point)> Crossings(CircularArc other, double tolerance)
-        => (from at in Coincident(other, tolerance) ? Seq(Start, End, other.Start, other.End).Distinct() : Meets(other, tolerance)
-            from first in ParametersAt(at, tolerance)
-            from second in other.ParametersAt(at, tolerance)
-            select (First: first, Second: second, Point: at)).Strict();
+    public Seq<(double First, double Second, Complex Point)> Crossings(CircularArc other, double tolerance) {
+        Seq<Complex> points = (Start == other.Start || Start == other.End, End == other.Start || End == other.End) switch {
+            _ when Coincident(other, tolerance) => Seq(Start, End, other.Start, other.End).Distinct(),
+            (true, true) when Start != End => [Start, End],
+            (false, false) => Meets(other, tolerance),
+            (var first, _) => Through(first ? Start : End),
+        };
+        return (from at in points
+                from first in ParametersAt(at, tolerance)
+                from second in other.ParametersAt(at, tolerance)
+                select (First: first, Second: second, Point: at)).Strict();
+
+        Seq<Complex> Through(Complex joint) {
+            Complex chord = IsLine ? End - Start : other.IsLine ? other.End - other.Start : Complex.ImaginaryOne * (other.Center - Center);
+            Complex axis = chord / Complex.Abs(chord);
+            double span = IsLine && other.IsLine ? 0d : 2d * axis.Dot((IsLine ? other.Center : Center) - joint);
+            return double.Abs(span) > tolerance ? [joint, joint + span * axis] : [joint];
+        }
+    }
 
     internal bool Coincident(CircularArc other, double tolerance)
         => IsLine && other.IsLine

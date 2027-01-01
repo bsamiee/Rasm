@@ -167,7 +167,7 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
            from companions in IO.lift(Companions(request, folder, lens.Filter(view => OutputExport.HasLensMap(view, request.Stack))))
            let files = (prints.Flatten() + companions).Strict()
            let frames = files.Choose(static file => file.Frame).Distinct().Strict()
-           let shots = toHashMap(frames.GroupBy(static frame => frame.Entry).Select(static group => (group.Key, toSeq(group).Strict())))
+           let shots = toHashMap(frames.GroupBy(static frame => frame.Entry, static (entry, shot) => (entry, toSeq(shot).Strict())))
            let indexed = toHashMap(views.Map(row => (row.View.Entry.Id, (row.View, row.Grade, Frames: shots.Find(row.View.Entry.Id).IfNone([])))))
            from key in IO.lift(KeyOf(request, folder, lens, files, frames, id => indexed.Find(id).Bind(static row => row.Grade.ToOption())))
            let plan = new DeliveryPlan(request, key, folder, files, free) {

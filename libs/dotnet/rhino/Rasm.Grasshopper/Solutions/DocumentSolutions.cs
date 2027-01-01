@@ -90,8 +90,8 @@ public sealed class DocumentEvaluation {
            from before in Solve(inputs, model)
            from after in other.Solve(inputs, model)
            select before.Outputs.Union(after.Outputs,
-               static (_, first) => OutputDifference.Between(first, null),
-               static (_, last) => OutputDifference.Between(null, last),
+               static (_, first) => OutputDifference.Between(first, after: null),
+               static (_, last) => OutputDifference.Between(before: null, last),
                static (_, first, last) => OutputDifference.Between(first, last)).Filter(static difference => difference.Changed);
 
     public IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Map<string, ITree> values, RhinoDoc? model = null)
@@ -142,8 +142,41 @@ public sealed class DocumentEvaluation {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentSolutions {
-    private static readonly Lock s_gate = new();
-    private static (int Depth, bool Prior, Seq<Document> Documents) s_pause;
+    private sealed class SolutionPause {
+        private readonly Lock _gate = new();
+        private (int Depth, bool Prior, Seq<Document> Documents) _state;
+
+        internal bool CanSchedule(Document document) {
+            lock (_gate) {
+                _state = _state.Depth is 0 || _state.Documents.Exists(held => ReferenceEquals(held, document))
+                    ? _state : _state with { Documents = _state.Documents.Add(document) };
+                return _state.Depth is 0 && SolutionServer.EnableSolutions;
+            }
+        }
+
+        internal Seq<Document> Acquire(Seq<Document> documents) {
+            Seq<Document> tracked = documents.Distinct().Strict();
+            lock (_gate) {
+                _state = _state.Depth is 0
+                    ? (1, SolutionServer.EnableSolutions, tracked)
+                    : (_state.Depth + 1, _state.Prior, _state.Documents + tracked);
+                return Enabled(value: false).Return(tracked);
+            }
+        }
+
+        internal Seq<Document> Release() {
+            lock (_gate) {
+                (int depth, bool prior, Seq<Document> held) = _state;
+                _state = depth > 1 ? _state with { Depth = depth - 1 } : default;
+                return depth > 1 ? [] : Enabled(prior).Return(prior ? held.Distinct().Strict() : []);
+            }
+        }
+
+        private static Unit Enabled(bool value)
+            => Try.lift(() => SolutionServer.EnableSolutions = value).Run().Map(static _ => unit).IfFail(static error => Session.Failed(error));
+    }
+
+    private static readonly SolutionPause s_pause = new();
     private static readonly ConcurrentDictionary<CancellationToken, (RhinoDoc? Model, AnimationFrame? Frame)> s_context = new();
 
     public static HostEvent<bool> EnabledChanged { get; } = HostEvent
@@ -161,38 +194,14 @@ public static class DocumentSolutions {
         });
 
     private static Option<Document> Scheduled(Document? document)
-        => Optional(document).Filter(static doc => doc.State is DocumentState.Active).Filter(static doc => {
-            lock (s_gate) {
-                s_pause = s_pause.Depth is 0 || s_pause.Documents.Exists(held => ReferenceEquals(held, doc))
-                    ? s_pause : s_pause with { Documents = s_pause.Documents.Add(doc) };
-                return s_pause.Depth is 0 && SolutionServer.EnableSolutions;
-            }
-        });
+        => Optional(document).Filter(static doc => doc.State is DocumentState.Active && s_pause.CanSchedule(doc));
 
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
-        => (from tracked in IO.lift(Seq<Document> () => documents.Distinct().Strict())
-            from paused in Scopes.Acquired(
-                IO.lift(() => {
-                    lock (s_gate) {
-                        s_pause = s_pause.Depth is 0
-                            ? (1, SolutionServer.EnableSolutions, tracked)
-                            : (s_pause.Depth + 1, s_pause.Prior, s_pause.Documents + tracked);
-                        return Enabled(value: false);
-                    }
-                }),
-                static paused => IO.lift(static Seq<Document> () => {
-                    lock (s_gate) {
-                        (int depth, bool prior, Seq<Document> held) = s_pause;
-                        s_pause = depth > 1 ? s_pause with { Depth = depth - 1 } : default;
-                        return depth > 1 ? [] : Enabled(prior).Return(prior ? held.Distinct().Strict() : []);
-                    }
-                }).Bind(static held => held.Map(static document => IO.lift(() => Schedule(document))).RunEvery()))
+        => (from tracked in Scopes.Acquired(IO.lift(() => s_pause.Acquire(documents)),
+                static _ => IO.lift(s_pause.Release).Bind(static held => held.Map(static document => IO.lift(() => Schedule(document))).RunEvery()))
             from stopped in IO.lift(() => tracked.Iter(static document => document.Solution.Stop()))
             from value in body
             select value).Bracket();
-
-    private static Unit Enabled(bool value)
-        => Try.lift(() => SolutionServer.EnableSolutions = value).Run().Map(static _ => unit).IfFail(static error => Session.Failed(error));
 
     // --- [HOST_VALUES]
 

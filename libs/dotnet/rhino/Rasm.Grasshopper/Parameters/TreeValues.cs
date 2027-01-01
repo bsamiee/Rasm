@@ -115,13 +115,13 @@ public static class TreeValues {
                     return preserve ? prior.WithValues(next, compact) : next;
                 }),
                 Access.Tree when preserve && tree.PathCount > 0 => Garden.ITreeFromITwigs(Resized(tree.Paths, data.PathCount),
-                    data.AllTwigs.Select((next, index) => index < tree.PathCount ? tree.Twigs[index].WithValues(next, compact) : next).ToArray()),
+                    [.. data.AllTwigs.Select((next, index) => index < tree.PathCount ? tree.Twigs[index].WithValues(next, compact) : next)]),
                 Access.Tree => data,
             };
 
         private ITree WithBranch(Grasshopper2.Data.Path path, Func<ITwig, ITwig> edit)
             => tree.Paths.Index(path) is >= 0 and var index
-                ? Garden.ITreeFromITwigs(tree.Paths, tree.AllTwigs.Replace(index, edit(tree.Twigs[index])).ToArray())
+                ? Garden.ITreeFromITwigs(tree.Paths, [.. tree.AllTwigs.Replace(index, edit(tree.Twigs[index]))])
                 : Garden.MergeITrees(tree, Garden.ITreeFromITwigs(new Paths(path), [edit(Garden.ITwigEmpty())]));
 
         public Fin<Tree<T>> MapPears<T>(Func<Site, IPear, Fin<Pear<T>>> map, CancellationToken cancellationToken = default) where T : notnull
@@ -157,7 +157,7 @@ public static class TreeValues {
                 ? Garden.ITwigFromPears(twig.NonNullIndices().Pad(values.LeafCount, index => index + twig.NullCount)
                     .Zip(values.Pears).ToArrayByIndex(int.Max(twig.LeafCount, values.LeafCount + twig.NullCount), static row => row.First, row => Merge(row.Second, row.First)))
                 : twig.LeafCount == values.LeafCount ? values.MergeMetaData(twig, MergeBehaviour.Keep)
-                : twig.MetaCount is 0 ? values : Garden.ITwigFromPears(values.Pears.Select(Merge).ToArray());
+                : twig.MetaCount is 0 ? values : Garden.ITwigFromPears([.. values.Pears.Select(Merge)]);
         }
 
         public Fin<Twig<T>> MapPears<T>(Func<int, IPear, Fin<Pear<T>>> map, CancellationToken cancellationToken = default) where T : notnull

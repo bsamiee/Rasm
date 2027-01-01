@@ -22,7 +22,7 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
         Commands = [StudioPanel.Command, Building.ApplyDesign],
         Startup = FormedView.Available ? [FormedView.Renderer.Register] : [],
         Stored = [Building.Stored],
-        Load = [SavedDesigns.Load, Building.Load, DocumentEvents.Each(static doc => UnfoldedPlacement.Follow(doc, "Lay the New Faces"))],
+        Load = [SavedDesigns.Load, Building.Load, DocumentEvents.Each(static doc => UnfoldedPlacement.Follow(doc, "Lay the New Faces"), coalesce: false)],
         Toolbars = new RuiFile { Toolbars = [new ToolbarDefinition(StudioPanel.Command.Presentation, [[StudioPanel.Command.Item()]])] },
     };
 }

@@ -21,25 +21,27 @@ public abstract class OperationBenchmark<T> : RhinoBenchmark {
         _prepared = (work, work.Bind(value => IO.lift(() => DigestValidator.RequireEqual(operation, expected, digest(value)))));
     }
 
-    private protected T Measure() => Run(DigestValidator.Required(_prepared.Work));
+    private protected T Measure() => RunScoped(DigestValidator.Required(_prepared.Work));
 
     [GlobalCleanup]
     public void Verify() => CloseSession(_prepared.Verify);
 }
 
 public abstract class GeometryBenchmark<T> : RhinoBenchmark where T : class, IDisposable {
+    private IO<T>? _work;
     private T? _result;
 
-    private protected IO<T>? Work { get; set; }
-
     private protected void PrepareWork(IO<IO<T>> setup, Action<T>? capture = null)
-        => Work = Open(setup, (work, cancellation) => {
-            using T probe = Run(work, cancellation);
-            (capture ?? Validate)(probe);
-        });
+        => _ = Open(setup, (work, cancellation) => PrepareWork(work, capture ?? Validate, cancellation));
 
-    private protected T Measure() => _result = Run(DigestValidator.Required(Work));
-    private protected T Measure(CancellationToken cancellationToken) => _result = Run(DigestValidator.Required(Work), cancellationToken);
+    private protected void PrepareWork(IO<T> work, Action<T> capture, CancellationToken cancellationToken) {
+        using T probe = Run(work, cancellationToken);
+        capture(probe);
+        _work = work;
+    }
+
+    private protected T Measure() => _result = RunScoped(DigestValidator.Required(_work));
+    private protected T MeasureStandalone() => _result = Run(DigestValidator.Required(_work), Cancellation);
 
     private protected abstract void Validate(T result);
 

@@ -126,8 +126,8 @@ internal static partial class RhinoPlatform {
             .Select(static folder => (Folder: folder, Runtime: NuGetFramework.ParseFolder(Path.GetFileName(folder))))
             .Where(candidate => candidate.Runtime.Framework.Equals(host.Framework, StringComparison.OrdinalIgnoreCase) &&
                 candidate.Runtime.Version >= first.Version && candidate.Runtime.Version <= host.Version &&
-                (!candidate.Runtime.HasPlatform || candidate.Runtime.Platform.Equals(host.Platform, StringComparison.OrdinalIgnoreCase) &&
-                    candidate.Runtime.PlatformVersion <= host.PlatformVersion))
+                (!candidate.Runtime.HasPlatform || (candidate.Runtime.Platform.Equals(host.Platform, StringComparison.OrdinalIgnoreCase) &&
+                    candidate.Runtime.PlatformVersion <= host.PlatformVersion)))
             .OrderByDescending(static candidate => candidate.Runtime.Version)
             .ThenByDescending(static candidate => candidate.Runtime.HasPlatform)
             .ThenByDescending(static candidate => candidate.Runtime.PlatformVersion)

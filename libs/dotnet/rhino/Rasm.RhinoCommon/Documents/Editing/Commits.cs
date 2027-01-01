@@ -125,5 +125,4 @@ public static class Commits {
                     .Ensuring(when(enabled && success, IO.lift(() => open.Views.Redraw(suppressed.Deferred))).As()),
             };
     }
-
 }

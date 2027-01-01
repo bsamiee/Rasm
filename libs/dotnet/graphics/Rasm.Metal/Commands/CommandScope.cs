@@ -77,7 +77,7 @@ internal sealed class CommandScope(
         => IO.lift(TexturePool.Bounded(extent)).Map(bounded => {
             using NSAutoreleasePool pool = new();
             using MPSImageDescriptor descriptor = MPSImageDescriptor.GetImageDescriptor(format, (nuint)bounded.Width, (nuint)bounded.Height, (nuint)channels, 1,
-                MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget | MTLTextureUsage.ShaderWrite);
+                TexturePool.Scratch | MTLTextureUsage.ShaderWrite);
             MPSTemporaryImage image = Owned(MPSTemporaryImage.GetTemporaryImage(Stream, descriptor));
             image.ReadCount = (nuint)readers;
             return image;
@@ -384,7 +384,8 @@ internal sealed class CommandScope(
             => from target in IO.lift(() => {
                 using MTLTextureDescriptor shape = new() {
                     TextureType = source.TextureType, PixelFormat = source.PixelFormat, Width = source.Width, Height = source.Height, Depth = source.Depth,
-                    ArrayLength = source.ArrayLength, StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
+                    ArrayLength = source.ArrayLength, StorageMode = MTLStorageMode.Private,
+                    Usage = (prior is Picture ? TexturePool.Scratch : MTLTextureUsage.ShaderRead) | MTLTextureUsage.ShaderWrite,
                 };
                 return Renderer.Textures.Leased(shape).Map(Stream.Resources.Hold);
             })

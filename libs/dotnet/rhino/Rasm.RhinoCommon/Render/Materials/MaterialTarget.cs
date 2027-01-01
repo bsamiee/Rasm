@@ -326,7 +326,8 @@ public closed record MaterialTarget {
             Pieces => Instances.Edit(doc, change.Placed, _ => [AttributeSteps.Material(doc, material.Id)]),
             ByLayer { Rows: var layers } => layers.IterM(row => Layers.Table.Put(doc, row, [LayerSteps.Material(doc, Some(material.Id))]).Map(unit)),
             Ground => Grounded(doc, material.Id),
-            Uses => toSeq(change.Materials).IterM(index => Simulated(doc.Materials[index]).Bind(row => Calls.Accepted(() => doc.Materials.Modify(row, index, quiet: true))).Bracket())
+            Uses => toSeq(change.Materials).IterM(index => Contents.Simulated(material, doc.Materials[index])
+                    .Bind(row => Calls.Accepted(() => doc.Materials.Modify(row, index, quiet: true))).Bracket())
                 >> when(change.Grounded, Grounded(doc, material.Id)).As(),
         };
 
@@ -346,7 +347,7 @@ public closed record MaterialTarget {
             => Scopes.Acquired(IO.lift(references.Strict)).Bind(rows => unless(rows.IsEmpty, Calls.Accepted(() => material.AssignTo(rows, faces, blocks, asks))).As()).Bracket();
 
         IO<Unit> Repainted(RhinoObject piece, bool keeps)
-            => from row in Simulated(keeps ? doc.Materials[piece.Attributes.MaterialIndex] : null)
+            => from row in Contents.Simulated(material, keeps ? doc.Materials[piece.Attributes.MaterialIndex] : null)
                let id = piece.Id
                from cleared in !keeps && !piece.IsInstanceDefinitionGeometry && piece.Geometry is Brep brep
                    ? ChangedFaces(id, brep, Conversions.Rows(piece.SubobjectMaterialComponents), 0)
@@ -379,13 +380,5 @@ public closed record MaterialTarget {
                    return doc.Objects.ModifyAttributes(item, held, quiet: true);
                })
                select written;
-
-        IO<Material> Simulated(Material? row)
-            => use(() => row is null ? new Material() : new Material(row)).Bind(held => IO.lift(() => {
-                Material simulation = held;
-                material.SimulateMaterial(ref simulation, RenderTexture.TextureGeneration.Allow);
-                simulation.RenderMaterialInstanceId = material.Id;
-                return simulation;
-            }));
     }
 }

@@ -91,7 +91,7 @@ public closed record Morph {
 
         private Point3d At(Point3d point, Point3d fallback)
             => Volatile.Read(ref _failure) is null
-                ? Try.lift<Point3d>(() => map(point)).Run().IfFail(error => {
+                ? Try.lift(() => map(point)).Run().IfFail(error => {
                     _ = Interlocked.CompareExchange(ref _failure, error, comparand: null);
                     return fallback;
                 })
@@ -223,7 +223,7 @@ public closed record Morph {
            let address = read(morph)
            from valid in IO.lift(Fault.Unless(address != 0, RhinoReason.Declined, this))
            select native
-               ? (Part)new rhino_morph_definition { kind = rhino_morph_kind.host, source = new() { host = (ON_SpaceMorph*)address } }
+               ? new rhino_morph_definition { kind = rhino_morph_kind.host, source = new() { host = (ON_SpaceMorph*)address } }
                : PointsMap(morph.MorphPoint);
 
     // --- [COMPOSITION]
@@ -281,7 +281,7 @@ public sealed class PreparedMorph {
             Some: lattice => lattice.At(valid),
             None: () => _built switch {
                 Morph.NativeMorph native => Moved(native, valid),
-                Func<Point3d, Fin<Point3d>> map => Calls.Each(valid, (point, index) => Try.lift<Point3d>(() => map(point)).Run().MapFail(error => error.Indexed(index))),
+                Func<Point3d, Fin<Point3d>> map => Calls.Each(valid, (point, index) => Try.lift(Fin<Point3d> () => map(point)).Run().MapFail(error => error.Indexed(index))),
                 MorphControl or null => Fault.Of(RhinoReason.Unavailable, _source),
             })).Bind(static moved => Checked(moved))));
 

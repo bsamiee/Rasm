@@ -126,19 +126,23 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
             File3dm file => IO.lift(() => Optional(file.AllMaterials.FindId(id)).Map(static live => BakedContent.Of(live))),
         };
 
-    internal static IO<Guid> Filed(File3dm file, string name, Material made, Option<Guid> held, EditTransaction staging)
-        => from named in IO.lift(() => (made.Name, made.RenderMaterialInstanceId) = (name, Guid.Empty))
-           from id in held.Match(
-               Some: id => from live in IO.lift(() => Conversions.Required(file.AllMaterials.FindId(id), subject: name))
-                           from cleared in IO.lift(made.ClearMaterialChannels)
-                           from channels in IO.lift(() => toSeq(Enumerable.InfiniteSequence(1, 1)
-                               .Select(index => (Index: index, Id: live.MaterialChannelIdFromIndex(index))).TakeWhile(static channel => channel.Id != Guid.Empty))
-                               .Traverse(channel => Fault.Unless(made.MaterialChannelIndexFromId(channel.Id, bAddIdIfNotPresent: true) == channel.Index,
-                                   RhinoReason.Declined, channel)).As())
-                           from saved in Changed(staging, live, made)
-                           select id,
-               None: () => Inserted(staging, file.AllMaterials, () => file.AllMaterials.AddMaterial(made)).Map(static added => added.Id))
-           select id;
+    internal static IO<Guid> Filed(File3dm file, string name, Material made, Option<Guid> held, EditTransaction staging) {
+        return IO.lift(() => (made.Name, made.RenderMaterialInstanceId) = (name, Guid.Empty)).Bind(_ => held.Match(
+            Some: Replace,
+            None: () => Inserted(staging, file.AllMaterials, () => file.AllMaterials.AddMaterial(made)).Map(static added => added.Id)));
+
+        IO<Guid> Replace(Guid id)
+            => from live in IO.lift(() => Conversions.Required(file.AllMaterials.FindId(id), subject: name))
+               from cleared in IO.lift(made.ClearMaterialChannels)
+               from channels in IO.lift(() => toSeq(Enumerable.InfiniteSequence(1, 1)
+                   .Select(index => (Index: index, Id: live.MaterialChannelIdFromIndex(index))).TakeWhile(static channel => channel.Id != Guid.Empty))
+                   .Traverse(AddChannel).As())
+               from saved in Changed(staging, live, made)
+               select id;
+
+        Fin<Unit> AddChannel((int Index, Guid Id) channel)
+            => Fault.Unless(made.MaterialChannelIndexFromId(channel.Id, bAddIdIfNotPresent: true) == channel.Index, RhinoReason.Declined, channel);
+    }
 
     private static IO<Unit> Changed(EditTransaction staging, Material live, Material made)
         => staging.Apply(Scopes.Acquired(IO.lift(() => new Material(live))), IO.lift(() => {
@@ -159,15 +163,15 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                from shape in Scopes.Acquired(Calls.Of(copy))
                let missing = piece.Faces.Exists(row => worn.MaterialChannelIndexFromId(row.Material, bAddIdIfNotPresent: false) <= 0)
                from palette in missing ? Scopes.Acquired(IO.lift(() => new Material(worn))) : IO.pure(worn)
-               from painted in IO.lift(() => piece.Faces.Traverse(row => {
-                   int index = face(row.Face).Index;
-                   return from valid in Conversions.Within(index, shape.Faces.Count)
-                          let channel = palette.MaterialChannelIndexFromId(row.Material, bAddIdIfNotPresent: missing)
-                          from accepted in Fault.Unless(channel > 0, RhinoReason.Declined, row.Material)
-                          select ignore(shape.Faces[index].MaterialChannelIndex = channel);
-               }).As())
+               from painted in IO.lift(() => piece.Faces.Traverse(row => Paint(shape, face(row.Face).Index, palette, row.Material, missing)).As())
                from saved in when(missing, Changed(staging, worn, palette)).As()
                select (GeometryBase)shape;
+
+        static Fin<Unit> Paint(Brep shape, int index, Material palette, Guid material, bool missing)
+            => from valid in Conversions.Within(index, shape.Faces.Count)
+               let channel = palette.MaterialChannelIndexFromId(material, bAddIdIfNotPresent: missing)
+               from accepted in Fault.Unless(channel > 0, RhinoReason.Declined, material)
+               select ignore(shape.Faces[index].MaterialChannelIndex = channel);
     }
 
     // --- [BLOCKS]
@@ -330,7 +334,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 let dictionary = found.Attributes.UserDictionary
                 from prior in when(dictionary.ContainsKey(BakeKey.BakeProcessGuid), staging.Apply(IO.lift(dictionary.Clone), snapshot =>
                     IO.lift(() => Fault.Unless(dictionary.ReplaceContentsWith(snapshot), RhinoReason.Declined, id))).Map(unit)).As()
-                from changed in IO.lift(() => key.Match<Fin<Unit>>(Some: held => fun(() => held.AssignToObject(found))(), None: () => Clear(dictionary)))
+                from changed in IO.lift(() => key.Match(Some: held => fun(() => held.AssignToObject(found))(), None: () => Clear(dictionary)))
                 select unit,
         };
     }

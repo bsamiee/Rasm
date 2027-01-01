@@ -59,7 +59,7 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
 
     private static Fin<DefinitionSummary> Summarised(FilePath path, FileContents contents)
         => ArchiveFiles.Loaded(path, entry => StringComparer.OrdinalIgnoreCase.Equals(entry, NotesEntry)
-            || s_entries.Exists(row => (row.Part & contents) != FileContents.None && StringComparer.OrdinalIgnoreCase.Equals(row.Entry, entry))).Bind(Of);
+            || s_entries.Exists(row => (row.Part & contents) is not FileContents.None && StringComparer.OrdinalIgnoreCase.Equals(row.Entry, entry))).Bind(Of);
 
     internal static Fin<PluginRequirements> Required(FilePath path)
         => ArchiveFiles.Loaded(path, static entry => StringComparer.OrdinalIgnoreCase.Equals(entry, ArchiveFiles.DocumentEntry)
@@ -98,7 +98,7 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
         static IEnumerable<StoredObject> Members(Node holder)
             => new[] { holder.FindNode(nameof(Document.Objects)), holder.FindNode(nameof(Cluster.InnerDocument))?.FindNode(nameof(Document.Objects)), holder.FindNode(nameof(Chain)) }
                 .OfType<Node>().SelectMany(static list => list.Nodes).Select(static blob => DocumentIO.ObjectNodeMatcher.IsObjectNode(blob, out Guid id, out Guid type)
-                    ? new StoredObject(id, type, blob, blob.FindNode(ObjectList.IoObjectKey)) : null).OfType<StoredObject>();
+                    && blob.FindNode(ObjectList.IoObjectKey) is { } content ? new StoredObject(id, type, blob, content) : null).OfType<StoredObject>();
 
         return Members(definition).SelectMany(static item => SuperEnumerable.TraverseDepthFirst(item, static parent => Members(parent.Content)));
     }
@@ -116,8 +116,7 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
     private static PluginRequirements Required(IEnumerable<StoredObject> objects, IEnumerable<PluginRequirement> recorded)
         => InstalledPlugins.Combined(recorded.Concat(
             from item in objects
-            let supplier = item.Blob.FindItem(ObjectList.IoPluginIdKey)?.GetGuid ?? Guid.Empty
-            where supplier != Guid.Empty
+            from supplier in Optional(item.Blob.FindItem(ObjectList.IoPluginIdKey)).Bind(static value => Conversions.Present(value.GetGuid)).ToSeq()
             group item by supplier into plugin
             select new PluginRequirement(plugin.Key, plugin.First().Blob.FindItem(ObjectList.IoPluginNameKey)?.GetString,
                 version: null, core: false, [.. plugin.Select(static item => item.Type)])));
@@ -226,9 +225,8 @@ public static class ArchiveFiles {
     private static IO<T> Embedded<T>(File3dmEmbeddedFile file, Func<string, FilePath, IO<T>> read) {
         string entry = file.Filename;
         return new BlobSource.PathWriter(path => IO.lift(() => {
-            using (file) {
+            using (file)
                 return Fault.Unless(file.SaveToFile(path), RhinoReason.Unreadable, entry);
-            }
         })) { Output = PathOutput.RelativeToFolder }.Use(path => read(entry, path))
             .MapFail(error => error.IsCancellation ? error : Fault.Wrap(error, RhinoReason.Unreadable, entry));
     }

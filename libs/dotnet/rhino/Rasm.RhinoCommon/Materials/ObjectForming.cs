@@ -247,21 +247,21 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     private IO<Unit> Settled(RhinoDoc doc, Seq<Subject> set, (float Color, float Texture) gamma, Atom<HashSet<(Guid Owner, UInt128 Sheet)>> offered)
         => Readied(doc, set).Bind(ready => ready.ToSeq().IterM(row => {
-               (Guid, UInt128) place = (row.Surface.Wearers[0].Object, row.Surface.Sheet);
-               return IO.lift(() => row.Worn.Held.Bind(material => material.Standing(row.Worn.Surface, row.Maps, row.Stages[^1])
-                       .Map(bake => bake.Coded(gamma).Bind(coded => material.Kept(coded))))).OnMainThread
-                   .Bind(standing => standing.IfNone(() => row.Moved
-                       ? unless(offered.Value.Contains(place),
-                           from first in row.Baked(row.Stages[0], gamma)
-                           from told in offered.SwapIO(places => places.TryAdd(place))
-                           from material in Commits.Commit(doc, "Follow the Building", Placed(doc, row, first)).OnMainThread
-                           from finer in Refined(material, row.Stages.Tail)
-                           select finer).As()
-                       : row.Worn.Held.ToSeq().IterM(material => Refined(material, row.Stages))));
+            (Guid, UInt128) place = (row.Surface.Wearers[0].Object, row.Surface.Sheet);
+            return IO.lift(() => row.Worn.Held.Bind(material => material.Standing(row.Worn.Surface, row.Maps, row.Stages[^1])
+                    .Map(bake => bake.Coded(gamma).Bind(coded => material.Kept(coded))))).OnMainThread
+                .Bind(standing => standing.IfNone(() => row.Moved
+                    ? unless(offered.Value.Contains(place),
+                        from first in row.Baked(row.Stages[0], gamma)
+                        from told in offered.SwapIO(places => places.TryAdd(place))
+                        from material in Commits.Commit(doc, "Follow the Building", Placed(doc, row, first)).OnMainThread
+                        from finer in Refined(material, row.Stages.Tail)
+                        select finer).As()
+                    : row.Worn.Held.ToSeq().IterM(material => Refined(material, row.Stages))));
 
-               IO<Unit> Refined(FormedMaterial material, Seq<PixelExtent> stages)
-                   => stages.IterM(extent => row.Baked(extent, gamma).Bind(bake => material.Kept(bake)));
-           }));
+            IO<Unit> Refined(FormedMaterial material, Seq<PixelExtent> stages)
+                => stages.IterM(extent => row.Baked(extent, gamma).Bind(bake => material.Kept(bake)));
+        }));
 
     public IO<(InfluenceProbe Probe, Mesh Mesh)> Influence(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, int side)
         => from measured in Scopes.Acquired(Measuring(finish).Measure(doc, [surface]))

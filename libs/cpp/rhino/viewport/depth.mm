@@ -475,11 +475,16 @@ extern "C" rhino_status rhino_visible_points_read(CRhinoDisplayPipeline* pipelin
 
 namespace {
 
-auto rows_of(const ON_DepthImage& image, const ON_3dPoint& point) -> rhino_depth_scene::Rows {
+auto image_point(const ON_DepthImage& image, const ON_3dPoint& point) -> std::optional<ON_2dPoint> {
     ON_3dPoint placed;
     const auto status = image.ProjectPoint(point, placed);
     const bool bounded = (status & (ON_DepthImage::znear_clip | ON_DepthImage::zbehind_clip | ON_DepthImage::degenerate)) == 0U;
-    return bounded ? rhino_depth_scene::Rows{.low = placed.y, .high = placed.y} : unbounded;
+    return bounded ? std::optional{ON_2dPoint{placed}} : std::nullopt;
+}
+
+auto rows_of(const ON_DepthImage& image, const ON_3dPoint& point) -> rhino_depth_scene::Rows {
+    const auto placed = image_point(image, point);
+    return placed ? rhino_depth_scene::Rows{.low = placed->y, .high = placed->y} : unbounded;
 }
 
 auto rows_of(const ON_DepthImage& image, const ON_BoundingBox& bounds) -> rhino_depth_scene::Rows {
@@ -617,14 +622,27 @@ constexpr values::Correspondence depth_tests{
     values::Row{.encoded = rhino_depth_comparison_always, .decoded = ON_DepthImage::DEPTH_TEST::always_passes}
 };
 
-constexpr values::Correspondence rejected_faces{
+constexpr values::Correspondence triangle_directions{
     values::Row{.encoded = rhino_depth_facing_both, .decoded = ON_DepthImage::unset},
-    values::Row{.encoded = rhino_depth_facing_front, .decoded = ON_DepthImage::tridir_cw},
-    values::Row{.encoded = rhino_depth_facing_back, .decoded = ON_DepthImage::tridir_ccw}
+    values::Row{.encoded = rhino_depth_facing_front, .decoded = ON_DepthImage::tridir_ccw},
+    values::Row{.encoded = rhino_depth_facing_back, .decoded = ON_DepthImage::tridir_cw}
 };
 
+auto subpixel_facing(const ON_DepthImageTriangle& triangle, unsigned direction) -> bool {
+    ON_Triangle world{};
+    const auto matches = [&] {
+        const auto& [first, second, third] = world.m_V;
+        const auto origin = image_point(*triangle.m_image, first);
+        const auto along = image_point(*triangle.m_image, second);
+        const auto across = image_point(*triangle.m_image, third);
+        const double area = origin && along && across ? ON_WedgeProduct(*along - *origin, *across - *origin) : 0.0;
+        return direction == ON_DepthImage::tridir_ccw ? area > 0.0 : area < 0.0;
+    };
+    return triangle.m_triangle_mesh->GetTriangleLocation(triangle.m_triangle_index, std::ranges::data(world.m_V)) && matches();
+}
+
 auto draw(ON_DepthImage& image, Band& band, std::span<const rhino_depth_scene::Object> objects) -> bool {
-    const bool custom = band.indexed || band.cancellation.requested != nullptr || !band.shader.m_bWriteId || band.shader.m_test_triangle_status != 0U
+    const bool custom = band.indexed || band.cancellation.requested != nullptr || !band.shader.m_bWriteId || band.shader.m_test_triangle_status != ON_DepthImage::unset
                         || band.shader.m_depth_test != ON_DepthImage::DEPTH_TEST::less_passes;
     ON_DepthImagePointShader point_shader;
     point_shader.m_context = &band;
@@ -636,7 +654,10 @@ auto draw(ON_DepthImage& image, Band& band, std::span<const rhino_depth_scene::O
     shader.m_context = &band;
     shader.m_test_triangle_function = [](void* context, const ON_DepthImageTriangle* triangle) static {
         auto& work = *static_cast<Band*>(context);
-        return !work.interrupted() && ON_DepthImageTriangleShader::DefaultTestTriangle(&work.shader, triangle);
+        const auto direction = triangle->m_triangle_status & ON_DepthImage::tridir_status_mask;
+        return !work.interrupted()
+               && (ON_DepthImageTriangleShader::DefaultTestTriangle(&work.shader, triangle) || direction == ON_DepthImage::tridir_unset
+                   || (direction == ON_DepthImage::tridir_none && subpixel_facing(*triangle, work.shader.m_test_triangle_status)));
     };
     shader.m_shade_pixel_function = [](void* context, const ON_DepthImageTriangle* triangle, ON__UINT_PTR id, double depth, const ON_DepthImagePixel* pixel) static {
         auto& work = *static_cast<Band*>(context);
@@ -705,17 +726,17 @@ auto sample_scene(const rhino_depth_scene& scene, const rhino_depth_request& req
         values::Rhino_error::invalid)
         .and_then([&] {
             return build_from(
-                [&](ON_DepthImage::DEPTH_TEST comparison, ON_DepthImage::CLIP_STATUS rejected, std::span<double> depths, std::span<std::uint32_t> ids, std::span<std::uint32_t> triangles) {
+                [&](ON_DepthImage::DEPTH_TEST comparison, ON_DepthImage::CLIP_STATUS direction, std::span<double> depths, std::span<std::uint32_t> ids, std::span<std::uint32_t> triangles) {
                     return require(values::disjoint(depths, ids) && values::disjoint(depths, triangles) && values::disjoint(ids, triangles), values::Rhino_error::invalid).and_then([&] {
                         Band band{.cancellation = request.cancellation, .indexed = !triangles.empty()};
                         band.shader.m_depth_test = comparison;
-                        band.shader.m_test_triangle_status = rejected;
+                        band.shader.m_test_triangle_status = direction;
                         band.shader.m_bWriteId = band.indexed || !ids.empty();
                         return render_bands(request, {.depths = depths, .ids = ids, .triangles = triangles}, std::bind_front(render_band, std::cref(scene), band));
                     });
                 },
                 depth_tests.decode(request.comparison),
-                rejected_faces.decode(request.facing),
+                triangle_directions.decode(request.facing),
                 values::elements_of(request.depths, request.count),
                 values::elements_of(request.ids, request.ids == nullptr ? 0U : request.count),
                 values::elements_of(request.triangles, request.triangles == nullptr ? 0U : request.count));

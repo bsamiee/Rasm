@@ -40,7 +40,7 @@
         <_Grasshopper2 Scope="Framework" Include="GrasshopperCorePlugin.CoreId;PluginRequirements.IsCorePlugin" />
         <_Grasshopper2 Scope="Interop" Include="Grasshopper1.MoveObjects;IGH_DocumentObject.Migrate" />
         <_Grasshopper2 Scope="Parameters.AbstractParameter" Include="PickManyItems;PickOneItem" />
-        <_Grasshopper2 Scope="Parameters.Special" Include="Listen.CurrentDependencyPath;NumberSliderObject+SliderNumberUndoAction;Platoon" />
+        <_Grasshopper2 Scope="Parameters.Special" Include="Listen.CurrentDependencyPath;NumberSliderObject+SliderNumberUndoAction;Platoon;Platoon.Key" />
         <_Grasshopper2 Scope="SpecialObjects.JumpObject" Include="AppendToLoops" />
         <_Grasshopper2 Scope="Types.Conversion.ConversionServer" Include="_methods;_mostRecent;_registrationLock" />
         <_Grasshopper2 Scope="UI.Canvas.Canvas" Include="ActiveResponsive;ForwardMenuShortcut" />

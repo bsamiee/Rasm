@@ -27,7 +27,13 @@ namespace Rasm.RhinoCommon.Panels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
+public sealed record PanelDefinition<TState> where TState : notnull {
+    private readonly Lazy<Interface<TState>> _interface;
+
+    public PanelDefinition(Func<Interface<TState>> compose, Func<RhinoDoc, StateSource<TState>> state) => (_interface, State) = (new(compose), state);
+
+    public Interface<TState> Interface => _interface.Value;
+    public Func<RhinoDoc, StateSource<TState>> State { get; init; }
     public Type Identity { get; init; } = typeof(TState);
     public PanelType Kind { get; init; } = PanelType.PerDoc;
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
@@ -159,7 +165,7 @@ internal sealed class DockedPane(
             next => stored.Swap(next).Bind(restore => Scopes.Restoring(Apply(next.Panel), restore)),
             Some(stored.Signal + HostEvent.Of(presence).Choose(static state => state.Prior).Signal())).State;
 
-    internal IO<Unit> Selected(bool shown) => Transition(current => Conversions.Present((current == PanelState.Docked) != shown, Shown(current, shown))).Map(unit);
+    internal IO<Unit> Selected(bool shown) => Transition(current => Conversions.Present(current == PanelState.Docked != shown, Shown(current, shown))).Map(unit);
 
     private static PanelState Shown(PanelState state, bool shown) => shown ? PanelState.Docked : state == PanelState.Docked ? PanelState.Closed : state;
 
@@ -178,7 +184,7 @@ internal sealed class DockedPane(
         => Transition(current => Conversions.Present(current != next, next)).Bind(changed => (
             from prior in changed
             from host in panel
-            where (prior == PanelState.Docked) != (next == PanelState.Docked)
+            where prior == PanelState.Docked != (next == PanelState.Docked)
             select Scopes.Restoring(next == PanelState.Docked ? host.Present(Rhino.UI.Panels.FloatPanelMode.Show, Some(doc)) : host.Close(doc),
                 Transition(current => Conversions.Present(current == next, prior)).Map(unit))).IfNone(unitIO)).OnMainThread;
 

@@ -55,7 +55,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
             let busyMs = address.BusyTimeout.Match(
                 Some: static span => int.CreateSaturating(double.Ceiling(span.TotalMilliseconds)),
                 None: () => int.CreateSaturating(TimeSpan.FromSeconds(baseBuilder.DefaultTimeout).TotalMilliseconds))
-            let source = new SqliteConnectionStringBuilder(baseBuilder.ConnectionString) { DefaultTimeout = -1 }.ConnectionString
+            let source = baseBuilder.ConnectionString
             let reader = new SqliteConnectionStringBuilder(source) { Mode = SqliteOpenMode.ReadOnly, Pooling = address.PoolReaders }.ConnectionString
             let writerSource = new SqliteConnectionStringBuilder(source) { Pooling = false }.ConnectionString
             let json = address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()))

@@ -26,7 +26,7 @@ internal sealed record SettingAccess<T>(
     internal SettingValue? Find(PersistentSettings settings, string name) => settings.TryGetSettingsValue(NativeType, name, legacyKeyList: null);
 
     internal IO<Option<T>> ReadFrom(IO<Option<PersistentSettings>> settings, string name, bool rest = false)
-        => settings.Bind(node => IO.lift(() => node.Bind(held => Optional(Find(held, name))).Match<Fin<Option<T>>>(
+        => settings.Bind(node => IO.lift(() => node.Bind(held => Optional(Find(held, name))).Match(
             Some: entry => Read(entry, rest).Bind(found => rest || found.IsSome ? found : Read(entry, arg2: true)),
             None: static () => Option<T>.None))).OnMainThread;
 }

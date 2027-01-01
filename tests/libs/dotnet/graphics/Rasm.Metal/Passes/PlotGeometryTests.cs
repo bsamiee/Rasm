@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Pixels;
@@ -43,7 +44,7 @@ public sealed class PlotGeometryTests {
             for (int row = 0; row < s_level.Count; row++)
                 MemoryMarshal.Write(bytes[(Offset + row * stride)..], T.CreateChecked(0.5f * (row + 1)));
 
-            using BufferLease values = Leased<byte>(bytes);
+            using BufferLease values = Leased(bytes);
             ReducedLines line = Reduced(s_level with { Up = PlotColumn.Of<T>(values, 0, offset: Offset, stride: stride).ThrowIfFail() });
             ReadOnlySpan<vector_joint> joints = (await TestHost.Renderer.Measured(line.Joints.Read<vector_joint>()).RunTestAsync()).Span;
             Assert.Equal((0.5f, 1f, 1.5f), (joints[0].values.Y, joints[1].values.Y, joints[2].values.Y));
@@ -88,7 +89,7 @@ public sealed class PlotGeometryTests {
         ReducedLines lines = Reduced(five, five with { Count = 0 }, five with { Count = 4 });
 
         Assert.Equal((12, 12, 6, 3, 3), (lines.Joints.Count, lines.Distances.Count, lines.Runs.Count, lines.Counts.Count, lines.Paths.Count));
-        Assert.Equal<(int, int)>([(0, 3), (3, 1), (4, 2)], Enumerable.Range(0, 3).Select(line => lines.RunRange(line).ThrowIfFail()));
+        Assert.Equal([(0, 3), (3, 1), (4, 2)], Enumerable.Range(0, 3).Select(line => lines.RunRange(line).ThrowIfFail()));
     }
 
     [Fact]
@@ -98,14 +99,15 @@ public sealed class PlotGeometryTests {
         PlotColumns five = new(5, PlotColumn.Index, Column(values, (present, 0)));
         ReducedLines lines = Reduced(five with { Count = 0 }, five, five with { Count = 3, Up = Column(values) });
 
-        (ReadOnlyMemory<vector_ribbon_path> paths, ReadOnlyMemory<(uint, uint, uint)> counts, ReadOnlyMemory<vector_joint> joints) = await TestHost.Renderer.Measured(
-            (lines.Paths.Read<vector_ribbon_path>(), lines.Counts.Read<(uint, uint, uint)>(), lines.Joints.Read<vector_joint>()).Apply(static (paths, counts, joints) => (paths, counts, joints)).As())
-            .RunTestAsync();
+        (ReadOnlyMemory<vector_ribbon_path> paths, ReadOnlyMemory<MTLDispatchThreadgroupsIndirectArguments> counts, ReadOnlyMemory<vector_joint> joints) =
+            await TestHost.Renderer.Measured((lines.Paths.Read<vector_ribbon_path>(), lines.Counts.Read<MTLDispatchThreadgroupsIndirectArguments>(), lines.Joints.Read<vector_joint>())
+                .Apply(static (paths, counts, joints) => (paths, counts, joints)).As()).RunTestAsync();
+        MTLDispatchThreadgroupsIndirectArguments runs = counts.Span[1];
         ReadOnlySpan<vector_joint> written = joints.Span[2..5];
 
         Assert.Equal(3, paths.Length);
         Assert.Equal(((0u, 0u, 0u), (2u, 3u, 0u), (8u, 3u, 0u)), (Path(paths.Span[0]), Path(paths.Span[1]), Path(paths.Span[2])));
-        Assert.Equal((2u, 1u, 1u), counts.Span[1]);
+        Assert.Equal((2u, 1u, 1u), (runs.ThreadGroupsPerGrid1, runs.ThreadGroupsPerGrid2, runs.ThreadGroupsPerGrid3));
         Assert.Equal(((0f, true), (2f, false), (3f, true)), (Joint(written[0]), Joint(written[1]), Joint(written[2])));
 
         static (uint, uint, uint) Path(vector_ribbon_path path) => (path.first_joint, path.joint_count, path.closed);

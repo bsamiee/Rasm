@@ -180,6 +180,6 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     private static HostEvent<Unit> ViewMoved(RhinoDoc doc, Guid viewport)
         => Viewports.Modified.In(doc).Choose(args => Conversions.Present(args.View is { } view &&
-            (view.MainViewport.Id == viewport || view is RhinoPageView && doc.Objects.FindId(viewport) is DetailViewObject detail &&
-                detail.ParentPageView?.RuntimeSerialNumber == view.RuntimeSerialNumber), unit));
+            (view.MainViewport.Id == viewport || (view is RhinoPageView && doc.Objects.FindId(viewport) is DetailViewObject detail &&
+                detail.ParentPageView?.RuntimeSerialNumber == view.RuntimeSerialNumber)), unit));
 }

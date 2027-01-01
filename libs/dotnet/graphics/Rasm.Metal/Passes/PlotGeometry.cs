@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
@@ -49,7 +50,7 @@ public sealed class ReducedLines {
 public static class PlotGeometry {
     private static readonly Seq<(chart_series_role Role, int Stride)> s_series = [
         (chart_series_role.buckets, Unsafe.SizeOf<chart_bucket>()), (chart_series_role.joints, Unsafe.SizeOf<vector_joint>()), (chart_series_role.distances, sizeof(float)),
-        (chart_series_role.counts, 3 * sizeof(uint)), (chart_series_role.runs, Unsafe.SizeOf<vector_ribbon>()), (chart_series_role.paths, Unsafe.SizeOf<vector_ribbon_path>()),
+        (chart_series_role.counts, Unsafe.SizeOf<MTLDispatchThreadgroupsIndirectArguments>()), (chart_series_role.runs, Unsafe.SizeOf<vector_ribbon>()), (chart_series_role.paths, Unsafe.SizeOf<vector_ribbon_path>()),
     ];
 
     private static readonly Seq<(chart_flow_role Role, int Stride)> s_flow = [

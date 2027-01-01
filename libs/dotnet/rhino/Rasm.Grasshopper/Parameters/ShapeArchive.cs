@@ -148,7 +148,7 @@ internal static class ShapeArchive {
                 from payload in Restored(node, s_item, matched.Shape, Assistant(cases, matched.Shape))
                 from made in cases.Marshal(matched.Index, payload).ToFin(Fault.Of(RhinoReason.Unreadable, matched.Index))
                 select made,
-            StateShape.Sequence sequence => Listed<object?>(reader, name, sequence.Element, static (_, read) => read).Bind(sequence.FromItems),
+            StateShape.Sequence sequence => Listed(reader, name, sequence.Element, static (_, read) => read).Bind(sequence.FromItems),
             StateShape.Mapping map => Listed<(object Key, object? Value)>(reader, name, map.Element, (node, read) => {
                 Option<ITypeAssistant> keys = Assistant(map.Index);
                 return index => from key in Restored(node, s_key.WithIndex(index), map.Index, keys)

@@ -58,20 +58,21 @@ public static class InstalledPlugins {
            from reached in when(current < requested, Awaited(requested)).As()
            select unit;
 
-    private static IO<Unit> Awaited(LoadState requested)
-        => (from signal in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
-            from watched in StageChanged.Subscribe(stage => ignore(stage >= requested && signal.TrySetResult()))
-            from loaded in when(requested <= LoadState.Plugins,
-                (from stage in IO.lift(static () => PluginServer.LoadState)
-                 from started in when(stage < requested && !PluginServer.IsLoading,
-                     from booted in when(stage is LoadState.None, InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId).Map(unit)).As()
-                     from result in IO.lift(PluginServer.LoadAllScopedPlugins)
-                     from ready in IO.lift(() => Fault.Unless(PluginServer.LoadState >= requested, RhinoReason.Unavailable, (requested, PluginServer.LoadState, result)))
-                     select unit).As()
-                 select unit).OnMainThread).As()
-            from done in IO.lift(() => PluginServer.LoadState >= requested)
-            from reached in unless(done, Session.Waited(token => signal.Task.WaitAsync(token).ToUnit())).As()
-            select unit).Bracket();
+    private static IO<Unit> Awaited(LoadState requested) {
+        IO<Unit> load = IO.lift(() => {
+            (int loaded, int failed) result = PluginServer.LoadAllScopedPlugins();
+            LoadState current = PluginServer.LoadState;
+            return Fault.Unless(current >= requested, RhinoReason.Unavailable, (requested, current, result));
+        });
+        IO<Unit> start = IO.lift(static () => PluginServer.LoadState).Bind(stage => when(stage < requested && !PluginServer.IsLoading,
+            when(stage is LoadState.None, InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId).Map(unit)).As() >> load).As());
+        return (from signal in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+                from watched in StageChanged.Subscribe(stage => ignore(stage >= requested && signal.TrySetResult()))
+                from loaded in when(requested <= LoadState.Plugins, start.OnMainThread).As()
+                from done in IO.lift(() => PluginServer.LoadState >= requested)
+                from reached in unless(done, Session.Waited(token => signal.Task.WaitAsync(token).ToUnit())).As()
+                select unit).Bracket();
+    }
 
     // --- [FILES]
 
@@ -106,7 +107,7 @@ public static class InstalledPlugins {
                    from expired in IO.lift(() => (changed + GraphSearch.Reach(changed, static members => members.Choose(static member =>
                        Optional(member.Document?.Parent?.ParentObject)))).Iter(static member => member.Expire()))
                    from objects in IO.lift(() => document.Methods.RestorePlaceholders(actions))
-                   from saved in when(!changed.IsEmpty && objects == 0 && actions is null, IO.lift(() => {
+                   from saved in when(!changed.IsEmpty && objects is 0 && actions is null, IO.lift(() => {
                        document.Modify();
                        _ = document.File.AutoSave(AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved);
                        DocumentSolutions.Schedule(document);
@@ -119,7 +120,7 @@ public static class InstalledPlugins {
         => new([.. rows.GroupBy(static row => row.Id).Select(static group => {
             PluginRequirement first = group.First();
             bool core = group.Key == GrasshopperCorePlugin.CoreId || group.Any(static row => row.Core)
-                || first.Installed is { } loaded && PluginRequirements.IsCorePlugin(loaded);
+                || (first.Installed is { } loaded && PluginRequirements.IsCorePlugin(loaded));
             return new PluginRequirement(group.Key, first.Name, first.Version, core, [.. group.SelectMany(static row => row.Objects).Distinct()]);
         })]);
 

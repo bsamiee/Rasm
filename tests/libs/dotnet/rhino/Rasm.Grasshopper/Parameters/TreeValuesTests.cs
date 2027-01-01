@@ -47,14 +47,14 @@ public sealed class TreeValuesTests {
             Tree<int> source = Garden.TreeFromArrays(paths, [[], [2, 0, 3, 5], [7]], nulls: [[], [false, true, false, false], [false]]);
             Site interrupted = new(paths[1], 2);
             Atom<Seq<Site>> visited = Atom(Seq<Site>());
-            Fin<Tree<int>> cancelled = source.MapPears<int>((site, pear) => {
+            Fin<Tree<int>> cancelled = source.MapPears((site, pear) => {
                 _ = visited.Swap(items => items.Add(site));
                 _ = when(site.Equals(interrupted), IO.lift(stop.Cancel)).As().Run();
-                return pear;
+                return Fin.Succ(pear);
             }, stop.Token);
             Assert.True(cancelled.RequireFailure().Is(Errors.Cancelled));
             Assert.Equal([new Site(paths[1], 0), interrupted], visited.Value);
-            Tree<int> retry = source.MapItems<int>(static value => value * 2, TestContext.Current.CancellationToken).ThrowIfFail();
+            Tree<int> retry = source.MapItems(static value => Fin.Succ(value * 2), TestContext.Current.CancellationToken).ThrowIfFail();
             Assert.Equal(paths, retry.Paths);
             Assert.Equal([0, 4, 1], retry.AllTwigs.Select(static twig => twig.LeafCount));
             Assert.True(retry.Twigs[1].NullAt(1));

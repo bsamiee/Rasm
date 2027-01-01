@@ -17,11 +17,14 @@ namespace Rasm.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed unsafe record ShaderSources(Seq<material_source> Shaders, MaterialListing Listing, Seq<string> Files, UInt128 Digest) {
+    internal ShaderSources(Seq<material_source> shipped)
+        : this(shipped, MaterialListing.Current, [], ContentKeys.Of(nameof(ShaderSources), static hash => hash.Id(typeof(MaterialLibrary).Assembly.ManifestModule.ModuleVersionId))) { }
+
     internal static material_source Of(scheduling_shaders shaders, PinnedMemory pins, ReadOnlyMemory<byte> listing)
         => new() { shaders = shaders, listing = (sbyte*)pins.Of(listing), listing_size = (nuint)listing.Length };
 
     internal static IO<ShaderSources> Read(PinnedMemory pins, Seq<string> files, params Seq<material_source> shipped)
-        => files.FoldM(new ShaderSources(shipped, MaterialListing.Current, [], ContentKeys.Of(nameof(ShaderSources), static hash => hash.Id(typeof(MaterialLibrary).Assembly.ManifestModule.ModuleVersionId))),
+        => files.FoldM(new ShaderSources(shipped),
             (held, file) =>
                 from path in IO.lift(() => Path.GetFullPath(file))
                 from code in MaterialReason.Found(path, IO.liftAsync(environment => File.ReadAllBytesAsync(path, environment.Token)))
@@ -39,7 +42,10 @@ public abstract unsafe class MaterialLibrary : IDisposable {
     internal delegate scheduling_status Creation<T>(material_library* library, T** made, void** error) where T : unmanaged;
 
     private static readonly Lazy<nint> s_table = new(static () => Matched(NativeMethods.InterfaceDigest, NativeMethods.material_interface_verify, static () => (nint)NativeMethods.material_interface_read()));
-    private static readonly Lazy<Fin<MaterialLibrary>> s_default = new(static () => Open().RunSafe());
+    internal static readonly Lazy<Fin<MaterialLibrary>> s_processor = new(static () => Try.lift(static Fin<MaterialLibrary> () => {
+        using PinnedMemory pins = new();
+        return Opened(pins, new ShaderSources([]));
+    }).Run().MapFail(Located));
 
     internal material_interface* Table { get; }
     internal NativeResource Native { get; }
@@ -56,18 +62,20 @@ public abstract unsafe class MaterialLibrary : IDisposable {
 
     // --- [OPENING]
 
-    public static IO<MaterialLibrary> Default => IO.lift(static () => s_default.Value);
+    public static IO<MaterialLibrary> Default => IO.lift(static () => s_processor.Value);
 
     public static IO<MaterialLibrary> For(MaterialDesign design) => design.Library.Match(Succ: IO.pure, Fail: static _ => Default);
 
     public static IO<MaterialLibrary> Open(Seq<string> shaderLibraries = default)
-        => Located((from pins in use(static () => new PinnedMemory())
-                    from sources in ShaderSources.Read(pins, shaderLibraries)
-                    from library in Apart(_ => {
-                        material_interface* table = (material_interface*)s_table.Value;
-                        return Opened(table, queue: null, pins, sources, opening: null).Map<MaterialLibrary>(native => new Processor(table, native, sources));
-                    })
-                    select library).Bracket());
+        => (from pins in use(static () => new PinnedMemory())
+            from sources in ShaderSources.Read(pins, shaderLibraries)
+            from library in Apart(_ => Opened(pins, sources))
+            select library).Bracket().MapFail(Located);
+
+    private static Fin<MaterialLibrary> Opened(PinnedMemory pins, ShaderSources sources) {
+        material_interface* table = (material_interface*)s_table.Value;
+        return Opened(table, queue: null, pins, sources, opening: null).Map<MaterialLibrary>(native => new Processor(table, native, sources));
+    }
 
     internal static nint Matched(ulong expected, Func<ulong, scheduling_status> verify, Func<nint> read)
         => verify(expected) is scheduling_status.done ? read() : throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{expected:X16}");
@@ -80,9 +88,9 @@ public abstract unsafe class MaterialLibrary : IDisposable {
             return (status, (nint)made);
         }, nameof(MaterialLibrary)).Map(made => new NativeResource(made, address => table->library_destroy((material_library*)address)));
 
-    internal static IO<T> Located<T>(IO<T> opened)
-        => opened.MapFail(static error => error.HasException<DllNotFoundException>() || error.HasException<EntryPointNotFoundException>()
-            ? Fault.Of(MaterialReason.Missing, nameof(MaterialLibrary), inner: error) : error);
+    internal static Error Located(Error error)
+        => error.HasException<DllNotFoundException>() || error.HasException<EntryPointNotFoundException>()
+            ? Fault.Of(MaterialReason.Missing, nameof(MaterialLibrary), inner: error) : error;
 
     // --- [CALLS]
 

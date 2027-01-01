@@ -85,7 +85,7 @@ public static class RibbonRules {
                 .Map(_ => (Root: Folder(tabs), File: FileName(name)))
                 .Bind(entry => Settings.SandBox || !File.Exists(Path.Join(entry.Root.Folder, entry.File))
                     ? false
-                    : Try.lift(() => entry.Root.SetText(entry.File, null)).Run().Map(static _ => true).MapFail(error => Fault.Of(RhinoReason.Unwritable, name, inner: error)))).OnMainThread;
+                    : Try.lift(() => entry.Root.SetText(entry.File, text: null)).Run().Map(static _ => true).MapFail(error => Fault.Of(RhinoReason.Unwritable, name, inner: error)))).OnMainThread;
 
         public IO<Unit> Arrange(Rules rules)
             => IO.lift(() =>

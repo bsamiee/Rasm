@@ -2,7 +2,6 @@ using System.Drawing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns.Input;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Commands;

@@ -60,7 +60,9 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
             .ToFin(Fault.Of(StorageReason.Unavailable, typeof(SqliteConnection)));
 
     internal static IO<SqliteConnection> Connect(string source, Option<string> vector, int busyTimeout)
-        => IO.lift(() => new SqliteConnection(source)).Transferring(connection =>
+        => IO.lift(() => new SqliteConnection(source) {
+            DefaultTimeout = int.Max(1, (int)TimeSpan.FromMilliseconds(busyTimeout).TotalSeconds),
+        }).Transferring(connection =>
             from opened in IO.lift(connection.Open)
             from handle in IO.lift(Handle(connection))
             from configured in IO.lift(() => {

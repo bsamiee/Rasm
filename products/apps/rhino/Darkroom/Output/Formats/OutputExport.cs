@@ -101,7 +101,7 @@ internal closed record OutputExport {
     internal sealed record Legend(LegendChoice Choice) : OutputExport;
     internal sealed record Proof(ProofPaper Paper) : OutputExport;
 
-    public static CommandDefinition Command { get; } = new("DarkroomExport", static run => {
+    internal static IO<Unit> Command(CommandRun run) {
         Property<ExportEdit> type = Property.Of(static (ExportEdit edit) => edit.Type);
         Preference<ExportEdit> stored = Preference.Of(SettingsNode.Of(run.Command), type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings.Value)),
             new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice(), new ProofPaper()));
@@ -112,7 +112,7 @@ internal closed record OutputExport {
                from kept in stored.Write(chosen)
                from ran in chosen.Type.Export(chosen).Run(run.Document)
                select ran;
-    });
+    }
 
     internal NamePart Part
         => this switch {

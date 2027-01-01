@@ -45,7 +45,7 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
 
         private bool TestsValue(IOperation condition, IPropertyReferenceOperation read)
             => SkipConversions(condition) is IPropertyReferenceOperation { Instance: { } owner, Property: var property } && IsOneOf(property, _valueTests)
-            && read.Instance is { } instance && IsSame(ReferencedSymbol(owner), ReferencedSymbol(instance));
+            && read.Instance is { } instance && (IsSameValue(owner, instance) || IsSame(ReferencedSymbol(owner), ReferencedSymbol(instance)));
 
         private string? ReleaseName(IOperation read, ISymbol container)
             => container is IMethodSymbol { MethodKind: MethodKind.Destructor }

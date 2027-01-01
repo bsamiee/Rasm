@@ -41,8 +41,8 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Stored = [s_holdsArches],
         Load = [
             ArchSnap.Load,
-            DocumentEvents.Each(ArchObjects.Definition.Observe, headless: HeadlessSources.All, coalesce: false),
-            DocumentEvents.Each(static doc => RetainLooks(doc) >> WallOpening.Cuts.Follow(doc)),
+            DocumentEvents.Each(static doc => ArchObjects.Definition.Observe(doc) >> unless(doc.IsHeadless, WallOpening.Cuts.Follow(doc)).As(), headless: HeadlessSources.All, coalesce: false),
+            DocumentEvents.Each(RetainLooks),
             IO.lift(static () => ArchWidget.Definition).Bind(static widget => widget.Show(new WidgetSource<ArchState>.Following(
                 ArchState.OwnersOf,
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {

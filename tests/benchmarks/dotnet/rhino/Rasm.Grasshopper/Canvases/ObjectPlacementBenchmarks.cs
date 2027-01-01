@@ -87,7 +87,7 @@ public class ObjectPlacementBenchmarks : RhinoBenchmark {
 
     [Benchmark]
     public Seq<(IDocumentObject Object, PointF Pivot)> Arranged()
-        => _moves = Run(DigestValidator.Required(_case).Arrange);
+        => _moves = RunScoped(DigestValidator.Required(_case).Arrange);
 
     private static (Component Source, Component Target, int Input) Link(Component source, Component target, int input) => (source, target, input);
 

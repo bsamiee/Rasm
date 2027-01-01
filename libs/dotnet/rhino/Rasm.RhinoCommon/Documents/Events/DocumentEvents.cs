@@ -162,7 +162,7 @@ public static unsafe class DocumentEvents {
             from pending in IO.lift(static () => new ConcurrentDictionary<TKey, (TValue Value, bool OnMainThread)>())
             let forget = fun((Func<(TValue Value, bool OnMainThread), bool> ended) => toSeq(pending).Filter(entry => ended(entry.Value)).Iter(entry => ignore(pending.TryRemove(entry))))
             from opened in opening.Subscribe(raised => pending[raised.Key] = (raised.Value, RhinoApp.IsOnMainThread))
-            from completed in finished.Choose(end => pending.TryRemove(key(end), out var held) ? Some(settled(held.Value, end)) : Option<TValue>.None).Subscribe(deliver)
+            from completed in finished.Choose(end => pending.TryRemove(key(end), out (TValue Value, bool OnMainThread) held) ? Some(settled(held.Value, end)) : Option<TValue>.None).Subscribe(deliver)
             from idle in MainLoop.Idle.Choose(_ => Conversions.Present(!pending.IsEmpty, unit)).Subscribe(_ => forget(static held => held.OnMainThread))
             from closed in Closing.WithHeadless().Marks().Subscribe(serial => forget(held => document(held.Value) == Some(serial)))
             select unit));

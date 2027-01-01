@@ -257,7 +257,7 @@ public sealed class ViewTile {
 
     private IO<T> Rendered<T>(rhino_view_layer layer, Func<rhino_view_image, Fin<T>> read)
         => _render.Match(
-            Some: render => render.Started.Bind(started => Finished(Area, started, layer, read)
+            Some: render => render.Started.Bind(started => Finished((Area, layer, _request.samples), started, layer, read)
                     .Bind(found => found.IsSome ? IO.pure(found) : render.Pause.Map(_ => found)).RepeatUntil(static found => found.IsSome))
                 .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, Area)))),
             None: () => Drawn(_request with { layer = layer }, read));
@@ -275,8 +275,8 @@ public sealed class ViewTile {
             return NativeMethods.rhino_view_capture_read(&capture, *rows);
         }, view, draft);
 
-    internal static unsafe IO<rhino_handle> Render(object subject, ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
-        => Native.Acquire(subject, (session, render) => {
+    internal static unsafe IO<rhino_handle> Render(Rectangle area, ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
+        => Native.Acquire((area, request.mode, request.samples), (session, render) => {
             rhino_view_capture capture = Stated(view, request, draft);
             rhino_status status = NativeMethods.rhino_view_render_start(session, &capture, render);
             GC.KeepAlive(view);

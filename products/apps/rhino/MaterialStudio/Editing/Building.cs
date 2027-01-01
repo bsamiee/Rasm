@@ -314,7 +314,7 @@ internal sealed class Building {
             Help = "What stands on these layers and those under them keeps rain and sky off the walls, wets them and is dripped on. Without one, everything visible does.",
         },
         StudioTools.Note("Shelter", static state => Conversions.Present(state.Bench.Guided && state.Site.Shelter.ForAll(id => Named(state, id).IsNone), "Everything visible counts as shelter.")),
-        Row.Choose<StudioState, Guid>("Narrow Shelter to a Layer", static state => state.ShelterLayers.Filter(layer => !state.Site.Shelter.Contains(layer.Id)).Map(static layer => layer.Id).Strict(),
+        Row.Choose<StudioState, Guid>("Narrow Shelter to a Layer", static state => toSeq(state.ShelterLayers.Map(static layer => layer.Id).Except(state.Site.Shelter)).Strict(),
             static (state, id) => state with { Site = state.Site with { Shelter = state.Site.Shelter.Add(id) } }) with {
             Shown = static state => state.Bench.Guided,
             Face = static (state, id) => new Item<Guid>(Named(state, id).IfNone(id.ToString())),

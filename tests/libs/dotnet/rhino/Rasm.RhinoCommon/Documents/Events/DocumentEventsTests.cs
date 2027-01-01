@@ -60,15 +60,18 @@ public sealed class DocumentEventsTests(Fixtures fixtures) {
     public async Task AnObjectWatcherHearsOnlyItsDocumentAndReleasingItLeavesTheOtherWatcherLive() {
         Atom<Seq<Guid>> first = Atom(Seq<Guid>());
         Atom<Seq<Guid>> second = Atom(Seq<Guid>());
+        IO<(Guid Left, Guid Right)> Both(RhinoDoc one, RhinoDoc two)
+            => from subscribed in DocumentEvents.ObjectAdded.In(one).Subscribe(change => first.Swap(ids => ids.Add(change.ObjectId)))
+               from left in IO.lift(() => one.Objects.AddPoint(Point3d.Origin))
+               from right in IO.lift(() => two.Objects.AddPoint(Point3d.Origin))
+               select (left, right);
+
         (Guid left, Guid right, Guid later) = await RhinoHost.RunAsync(RhinoHost.Headless(one => RhinoHost.Headless(two =>
             from listening in DocumentEvents.ObjectAdded.In(two).Subscribe(change => second.Swap(ids => ids.Add(change.ObjectId)))
-            from pair in (from subscribed in DocumentEvents.ObjectAdded.In(one).Subscribe(change => first.Swap(ids => ids.Add(change.ObjectId)))
-                          from left in IO.lift(() => one.Objects.AddPoint(Point3d.Origin))
-                          from right in IO.lift(() => two.Objects.AddPoint(Point3d.Origin))
-                          select (left, right)).Bracket()
+            from pair in Both(one, two).Bracket()
             from ignored in Calls.Accepted(() => one.Objects.AddPoint(new Point3d(1, 2, 3)) != Guid.Empty)
             from later in IO.lift(() => two.Objects.AddPoint(new Point3d(3, 5, 7)))
-            select (pair.left, pair.right, later))));
+            select (pair.Left, pair.Right, later))));
 
         Assert.Equal(Seq(left), first.Value);
         Assert.Equal(Seq(right, later), second.Value);

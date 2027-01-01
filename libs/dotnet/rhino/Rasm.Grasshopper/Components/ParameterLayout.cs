@@ -142,9 +142,9 @@ internal sealed class ParameterLayout {
             });
         Seq<(Port Port, Option<IParameter> Former, Option<IParameter> Kept)> resolved = matched
             .Map(static row => (row.Port, row.Match, row.Match.Filter(row.Port.Codec.Fits))).Strict();
-        if (owner is ModularComponent { ModularInputs: not null })
-            return Fin.Succ<System.Action>(() => resolved.Iter(static row => row.Kept.Iter(parameter => Describe(row.Port, parameter))));
-        return resolved.Traverse(row => row.Kept.Match(
+        return owner is ModularComponent { ModularInputs: not null }
+            ? Fin.Succ<System.Action>(() => resolved.Iter(static row => row.Kept.Iter(parameter => Describe(row.Port, parameter))))
+            : resolved.Traverse(row => row.Kept.Match(
                     Some: static parameter => Fin.Succ(parameter),
                     None: () => Created(row.Port).Bind(created => Try.lift(() => row.Former.Map<IParameter>(former => Replacing(former, created)).IfNone(created)).Run()))
                 .Map(parameter => (row.Port, Parameter: parameter, Keep: row.Kept.IsSome))).As()
@@ -224,7 +224,7 @@ internal sealed class ParameterLayout {
         Unit Update() {
             FrozenDictionary<string, int> indices = choices.AllPresets.ToFrozenDictionary(static preset => preset.Name, static preset => preset.Value, StringComparer.Ordinal);
             Tree<int> selected = parameter.PersistentData.ModifyItems(replaceItem: value =>
-                presets.FindByValue(value) is { } prior ? indices.GetValueOrDefault(prior.Name, -1) : value);
+                presets.FindByValue(value) is { } prior ? indices.GetValueOrDefault(prior.Name, -1) : value, token: CancellationToken.None);
             presets.Clear();
             _ = presets.TryCopyFrom(choices);
             parameter.PersistentData = selected;

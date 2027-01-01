@@ -160,7 +160,7 @@ internal static class ObjectState {
             let result = output.Value<TOutput>(Bindings(ports, outputs))
             from held in kept.SwapIO(prior => (current.ToOption() || prior.Input, phase is Grasshopper2.Doc.Phase.Completed ? result.ToOption() : prior.Output || result.ToOption()))
             let notices = toSeq(owner.IterateOverAllMessages()).Strict()
-            let status = current.Match<Progress>(
+            let status = current.Match(
                 Succ: _ => phase switch {
                     Grasshopper2.Doc.Phase.Completed => notices.Filter(static message => message.Level is MessageLevel.Error).Strict() switch {
                         [] => result.Match<Progress>(Succ: static _ => new Progress.Done(), Fail: static error => new Progress.Failed(error)),

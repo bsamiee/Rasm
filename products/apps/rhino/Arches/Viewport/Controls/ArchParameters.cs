@@ -77,9 +77,10 @@ internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing,
     internal static RingOrders Of(ArchRing ring) => s_orders.GetValue(ring, Read);
 
     internal ArchRing Applied(ArchRing ring, bool pulled) {
-        static string Kind(ArchOrder order) => order.Kind.Name;
-        HashMap<(string, int), Option<double>> depths = toHashMap(ring.Orders.IndexBy(Kind).Select(static row => ((Kind(row.item), row.index), row.item.Depth)));
-        Seq<ArchOrder> orders = toSeq(Laid.IndexBy(Kind)).Map(row => row.item with { Depth = depths.Find((Kind(row.item), row.index)).Flatten() }).Strict();
+        static Seq<(ArchOrder Order, (string, int) Key)> Indexed(Seq<ArchOrder> source)
+            => toSeq(source.IndexBy(static order => order.Kind.Name, StringComparer.Ordinal).Select(static row => (row.item, (row.item.Kind.Name, row.index))));
+        HashMap<(string, int), Option<double>> depths = toHashMap(Indexed(ring.Orders).Map(static row => (row.Key, row.Order.Depth)));
+        Seq<ArchOrder> orders = Indexed(Laid).Map(row => row.Order with { Depth = depths.Find(row.Key).Flatten() }).Strict();
         return ring with { Orders = orders, Crown = pulled ? orders.Sum(Pitch) - Joint : ring.Crown };
     }
 

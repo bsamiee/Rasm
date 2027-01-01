@@ -43,7 +43,7 @@ public sealed class TexturePoolTests(TestHost host) {
         owner.Dispose();
 
         _ = Assert.Throws<ObjectDisposedException>(() => owner.Texture);
-        _ = Assert.Throws<ObjectDisposedException>(() => first.Detached());
+        _ = Assert.Throws<ObjectDisposedException>(first.Detached);
         Assert.Equal(original, last.Texture.Handle);
         using TextureLease another = pool.Leased(shape).ThrowIfFail();
 

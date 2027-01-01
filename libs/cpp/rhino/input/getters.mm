@@ -205,15 +205,13 @@ auto has_input_prompt(unsigned int document, bool busy) -> bool {
     };
 
     ON_wString text;
-    const auto displayed = [&] {
-        [[clang::no_destroy]] static std::optional<Prompt> current;
-        auto& prompt = current && current->owner == document ? *current : current.emplace(document);
-        const bool requested = busy || text.EqualOrdinal(prompt.requested, false);
-        prompt.requested = requested ? text : ON_wString::EmptyString;
-        const auto& idle = prompt.idle ? *prompt.idle : requested ? ON_wString::EmptyString : prompt.idle.emplace(text);
-        return (busy || !requested) && !text.EqualOrdinal(idle, false);
-    };
-    return RhinoApp().GetCommandPrompt(text) && text.IsNotEmpty() && displayed();
+    const bool displayed = RhinoApp().GetCommandPrompt(text) && text.IsNotEmpty();
+    [[clang::no_destroy]] static std::optional<Prompt> current;
+    auto& prompt = current && current->owner == document ? *current : current.emplace(document);
+    const bool requested = busy || (displayed && text.EqualOrdinal(prompt.requested, false));
+    prompt.requested = requested ? text : ON_wString::EmptyString;
+    const auto& idle = prompt.idle ? *prompt.idle : requested ? ON_wString::EmptyString : prompt.idle.emplace(text);
+    return displayed && (busy || !requested) && !text.EqualOrdinal(idle, false);
 }
 
 auto input_state(const CRhinoDoc& document) -> rhino_input_state_flags {

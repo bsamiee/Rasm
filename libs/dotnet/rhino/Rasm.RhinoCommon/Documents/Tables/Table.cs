@@ -378,8 +378,10 @@ public abstract class CurrentTable<T> : Table<T> where T : ModelComponent, new()
         return (from row in Find(doc, address)
                 from prior in IO.lift(() => _current(doc))
                 let index = row.Index
-                from current in unless(prior == index, Commits.Write(doc, Opened(doc, row) >> EditTransaction.Run(edit =>
-                    edit.Apply(Activated(index), _ => when(_current(doc) == index, Activated(prior)).As())))).As()
+                from current in unless(prior == index, Commits.Write(doc, Opened(doc, row) >> EditTransaction.Run(edit => {
+                    Lazy<bool> ownsCurrent = new(() => _current(doc) == index);
+                    return edit.Apply(Activated(index), _ => when(ownsCurrent.Value, Activated(prior)).As());
+                }))).As()
                 select current).OnMainThread;
 
         IO<Unit> Activated(int index) => IO.lift(() => Fault.Unless(_activate(doc, index), RhinoReason.Declined, index));

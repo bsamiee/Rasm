@@ -24,4 +24,8 @@
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Fixtures">
+        <Compile Include="../../../../support/dotnet/Imaging/TextureSamples.cs" />
+    </ItemGroup>
 </Project>

@@ -168,6 +168,24 @@ public sealed class MetalRendererTests(TestHost host) {
     // --- [HOST_COMMANDS]
 
     [Fact]
+    public void ADeviceRetriesARefusedResourceAndKeepsTheFirstSuccess() {
+        object key = new();
+        List<IMTL4CommandQueue> refused = [];
+        using MetalRenderer renderer = TestHost.Renderer.With().Run();
+
+        Assert.Same(key, Expect.FailedReason(renderer.Opened(key, Refuse), MetalReason.Refused).Subject);
+        IMTLTexture opened = renderer.Opened(key, _ => Fin.Succ(host.Texture(PixelExtent.Single))).ThrowIfFail();
+
+        Assert.Same(opened, TestHost.Renderer.Opened(key, Refuse).ThrowIfFail());
+        _ = Assert.Single(refused);
+
+        Fin<IMTLTexture> Refuse(IMTL4CommandQueue queue) {
+            refused.Add(queue);
+            return Fault.Of(MetalReason.Refused, key);
+        }
+    }
+
+    [Fact]
     public void ABufferItsHostDropsGivesBackWhatItHeldAndLeavesItsTargetAsItWas() {
         PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
         TextureShape shape = new(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);

@@ -283,7 +283,7 @@ template <typename Light, typename Seen>
 
 // --- [STEPS]
 
-[[gnu::always_inline]] static inline auto quantized_applied(const float4 color, const float2 point, const imaging_quantized& settings, const Step_payload payload) -> float4 {
+[[gnu::always_inline]] inline auto quantized_applied(const float4 color, const float2 point, const imaging_quantized& settings, const Step_payload payload) -> float4 {
     const Table_texels palette = payload.table(1);
     const uint colors = palette.extent.x * palette.extent.y;
     const bool shifted = settings.amount != 0.0F || (colors > 0U && settings.mixture > 1U);

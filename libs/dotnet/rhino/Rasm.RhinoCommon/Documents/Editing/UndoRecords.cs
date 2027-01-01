@@ -190,6 +190,7 @@ public static class UndoRecords {
         } finally {
             s_refusals.Value = prior;
         }
+
         Fin<Unit> finished = Fault.Unless(doc.IsLive, RhinoReason.Unfinished, doc.RuntimeSerialNumber).Bind(_ => (
             Try.lift(() => Conversions.Present(doc.CurrentUndoRecordSerialNumber)
                 .Traverse(open => Fault.Unless(doc.EndUndoRecord(open), RhinoReason.Declined, open)).As()).Run(),

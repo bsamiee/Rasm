@@ -28,22 +28,22 @@ public sealed class HostTests(Fixtures fixtures) {
         LicenseStateChangedEventArgs denied = new(callingRhinoCommonAllowed: false);
         LicenseStateChangedEventArgs granted = new(callingRhinoCommonAllowed: true);
 
-        startup.LicenseChanged(null, denied);
+        startup.LicenseChanged(sender: null, denied);
         startup.Initialized(canSave: true);
         await stop.CancelAsync();
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TestContext.Current.CancellationToken));
         Assert.False(next.IsCompleted);
         Assert.False(startup.Ready);
 
-        startup.LicenseChanged(null, granted);
+        startup.LicenseChanged(sender: null, granted);
         _ = await next;
         Assert.True(startup.Ready);
         Assert.Equal(0, revoked.Value);
-        startup.LicenseChanged(null, denied);
-        startup.LicenseChanged(null, denied);
+        startup.LicenseChanged(sender: null, denied);
+        startup.LicenseChanged(sender: null, denied);
         Assert.Equal(1, revoked.Value);
-        startup.LicenseChanged(null, granted);
-        startup.LicenseChanged(null, denied);
+        startup.LicenseChanged(sender: null, granted);
+        startup.LicenseChanged(sender: null, denied);
         Assert.Equal(2, revoked.Value);
     }
 
@@ -52,10 +52,10 @@ public sealed class HostTests(Fixtures fixtures) {
         RhinoStartup startup = new(static () => Assert.Fail("Licensing never succeeded."));
         CancellationToken token = TestContext.Current.CancellationToken;
         Task<Unit> waiting = startup.LicensedAsync(token);
-        startup.LicenseChanged(null, new LicenseStateChangedEventArgs(callingRhinoCommonAllowed: true));
+        startup.LicenseChanged(sender: null, new LicenseStateChangedEventArgs(callingRhinoCommonAllowed: true));
         Assert.False(waiting.IsCompleted);
 
-        COMException batch = new(nameof(RhinoStartup), unchecked((int)0x80004005));
+        COMException batch = Assert.IsType<COMException>(Marshal.GetExceptionForHR(unchecked((int)0x80004005), new IntPtr(-1)));
         Exception reported = startup.Ended(Error.New(batch)).RequireFailure().ToException();
 
         Assert.False(startup.Ready);

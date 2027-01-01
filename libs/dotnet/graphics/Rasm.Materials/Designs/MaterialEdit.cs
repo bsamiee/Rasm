@@ -173,19 +173,22 @@ public sealed class MaterialEdit {
     private static unsafe Fin<Seq<(SheetField Field, PixelFrame Frame)>> Pressed(MaterialLibrary library, PixelExtent extent, float* pixels, string press, Vector2 size,
         Vector2 paper, Vector2 place, SheetView view, uint impression) {
         using PinnedMemory pins = new();
-        return view.Extent.FrameLength.Bind(length => library.Called<Seq<(SheetField Field, Vector4[] Data)>>((_, error) => {
-            float* Plane(out Vector4[] data) => (float*)pins.Of<Vector4>(data = GC.AllocateUninitializedArray<Vector4>(length));
-            (SheetField? Color, SheetField? Paper, SheetField? Passed, SheetField? Mirrored, SheetField? Emission, SheetField? Height) = SheetFields(view);
-            material_print_job job = new() {
-                press = pins.Text(press), size = size, paper = paper, place = place, center = view.Center, texel = view.TexelSize, impression = impression,
-                columns = (uint)extent.Width, rows = (uint)extent.Height, width = (uint)view.Extent.Width, height = (uint)view.Extent.Height, picture = pixels,
-                reflectance = Plane(out Vector4[] color), stock = Plane(out Vector4[] stock), relief = Plane(out Vector4[] relief),
-                specular = Plane(out Vector4[] specular), transmission = Plane(out Vector4[] transmission), emission = Plane(out Vector4[] emission),
-            };
-            return (NativeMethods.material_print_sheet(&job, error), [(Color, color), (Paper, stock), (Height, relief),
-                (Mirrored, specular), (Passed, transmission), (Emission, emission)]);
-        }, press)).Bind(planes => planes.Traverse(plane => PixelFrame.From(ImmutableCollectionsMarshal.AsImmutableArray(plane.Data), new PixelContent.Values(), view.Extent.Width)
-            .Map(frame => (plane.Field, frame))).As());
+        return from length in view.Extent.FrameLength
+               let fields = SheetFields(view)
+               from planes in library.Called<Seq<(SheetField Field, Vector4[] Data)>>((_, error) => {
+                   float* Plane(out Vector4[] data) => (float*)pins.Of<Vector4>(data = GC.AllocateUninitializedArray<Vector4>(length));
+                   material_print_job job = new() {
+                       press = pins.Text(press), size = size, paper = paper, place = place, center = view.Center, texel = view.TexelSize, impression = impression,
+                       columns = (uint)extent.Width, rows = (uint)extent.Height, width = (uint)view.Extent.Width, height = (uint)view.Extent.Height, picture = pixels,
+                       reflectance = Plane(out Vector4[] color), stock = Plane(out Vector4[] stock), relief = Plane(out Vector4[] relief),
+                       specular = Plane(out Vector4[] specular), transmission = Plane(out Vector4[] transmission), emission = Plane(out Vector4[] emission),
+                   };
+                   return (NativeMethods.material_print_sheet(&job, error), [(fields.Color, color), (fields.Paper, stock), (fields.Height, relief),
+                       (fields.Mirrored, specular), (fields.Passed, transmission), (fields.Emission, emission)]);
+               }, press)
+               from frames in planes.Traverse(plane => PixelFrame.From(ImmutableCollectionsMarshal.AsImmutableArray(plane.Data), new PixelContent.Values(), view.Extent.Width)
+                   .Map(frame => (plane.Field, frame))).As()
+               select frames;
     }
 
     private static MaterialEdit Printed(string name, PrintProof proof, Seq<(SheetField Field, PixelFrame Frame)> planes, StageList? list, Option<string> on, Option<string> with) {

@@ -278,7 +278,6 @@ struct Warp_chain {
     float2 period;
     Host host;
     float time;
-    uint kinds = ~0U;
     bool posed = false;
 
     auto moved(const device uchar* record, imaging_warp_map_kind kind, const thread Field_answers<imaging_warp_most_answers>& answers, float2 at) const -> Warp_point;
@@ -589,16 +588,19 @@ static inline auto warp_moved(const imaging_warp_rows rows, const device imaging
 // --- [CHAINS]
 
 template <typename Host>
+static inline auto warp_map_kinds(const thread Host&) -> uint {
+    return ~0U;
+}
+
+template <typename Host>
 inline auto Warp_chain<Host>::moved(const device uchar* const record, const imaging_warp_map_kind kind, const thread Field_answers<imaging_warp_most_answers>& answers, const float2 at) const
     -> Warp_point {
-    const auto by = [&](const auto plain, const auto... given) __attribute__((always_inline)) {
-        const auto placed = [&]() { return warp_moved(answers.stated(plain), given..., Warp_site{at, extent, period}); };
-        return (kinds >> uint(kind) & 1U) != 0U ? placed() : Warp_point{at, 1.0F, 0.0F};
-    };
-#define WARP_STATED(name) kind == imaging_warp_map_kind_##name ? by(parameters_of<imaging_warp_##name>(record)):
-#define WARP_PICTURED(name) kind == imaging_warp_map_kind_##name ? by(parameters_of<imaging_warp_##name>(record), host.plane(parameters_of<imaging_warp_##name>(record), record)):
+    const auto uses = [&](const imaging_warp_map_kind code) __attribute__((always_inline)) { return (warp_map_kinds(host) & (1U << uint(code))) != 0U && kind == code; };
+    const auto by = [&](const auto plain, const auto... given) __attribute__((always_inline)) { return warp_moved(answers.stated(plain), given..., Warp_site{at, extent, period}); };
+#define WARP_STATED(name) uses(imaging_warp_map_kind_##name) ? by(parameters_of<imaging_warp_##name>(record)):
+#define WARP_PICTURED(name) uses(imaging_warp_map_kind_##name) ? by(parameters_of<imaging_warp_##name>(record), host.plane(parameters_of<imaging_warp_##name>(record), record)):
 #define WARP_LISTED(name) \
-    kind == imaging_warp_map_kind_##name##s ? by(parameters_of<imaging_warp_rows>(record), reinterpret_cast<const device imaging_warp_##name*>(payload_after<imaging_warp_rows>(record))):
+    uses(imaging_warp_map_kind_##name##s) ? by(parameters_of<imaging_warp_rows>(record), reinterpret_cast<const device imaging_warp_##name*>(payload_after<imaging_warp_rows>(record))):
     return WARP_MAPS(WARP_STATED, WARP_PICTURED, WARP_LISTED) Warp_point{at, 1.0F, 0.0F};
 #undef WARP_STATED
 #undef WARP_PICTURED

@@ -205,10 +205,10 @@ public sealed record CanvasCommand {
     internal IO<Seq<MenuItem>> Items(Canvas canvas, Option<SelectionResult> pick, Option<HostEvent<Unit>> menu = default) {
         Keys shortcut = menu.IsSome ? Shortcut : Keys.None;
         return Icon.Traverse(icon => Rendered(canvas, icon)).As().Bind(image => Action switch {
-            CanvasAction.Group group =>
+            CanvasAction.Group { Commands: var children } =>
                 from parent in Scopes.Acquired(IO.lift(() => new SubMenuItem { Text = Nomen.Name, ToolTip = Nomen.Info, Image = image.ValueUnsafe() }))
                 let changed = menu.Map(source => source + Opening(parent))
-                from nested in group.Commands.MapM(command => command.Items(canvas, pick, changed))
+                from nested in children.MapM(command => command.Items(canvas, pick, changed))
                 from added in IO.lift(() => parent.Items.AddRange(nested.Flatten()))
                 from watched in EnabledOn(value => parent.Enabled = value)
                 select Seq<MenuItem>(parent),

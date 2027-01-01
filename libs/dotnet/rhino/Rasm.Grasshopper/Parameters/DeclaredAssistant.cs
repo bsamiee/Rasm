@@ -33,7 +33,8 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     private readonly Seq<Conversion> _accepted = accepted;
     private readonly Seq<Conversion> _branches = accepted.Filter(static conversion => conversion.Gathers).Strict();
 
-    private static Option<DeclaredAssistant<T>> Gathering => TypeDefinition.Assistant<T>().Filter(static assistant => !assistant._branches.IsEmpty);
+    private static Option<DeclaredAssistant<T>> Gathering(IParameter<T> owner)
+        => Optional(owner.TypeAssistant as DeclaredAssistant<T>).Filter(static assistant => !assistant._branches.IsEmpty);
 
     // --- [SUPPORT]
 
@@ -70,12 +71,12 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
             Naming.Format(conversion.Source, conversion.Gathers ? Prose.GrammarNumber.Plural : Prose.GrammarNumber.Singular, casing: Prose.GrammarCasing.Upper),
             ": ", conversion.Explanation)).Strict();
 
-    internal static ITree Held(ITree value)
+    internal static ITree Held(IParameter<T> owner, ITree? value)
         => value is null ? Garden.TreeEmpty<T>() : value is Tree<T> ? value
-            : Gathering.Map<ITree>(assistant => assistant.Taken(value, new ConversionRecord(), CancellationToken.None)).IfNone(value);
+            : Gathering(owner).Map<ITree>(assistant => assistant.Taken(value, new ConversionRecord(), CancellationToken.None)).IfNone(value);
 
-    internal static SolutionData Collected(IParameter owner, Solution solution, Func<ITree[]> sources, Func<SolutionData> native)
-        => Gathering.Match(
+    internal static SolutionData Collected(IParameter<T> owner, Solution solution, Func<ITree[]> sources, Func<SolutionData> native)
+        => Gathering(owner).Match(
             Some: assistant => sources() is { Length: > 0 } trees ? assistant.Collected(owner, solution, trees)
                 : SolutionData.FromData(solution.Id, TimeSpan.Zero, Garden.TreeEmpty<T>()),
             None: native);
@@ -111,8 +112,8 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
             => Garden.TwigFromPears(twig.Pears.Select((pear, index) => (Pear: pear, Key: Optional(pear).Bind(held => gather(held.Type)).ToEither(index)))
                 .GroupBy(static row => row.Key, static row => row.Pear, (key, group) => (Key: key, Branch: Garden.ITwigFromPears(group)))
                 .Select(set => set.Key.Match(
-                    Right: route => route.Gathered(set.Branch, record, token) as Pear<T>,
-                    Left: _ => set.Branch.TryConvert<T>(token, record)?[0]))
+                    Left: _ => set.Branch.TryConvert<T>(token, record)?[0],
+                    Right: route => route.Gathered(set.Branch, record, token) as Pear<T>))
                 .ToArray());
     }
 
@@ -135,16 +136,16 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
 
     public override IValueDisplay Show(Pear<T> pear) => definition.Display.Map(display => display(pear)).IfNone(() => base.Show(pear));
 
-    bool ITypeAssistant.Test(object instance) => ((ITypeAssistant<T>)this).Test((T)instance);
+    bool ITypeAssistant.Test(object instance) => Valid((T)instance);
+    bool ITypeAssistant<T>.Test(T instance) => Valid(instance);
 
-    bool ITypeAssistant<T>.Test(T instance)
+    private bool Valid(T instance)
         => definition.Invalid(instance).ForAll(string.IsNullOrEmpty) && (!definition.HasGeometry || WithShapes(instance, static shapes => shapes.ForAll(static part => part.IsValid)));
 
     public override bool Test(T instance, out string invalidReason)
-        => (invalidReason = definition.HasGeometry
-            ? WithShapes(instance, parts => string.Join(Environment.NewLine, definition.Invalid(instance).ToSeq()
-                + parts.Choose(static part => part.IsValidWithLog(out string log) ? None : Some(log))))
-            : definition.Invalid(instance).IfNone(string.Empty)).Length is 0;
+        => (invalidReason = string.Join(Environment.NewLine, definition.Invalid(instance).ToSeq() + (definition.HasGeometry
+            ? WithShapes(instance, static parts => parts.Choose(static part => part.IsValidWithLog(out string log) ? None : Some(log)).Strict())
+            : []))).Length is 0;
 
     // --- [TEXT]
 
@@ -163,13 +164,12 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     public override bool Write(IWriter writer, Name location, T instance)
         => definition.Storage.Write(writer, location, instance).Match(Succ: static _ => true, Fail: static error => Session.Failed(error).Return(anything: false));
 
-    public override bool Read(IReader reader, Name location, out T? instance) {
-        Option<T> stored = definition.Storage.Read(reader, location).Match(Succ: static held => Some(held), Fail: static error => Session.Failed(error).Return(Option<T>.None));
-        instance = stored.ValueUnsafe();
-        return stored.IsSome;
-    }
+    public override bool Read(IReader reader, Name location, out T instance)
+        => Answered(definition.Storage.Read(reader, location).Match(
+            Succ: static held => (true, held),
+            Fail: static error => Session.Failed(error).Return(default((bool, T)))), out instance);
 
-    bool ITypeAssistant.Read(IReader reader, Name location, out object? instance) => (instance = Read(reader, location, out T? value) ? value : null) is not null;
+    bool ITypeAssistant.Read(IReader reader, Name location, out object? instance) => (instance = Read(reader, location, out T value) ? value : null) is not null;
 
     // --- [HOST]
 
@@ -237,7 +237,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
         Seq<PlacedShape> parts = definition.Placed(Garden.Pear(instance));
         return parts.ForAll(static part => part.Motion.IsIdentity)
             ? read(parts.Map(static part => part.Shape))
-            : parts.MapM(static part => Scopes.Retained(part.Shape, IO.lift(part.Moved))).Map(read).Bracket().RunSafe().ThrowIfFail();
+            : parts.MapM(static part => Scopes.Retained(part.Shape, LanguageExt.IO.lift(part.Moved))).Map(read).Bracket().RunSafe().ThrowIfFail();
     }
 
     private Option<Point3d> Reached(T instance, Point3d locus, Func<ITypeAssistant, GeometryBase, Point3d, Option<Point3d>> find, Func<double, double> order)

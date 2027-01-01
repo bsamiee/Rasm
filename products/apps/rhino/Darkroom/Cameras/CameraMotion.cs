@@ -270,7 +270,7 @@ internal static class CameraMotion {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class CameraCommands {
-    internal static CommandDefinition Camera { get; } = new("DarkroomCamera", static run => GradeCommands.Worked(run, "Command.Camera",
+    internal static IO<Unit> Camera(CommandRun run) => GradeCommands.Worked(run, "Command.Camera",
         ("Add", Workspace.Read(run.Document).Bind(static workspace => CameraMotion.Add(workspace, None))),
         ("Set", Moving(run, (_, entry, _) => run.Edit(Wording.Write(LocalText.Culture, "Command.Set"), CameraMotion.Of(run.Document, entry.Id), series => Settings(series, run.Document.ModelUnits), [
                 .. CameraMotion.Steps.Map(static step => Stepped(step.Name, step.Change)),
@@ -283,7 +283,7 @@ internal static class CameraCommands {
             Workspace.Write(workspace.Document, view => view with { Entry = Some(entry.Id) }) >> CameraNavigation.Play(workspace, entry, series))),
         ("Stop", CameraNavigation.Stop(run.Document)),
         ("Frame", Moving(run, (workspace, entry, series) => Entered(run, CameraNavigation.Standing(workspace, entry, series)))),
-        ("Remove", Moving(run, static (workspace, entry, _) => CameraMotion.Stilled(workspace.Document, entry.Id))))) { Refusal = GradeCommands.Refused };
+        ("Remove", Moving(run, static (workspace, entry, _) => CameraMotion.Stilled(workspace.Document, entry.Id))));
 
     private static Seq<Property<AnimationSeries>> Settings(AnimationSeries series, LengthUnit unit)
         => CameraMotion.Settings(series.Sequence.Kind) + series.Sequence.Kind.Paths().Bind(path => CameraMotion.Settings(path, unit)) + CameraMotion.Timing;

@@ -211,12 +211,6 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             ? Some(double.Lerp(clear, ring, (width - least) / (feet - least))) : None;
     }
 
-    private RingEnds EndsAt(int bay)
-        => Row.Rail.IsSome || Row.Piers.IsEmpty ? s_free : (bay > 0 ? LineAt(bay - 1, left: true) : None, bay < Row.Bays - 1 ? LineAt(bay, left: false) : None) switch {
-            ( { IsNone: true }, { IsNone: true }) => s_free,
-            var (left, right) => new RingEnds(left, right) { Shared = Row.SharesSpringers },
-        };
-
     private Seq<Arch> Resolved(Seq<ArchSpan> spans)
         => spans.Map((span, index) => Row.OwnAt(index).IfNone(this) with {
             Span = span,
@@ -224,7 +218,11 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             Wall = Wall.Bind(wall => wall.AtBay(index)),
             Walls = Walls,
             OutwardDepth = OutwardDepth,
-            Ends = EndsAt(index),
+            Ends = Row.Rail.IsSome || Row.Piers.IsEmpty ? s_free
+                : (index > 0 ? LineAt(index - 1, left: true) : None, index < Row.Bays - 1 ? LineAt(index, left: false) : None) switch {
+                    ( { IsNone: true }, { IsNone: true }) => s_free,
+                    var (left, right) => new RingEnds(left, right) { Shared = Row.SharesSpringers },
+                },
         }).Strict();
 
     private Fin<Arch> Reaching(double length, double still) => Span.Reaching(length, still).Map(span => this with { Span = span });

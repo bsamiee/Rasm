@@ -104,7 +104,8 @@ internal static class SolvedMatter {
         Seq<(Effect Effect, IO<Func<EffectContext, EffectSupply>> Solve)> solves = chain.Effects.Filter(static effect => effect.Runs)
             .Choose(effect => Solving(effect, context).Map(solve => (Effect: effect, Solve: solve))).Strict();
         Seq<Effect> asked = solves.Map(static row => row.Effect).Strict();
-        return solves.MapM(row => Reported(row.Effect, asked, context, shown, row.Solve).Map(made => (row.Effect.Id, made)))
+        return solves.MapM(row => Reported(row.Effect, asked, context, shown, row.Solve).Map(made => (row.Effect.Id, Fin.Succ(made)))
+                | @catch(RhinoResults.NotCancelled, error => IO.pure((row.Effect.Id, Fin.Fail<Func<EffectContext, EffectSupply>>(error)))))
             .Map(made => context with { Solved = toHashMap(made) });
     }
 
@@ -158,25 +159,24 @@ internal static class SolvedMatter {
                 }));
     }
 
-    private static IO<Fin<T>> Reported<T>(Effect effect, Seq<Effect> asked, EffectContext context, bool shown, IO<T> solve) {
+    private static IO<T> Reported<T>(Effect effect, Seq<Effect> asked, EffectContext context, bool shown, IO<T> solve) {
         return IO.lift(() => shown ? s_refused.Value.Find(held => held.Holds(effect, asked)) : None)
-            .Bind(refused => refused.Match(Some: held => Missed(held).Map(_ => Omitted(held.Reason)), None: Solved))
-            | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<T>(error)));
+            .Bind(refused => refused.Match(Some: held => Missed(held).Bind(_ => Omitted(held.Reason)), None: Solved));
 
         IO<Unit> Missed(Refusal refusal)
             => unless(s_refused.Value.Head.Exists(last => ReferenceEquals(last, refusal)), s_refused.SwapIO(held => held.Exists(row => ReferenceEquals(row, refusal))
                 ? refusal.Cons(held.Filter(row => !ReferenceEquals(row, refusal))).Strict() : held).Map(unit)).As();
 
-        IO<Fin<T>> Solved()
+        IO<T> Solved()
             => ((from made in solve
                  from said in IO.lift(() => Said(effect, None))
                  from settled in when(!shown && s_refused.Value.Exists(held => held.Holds(effect, asked)), Returning).As()
-                 select Fin.Succ(made))
-                | @catch(RhinoResults.NotCancelled, error => Failed(error).Map(_ => Omitted(error))))
+                 select made)
+                | @catch(RhinoResults.NotCancelled, error => Failed(error).Bind(_ => Omitted(error))))
             .Ensuring(IO.lift(() => s_states.Value.Find(effect).Exists(static held => held.IsSucc) ? Said(effect, None) : unit));
 
-        Fin<T> Omitted(Error error)
-            => Error.New(Wording.Write(LocalText.Culture, "Solved.Omitted", ("effect", effect.Kind.Name), ("reason", Reason(error, new QuantityFormat(LocalText.Culture)))), error);
+        IO<T> Omitted(Error error)
+            => IO.fail<T>(Error.New(Wording.Write(LocalText.Culture, "Solved.Omitted", ("effect", effect.Kind.Name), ("reason", Reason(error, new QuantityFormat(LocalText.Culture)))), error));
 
         IO<Unit> Failed(Error error) {
             bool cramped = error.HasReason(MetalReason.OutOfMemory);

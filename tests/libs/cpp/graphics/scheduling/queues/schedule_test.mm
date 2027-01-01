@@ -25,6 +25,7 @@
 #include "graphics/scheduling/queue.hxx"
 #include "layouts/current/digest.h"
 #include "layouts/moved/digest.h"
+#include "metal/buffer.hxx"
 
 #pragma clang assume_nonnull begin
 
@@ -189,6 +190,31 @@ TEST_CASE("a shader library built from headers with a moved field is refused and
 }
 
 // --- [QUEUES]
+
+TEST_CASE("draw demand rejects color or depth textures reserved for shader access", "[scheduling]") {
+    @autoreleasepool {
+        const auto [color_usage, depth_usage, admitted] = GENERATE(table<MTLTextureUsage, MTLTextureUsage, bool>(
+            {{MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, MTLTextureUsageRenderTarget, false},
+                {MTLTextureUsageRenderTarget, MTLTextureUsageShaderRead, false},
+                {MTLTextureUsageUnknown, MTLTextureUsageUnknown, true},
+                {MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, MTLTextureUsageRenderTarget, true}}));
+        CAPTURE(color_usage, depth_usage);
+        const id<MTL4CommandQueue> commands = [MTLCreateSystemDefaultDevice() newMTL4CommandQueue];
+        REQUIRE(commands != nil);
+        const auto queue = Queue::open(commands, {.validation = shader_validation(NSProcessInfo.processInfo)});
+        REQUIRE(queue.has_value());
+        constexpr test::metal::Extent extent{.width = 8U, .height = 8U};
+        const auto color = extent.texture(commands.device, MTLPixelFormatRGBA16Float, MTLStorageModePrivate, false, color_usage);
+        const auto depth = extent.texture(commands.device, MTLPixelFormatDepth32Float, MTLStorageModePrivate, false, depth_usage);
+        REQUIRE(color != nil);
+        REQUIRE(depth != nil);
+        const Kernel kernel{.name = "shade", .raster = Raster{.vertex = "position", .targets = {{.format = color.pixelFormat}}}};
+        const Step draw = Drawing{.colors = {{.texture = color}}, .depth = Target{.texture = depth}, .draws = {{.pass = {.kernel = kernel, .grid = MTLSizeMake(3U, 1U, 1U)}}}};
+        const auto demand = (*queue)->demand(std::span{&draw, 1UZ});
+        REQUIRE(demand.has_value() == admitted);
+        CHECK((demand ? demand->unmeasured == 1UZ : demand.error().cause == Cause::invalid));
+    }
+}
 
 TEST_CASE("a queue that never answers is reported within its patience and gets no second command", "[native][scheduling]") {
     @autoreleasepool {

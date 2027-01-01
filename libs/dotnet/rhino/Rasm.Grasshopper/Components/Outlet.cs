@@ -73,7 +73,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
         public Outlet Read<T>() where T : notnull
             => PortCodec.For<T>(Side.Output).Map(codec => carrier switch {
                 var type when StateShape.Of(type) is StateShape.Maybe maybe => Single<T>(slot, codec, Access.Item, Fin<object?> (held)
-                    => held is null || carrier.IsInstanceOfType(held) ? Fin.Succ<object?>(maybe.Present(held).ValueUnsafe()) : Fault.Of(RhinoReason.Mismatched, (carrier, held.GetType()))),
+                    => held is null || carrier.IsInstanceOfType(held) ? Fin.Succ(maybe.Present(held).ValueUnsafe()) : Fault.Of(RhinoReason.Mismatched, (carrier, held.GetType()))),
                 var type when type.GetGenericTypeDefinition() == typeof(Tagged<,>) => StateShape.Of(type.GenericTypeArguments[1]).Read(new Untagging<T>(slot, codec)),
                 _ => Single<T>(slot, codec, Slot.AccessOf<T>(carrier), static Fin<object?> (value) => value),
             }).IfNone(() => Failed(slot.Missing(typeof(T))));
@@ -92,7 +92,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
     private sealed class Items(Slot slot, Type carrier, Access access = Access.Twig) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
             => PortCodec.For<T>(Side.Output).Match(
-                Some: Projected<T>,
+                Some: Projected,
                 None: () => StateShape.Of<T>() switch {
                     StateShape.Maybe maybe => maybe.Inner.Read(new OptionalItems(this)),
                     StateShape.Sequence sequence when access is Access.Twig => sequence.Element.Read(new Items(slot, carrier, Access.Tree)),

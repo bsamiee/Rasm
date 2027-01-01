@@ -265,7 +265,7 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.6.0, )",
-          "System.IO.Hashing": "[11.0.1, )"
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )"
         }
       },
       "rasm.storage": {

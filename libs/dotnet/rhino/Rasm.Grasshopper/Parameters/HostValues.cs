@@ -89,7 +89,7 @@ internal static class HostValues {
                 ? UnitsNet.QuantityValue.Pow(Quantities.Exact(scale), TQuantity.Info.BaseDimensions.Length)
                 : Fault.Of(RhinoReason.OutOfRange, (source, destination));
 
-        return new PortCodec<double> { Pins = [UnitSystemPin.Id] }.Map<TQuantity>(
+        return new PortCodec<double> { Pins = [UnitSystemPin.Id] }.Map(
             (at, number) => from valid in Fault.Unless(RhinoMath.IsValidDouble(number), RhinoReason.Invalid, number)
                             from unit in at.Length
                             from factor in Factor(unit, LengthUnit.Meters)

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -26,7 +25,7 @@ namespace Rasm.RhinoCommon.PlugIns.Input;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal sealed class PromptOptions(RhinoDoc document, Option<Rhino.Commands.RunMode> mode) {
-    private readonly System.Collections.Generic.HashSet<string> _names = new(StringComparer.CurrentCultureIgnoreCase);
+    private readonly System.Collections.Generic.HashSet<string> _names = [with(StringComparer.CurrentCultureIgnoreCase)];
     internal RhinoDoc Document { get; } = document;
 
     private IO<T> Ask<T>(string name, Request<T> request) => (Prompt.Of(name, request) with { Mode = mode }).Ask(Document);
@@ -289,7 +288,7 @@ internal sealed class PromptOptions(RhinoDoc document, Option<Rhino.Commands.Run
     private static Fin<Seq<LocalizeStringPair>> Valued(Seq<(string Name, Seq<string> Said)> choices)
         => Words(choices.Map(static choice => choice.Name), static name => ScriptWord.OptionValue(name)).Zip(choices, static (name, choice) => ScriptWord.OptionValue(name, choice.Said))
             .Traverse(identity).As().Map(static words => {
-                System.Collections.Generic.HashSet<string> names = new(StringComparer.CurrentCultureIgnoreCase);
+                System.Collections.Generic.HashSet<string> names = [with(StringComparer.CurrentCultureIgnoreCase)];
                 return words.Map(word => Localized(word, names)).Strict();
             });
 

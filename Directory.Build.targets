@@ -176,7 +176,8 @@
         <ItemGroup>
             <_GeneratorTool Include="@(_GeneratorTool->'%(Identity).exe')" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
             <_GeneratorFile Include="$([Microsoft.Build.Utilities.ToolLocationHelper]::FindRootFolderWhereAllFilesExist('$(_ToolFolders)', '%(_GeneratorTool.Identity)'))/%(_GeneratorTool.Identity)" Generator="%(_GeneratorTool.Generator)" />
-            <_GeneratorBuild Include="$([MSBuild]::ValueOrDefault('$([System.IO.FileInfo]::new(`%(_GeneratorFile.FullPath)`).LinkTarget)', '%(_GeneratorFile.FullPath) %(_GeneratorFile.ModifiedTime)'))" Generator="%(_GeneratorFile.Generator)" Condition="Exists('%(_GeneratorFile.FullPath)')" />
+            <_GeneratorImage Include="$([MSBuild]::NormalizePath('%(_GeneratorFile.RootDir)%(_GeneratorFile.Directory)', $([MSBuild]::ValueOrDefault('$([System.IO.FileInfo]::new(`%(_GeneratorFile.FullPath)`).LinkTarget)', '%(_GeneratorFile.Filename)%(_GeneratorFile.Extension)'))))" Generator="%(_GeneratorFile.Generator)" Condition="Exists('%(_GeneratorFile.FullPath)')" />
+            <_GeneratorBuild Include="%(_GeneratorImage.FullPath) %(_GeneratorImage.ModifiedTime)" Generator="%(_GeneratorImage.Generator)" />
         </ItemGroup>
     </Target>
 

@@ -82,7 +82,7 @@ public abstract class ComponentBenchmark : RhinoBenchmark {
     private protected SolutionReport Next() {
         Fixture fixture = DigestValidator.Required(_case);
         Edit edit = ReferenceEquals(_last?.Edit, fixture.Primary) ? fixture.Alternate : fixture.Primary;
-        SolutionReport report = Run(edit.Solve);
+        SolutionReport report = RunScoped(edit.Solve);
         _last = (edit, report);
         return report;
     }
@@ -123,11 +123,11 @@ public class ComponentSolveBenchmarks : ComponentBenchmark {
         Random random = new(419);
         ImmutableArray<StructuralBay> bays = [.. Enumerable.Range(0, Items).Select(_ => new StructuralBay(
             double.Lerp(3d, 12d, random.NextDouble()), double.Lerp(0.3d, 1.2d, random.NextDouble()), double.Lerp(5d, 40d, random.NextDouble())))];
-        ModularComponent component = Dispatch switch {
-            SolveDispatch.PerItem => Hosting.Create<PerItemBay, ModularComponent>().ThrowIfFail(),
-            SolveDispatch.WholeTree => Hosting.Create<WholeTreeBay, ModularComponent>().ThrowIfFail(),
+        Fin<ModularComponent> created = Dispatch switch {
+            SolveDispatch.PerItem => Hosting.Create<PerItemBay, ModularComponent>(),
+            SolveDispatch.WholeTree => Hosting.Create<WholeTreeBay, ModularComponent>(),
         };
-        return Registered(component, solve => {
+        return IO.lift(created).Bind(component => Registered(component, solve => {
             component.Parameters.Input(0).PersistentDataWeak = TreeOf(bays, static bay => bay.Span);
             component.Parameters.Input(1).PersistentDataWeak = TreeOf(bays, static bay => bay.Depth);
             IParameter loadInput = component.Parameters.Input(2);
@@ -138,7 +138,7 @@ public class ComponentSolveBenchmarks : ComponentBenchmark {
                 ImmutableArray<BayForces> expected = [.. rows.Select(BayForces.Of)];
                 return Changed(component, solve, token => Results(component, loads.Paths, expected, token), (loadInput, loads));
             }
-        });
+        }));
     }
 
     private Tree<double> TreeOf(ImmutableArray<StructuralBay> bays, Func<StructuralBay, double> select)

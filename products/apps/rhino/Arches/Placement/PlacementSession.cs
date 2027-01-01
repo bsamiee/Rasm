@@ -135,7 +135,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
             Row = Row with { Piers = Row.Piers.Map(share => share * arch.Length).Strict() },
             Stilt = StiltRatio * arch.Length,
             Ring = ring.Map(stones => Cut.Map(held => stones with { Depth = held.Depth }).IfNone(stones)),
-        }, ArchState.Nearest(arch, Beside), Metres) { WallCourses = Site.Map(static site => site.Ground.Courses).IfNone([]) };
+        }, ArchState.Nearest(arch, Beside), Metres) { CoursesOnWall = Site.Map(static site => site.Ground.Courses).IfNone([]) };
         return ArchPlacement.DimensionOrder.Filter(key => Cut.IsNone || key != ArchParameters.Depth.Key).Choose(Edits.Find)
             .Fold((State: bare, Refusals: Seq<PlacementRefusal>()), static (held, edit) => {
                 (ArchState state, Option<PlacementRefusal> refusal) = edit.Applied(held.State);

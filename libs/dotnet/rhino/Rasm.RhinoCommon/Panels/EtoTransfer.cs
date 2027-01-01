@@ -97,6 +97,7 @@ public static class EtoTransfer {
                 following.Elapsed += (_, _) => Follow(EditPhase.Step);
                 following.Start();
             }
+
             if (image is null) source.DoDragDrop(data, effects);
             else source.DoDragDrop(data, effects, image, imageOffset ?? PointF.Empty);
 

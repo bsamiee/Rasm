@@ -9,9 +9,10 @@
     <PropertyGroup Label="Apple Application" Condition="'$(NETCoreSdkRuntimeIdentifier)' == '$(MacOSRuntimeIdentifier)'">
         <TargetFramework>$(ToolTargetFramework)-macos</TargetFramework>
         <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
+        <ArtifactsPivots>$(Configuration.ToLowerInvariant())_$(RuntimeIdentifier)_$(DotNetRuntimeVersion)</ArtifactsPivots>
         <ApplicationId>com.$(MSBuildProjectName.ToLowerInvariant())</ApplicationId>
         <RunWithOpen>false</RunWithOpen>
-        <TrimMode>copy</TrimMode>
+        <LinkMode>None</LinkMode>
         <EnableDiagnostics>true</EnableDiagnostics>
         <DynamicRegistrationSupported Condition="'$(TestHost)' == 'appkit'">false</DynamicRegistrationSupported>
         <ValidateXcodeVersion>false</ValidateXcodeVersion>

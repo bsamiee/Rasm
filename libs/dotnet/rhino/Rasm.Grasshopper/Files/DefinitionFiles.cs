@@ -117,17 +117,20 @@ public static class DefinitionFiles {
         DocumentBag? editor = Editor.Instance?.Documents;
         HashSet<Document> mounted = toHashSet(Mounted(Optional(editor)) + Mounted(Optional(bag).Filter(held => held != editor)));
         HashSet<Document> candidates = toHashSet(owned);
-        Seq<Document> shared = owned.IsEmpty || (owned.Count == 1 && bag is null) ? [] : toSeq(Document.AllDocuments.Where(document => !candidates.Contains(document))
+        Seq<Document> shared = owned.IsEmpty || (owned.Count is 1 && bag is null) ? [] : toSeq(Document.AllDocuments.Where(document => !candidates.Contains(document))
             .SelectMany(static outside => outside.ChildDocuments()).Where(candidates.Contains)).Distinct().Strict();
         HashSet<Document> retained = toHashSet(Owned(shared + owned.Filter(document => document.State is DocumentState.Active || mounted.Contains(document)
-            || document.Parent is Cluster or Chain && document.Parent.ParentObject?.Document is { } parent && !candidates.Contains(parent))));
+            || (document.Parent is Cluster or Chain && document.Parent.ParentObject?.Document is { } parent && !candidates.Contains(parent)))));
         return owned.Filter(document => !retained.Contains(document) && document.State is not (DocumentState.Active or DocumentState.Closing or DocumentState.Closed))
             .Map(static document => IO.lift(() => document.Display.Enabled = false).Ensuring(IO.lift(document.Close)).Map(unit)).RunEvery();
     }
 
     // --- [SOURCES]
 
-    private static bool IsGrasshopper1(string path) => Path.GetExtension(path).ToLowerInvariant() is DocumentIO.G1BinaryExtension or DocumentIO.G1XmlExtension;
+    private static bool IsGrasshopper1(string path) {
+        string extension = Path.GetExtension(path);
+        return StringComparer.OrdinalIgnoreCase.Equals(extension, DocumentIO.G1BinaryExtension) || StringComparer.OrdinalIgnoreCase.Equals(extension, DocumentIO.G1XmlExtension);
+    }
 
     private static IO<Document> Opened(DefinitionSource source, Opening opening, Func<Document, Fin<Unit>>? place = null) {
         IO<Unit> Restore(Func<bool, IO<Seq<Fin<RestoreReport>>>> install)
@@ -176,7 +179,7 @@ public static class DefinitionFiles {
             IO<Document> Adopt(Document document) => document.State switch {
                 DocumentState.Closing or DocumentState.Closed => IO.fail<Document>(Fault.Of(RhinoReason.Unavailable, document.Identity)),
                 _ when source is Document || document.State is DocumentState.Active || document.Parent is not null
-                    || Existing().Contains(document) || Mounted(Optional(Editor.Instance?.Documents)).Contains(document) => IO.pure(document),
+                    || Existing().Exists(held => held == document) || Mounted(Optional(Editor.Instance?.Documents)).Exists(held => held == document) => IO.pure(document),
                 _ => Acquire(IO.pure(document)),
             };
 
@@ -306,17 +309,16 @@ public static class DefinitionFiles {
                         .Bind(document => Optional(document).ToFin(unreadable));
                 }), static (original, converted) => Scopes.Restoring(IO.lift(original.Dispose), converted.ToOption().Traverse(Close).As().Map(unit)));
 
-            return (from quiet in unless(opening.Missing is MissingPlugins.Ask && Interactive, Scopes.Changed(static () => CentralSettings.m_tryGetUnknownObjects,
+            return (unless(opening.Missing is MissingPlugins.Ask && Interactive, Scopes.Changed(static () => CentralSettings.m_tryGetUnknownObjects,
                         static enabled => CentralSettings.m_tryGetUnknownObjects = enabled, value: false)).As()
-                    from document in IO.lift(() => {
+                    >> IO.lift(() => {
                         GH_Archive archive = new();
                         bool read = content.Match(Left: archive.ReadFromFile, Right: item => archive.Deserialize_Xml(item.Xml));
                         _ = originalPath.Iter(path => archive.Path = path);
                         return read && (archive.GetRootNode.FindChunk("Clipboard") ?? archive.GetRootNode.FindChunk("Definition")) is { } reader
                             ? Convert(archive, reader)
                             : content.Match(Left: _ => IO.fail<Document>(unreadable), Right: Single);
-                    }).Flatten().MapFail(error => Unreadable(subject, error))
-                    select document).Bracket();
+                    }).Flatten().MapFail(error => Unreadable(subject, error))).Bracket();
         }
     }
 
@@ -377,7 +379,7 @@ public static class DefinitionFiles {
         IO<Node> read = IO.lift(() => Stored(document, contents));
         return (from root in editing == document ? read : document.Exclusively(read)
                 from copy in Scopes.Acquired(IO.lift(() => new Document(root)), Close)
-                from ready in IO.lift(() => Fault.Unless(copy.Objects.Count == root.FindNode(nameof(Document.Objects)).NodeCount, RhinoReason.Unreadable, document.Identity))
+                from ready in IO.lift(() => Fault.Unless(copy.Objects.Count == root.FindNode(nameof(Document.Objects))?.NodeCount, RhinoReason.Unreadable, document.Identity))
                 from hidden in IO.lift(() => copy.Display.Enabled = false)
                 select copy).OnMainThread;
     }
@@ -474,7 +476,7 @@ public static class DefinitionFiles {
     // --- [SESSIONS]
 
     public static IO<Seq<SessionEntry>> Recoverable
-        => IO.lift(() => Optional(SessionFile.TryLoad()).ToSeq().Bind(static record => toSeq(record.Entries))
+        => IO.lift(static () => Optional(SessionFile.TryLoad()).ToSeq().Bind(static record => toSeq(record.Entries))
             .Filter(static entry => entry is { WasModified: true, ParentEntryIndex: < 0 } && File.Exists(entry.AutoSavePath)).Strict());
 
     extension(Editor editor) {

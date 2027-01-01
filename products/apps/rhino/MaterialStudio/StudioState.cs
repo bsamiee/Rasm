@@ -238,7 +238,7 @@ internal sealed record StudioState {
                                     from changed in current.Changed(commit)
                                     from unchanged in Fault.Unless(changed.Finish == next.Finish, RhinoReason.Mismatched, commit.Name)
                                     select changed.With(finish),
-                    None: () => Fin.Succ(next)))
+                    None: () => next))
                 from saved in current.Write(commit, applied).OnMainThread
                 select saved).OnMainThread;
 

@@ -58,11 +58,18 @@ public abstract record PortCodec {
 
     public static Option<PortCodec<T>> For<T>(Side side) where T : notnull
         => TypeDefinition.Declared<T>().IsSome || typeof(T) == typeof(object) || TypeAssistantServer.FindByType(typeof(T)) is not null
-            || PortCodec<T>.StandardId != PortCodec<object>.StandardId
+            || StandardId(typeof(T)) != typeof(GenericParameter).GetIoId()
                 ? Some(new PortCodec<T>()) : HostValues.For(side, typeof(T)).Bind(static held => Optional(held as PortCodec<T>));
 
     public static PortCodec<int> Choices(params Seq<(string Name, string Info)> options)
         => new() { Indexed = true, Presets = options.Map(static (choice, index) => new Preset<int>(choice.Name, choice.Info, index)).Strict() };
+
+    internal static Guid StandardId(Type type)
+        => type == typeof(Cage) ? typeof(CageParameter).GetIoId()
+            : type == typeof(ViewportInfo) ? typeof(ViewParameter).GetIoId()
+            : type == typeof(Brep) || type == typeof(SubD) || type.IsAssignableTo(typeof(Surface)) ? typeof(SurfaceParameter).GetIoId()
+            : type.IsAssignableTo(typeof(Curve)) ? typeof(CurveParameter).GetIoId()
+            : ObjectProxies.StandardParameterIoId(type);
 
     // --- [KEYS]
 
@@ -71,13 +78,7 @@ public abstract record PortCodec {
 }
 
 public sealed record PortCodec<T> : PortCodec where T : notnull {
-    internal static Guid StandardId { get; } = typeof(T) switch {
-        var type when type == typeof(Cage) => typeof(CageParameter).GetIoId(),
-        var type when type == typeof(ViewportInfo) => typeof(ViewParameter).GetIoId(),
-        var type when type == typeof(Brep) || type == typeof(SubD) || type.IsAssignableTo(typeof(Surface)) => typeof(SurfaceParameter).GetIoId(),
-        var type when type.IsAssignableTo(typeof(Curve)) => typeof(CurveParameter).GetIoId(),
-        var type => ObjectProxies.StandardParameterIoId(type),
-    };
+    private static readonly Guid s_standardId = StandardId(typeof(T));
 
     internal bool Indexed { get; init; }
     public Option<Func<Port, Parameter<T>>> Source { get; init; }
@@ -142,8 +143,8 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
         => Carrier.Match(
             Some: carrier => carrier.Fits(parameter),
             None: () => parameter is IParameter<T> || (parameter is Parameter && (typeof(T) == typeof(object)
-                || (parameter.GetType().TryGetIoId(out Guid id) && id == StandardId
-                    && (id != PortCodec<object>.StandardId || TypeDefinition.Declared<T>().IsNone)))));
+                || (parameter.GetType().TryGetIoId(out Guid id) && id == s_standardId
+                    && (id != typeof(GenericParameter).GetIoId() || TypeDefinition.Declared<T>().IsNone)))));
 
     internal override Fin<Option<ITree>> Initial(Port port)
         => port is not Port<T> typed ? Fault.Of(RhinoReason.Mismatched, (port.Key, port.GetType(), typeof(T)))
@@ -154,7 +155,7 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
         => (Source.Map(source => Try.lift<AbstractParameter>(() => source(port)).Run())
             || Carrier.Map(carrier => carrier.Create(port))
             || TypeDefinition.Assistant<T>().Map(assistant => assistant.Parameter(port.Nomen, port.Access)))
-            .IfNone(() => Try.lift(() => ObjectProxies.TryEmit<AbstractParameter>(StandardId)).Run()
+            .IfNone(() => Try.lift(() => ObjectProxies.TryEmit<AbstractParameter>(s_standardId)).Run()
                 .Bind(held => Conversions.Required(held, subject: typeof(T))))
             .Bind(parameter => Try.lift(() => {
                 _ = Conversions.Present(Carrier.IsNone || Source.IsSome, parameter).Iter(held => ParameterLayout.Describe(port, held, created: true));
@@ -162,7 +163,7 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
                     _ = Optional(held as IParameter<T>).Iter(typed => Presets.Iter(preset => typed.Presets.Add(preset)));
                     _ = Optional(port as Port<T>).Bind(static typed => typed.Hint).Iter(hint => ignore(held switch {
                         NumberParameter number => ignore(number.Hint = hint),
-                        IntegerParameter integer => ignore(integer.Hint = new UiInteger(int.CreateSaturating(decimal.Round(hint.Value)),
+                        IntegerParameter integer => ignore(integer.Hint = new UiInteger(int.CreateSaturating(decimal.Round(hint.Value, MidpointRounding.ToEven)),
                             int.CreateSaturating(decimal.Floor(hint.Lower)), int.CreateSaturating(decimal.Ceiling(hint.Upper)))),
                         _ => unit,
                     }));
@@ -181,7 +182,7 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
             (Access.Twig, _) => Branch(value).Map(static twig => Garden.TreeFromTwigs([twig])),
             (Access.Tree, Seq<Option<object>> rows) => rows.Traverse(static row => row.Match(
                 Some: Branch, None: static () => Some(Garden.TwigEmpty<T>()))).As().Map(static twigs => Garden.TreeFromTwigs(twigs)),
-            (Access.Tree, IEnumerable branches) => toSeq(branches.Cast<object>()).Traverse(Branch).As().Map(static twigs => Garden.TreeFromTwigs(twigs)),
+            (Access.Tree, IEnumerable branches) => toSeq(branches.Cast<object>()).Traverse(static branch => Branch(branch)).As().Map(static twigs => Garden.TreeFromTwigs(twigs)),
             _ => None,
         };
 
@@ -228,26 +229,41 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
     }
 
     private static Fin<T> SurfaceValue(object held) {
-        _ = SurfaceBroker.CastOrConvert(held, out Surface surface, out Brep brep, out SubD subD);
-        GeometryBase? source = (GeometryBase?)brep ?? (GeometryBase?)surface ?? subD;
+        GeometryBase? temporary = null;
         string? failure = null;
-        object? result = source is null ? null : typeof(T) switch {
-            var type when type == typeof(Brep) => SurfaceBroker.ToBrep(source),
-            var type when type == typeof(Surface) => SurfaceBroker.ToSurface(source, out failure),
-            var type when type == typeof(NurbsSurface) => SurfaceBroker.ToNurbsSurface(source, out _, out failure),
-            _ => SurfaceBroker.ToSubD(source, out failure),
-        };
-        return result is T value ? value : held switch {
-            Guid or BoundingBox => Converted(held, failure),
-            Brep or Surface or SubD => typeof(T) == typeof(Brep) ? Converted(held, failure) : Refused(),
-            _ when typeof(T) == typeof(Brep) => Refused(),
-            _ when source is Brep || typeof(T) == typeof(SubD) => Converted(held, failure),
-            _ when typeof(T) == typeof(NurbsSurface) && (source is Surface || ConversionServer.FindConversion(held.GetType(), typeof(Surface)) is not { Derived: true })
-                => Converted(held, failure),
-            _ => Refused(),
-        };
+        try {
+            temporary = SourceOf(held);
+            GeometryBase? source = temporary;
+            if (held is not (Guid or BoundingBox or Sphere or Tube or Box or Plane)) temporary = null;
+            GeometryBase? result = source is null ? null : typeof(T) switch {
+                var type when type == typeof(Brep) => SurfaceBroker.ToBrep(source),
+                var type when type == typeof(Surface) => SurfaceBroker.ToSurface(source, out failure),
+                var type when type == typeof(NurbsSurface) => SurfaceBroker.ToNurbsSurface(source, out _, out failure),
+                _ => SurfaceBroker.ToSubD(source, out failure),
+            };
+            if (ReferenceEquals(source, result) || (source is Brep && result is Surface)) temporary = null;
+            return result is T value ? value : held switch {
+                Guid or BoundingBox => Converted(held, failure),
+                Brep or Surface or SubD => typeof(T) == typeof(Brep) ? Converted(held, failure) : Refused(),
+                _ when typeof(T) == typeof(Brep) => Refused(),
+                _ when source is Brep || typeof(T) == typeof(SubD) => Converted(held, failure),
+                _ when typeof(T) == typeof(NurbsSurface) && (source is Surface || ConversionServer.FindConversion(held.GetType(), typeof(Surface)) is not { Derived: true })
+                    => Converted(held, failure),
+                _ => Refused(),
+            };
+        } finally {
+            temporary?.Dispose();
+        }
 
         Fin<T> Refused() => Fault.Of(RhinoReason.Mismatched, (held.GetType(), typeof(T)), inner: Optional(failure).Map(static reason => Error.New(reason)));
+
+        static GeometryBase? SourceOf(object data)
+            => SurfaceBroker.CastOrConvert(data, out Surface surface, out Brep brep, out SubD subD) switch {
+                SurfaceLikeType.Surf => surface,
+                SurfaceLikeType.Brep => brep,
+                SurfaceLikeType.SubD => subD,
+                _ => null,
+            };
     }
 
     private static Fin<T> Converted(object held, string? failure = null)
@@ -266,7 +282,7 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
                 ? at.Write(() => at.Access.SetItem(index, item))
                 : Encode(at, item).Map(encoded => at.Write(() => at.Access.SetItem(index, encoded))),
             (Access.Twig, _) => Branch(value).ToFin(Fault.Of(RhinoReason.Mismatched, (port.Key, value.GetType(), typeof(T))))
-                .Bind(twig => Carrier.IsNone ? Fin.Succ<ITwig>(twig) : twig.MapPears((_, pear) => Encoded(at, pear), at.Token))
+                .Bind(twig => Carrier.IsNone ? twig : twig.MapPears((_, pear) => Encoded(at, pear), at.Token))
                 .Map(encoded => at.Write(() => at.Access.SetTwig(index, encoded))),
             (Access.Tree, Tree<T> tree) => Encoded(tree, at, at.Token).Map(items => at.Written(index, items)),
             (_, var other) => Fault.Of(RhinoReason.Mismatched, (port.Key, other.GetType(), typeof(T))),

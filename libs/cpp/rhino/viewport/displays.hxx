@@ -140,9 +140,14 @@ public:
             .value_or(false);
     }
 
-    auto close() noexcept -> void { pipeline_.reset(); }
+    auto close() noexcept -> void {
+        detach();
+        pipeline_.reset();
+    }
 
 private:
+    auto detach() noexcept -> void;
+
     CRhinoViewport target_{};
     CRhinoDib bitmap_{};
     std::unique_ptr<CRhinoDisplayPipeline> pipeline_{};

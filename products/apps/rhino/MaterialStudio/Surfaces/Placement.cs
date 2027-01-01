@@ -156,7 +156,7 @@ internal static class Placement {
     internal static IO<LaidSurface> Surface(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached, Option<UnitsNet.Length> detail = default) {
         Option<SettingOut> set = state.Bench.SettingOut.Filter(held => held.Bonds.Find(LaidBond.Pattern(finish)).ForAll(static bond => bond.IsSucc));
         return from walls in IO.lift(() => {
-            FrozenDictionary<Guid, LaidStone> stones = WallArches.Stones(state.Document, reached.Map(static surface => surface.Placed.Object).DistinctBy(static found => found.Id));
+            FrozenDictionary<Guid, LaidStone> stones = WallArches.Stones(state.Document, toSeq(reached.Map(static surface => surface.Placed.Object).DistinctBy(static found => found.Id)));
             return reached.Filter(surface => !stones.ContainsKey(surface.Placed.Object.Id)).Strict();
         }).OnMainThread
                let split = walls.Partition(surface => set.Exists(held => held.Covers(surface)))
@@ -224,7 +224,7 @@ internal static class Placement {
         => (run.Cuts.IsEmpty ? LocalText.Write("{whole, number} whole, none cut. {bought, number} to buy.", ("whole", run.Whole), ("bought", run.Bought))
                 : LocalText.Write("{whole, number} whole, {cut, number} cut, {short, number} of them under the least cut. The shortest is {least}. {bought, number} to buy.",
                     ("whole", run.Whole), ("cut", run.Cuts.Count), ("short", run.Cuts.Count(run.IsShort)), ("least", state.Units.Format(run.Narrowest)), ("bought", run.Bought)))
-            + (run.Mitered switch { 0 => "", var count => LocalText.Write(" {count, number} mitered at the corners.", ("count", count)) })
+            + LocalText.Write("{count, plural, =0 {} other { {count, number} mitered at the corners.}}", ("count", run.Mitered))
             + LaidSurface.Told(run.Left, "a bond is set out on flat faces alone");
 
     // --- [CONTROLS]

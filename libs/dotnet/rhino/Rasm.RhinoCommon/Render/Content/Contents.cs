@@ -110,19 +110,21 @@ public static class Contents {
         return toSeq((parts.Choose(part => Optional(owner.GetRenderMaterial(part))) + back.ToSeq()).DistinctBy(static material => material.Id));
     }
 
-    public static IO<int> MaterialIndex(RhinoDoc doc, Guid renderMaterialId, bool create = true) {
-        return IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(renderMaterialId), subject: renderMaterialId))
+    public static IO<int> MaterialIndex(RhinoDoc doc, Guid renderMaterialId, bool create = true)
+        => IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(renderMaterialId), subject: renderMaterialId))
             .Bind(material => toSeq(doc.Materials).Find(row => !row.IsDeleted && row.RenderMaterialInstanceId == renderMaterialId).Match(
                 Some: static row => IO.pure(row.Index),
-                None: () => create ? use(Calls.Of(() => material.ToMaterial(RenderTexture.TextureGeneration.Allow))).Bind(Add).Bracket()
+                None: () => create
+                    ? Simulated(material).Bind(row => IO.lift(Conversions.Present(doc.Materials.Add(row)).ToFin(Fault.Of(RhinoReason.Declined, renderMaterialId)))).Bracket()
                     : IO.fail<int>(Fault.Of(RhinoReason.Missing, renderMaterialId)))).OnMainThread;
 
-        IO<int> Add(Material simulation)
-            => IO.lift(() => {
-                simulation.RenderMaterialInstanceId = renderMaterialId;
-                return Conversions.Present(doc.Materials.Add(simulation)).ToFin(Fault.Of(RhinoReason.Declined, renderMaterialId));
-            });
-    }
+    internal static IO<Material> Simulated(RenderMaterial material, Material? row = null)
+        => use(() => row is null ? new Material() : new Material(row)).Bind(held => Scopes.Retained(held, IO.lift(() => {
+            Material simulation = held;
+            material.SimulateMaterial(ref simulation, RenderTexture.TextureGeneration.Allow);
+            simulation.RenderMaterialInstanceId = material.Id;
+            return simulation;
+        })));
 
     internal static Seq<Material> Assigned(RhinoDoc doc, Seq<Guid> materials) {
         FrozenSet<Guid> shown = (materials + Listed<RenderMaterial>(doc).Filter(held => held is IAppearanceContent { Follows: var followed } && followed.Exists(source => materials.Exists(id => id == source)))
@@ -443,7 +445,7 @@ public static class Contents {
             .OnMainThread;
 
     public static unsafe IO<Unit> Select(RhinoDoc doc, RenderContentKind kind, Seq<Guid> contents)
-        => IO.lift(() => Native.Value<Unit>((kind, contents), _ => Native.Pinned<Guid, rhino_status>(contents, ids =>
+        => IO.lift(() => Native.Value<Unit>((kind, contents), _ => Native.Pinned(contents, ids =>
             NativeMethods.rhino_content_selection_set(doc.RuntimeSerialNumber, (rhino_content_kind)kind, ids, (nuint)contents.Count)))).OnMainThread;
 
     public static unsafe IO<T> Batch<T>(RhinoDoc doc, IO<T> edits, Option<int> expectedChanges = default, bool waitCursor = false)

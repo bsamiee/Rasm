@@ -6,8 +6,10 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Storage.Digests;
+using Wacton.Unicolour;
 
 namespace Rasm.Metal.Pictures;
 
@@ -63,7 +65,7 @@ internal sealed record PictureDigest(
         => value switch {
             null => [],
             KernelResource resource when !ReferenceEquals(resource, self) => [resource],
-            PixelSource or Assembly or string or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
+            PixelSource or Assembly or string or Unicolour or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
             _ when s_settled.TryGetValue(value, out _) => [],
             _ => s_shapes(value.GetType()) switch { { Plain: true } => [], { Unordered: true } or { Enumerated: true } =>
                 toSeq(((IEnumerable)value).Cast<object?>()).Bind(item => Read(self, item)),
@@ -86,6 +88,7 @@ internal sealed record PictureDigest(
             PixelSource source => Content(source).Map(identified => (digest.Integer(identified), edges)),
             Assembly library => (digest.Integer(s_library(library)), edges),
             string text => (digest.Text(text), edges),
+            Unicolour color => (Written(color), edges),
             ReadOnlyMemory<byte> bytes => (digest.Bytes(bytes.Span), edges),
             ReadOnlyMemory2D<float> grid => (Range(0, grid.Height).Fold(digest.Integer(grid.Height).Integer(grid.Width), (written, row) =>
                 written.Bytes(MemoryMarshal.AsBytes(grid.Span.GetRowSpan(row)))), edges),
@@ -102,6 +105,11 @@ internal sealed record PictureDigest(
                 var (own, read) => (digest.Integer(own.GetCurrentHashAsUInt128()), edges + read),
             }),
         };
+
+        XxHash128 Written(Unicolour color) {
+            (double red, double green, double blue) = color.ConvertToConfiguration(Gamut.StandardRgb.Configuration).RgbLinear.Tuple;
+            return digest.Number(red).Number(green).Number(blue).Number(color.Alpha.A);
+        }
     }
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Listed((XxHash128 Digest, Seq<UInt128> Edges) held, Seq<object?> items)

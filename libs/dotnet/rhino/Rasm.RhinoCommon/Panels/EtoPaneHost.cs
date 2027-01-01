@@ -96,6 +96,7 @@ public sealed class EtoPaneHost : OverlayHost {
                     int level = host.Shown.Panes.AsSpan().IndexOf(Pane);
                     foreach (NativeSlot slot in Slots.Controls.Values) Layer(slot.Clip, float.Min(Pane.Opacity, 1f), level);
                 }
+
                 foreach (AccessibilityNotice.Announced notice in notices.OfType<AccessibilityNotice.Announced>())
                     Announce(Seat.Surface, notice.Element, notice.Text, notice.Live);
             });
@@ -589,7 +590,7 @@ public sealed class EtoPaneHost : OverlayHost {
         if (_pressed.Exists(held => !ReferenceEquals(held.Seat, seat))) return false;
         Option<PointerButton> captured = _pressed.Map(static held => held.Button);
         Option<PointerButton> button = args.Buttons.Button;
-        if (captured.IsSome && (phase == EditPhase.Begin || phase == EditPhase.Commit && button.IsSome && captured != button)) return false;
+        if (captured.IsSome && (phase == EditPhase.Begin || (phase == EditPhase.Commit && button.IsSome && captured != button))) return false;
         _pointed = (seat, args.Location);
         SKPoint at = At(seat, args.Location);
         bool taken = Sent(seat.Pane, (captured || button).Match<InputEvent>(

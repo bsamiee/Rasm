@@ -4,7 +4,6 @@ using Grasshopper2.Eto.Drawing;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Skinning;
-using GrasshopperIO;
 using Rasm.Editing;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon;
@@ -19,7 +18,7 @@ public sealed record CanvasObjectDefinition<TState>(Guid Id, StoredValueKey<TSta
     internal override Fin<ObjectFactory> Host<TMarker>() => Factory<CanvasObjectHost<TMarker, TState>>();
 }
 
-internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomIoId, IStateHost
+internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, GrasshopperIO.ICustomIoId, IStateHost
     where TMarker : IDefined<ObjectDefinition> where TState : notnull {
     private sealed class Anchor(IDocumentObject owner) : Attributes<IDocumentObject>(owner) {
         public override void InvalidateLayout() { }
@@ -32,7 +31,7 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
 
     public CanvasObjectHost() : base(ObjectDeclaration<TMarker>.Label) => s_definition.Attach(this);
 
-    public CanvasObjectHost(IReader reader) : base(reader) {
+    public CanvasObjectHost(GrasshopperIO.IReader reader) : base(reader) {
         ModifyNameAndInfo(ObjectDeclaration<TMarker>.Label.Name, ObjectDeclaration<TMarker>.Label.Info);
         s_definition.Attach(this);
     }

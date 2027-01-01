@@ -66,7 +66,7 @@ public sealed record GpuSupport {
 
 public sealed class MetalRenderer : IRenderer, IDisposable {
     private sealed class SharedDevice : IDisposable {
-        private readonly ConcurrentDictionary<(Type Kind, object Key), Lazy<IDisposable>> _opened = new();
+        private readonly ConcurrentDictionary<(Type Kind, object Key), Lazy<Fin<IDisposable>>> _opened = new();
         private readonly HeldResource<IMTL4CommandQueue> _nativeQueue;
 
         internal IMTLCommandQueue Queue { get; }
@@ -81,12 +81,16 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             _nativeQueue = new HeldResource<IMTL4CommandQueue>(() => Optional(device.CreateMTL4CommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)));
         }
 
-        internal Fin<T> Opened<T>(object key, Func<IMTL4CommandQueue, Fin<T>> open) where T : class, IDisposable
-            => ((HeldResource<T>)_opened.GetOrAdd((typeof(T), key), static (_, make) => new Lazy<IDisposable>(() => new HeldResource<T>(make)), () => _nativeQueue.Value.Bind(open)).Value).Value;
+        internal Fin<T> Opened<T>(object key, Func<IMTL4CommandQueue, Fin<T>> open) where T : class, IDisposable {
+            (Type Kind, object Key) id = (typeof(T), key);
+            Lazy<Fin<IDisposable>> entry = _opened.GetOrAdd(id, static (_, state) =>
+                new(() => Try.lift(() => state.Queue.Value.Bind(state.Open)).Run().Map<IDisposable>(static held => held)), (Queue: _nativeQueue, Open: open));
+            return entry.Value.Map(static held => (T)held).MapFail(error => ignore(_opened.TryRemove(new(id, entry))).Return(error));
+        }
 
         public void Dispose() {
             using NSAutoreleasePool pool = new();
-            ignore(CommandResources.Released(toSeq(_opened.Values).Choose(static entry => entry.IsValueCreated ? Some(entry.Value) : None)
+            ignore(CommandResources.Released(toSeq(_opened.Values).Choose(static entry => entry.IsValueCreated ? entry.Value.ToOption() : None)
                 + Seq<IDisposable>(_nativeQueue, Pipelines, Textures, Queue)));
         }
     }
@@ -269,7 +273,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
            let nodes = graph.Compiled(contents, key => own.Exists(held => TextureKey.Pass(held.Digest) == key) || (buffer.Purpose is CommandPurpose.Rehearsal && !graph.Apart.Contains(key.Digest)) ? None : buffer.Cache.Found(key))
            let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(name ?? (root is KernelRun ? nameof(KernelRun) : nameof(Picture.Frame)))
            from scope in IO.lift(() => {
-               buffer.Label = buffer.Purpose is CommandPurpose.Lent ? buffer.Label : operation;
+               if (buffer.Purpose is not CommandPurpose.Lent)
+                   buffer.Label = operation;
                CommandScope opened = new(this, buffer, order, graph, operation, nodes.Count, StartSpan(operation), progress) { Coding = own };
                buffer.OnDrop(opened.Drop);
                ignore(order.Iter(held => buffer.After(held.Waits)));

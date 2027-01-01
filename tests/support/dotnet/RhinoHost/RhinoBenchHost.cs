@@ -39,7 +39,7 @@ public abstract class RhinoBenchmark {
         return opened;
     }
 
-    private protected T Run<T>(IO<T> work) {
+    private protected T RunScoped<T>(IO<T> work) {
         EnvIO scope = DigestValidator.Required(_scope);
         return Session.Run(IO.liftVAsync(RanAsync)).ThrowIfFail();
 

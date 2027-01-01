@@ -26,6 +26,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/textures.h"
 
 #include "maps.h"
@@ -130,6 +131,7 @@ struct Kind {
 
 struct Maps {
     std::uint32_t kinds{};
+    std::uint32_t fields{};
     bool follows;
     std::uint32_t count{};
 };
@@ -143,6 +145,11 @@ concept Rows_of = std::ranges::bidirectional_range<Rows> && std::same_as<std::ra
 
 auto chains_of(const Steps<imaging_warp_most_moments>& moments [[clang::lifetimebound]]) {
     return moments.bodies() | std::views::transform([](std::span<const std::byte> bytes [[clang::lifetimebound]]) static { return Steps<imaging_warp_most_maps + 1UZ>{bytes}; });
+}
+
+auto field_kinds(std::span<const std::byte> record, std::size_t offset) -> std::uint32_t {
+    const auto bytes = record.subspan(std::min(offset, record.size()));
+    return offset == 0UZ ? 0U : scheduling::Field_view{.header = loaded<field_chain_header>(bytes), .bytes = bytes}.kinds().value;
 }
 
 template <typename Row>
@@ -425,7 +432,11 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, const
                     within("moments.maps.count", rows, 0, std::min(room, std::size_t{imaging_warp_most_rows}), row),
                     kind.code == imaging_warp_map_kind_motion ? motion() : std::expected<void, scheduling_refusal>{});
             })
-            .transform([&] { return Maps{.kinds = held.kinds | 1U << std::to_underlying(map.kind), .follows = held.follows || map.fields != 0U, .count = row}; });
+            .transform([&] {
+                return Maps{
+                    .kinds = held.kinds | 1U << std::to_underlying(map.kind), .fields = held.fields | field_kinds(bytes, map.fields), .follows = held.follows || map.fields != 0U, .count = row
+                };
+            });
     };
     const auto recalled = [&](const imaging_warp_frame& frame, std::uint32_t row) {
         return motion_span(frame.field, sampling.frames > 1U && row % sampling.frames != 0U && frame.motion.handle != 0U, "frames.field.span", row);
@@ -501,6 +512,7 @@ auto planned(const imaging_warp& warp, const scheduling_request& request) -> std
                 std::vector<Record> parameters{};
                 parameters.reserve(2UZ);
                 parameters.emplace_back(sampling, moments);
+                const auto fields = maps.fields | field_kinds(parameters.front().bytes, sampling.fields);
                 parameters.emplace_back(settings);
                 return scheduling::Reads{
                     .records = std::move(parameters),
@@ -508,9 +520,11 @@ auto planned(const imaging_warp& warp, const scheduling_request& request) -> std
                         {constant(imaging_warp_constant_contents, contents),
                             constant(imaging_warp_constant_kinds, maps.kinds),
                             constant(imaging_warp_constant_followed, maps.follows),
+                            constant(field_kinds_constant, fields),
                             constant(imaging_warp_constant_filter, sampling.sampling),
                             constant(imaging_warp_constant_sequence, sampling.frames > 1U),
-                            constant(imaging_warp_constant_softened, sampling.softened.handle != 0U)},
+                            constant(imaging_warp_constant_softened, sampling.softened.handle != 0U),
+                            constant(imaging_warp_constant_exposure, sampling.moments > 1U)},
                     .reached = reach
                 };
             };

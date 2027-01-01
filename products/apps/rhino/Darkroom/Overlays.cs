@@ -15,7 +15,6 @@ using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Imaging;
-using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.Render;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
@@ -370,9 +369,6 @@ internal static class Overlays {
         Layers,
         Opening("Frame", "Rail.Frame", static workspace => new PictureTool.Frame(workspace.View.Region.IsSome ? new FrameRatio.Crop() : new FrameRatio.Whole())),
     ];
-
-    internal static CommandDefinition Command { get; } = new("DarkroomPicture", static run => run.Edit(Wording.Write(LocalText.Culture, "Command.Picture"),
-        Workspace.Of(run.Document), static _ => [], Commands)) { Refusal = GradeCommands.Refused };
 
     internal static Seq<Row<Workspace>> Commands => [
         new Field<Workspace, Option<Guid>>(new Property<Workspace, Option<Guid>>(new Key.Named(nameof(QueuedRender.View)), Wording.Write(LocalText.Culture, "Picture.View"), static workspace => Some(workspace.View.Entry)) {

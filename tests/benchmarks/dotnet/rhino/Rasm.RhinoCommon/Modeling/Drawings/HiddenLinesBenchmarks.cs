@@ -39,7 +39,7 @@ public class HiddenLinesBenchmarks : RhinoBenchmark {
 
     [Benchmark]
     public HiddenLineShapes Updated()
-        => _drawn = Run(DigestValidator.Required(_drawn).Updated(ModelGrid.Model, _walls[++_turn % 2]));
+        => _drawn = RunScoped(DigestValidator.Required(_drawn).Updated(ModelGrid.Model, _walls[++_turn % 2]));
 
     private IO<Unit> Verify() {
         return (from walls in IO.lift(() => _walls[_turn % 2])

@@ -218,14 +218,16 @@ TEST_CASE("Cancellation leaves both buffers intact and a retry renders the same 
 
 TEST_CASE("Mesh capture preserves every face and matches an unsplit SDK image", "[rhino][viewport]") {
     const auto camera = projection(20.0);
-    const auto unit_faces = [](double elevation, ON_Interval across, ON_Interval along) static {
+    const auto spacing = GENERATE(1.0, 2.0);
+    CAPTURE(spacing);
+    const auto grid = [spacing](double elevation, ON_Interval across, ON_Interval along) {
         const ON_Plane plane{ON_3dPoint{0.0, 0.0, elevation}, ON_3dVector::XAxis, ON_3dVector::YAxis};
-        std::unique_ptr<ON_Mesh> mesh{RhinoMeshPlane(plane, across, along, static_cast<int>(across.Length()), static_cast<int>(along.Length()))};
+        std::unique_ptr<ON_Mesh> mesh{RhinoMeshPlane(plane, across, along, static_cast<int>(across.Length() / spacing), static_cast<int>(along.Length() / spacing))};
         REQUIRE(mesh);
         return mesh;
     };
-    auto ground = unit_faces(-2.0, {-7.0, 7.0}, {-5.5, 5.5});
-    auto raised = unit_faces(3.0, {-4.0, 1.0}, {-1.5, 3.5});
+    auto ground = grid(-2.0, {-7.0, 7.0}, {-5.5, 5.5});
+    auto raised = grid(3.0, {-4.0, 1.0}, {-1.5, 3.5});
     const std::array objects{depth_object(*raised, 31U), depth_object(*ground, 29U)};
 
     SECTION("One out-of-range vertex rejects the entire scene") {
@@ -234,6 +236,20 @@ TEST_CASE("Mesh capture preserves every face and matches an unsplit SDK image", 
         const test::Depth_scene capture{camera, width, height, objects};
         CHECK(capture.status == rhino_status_declined);
         CHECK(capture.scene == nullptr);
+    }
+
+    SECTION("Facing selects the upward platform or the reversed ground beneath it") {
+        const auto [facing, center, depth, corner] = GENERATE(table<rhino_depth_facing, std::uint32_t, double, std::uint32_t>(
+            {{rhino_depth_facing_front, 31U, 17.0, 0U}, {rhino_depth_facing_back, 29U, 22.0, 29U}, {rhino_depth_facing_both, 31U, 17.0, 29U}}));
+        CAPTURE(facing);
+        ground->Flip();
+        const auto scene = capture_scene(camera, objects);
+        Image image;
+        auto request = image.band(0U, height);
+        request.facing = facing;
+        REQUIRE(rhino_depth_scene_sample(scene.get(), &request) == rhino_status_done);
+        image.check_pixel(pixels / 2U, center, depth);
+        CHECK(image.ids.front() == corner);
     }
 
     SECTION("Bands preserve coverage and occlusion after both source meshes are gone") {

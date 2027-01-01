@@ -149,8 +149,8 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
         IO<Memory2D<float>> Rgba(PostEffectChannel channel, RenderChannel.Standard standard)
             => (Native.Available ? IO.lift(() => standard.Read<float>(channel, rect))
-                    : Calls.Of(channel.CPU).Bind(held => IO.lift(() => RenderChannel.Exact(held, rect))))
-                .Bind(samples => IO.lift(RenderChannel.Interleaved(rect.Width, [samples])));
+                    : Calls.Of(channel.CPU).Bind(held => IO.lift(() => RenderChannel.Stored(held, rect))))
+                .Bind(samples => IO.lift(RenderChannel.Interleaved(rect.Width, [samples], standard.Wireframe)));
 
         IO<PostEffectChannel> Filled(RenderChannel.Custom channel, Memory2D<byte> pixels)
             => from written in use(Calls.Of(() => pipeline.GetChannelForWrite(channel.Id)))

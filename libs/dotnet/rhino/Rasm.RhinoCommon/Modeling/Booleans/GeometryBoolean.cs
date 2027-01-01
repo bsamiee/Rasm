@@ -148,8 +148,8 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
             from complete in IO.lift(attempt ? unit : whole.Complete)
             from replaced in IO.lift(() => {
                 Fin<BooleanShapes<T>> Done() => whole;
-                return fresh.Transferred(nameof(BooleanShapes<T>.Updated), () => prior.Match(
-                    Some: old => old.Transferred(nameof(BooleanShapes<T>.Updated), Done), None: Done));
+                return fresh.Transferred(nameof(BooleanShapes<>.Updated), () => prior.Match(
+                    Some: old => old.Transferred(nameof(BooleanShapes<>.Updated), Done), None: Done));
             })
             select replaced).BracketFail();
 

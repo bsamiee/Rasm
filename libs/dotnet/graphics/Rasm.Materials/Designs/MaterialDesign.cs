@@ -144,7 +144,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     // --- [OPENING]
 
     public static Fin<MaterialDesign> From(string value)
-        => MaterialLibrary.Default.RunSafe().Match(Succ: library => library.Design(value), Fail: error => new MaterialDesign(value, error));
+        => MaterialLibrary.s_processor.Value.Match(Succ: library => library.Design(value), Fail: error => new MaterialDesign(value, error));
 
     public string To() {
         MaterialDesign whole = Whole();

@@ -181,8 +181,8 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 int fits = (int)double.Floor(span * double.Pi / 0.1);
                 Assert.Equal(int.Min(Count, fits), stones.Count);
                 Assert.Equal(Count > fits, RhinoApp.CommandHistoryWindowText[history..].Contains(MasonryReason.StonesThin.Message, StringComparison.Ordinal));
-                Assert.Equal(double.Min(0d, -depth * metre), stones.Min(static stone => stone.Min.Z), doc.ModelAbsoluteTolerance);
-                Assert.Equal(double.Max(0d, -depth * metre), stones.Max(static stone => stone.Max.Z), doc.ModelAbsoluteTolerance);
+                Assert.Equal(double.Min(0d, -depth * metre), stones.Map(static stone => stone.Min.Z).Min(double.PositiveInfinity), doc.ModelAbsoluteTolerance);
+                Assert.Equal(double.Max(0d, -depth * metre), stones.Map(static stone => stone.Max.Z).Max(double.NegativeInfinity), doc.ModelAbsoluteTolerance);
             })
             select placed);
     }
@@ -204,7 +204,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                     .Where(point => double.Abs(point.Z + 2d * metre) <= doc.ModelAbsoluteTolerance));
                 Assert.Equal(-4d * metre, back.Min.X, doc.ModelAbsoluteTolerance);
                 Assert.Equal(8d * metre, back.Max.X, doc.ModelAbsoluteTolerance);
-                Assert.Equal(-6d * metre, stones.Min(static stone => stone.GetBoundingBox(accurate: true).Min.X), doc.ModelAbsoluteTolerance);
+                Assert.Equal(-6d * metre, stones.Map(static stone => stone.GetBoundingBox(accurate: true).Min.X).Min(double.PositiveInfinity), doc.ModelAbsoluteTolerance);
             }).OnMainThread
             select measured);
 
@@ -268,20 +268,20 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from cut in IO.lift(() => {
                 Assert.Equal(wall.Cons(Parts(doc, ring)).Order(), Present(doc));
                 Assert.Equal(2d, WallOpening.Current(doc, ring, State(doc, ring).ThrowIfFail()).Wall.ToFin().ThrowIfFail().Depth, doc.ModelAbsoluteTolerance);
-                Assert.Equal(Seq(false, true), Filled(doc, wall, left, right));
+                Assert.Equal([false, true], Filled(doc, wall, left, right));
             })
             from cleared in IO.lift(doc.Objects.UnselectAll)
             from selected in Calls.Accepted(() => doc.Objects.Select(Parts(doc, ring)) is 5)
             let records = doc.GetUndoRecords().Length
             from moved in Calls.Script(doc, "! _Move w0,0,0 w2,0,0")
             from recut in IO.lift(() => {
-                Assert.Equal(Seq(true, false), Filled(doc, wall, left, right));
+                Assert.Equal([true, false], Filled(doc, wall, left, right));
                 Assert.Equal(0.5d, ArchDocument.Live(doc, ring).Geometry.GetBoundingBox(accurate: true).Diagonal.Z, doc.ModelAbsoluteTolerance);
                 Assert.InRange(doc.GetUndoRecords().Length - records, 1, 2);
             })
             from undone in UndoRecords.Move(doc, records - doc.GetUndoRecords().Length)
             from returned in IO.lift(() => {
-                Assert.Equal(Seq(false, true), Filled(doc, wall, left, right));
+                Assert.Equal([false, true], Filled(doc, wall, left, right));
                 Assert.Equal(arch.Ring, State(doc, ring).ThrowIfFail().Ring);
                 RhinoHost.PointsClose(new(-5d, 0d, 0d), State(doc, ring).ThrowIfFail().Span.Start, doc.ModelAbsoluteTolerance);
             })
@@ -310,7 +310,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Placed<WallCourses> saved = Assert.Single(Saved(cut.Wall).Placements<WallCourses>().ThrowIfFail());
                 Assert.Equal(courses with { Origin = new Point3d(-1d, 0.125, 0d) }, saved);
                 Assert.Equal(saved, Assert.Single(ArchDocument.Live(doc, cut.Wall).Placements<WallCourses>().ThrowIfFail()));
-                Assert.Equal(Seq(0.125, 0.375, 0.625, 0.875, 1.125), (Springings.InMetres(Stones) with { WallCourses = [saved] }).CourseMarks);
+                Assert.Equal(Seq(0.125, 0.375, 0.625, 0.875, 1.125), (Springings.InMetres(Stones) with { CoursesOnWall = [saved] }).CourseMarks);
                 Assert.Equal(opening.Value.Units.Select(static unit => unit.Address).OrderBy(static address => address.Place),
                     addresses.Values.OrderBy(static address => address.Place));
                 Assert.Equal(stones, Parts(doc, cut.Arch).Order());
@@ -345,7 +345,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 new ObjectTarget.Ids([cut.Wall, cut.Arch]), Transform.Translation(0d, 40d, 0d), deleteOriginal: false))
             let wall = Present(doc).Filter(id => !standing.Exists(id.Equals) && ArchDocument.Live(doc, id).ObjectType is ObjectType.Brep).Strict()
             from again in WallOpening.Cuts.Update(doc, wall, again: true)
-            from kept in IO.lift(() => Assert.Equal(Seq(false, false), Filled(doc, Assert.Single(wall), first, second)))
+            from kept in IO.lift(() => Assert.Equal([false, false], Filled(doc, Assert.Single(wall), first, second)))
             select kept);
     }
 
@@ -358,10 +358,10 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from selected in Calls.Accepted(() => doc.Objects.Select(cut.Arch))
             let records = doc.GetUndoRecords().Length
             from pulled in ArchDocument.Pulled(doc, cut.Arch, ArchParameters.Rise, 5d * metres, 3d * metres)
-            from lowered in IO.lift(() => Assert.Equal((Seq(true), records + 1), (Filled(doc, cut.Wall, crown), doc.GetUndoRecords().Length)))
+            from lowered in IO.lift(() => Assert.Equal((true, records + 1), (Assert.Single(Filled(doc, cut.Wall, crown)), doc.GetUndoRecords().Length)))
             from undone in UndoRecords.Move(doc, -1)
             from returned in IO.lift(() => {
-                Assert.Equal(Seq(false), Filled(doc, cut.Wall, crown));
+                Assert.False(Assert.Single(Filled(doc, cut.Wall, crown)));
                 Assert.Equal(5d, State(doc, cut.Arch).ThrowIfFail().Rise, doc.ModelAbsoluteTolerance);
             })
             select returned);
@@ -370,20 +370,22 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     [Fact]
     public Task TheWallAndItsArchMoveTogetherThroughUndoAndRedo() {
         (Point3d before, Point3d after) = (new(-4.5, 1d, -1d), new(6.5, 1d, -1d));
+        Seq<bool> original = [false, true];
+        Seq<bool> moved = [true, false];
         return RhinoHost.InDocumentAsync(fixtures, doc =>
             from cut in Opened(doc, Springings.Semicircle)
             let records = doc.GetUndoRecords().Length
             from shifted in Commits.Commit(doc, "Shift", ObjectEdits.Transform(doc, new ObjectTarget.Ids([cut.Arch]), Transform.Translation(3d, 0d, 0d)))
             from turned in MainLoop.Turn
             from followed in IO.lift(() =>
-                Assert.Equal((Seq(true, false), records + 1), (Filled(doc, cut.Wall, before, after), doc.GetUndoRecords().Length)))
+                Assert.Equal((moved, records + 1), (Filled(doc, cut.Wall, before, after), doc.GetUndoRecords().Length)))
             from undone in UndoRecords.Move(doc, -1)
             from looked in Calls.Script(doc, "! _SelNone")
             from idle in MainLoop.Turn
             from left in IO.lift(() =>
-                Assert.Equal((Seq(false, true), 1), (Filled(doc, cut.Wall, before, after), doc.GetRedoRecords().Length)))
+                Assert.Equal((original, 1), (Filled(doc, cut.Wall, before, after), doc.GetRedoRecords().Length)))
             from redone in UndoRecords.Move(doc, 1)
-            from agreed in IO.lift(() => Assert.Equal(Seq(true, false), Filled(doc, cut.Wall, before, after)))
+            from agreed in IO.lift(() => Assert.Equal(moved, Filled(doc, cut.Wall, before, after)))
             select agreed);
     }
 
@@ -402,10 +404,10 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from cleared in IO.lift(doc.Objects.UnselectAll)
             from walled in Calls.Accepted(() => doc.Objects.Select(cut.Wall))
             from moved in Calls.Script(doc, "! _Move w0,0,0 w3,0,0")
-            from kept in IO.lift(() => Assert.Equal(Seq(false, false), Filled(doc, cut.Wall, first, second)))
+            from kept in IO.lift(() => Assert.Equal([false, false], Filled(doc, cut.Wall, first, second)))
             from freed in IO.lift(doc.Objects.UnselectAll)
             from restored in (Macro.Of(WallOpening.Definition, MacroStep.Word("Restore"), MacroStep.Of(cut.Wall)) with { Scripted = true }).Run(doc)
-            from whole in IO.lift(() => Assert.Equal(Seq(true, true), Filled(doc, cut.Wall, first, second)))
+            from whole in IO.lift(() => Assert.Equal([true, true], Filled(doc, cut.Wall, first, second)))
             select whole);
     }
 
@@ -421,12 +423,12 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from arches in ArchObjects.Definition.FindAll(doc)
             from doubled in IO.lift(() => {
                 Assert.Equal((2, records + 1), (arches.Count, doc.GetUndoRecords().Length));
-                Assert.Equal(Seq(false, false), Filled(doc, cut.Wall, first, second));
+                Assert.Equal([false, false], Filled(doc, cut.Wall, first, second));
             })
             from undone in UndoRecords.Move(doc, -1)
             from returned in IO.lift(() => {
                 Assert.Equal(standing, Present(doc));
-                Assert.Equal(Seq(false, true), Filled(doc, cut.Wall, first, second));
+                Assert.Equal([false, true], Filled(doc, cut.Wall, first, second));
             })
             select returned);
     }
@@ -462,11 +464,11 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from cut in Macro.Of(WallOpening.Definition).Run(doc)
             from freed in IO.lift(() => {
                 Assert.Equal(2d, WallOpening.Current(doc, placed, State(doc, placed).ThrowIfFail()).Wall.ToFin().ThrowIfFail().Depth, doc.ModelAbsoluteTolerance);
-                Assert.Equal(Seq(false, true), Filled(doc, wall, atOpening, behindOpening));
+                Assert.Equal([false, true], Filled(doc, wall, atOpening, behindOpening));
             })
             from restored in WallOpening.For(doc, placed, restore: true)
             from repaired in IO.lift(() => {
-                Assert.Equal(Seq(true, true), Filled(doc, wall, atOpening, behindOpening));
+                Assert.Equal([true, true], Filled(doc, wall, atOpening, behindOpening));
                 Assert.Equal(new[] { wall, placed }.Order(), Present(doc));
             })
             select repaired);

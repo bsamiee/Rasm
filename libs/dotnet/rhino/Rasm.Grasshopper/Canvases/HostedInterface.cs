@@ -80,7 +80,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         } finally {
             (_pressed, _canvas, _openedAt, _error, _dirty) = (None, null, null, None, true);
             _disposed |= disposing;
-            Interlocked.Exchange(ref _opened, null)?.Scope.Dispose();
+            Interlocked.Exchange(ref _opened, value: null)?.Scope.Dispose();
         }
 
         return unit;
@@ -121,7 +121,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         };
     }
 
-    private void Ended() => Interlocked.Exchange(ref _text, null)?.Dispose();
+    private void Ended() => Interlocked.Exchange(ref _text, value: null)?.Dispose();
 
     private void Cleared() {
         Ended();
@@ -265,7 +265,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         bool Moved(Vector2 current) {
             Vector2 delta = current - prior;
             prior = current;
-            return ReferenceEquals(_opened, live) && delta != Vector2.Zero && Sent(needed == Touches.Scroll
+            return ReferenceEquals(_opened, live) && delta != Vector2.Zero && Sent(needed is Touches.Scroll
                 ? new InputEvent.Scroll(EditPhase.Step, at, delta) { Precise = true }
                 : new InputEvent.Magnify(EditPhase.Step, at, (float)new DomainF(0f, 1f, 0d, 1d).Zoom(0f, -delta.Y).Max - 1f));
         }

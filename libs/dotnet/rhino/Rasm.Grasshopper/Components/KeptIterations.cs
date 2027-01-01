@@ -120,7 +120,7 @@ internal sealed class KeptGeneration {
             Succ: result => Added(new KeptCall(result)),
             Fail: error => Solving.Rejected(changed.Map(place => rows[place]).Strict(), error));
         return rows.Iter(at => Optional(_entries[at.Index]).Iter(entry => ignore(at.Finished(() =>
-            from ready in at.Finishes ? entry.Call.Finish(at.Environment) : Fin.Succ(unit)
+            from ready in at.Finishes ? entry.Call.Finish(at.Environment) : unit
             let latest = entry.Call.Latest
             from result in latest.Row(entry.Place)
             from written in result.Write(at)
@@ -145,7 +145,11 @@ internal sealed class KeptIterations(Component component) {
 
     internal KeptGeneration Started(int count, IterationInputs shared) {
         KeptGeneration next;
-        lock (_solving) next = _state.Running = new(this, shared, _state.Accepted, count);
+        lock (_solving) {
+            next = new(this, shared, _state.Accepted, count);
+            _state.Running = next;
+        }
+
         return Superseded().Return(next);
     }
 
@@ -155,6 +159,7 @@ internal sealed class KeptIterations(Component component) {
                 return unit;
             _state = (null, accepted ? _state.Running?.Accepted() : _state.Accepted);
         }
+
         _ = Superseded();
         return Signalled();
     }

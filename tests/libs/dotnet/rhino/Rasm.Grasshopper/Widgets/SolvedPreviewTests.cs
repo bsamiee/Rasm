@@ -47,5 +47,5 @@ public sealed class SolvedPreviewTests {
         => new(shape) { Material = new PartMaterial("Brick", new PhysicalMaterial { Roughness = 0.8 }), Placement = placement };
 
     private static Seq<TextureLayout> Layouts(Seq<ModelPart> parts)
-        => MaterialSurfaces.Of(PlacedShape.Of(parts).Map(static shape => (shape, Guid.Empty, false, true)).Strict()).Bind(static shown => shown.Layouts).Distinct().Strict();
+        => MaterialSurfaces.Of(PlacedShape.Of(parts).Map(static shape => (shape, Option<Guid>.None, false, true)).Strict()).Bind(static shown => shown.Layouts).Distinct().Strict();
 }

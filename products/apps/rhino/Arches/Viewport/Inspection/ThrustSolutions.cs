@@ -22,16 +22,19 @@ internal static class ThrustSolutions {
 
         internal Option<T> Known(TKey key) => _recent.TryGet(key, out T? result) ? Some(result) : None;
 
-        internal IO<T> Load(TKey key)
-            => IO.lift(() => Known(key)).Bind(found => found.Match(
-                Some: static value => IO.pure(value),
-                None: () => IO.liftAsync(env => workers.WaitAsync(env.Token).ToUnit()).Using(
-                    _ => IO.liftAsync(env => Task.Run(() => _recent.GetOrAdd(key, held => {
-                        T made = calculate(held, env.Token);
-                        env.Token.ThrowIfCancellationRequested();
-                        return made;
-                    }), env.Token)),
-                    _ => IO.lift(() => ignore(workers.Release())))));
+        internal IO<T> Load(TKey key) {
+            return IO.lift(() => Known(key)).Bind(found => found.Match(Some: static value => IO.pure(value), None: Compute));
+
+            IO<T> Compute() => IO.liftAsync(env => workers.WaitAsync(env.Token).ToUnit()).Using(
+                _ => IO.liftAsync(env => Task.Run(() => _recent.GetOrAdd(key, Solved, env.Token), env.Token)),
+                _ => IO.lift(() => ignore(workers.Release())));
+
+            T Solved(TKey held, CancellationToken token) {
+                T made = calculate(held, token);
+                token.ThrowIfCancellationRequested();
+                return made;
+            }
+        }
 
         internal Widget Draw(TKey key, Func<T, Widget> draw, Func<Widget>? waiting = null)
             => Widget.Deferred(key, Load(key), draw, Known(key), waiting, requiredForPresentation: false);

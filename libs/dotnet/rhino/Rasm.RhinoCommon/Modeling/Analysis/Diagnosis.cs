@@ -53,7 +53,7 @@ public sealed record Diagnosis(Option<string> Log, Seq<Defect> Defects) {
             GeometryBase subject = held[0];
             double tolerance = conditions.Tolerances.Absolute;
             bool valid = subject.IsValidWithLog(out string log);
-            (Seq<string> Logs, Seq<Defect> Rows) family = subject switch {
+            (Seq<string> logs, Seq<Defect> rows) = subject switch {
                 Mesh mesh => Meshed(mesh, tolerance),
                 Brep brep when valid => ([], Edges(brep, tolerance)),
                 Curve curve => ([], Seq(
@@ -63,8 +63,8 @@ public sealed record Diagnosis(Option<string> Log, Seq<Defect> Defects) {
                         : Conversions.Present(curve.IsClosable(tolerance), new Defect(DefectKind.OpenCurve, 1, [], [new GeometryEdit.Close()]))).Somes().Strict()),
                 _ => ([], []),
             };
-            return new Diagnosis(Conversions.Present(string.Join(Environment.NewLine, Conversions.Present(log).ToSeq() + family.Logs)),
-                valid ? family.Rows : new Defect(DefectKind.Invalid, 1, [], subject is Mesh or Brep or Curve ? [new GeometryEdit.Repair()] : []).Cons(family.Rows));
+            return new Diagnosis(Conversions.Present(string.Join(Environment.NewLine, Conversions.Present(log).ToSeq() + logs)),
+                valid ? rows : new Defect(DefectKind.Invalid, 1, [], subject is Mesh or Brep or Curve ? [new GeometryEdit.Repair()] : []).Cons(rows));
         }));
 
     private static Seq<Defect> Edges(Brep brep, double tolerance)

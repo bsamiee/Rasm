@@ -181,7 +181,7 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
             from retained in IO.lift(() => {
                 Guid copy = Assert.Single(added);
                 Assert.NotEqual(original, copy);
-                Assert.All(new[] { original, copy }, id => Assert.Equal(location, Assert.IsType<PointObject>(doc.Objects.FindId(id)).PointGeometry.Location));
+                Assert.All([original, copy], id => Assert.Equal(location, Assert.IsType<PointObject>(doc.Objects.FindId(id)).PointGeometry.Location));
                 return doc.RuntimeSerialNumber;
             }).OnMainThread
             select retained).OnMainThread));

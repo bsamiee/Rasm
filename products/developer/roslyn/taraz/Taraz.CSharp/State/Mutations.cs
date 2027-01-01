@@ -64,7 +64,7 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
             $"O:{typeof(ImmutableInterlocked).FullName}.{nameof(ImmutableInterlocked.Update)}"),
     ];
 
-    private readonly INamedTypeSymbol? _lazy = host.Type(typeof(Lazy<>));
+    private readonly ImmutableArray<ISymbol> _lazy = host.Members($"T:{typeof(Lazy<>).FullName}", "T:Microsoft.VisualStudio.Threading.AsyncLazy`1");
     private readonly INamedTypeSymbol? _mode = host.Type(typeof(LazyThreadSafetyMode));
 
     private readonly IFieldSymbol? _publication = host.Member($"F:{typeof(LazyThreadSafetyMode).FullName}.{nameof(LazyThreadSafetyMode.PublicationOnly)}") as IFieldSymbol;
@@ -190,7 +190,7 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
     // --- [RETRIES]
 
     internal bool IsInsertion(IMethodSymbol method) => _insertions.Contains(OriginalDeclaration(method));
-    internal bool IsLazyConstructor(ISymbol member) => member is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var type } && IsSame(type, _lazy);
+    internal bool IsLazyConstructor(ISymbol member) => member is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var type } && IsOneOf(type, _lazy);
 
     internal static bool TakesDelegate(IMethodSymbol method) => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate);
 

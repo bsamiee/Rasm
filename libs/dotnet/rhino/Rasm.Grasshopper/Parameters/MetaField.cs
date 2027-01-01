@@ -31,7 +31,7 @@ public sealed record MetaField<T>(MetaName Name) where T : notnull {
         => Encoded(value).Map(entry => meta.Merge(new MetaData((Name, entry)), merge));
 
     internal Fin<MetaValue> Encoded(T value)
-        => HostValues.Paired(value.GetType()).Match(Some: pair => pair.Encoded(value), None: () => Fin.Succ<object>(value))
+        => HostValues.Paired(value.GetType()).Match(Some: pair => pair.Encoded(value), None: () => value)
             .Bind<MetaValue>(held => MetaValue.TryCreate(held, out MetaValue entry, out string failure)
                 ? entry : Fault.Of(RhinoReason.Declined, Name.ToString(), inner: Error.New(failure)));
 

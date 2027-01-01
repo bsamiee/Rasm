@@ -38,7 +38,8 @@ internal sealed record CaptureKey(ViewportCapture Capture, DocumentStamp Scene, 
 internal sealed class PictureCache : IDisposable {
     private sealed class Demand(CancellationToken ended) : Lazy<CancellationTokenSource>(() => CancellationTokenSource.CreateLinkedTokenSource(ended)), IDisposable {
         public void Dispose() {
-            using (Value) Value.Cancel();
+            if (IsValueCreated)
+                using (Value) Value.Cancel();
         }
     }
 
@@ -155,12 +156,15 @@ internal sealed class PictureCache : IDisposable {
 
     // --- [LIFECYCLE]
 
-    internal static IO<Unit> Closing
-        => Scopes.Released(static () => {
-            toSeq(s_documents).Iter(static row => row.Value.Value.Dispose());
-            s_documents.Clear();
-        }) >> DocumentEvents.Closing.WithHeadless().Marks().Within(static serial => IO.lift(() =>
-            toSeq(s_documents).Filter(row => row.Key.RuntimeSerialNumber == serial).Iter(static row => row.Value.Value.Dispose())));
+    internal static IO<Unit> Closing => Scopes.Released(static () => {
+        toSeq(s_documents).Iter(static row => Close(row.Value));
+        s_documents.Clear();
+    }) >> DocumentEvents.Closing.WithHeadless().Marks().Within(static serial => IO.lift(() =>
+        toSeq(s_documents).Filter(row => row.Key.RuntimeSerialNumber == serial).Iter(static row => Close(row.Value))));
+
+    private static void Close(Lazy<PictureCache> cache) {
+        if (cache.IsValueCreated) cache.Value.Dispose();
+    }
 
     internal IO<Unit> Follow(Option<(DocumentStamp Scene, CameraView Camera)> compared) => _compared.SwapIO(_ => compared).Map(unit);
 
@@ -262,7 +266,7 @@ internal sealed class PictureCache : IDisposable {
 
     public void Dispose()
         => ignore(when(Interlocked.Exchange(ref _disposed, 1) is 0, Seq(
-            IO.lift(() => Lifetime.Source.Cancel()), Scopes.Clear(_active), IO.lift(() => ignore(_displaying.Writer.TryComplete())),
+            IO.lift(Lifetime.Source.Cancel), Scopes.Clear(_active), IO.lift(() => ignore(_displaying.Writer.TryComplete())),
             IO.lift(_pictures.Clear), IO.lift(_kept.Clear), IO.lift(_prints.Clear), IO.lift(_captures.Clear), IO.lift(_reaches.Clear),
             _changes.Complete(), IO.lift(Lifetime.Dispose)).RunEvery()).As().RunSafe().IfFail(static error => Session.Failed(error)));
 }

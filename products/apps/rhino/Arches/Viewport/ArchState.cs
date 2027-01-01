@@ -36,7 +36,7 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
     public Option<ProfileMenu> Menu { get; init; }
     public bool Leads { get; private init; } = true;
     public ArchSnap Snap { get; init; } = ArchSnap.Current;
-    internal Seq<Placed<WallCourses>> WallCourses { get; init; }
+    internal Seq<Placed<WallCourses>> CoursesOnWall { get; init; }
 
     // --- [READINGS]
 
@@ -64,7 +64,7 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
     internal Option<(double Start, double Pitch, WallCourses Rows)> Courses {
         get {
             (Plane frame, Plane face) = (Arch.Span.Frame, Arch.Facing);
-            return Optional(Arch.Wall.Map(static wall => wall.Courses).IfNone(WallCourses)
+            return Optional(Arch.Wall.Map(static wall => wall.Courses).IfNone(CoursesOnWall)
                 .Filter(course => course.X.IsParallelTo(frame.XAxis) is not 0 && course.Z.IsParallelTo(frame.ZAxis) is not 0)
                 .MinBy(course => double.Abs(face.DistanceTo(course.Origin))))
                 .Map(course => (Start: (course.Origin - frame.Origin) * Arch.Up, Pitch: course.Y * Arch.Up, Rows: course.Value))
@@ -76,7 +76,7 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
         Some: static course => course.Rows.Levels(course.Start, course.Pitch).Filter(static at => at >= 0d).Strict(),
         None: () => Arch.Ring.Filter(static ring => ring.CourseHeight > 0d).Map(ring => {
             double reach = Arch.Length + double.Abs(Arch.Ramp);
-            (double first, WallCourses rows) = Rasm.Masonry.WallCourses.Between((double.Max(ring.CourseHeight, Arch.Springing - reach), Arch.Springing + reach), ring.CourseHeight);
+            (double first, WallCourses rows) = WallCourses.Between((double.Max(ring.CourseHeight, Arch.Springing - reach), Arch.Springing + reach), ring.CourseHeight);
             return rows.Levels(first, ring.CourseHeight).Strict();
         }).IfNone([]));
 

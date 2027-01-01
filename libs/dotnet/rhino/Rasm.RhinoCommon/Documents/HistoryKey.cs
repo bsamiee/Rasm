@@ -242,10 +242,10 @@ public static unsafe class HistoryKey {
                              select (target, point));
 
     public static HistoryKey<(PickCapture Target, T Held)> Object<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
-        => Reference<(PickCapture Target, T Held)>(static value => value.Target, reference => HeldObject(reference, read));
+        => Reference(static value => value.Target, reference => HeldObject(reference, read));
 
     public static HistoryKey<Seq<(PickCapture Target, T Held)>> Objects<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
-        => References<(PickCapture Target, T Held)>(static value => value.Target, reference => HeldObject(reference, read));
+        => References(static value => value.Target, reference => HeldObject(reference, read));
 
     private static HistoryKey<T> Reference<T>(Func<T, PickCapture> target, Func<ObjRef, Fin<T>> read) where T : notnull
         => new(1, (id, doc, record, value) => target(value).WithReference(doc, reference => Calls.Accepted(() => record.SetObjRef(id, reference))),

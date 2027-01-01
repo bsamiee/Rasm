@@ -34,7 +34,7 @@ public sealed class TexturePool : IDisposable {
 
     public const int MaximumExtent = ShadingTypes.shading_grid_longest_side;
     private const long IdleTurns = 1L << 4;
-    private const MTLTextureUsage Scratch = MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget;
+    internal const MTLTextureUsage Scratch = MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget;
 
     private readonly Lock _gate = new();
     private readonly List<Spare> _spares = [];

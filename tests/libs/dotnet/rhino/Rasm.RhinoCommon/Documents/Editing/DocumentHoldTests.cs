@@ -65,7 +65,7 @@ public sealed class DocumentHoldTests(Fixtures fixtures) {
             from point in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from prepared in IO.lift(() => SetModified(doc, modified))
             from result in DocumentHold.Run(doc, scope,
-                Calls.Accepted(() => doc.Objects.Select(point)).Map(_ => new DocumentHold(Calls.Accepted(() => doc.Objects.UnselectAll() == 1))),
+                Calls.Accepted(() => doc.Objects.Select(point)).Map(_ => new DocumentHold(Calls.Accepted(() => doc.Objects.UnselectAll() is 1))),
                 IO.lift(() => {
                     Assert.Equal(point, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id);
                     SetModified(doc, !modified);

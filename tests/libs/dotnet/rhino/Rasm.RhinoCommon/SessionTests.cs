@@ -65,9 +65,10 @@ public sealed class SessionTests {
     [Fact(Timeout = 30_000)]
     public async Task ShutdownFromACallbackKeepsItsResourcesUntilItReturnsAndRefusesNewCalls() {
         Atom<int> releases = Atom(0);
+        IO<Unit> release = releases.SwapIO(static count => count + 1).Map(unit);
         await RhinoHost.RunAsync(RhinoHost.Bound(Session.Use(Guid.NewGuid(), typeof(Enumerable).Assembly, NullLogger.Instance,
             from owner in IO.lift(static () => Session.Current)
-            from resource in Scopes.Released(releases.SwapIO(static count => count + 1).Map(unit)).Scoped(Some(owner.Scope))
+            from resource in Scopes.Released(release).Scoped(Some(owner.Scope))
             from finished in IO.lift(() => owner.Run(IO.lift(() => {
                 _ = owner.Shutdown().ThrowIfFail();
                 Assert.False(owner.IsLive);

@@ -119,7 +119,7 @@ public sealed record SectionShapes : Shapes {
         Seq<Seq<(SectionView View, Func<Fin<HiddenLineShapes>> Finish)>> background)
         => Transferred(nameof(Updated), () => {
             Seq<Seq<Fin<(SectionView View, HiddenLineShapes Lines)>>> finished = background.Map(static rows =>
-                rows.Map(static row => Try.lift<HiddenLineShapes>(row.Finish).Run().Map(lines => (row.View, Lines: lines))).Strict()).Strict();
+                rows.Map(static row => Try.lift(row.Finish).Run().Map(lines => (row.View, Lines: lines))).Strict()).Strict();
             return from drawn in finished.Traverse(static rows => rows.Traverse(identity).As()).As()
                        .MapFail(error => Calls.Disposed(finished.Flatten().Choose(static row => row.ToOption().Map(static result => result.Lines))).Return(error))
                    let cuts = Cuts.Map((cut, at) => {

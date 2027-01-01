@@ -219,10 +219,7 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
         const auto parent = host.or_else([&] { return borrowed(source.DisplayPipeline()); });
         const bool clone = parent && (host || parent->GetRhinoVP() == &source) && parent->ClassId() == &requested;
         std::unique_ptr<CRhinoDisplayPipeline> active;
-        const auto release = boost::scope::make_scope_exit([this] noexcept {
-            values::contain([this] { target_.AttachPipeline(nullptr); });
-            values::contain([this] { target_.CopyFrom(CRhinoViewport{}, true, true); });
-        });
+        auto release = boost::scope::make_scope_exit([this] noexcept { detach(); });
         const auto prepare = [&] {
             posed.SetScreenSize(size.cx, size.cy);
             target_.CopyFrom(source, true, true);
@@ -280,10 +277,16 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
             .and_then(paint)
             .transform([&] {
                 pipeline_ = clone ? std::move(active) : nullptr;
+                release.set_active(!host || !pipeline_);
                 return std::ref(bitmap);
             });
     };
     return require(drawable(size), values::Rhino_error::out_of_range).and_then([&] { return present(attributes.get().Pipeline(), values::Rhino_error::unsupported); }).and_then(render);
+}
+
+auto Offscreen::detach() noexcept -> void {
+    values::contain([this] { target_.AttachPipeline(nullptr); });
+    values::contain([this] { target_.CopyFrom(CRhinoViewport{}, true, true); });
 }
 
 // --- [LINES]

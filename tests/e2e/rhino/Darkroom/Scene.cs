@@ -55,8 +55,10 @@ public static partial class Scene {
         Guid rhinoRender = PlugIn.IdFromName("Rhino Render");
         Require(rhinoRender != Guid.Empty, "Rhino Render is not installed.");
         bool replay = Environment.GetEnvironmentVariable("DARKROOM_RENDER_QUEUE") is not null;
-        const string Save = "SaveAs", Output = "DarkroomOutput", Queue = "DarkroomQueue";
-        ImmutableQueue<(string Name, Guid Id, EventHandler? Next)> commands = ImmutableQueue<(string, Guid, EventHandler?)>.Empty;
+        const string Save = "SaveAs";
+        const string Output = "DarkroomOutput";
+        const string Queue = "DarkroomQueue";
+        ImmutableQueue<(string Name, Guid Id, EventHandler? Next)> commands = [];
         uint serial = 0;
         int unformedFrame = -1;
         ImmutableHashSet<Guid> saved = [];
@@ -105,12 +107,12 @@ public static partial class Scene {
                 Require(RhinoApp.CanSave, $"Rhino has no saving license ({RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated})");
                 string applicationData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 Require(string.Equals(applicationData, support, StringComparison.Ordinal), "Rhino application data resolved to " + applicationData);
-                var first = Installed(shells[0]);
+                (PlugIn Product, AssemblyLoadContext Context, string Library) first = Installed(shells[0]);
                 string[] before = LoadedRhinoLibraries();
                 Require(before is [] || before.SequenceEqual([first.Library], StringComparer.Ordinal),
                     $"Expected any native mapping before loading the second Yak to come from {first.Library}. Actual: {string.Join(", ", before)}");
                 byte[] firstBytes = File.ReadAllBytes(first.Library);
-                byte[] digest = SHA256.HashData(firstBytes);
+                string digest = Convert.ToHexString(SHA256.HashData(firstBytes));
                 (PlugIn Product, AssemblyLoadContext Context, string Library)[] packages = [first, .. shells.Skip(1).Select(path => {
                     string name = Path.GetFileName(path);
                     Guid deferredId = PlugIn.IdFromFileName(name);
@@ -119,12 +121,12 @@ public static partial class Scene {
                     LoadPlugInResult loaded = PlugIn.LoadPlugIn(path, out Guid loadedId);
                     Require(loaded is LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded && loadedId == PlugIn.IdFromFileName(name),
                         $"Rhino returned {loaded} for {loadedId} loading {path}.");
-                    var package = Installed(path);
+                    (PlugIn Product, AssemblyLoadContext Context, string Library) package = Installed(path);
                     byte[] bytes = File.ReadAllBytes(package.Library);
-                    if (!firstBytes.AsSpan().SequenceEqual(bytes))
-                        throw new InvalidOperationException($"The installed Yak libraries differed. {first.Library} SHA-256 {Convert.ToHexString(digest)}, "
+                    return firstBytes.AsSpan().SequenceEqual(bytes)
+                        ? package
+                        : throw new InvalidOperationException($"The installed Yak libraries differed. {first.Library} SHA-256 {digest}, "
                             + $"{package.Library} SHA-256 {Convert.ToHexString(SHA256.HashData(bytes))}.");
-                    return package;
                 })];
 
                 libraries = [.. packages.Select(static package => package.Library)];
@@ -143,7 +145,7 @@ public static partial class Scene {
                 Require(DirectoryUnder(support, settingsDirectory), "Darkroom settings directory escaped the scratch profile at " + settingsDirectory);
                 string renderer = PlugIn.GetPlugInInfo(rhinoRender)?.Name ?? rhinoRender.ToString("D", CultureInfo.InvariantCulture);
                 string outcome = $"Rhino {hostBuild}, renderer {renderer}, saving license {RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated}, "
-                    + $"application data {applicationData}\nYak load order {string.Join(", then ", shells)}\nShared SHA-256 {Convert.ToHexString(digest)}";
+                    + $"application data {applicationData}\nYak load order {string.Join(", then ", shells)}\nShared SHA-256 {digest}";
                 Publish(Path.Combine(root, mode + ".host"),
                     string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}\n{settingsDirectory}\n{outcome}"));
                 if (ProfileRequested)
@@ -303,19 +305,19 @@ public static partial class Scene {
         void Completed(object? sender, CommandEventArgs args) {
             if (args.CommandEnglishName is not (Save or Output or Queue))
                 return;
-            commands = commands.Dequeue(out var next);
+            commands = commands.Dequeue(out (string Name, Guid Id, EventHandler? Next) next);
             bool accepted = args.CommandId == next.Id && args.DocumentRuntimeSerialNumber == serial && args.RunMode is RunMode.Scripted
                 && string.Equals(args.CommandEnglishName, next.Name, StringComparison.Ordinal) && args.CommandResult is Result.Success;
             if (accepted && !commands.IsEmpty) {
                 RhinoApp.Idle += next.Next;
                 return;
             }
+
             Command.EndCommand -= Completed;
             string history = string.Join(Environment.NewLine, RhinoApp.CapturedCommandWindowStrings(clearBuffer: true));
             string[] mapped = LoadedRhinoLibraries();
             Published(accepted switch {
-                false => string.Create(CultureInfo.InvariantCulture,
-                    $"{args.CommandEnglishName} ({args.CommandId}, {args.RunMode}) returned {args.CommandResult} in {args.DocumentRuntimeSerialNumber} while waiting for {next.Name} ({next.Id}) in {serial}\n{history}"),
+                false => $"{args.CommandEnglishName} ({args.CommandId}, {args.RunMode}) returned {args.CommandResult} in {args.DocumentRuntimeSerialNumber} while waiting for {next.Name} ({next.Id}) in {serial}\n{history}",
                 true when mapped is [var library] && libraries.Take(2).Contains(library, StringComparer.Ordinal) => $"{SuccessReceipt}Shared native mapping {library}\n{history}",
                 _ => $"Expected one shared native mapping from {string.Join(", ", libraries.Take(2))}. Actual: {string.Join(", ", mapped)}\n{history}",
             });

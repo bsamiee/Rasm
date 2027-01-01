@@ -59,13 +59,13 @@ public sealed record Grip<T, TPart>(
         Tree<T> tree = parameter.PersistentData;
         bool transforms = parameter.TypeAssistant is { ZupportsTransform: true };
         bool all = ray.PickMode is DragPickingMode.AllObjects;
-        var candidates = tree.EnumerateLeaves().Where(leaf => leaf.Pear is { } pear && !pear.Meta.HasReferenceId() && !hidden(pear.Meta))
+        IEnumerable<(Site Site, T Value, Seq<GripPoint<TPart>> Points)> candidates = tree.EnumerateLeaves().Where(leaf => leaf.Pear is { } pear && !pear.Meta.HasReferenceId() && !hidden(pear.Meta))
             .Select(leaf => (leaf.Site, Value: leaf.Pear.Item, Points: Points(leaf.Pear.Item)));
-        var visible = all ? toSeq(candidates).AsEnumerable() : candidates;
+        IEnumerable<(Site Site, T Value, Seq<GripPoint<TPart>> Points)> visible = all ? toSeq(candidates).AsEnumerable() : candidates;
 
-        return !ray.Ray.IsValid || all && !transforms ? null : Closest(visible, row =>
+        return !ray.Ray.IsValid || (all && !transforms) ? null : Closest(visible, row =>
                 Closest(row.Points, grip => At(grip.Point, ray.PointRadius, grip)).Map(static found => found.Hit)
-                    || Body.Filter(_ => transforms).Bind(body => body(row.Value, ray)).Bind(point => At(point, ray.CurveRadius, null)))
+                    || Body.Filter(_ => transforms).Bind(body => body(row.Value, ray)).Bind(point => At(point, ray.CurveRadius, grip: null)))
             .Filter(_ => ReferenceEquals(tree, parameter.PersistentData))
             .Bind(found => Try.lift(() => ray.CreateHitAt(parameter, found.Hit.Point, found.Row.Site, found.Hit.Grip?.Kind ?? PointKind.None)).Run()
                 .Match(Succ: created => Optional(created).Filter(hit => ReferenceEquals(hit.Tree, tree)).Map(hit => {

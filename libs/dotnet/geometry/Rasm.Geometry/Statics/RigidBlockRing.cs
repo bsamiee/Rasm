@@ -251,7 +251,7 @@ public sealed record RigidBlockRing {
         => WithSolver(solver => {
             Fin<double> MarginAt(double at) => guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
                 .Bind(_ => family(at))
-                .Bind(ring => ring.Pose(solver, (double)band.IfNone(ThrustBand.Ring), token, margin: true).Bind(_ => ring.Margin(solver, token)));
+                .Bind(ring => ring.Pose(solver, (double)band.IfNone(ThrustBand.Ring), token, margin: 1d).Bind(_ => ring.Margin(solver, token)));
             return from valid in Fault.Unless(accuracy is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, accuracy)
                    from start in MarginAt(span.Start)
                    from critical in start switch {
@@ -266,7 +266,7 @@ public sealed record RigidBlockRing {
 
     private Fin<Trial> Narrowest(HighsLpSolver solver, double accuracy, CancellationToken token) {
         return from valid in Fault.Unless(accuracy is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, accuracy)
-               from adjust in Pose(solver, 0d, token, margin: true)
+               from adjust in Pose(solver, 0d, token, margin: 0d)
                from center in TrialAt()
                from narrowest in center.Margin >= 0d ? center with { Band = 0d } : Narrowed(0d, center, adjust)
                select narrowest;
@@ -274,6 +274,7 @@ public sealed record RigidBlockRing {
         Fin<Trial> TrialAt()
             => from margin in Margin(solver, token)
                from state in Equilibrium(solver)
+               from reset in margin >= 0d ? Accepted(solver.clearSolver(), token) : unit
                select new Trial(margin, _sections.Max(section => state.At(section) switch {
                    var (_, bending, normal) when _sides.Sense * normal > 0d => double.Abs(bending / normal),
                    _ => double.PositiveInfinity,
@@ -343,7 +344,7 @@ public sealed record RigidBlockRing {
 
     // --- [EQUILIBRIUM]
 
-    private Fin<Func<double, Fin<Unit>>> Pose(HighsLpSolver solver, double band, CancellationToken token, bool margin = false,
+    private Fin<Func<double, Fin<Unit>>> Pose(HighsLpSolver solver, double band, CancellationToken token, Option<double> margin = default,
         Seq<(Complex Force, double Moment)> live = default) {
         Seq<(Complex Force, double Moment)> pushes = Hoops.Map(hoop => {
             Complex push = hoop.Force / Complex.Abs(hoop.Force);
@@ -356,11 +357,11 @@ public sealed record RigidBlockRing {
         Seq<(int Row, int Column)> changes = rows.Map(static (row, index) => row.Normal.Map((amount, column) => (Amount: amount, Column: column))
             .Filter(static cell => cell.Amount is not 0d).Map(cell => (index, cell.Column))).Flatten();
         double infinity = solver.getInfinity();
-        bool thrust = !margin && live.IsEmpty;
+        bool thrust = margin.IsNone && live.IsEmpty;
         HighsModel model = new(
             colcost: [thrust ? _sides.Span : 0d, 0d, 0d, thrust ? 0d : -1d, .. pushes.Map(static _ => 0d)],
-            collower: [-infinity, -infinity, -infinity, margin ? -infinity : 0d, .. pushes.Map(static _ => 0d)],
-            colupper: [infinity, infinity, infinity, margin ? 1d : live.IsEmpty ? 0d : infinity, .. pushes.Map(_ => infinity)],
+            collower: [-infinity, -infinity, -infinity, margin.IsSome ? -infinity : 0d, .. pushes.Map(static _ => 0d)],
+            colupper: [infinity, infinity, infinity, margin.IfNone(live.IsEmpty ? 0d : infinity), .. pushes.Map(_ => infinity)],
             rowlower: [.. rows.Map(row => row.Bound(band))],
             rowupper: [.. rows.Map((row, index) => Hoops.IsEmpty || index < rows.Count - 3 ? infinity : row.Lower)],
             astart: [.. entries.Scan(0, static (offset, row) => offset + row.Count).Init],
@@ -378,7 +379,7 @@ public sealed record RigidBlockRing {
             Seq<double> normal = terms.Map(term => sense * term.Shift).Strict();
             double shift = -sense * section.Dead.Shift;
             return [.. Seq(sense, -sense).Map(sign => new Row(-sign * section.Dead.Moment,
-                    terms.Map((term, column) => margin && column is 3 ? -1d : sign * term.Moment).Strict(), shift, normal)),
+                    terms.Map((term, column) => margin.IsSome && column is 3 ? -1d : sign * term.Moment).Strict(), shift, normal)),
                 new(CompressionResolution + shift, normal),
                 .. Friction.ToSeq().Bind(friction => Seq(-1d, 1d).Map(sign => new Row(friction * shift - sign * section.Dead.Slide,
                     terms.Zip(normal, (term, pressure) => sign * term.Slide + friction * pressure).Strict())))];
